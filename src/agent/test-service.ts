@@ -19,7 +19,7 @@ import { join } from "./join.ts";
 import { TestMachine } from "./machine/test-machine.ts";
 import { createReporter } from "./report.ts";
 import { type Machine, runJob } from "./requests.ts";
-import { run } from "./run.ts";
+import { type Run, run } from "./run.ts";
 import { JobStore, Store } from "./store.ts";
 
 const [folder = "", repoUrl = "", command, address = "", secret = ""] =
@@ -63,6 +63,8 @@ class LastingDocker extends FakeDocker {
   override async down(project: string): Promise<void> {
     await super.down(project);
     this.save();
+    // Docker waits until the program has ended, and only then may somebody copy its data.
+    while (existsSync(inFolder(`${project}-runs`))) await Bun.sleep(5);
   }
 
   private save() {
@@ -73,7 +75,33 @@ class LastingDocker extends FakeDocker {
   }
 }
 
-const store = new Store(folder);
+/** Finds a den whose address only exists in the settings. */
+class TestStore extends Store {
+  override read() {
+    const state = super.read();
+    const at = process.env.DEN_AT;
+    return state && at ? { ...state, addresses: [at], given: at } : state;
+  }
+  override saveAddresses(...values: Parameters<Store["saveAddresses"]>) {
+    if (!process.env.DEN_AT) super.saveAddresses(...values);
+  }
+}
+
+/** Finds GitHub elsewhere, for the repo that the den or setup has named. */
+const gitAt = process.env.GIT_AT;
+const runGit: Run = (command, options = {}) => {
+  const move = (text: string) => text.replaceAll("https://github.com", gitAt!);
+  const environment = Object.entries({
+    ...options.environment,
+    GIT_ALLOW_PROTOCOL: "http",
+  }).map(([name, value]) => [name, move(value)]);
+  return run(command[0] === "git" ? command.map(move) : command, {
+    ...options,
+    environment: Object.fromEntries(environment),
+  });
+};
+
+const store = new TestStore(folder);
 /** Its system is an image, once a test has said which versions there are. */
 const systemFile = inFolder("system.json");
 if (!existsSync(systemFile)) {
@@ -92,6 +120,11 @@ const options: Partial<EngineOptions> =
   process.env.REAL_DOCKER === undefined
     ? {
         docker: new LastingDocker(),
+        // The disk of the computer that runs the tests may be busy with something else for a minute.
+        run: async (command, options) =>
+          command[0] === "sync"
+            ? { code: 0, out: "", error: "" }
+            : await run(command, options),
         firewall: { open: async () => {} },
         // Nothing listens there.
         traefik: { host: "127.0.0.1", port: 9 },
@@ -184,9 +217,10 @@ await runAgent(
     makeChangedFiles: (options) =>
       new ChangedFiles({ ...options, root: folder }),
     architecture: "x64",
-    makeEngine: (machine) => () =>
+    makeEngine: (machine) => (repo) =>
       createAppEngine({
-        ...{ machine, repo: { url: repoUrl }, root: folder },
+        ...(gitAt && { run: runGit }),
+        ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
     makeBackups: (_, files, engine) =>
@@ -214,6 +248,8 @@ await runAgent(
       };
     },
     ...{ run, folder, runtimeFolder: inFolder("run") },
+    changed: (address) =>
+      writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100 },
       apps: { tellMs: 20 },

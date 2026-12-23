@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -26,7 +27,14 @@ export type Files = Record<string, string>;
 
 export async function wholeSystem(
   files: Files,
-  { environment = {} }: { environment?: Record<string, string> } = {},
+  {
+    environment = {},
+    patienceMs = 15_000,
+  }: {
+    environment?: Record<string, string>;
+    /** How long to wait for anything. Shorter than the limit of a test, so that it can say what is missing. */
+    patienceMs?: number;
+  } = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "whole-"));
   let repoFolder = "";
@@ -82,14 +90,23 @@ export async function wholeSystem(
   }
 
   const post = (path: string, body: unknown) =>
-    fetch(origin + path, {
-      method: "POST",
-      headers: { origin, cookie },
-      body: JSON.stringify(body),
-    });
+    inTime(
+      fetch(origin + path, {
+        method: "POST",
+        headers: { origin, cookie },
+        body: JSON.stringify(body),
+      }),
+      `the answer to ${path}`,
+    );
 
+  let seen: { state: DenState; at: number } | undefined;
   /** What a browser sees after it has opened the page. */
   async function read(): Promise<DenState> {
+    const state = await inTime(readNow(), "the state of the den");
+    seen = { state, at: Date.now() };
+    return state;
+  }
+  async function readNow(): Promise<DenState> {
     const response = await fetch(`${origin}/api/events`, {
       headers: { cookie },
     });
@@ -107,22 +124,50 @@ export async function wholeSystem(
   async function until<T>(
     look: (state: DenState) => T | undefined | false,
     what: string,
-    ms = 10_000,
+    ms = patienceMs,
   ): Promise<T> {
     const end = Date.now() + ms;
     for (;;) {
-      const state = await read();
-      const found = look(state);
+      const found = look(await read());
       if (found) return found;
-      if (Date.now() > end) {
-        const { apps, operations, machines, configSources } = state;
-        const seen = { apps, operations, machines, configSources };
-        throw new Error(
-          `Not in time: ${what}. ${JSON.stringify(seen, null, 1)}\n${agentLog()}`,
-        );
+      if (agent && agent.exitCode !== null) {
+        throw notInTime(`${what}, because the agent has ended`);
       }
+      if (Date.now() > end) throw notInTime(what);
       await Bun.sleep(25);
     }
+  }
+
+  async function inTime<T>(work: Promise<T>, what: string): Promise<T> {
+    const late = Promise.withResolvers<never>();
+    const timer = setTimeout(() => late.reject(notInTime(what)), patienceMs);
+    try {
+      return await Promise.race([work, late.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** With all that shows who waits for whom. */
+  function notInTime(what: string): Error {
+    const { apps, operations, machines, configSources } = seen?.state ?? {};
+    const den = { apps, operations, machines, configSources };
+    const age = seen ? `${Date.now() - seen.at} ms ago` : "never";
+    const holds = ["wait", "job-waits"].filter((name) =>
+      existsSync(join(agentFolder, name)),
+    );
+    return new Error(
+      [
+        `Not in time: ${what}.`,
+        `The den, seen ${age}: ${JSON.stringify(den, null, 1)}`,
+        `The agent, exit code ${agent?.exitCode}, held by ${JSON.stringify(holds)}:`,
+        ...["jobs", "state"].flatMap((name) =>
+          textsIn(join(agentFolder, name)),
+        ),
+        `Its programs:\n${agent ? programsOf(agent.pid) : ""}`,
+        `Its log:\n${agentLog()}`,
+      ].join("\n"),
+    );
   }
 
   const agentFolder = join(folder, "machine");
@@ -153,6 +198,20 @@ export async function wholeSystem(
       })();
     }
     return child;
+  }
+
+  async function logs(app: string): Promise<LogLine[]> {
+    const query = new URLSearchParams({ id: app, lines: "50" });
+    const response = await fetch(`${origin}/api/apps/logs?${query}`, {
+      headers: { cookie },
+    });
+    let text = "";
+    for await (const part of response.body!) {
+      text += new TextDecoder().decode(part);
+      const data = /event: lines\ndata: (.*)\n\n/.exec(text)?.[1];
+      if (data) return JSON.parse(data) as LogLine[];
+    }
+    throw new Error(`No logs: ${text}`);
   }
 
   const system = {
@@ -212,7 +271,8 @@ export async function wholeSystem(
       });
       const { command } = (await invited.json()) as { command: string };
       const child = run("join", ...command.split(" ").slice(-2));
-      if ((await child.exited) !== 0) throw new Error(agentLog());
+      const code = await inTime(child.exited, "the end of joining");
+      if (code !== 0) throw new Error(agentLog());
     },
     app: (name: string) => (state: DenState) =>
       state.apps.find(({ id }) => id === `${machineId}/${name}`),
@@ -260,21 +320,8 @@ export async function wholeSystem(
         ({ operations }) =>
           operations.find((one) => one.id === id && one.status !== "running"),
         "the end of the change",
-        60_000,
       ),
-    async logs(app: string): Promise<LogLine[]> {
-      const query = new URLSearchParams({ id: app, lines: "50" });
-      const response = await fetch(`${origin}/api/apps/logs?${query}`, {
-        headers: { cookie },
-      });
-      let text = "";
-      for await (const part of response.body!) {
-        text += new TextDecoder().decode(part);
-        const data = /event: lines\ndata: (.*)\n\n/.exec(text)?.[1];
-        if (data) return JSON.parse(data) as LogLine[];
-      }
-      throw new Error(`No logs: ${text}`);
-    },
+    logs: (app: string) => inTime(logs(app), `the logs of ${app}`),
     async stop() {
       agent?.kill("SIGKILL");
       await den.stop();
@@ -284,6 +331,33 @@ export async function wholeSystem(
   };
   await startDen();
   return system;
+}
+
+function textsIn(folder: string): string[] {
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map(({ name }) => {
+      const file = join(folder, name);
+      return `${file}: ${readFileSync(file, "utf8")}`;
+    });
+}
+
+/** Each one with its age, its state and what it waits for in Linux. */
+function programsOf(pid: number): string {
+  const columns = "pid=,ppid=,etimes=,stat=,wchan:20=,args=";
+  const { stdout } = Bun.spawnSync(["ps", "-e", "-o", columns]);
+  const all = stdout.toString().split("\n");
+  const own = new Set([String(pid)]);
+  // A program can have a smaller number than the one that has started it.
+  for (let before = 0; before !== own.size;) {
+    before = own.size;
+    for (const line of all) {
+      const [id = "", parent = ""] = line.trim().split(/ +/);
+      if (own.has(parent)) own.add(id);
+    }
+  }
+  return all.filter((line) => own.has(line.trim().split(/ +/)[0]!)).join("\n");
 }
 
 export type WholeSystem = Awaited<ReturnType<typeof wholeSystem>>;

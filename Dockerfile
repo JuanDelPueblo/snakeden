@@ -12,6 +12,9 @@ COPY package.json bun.lock tsconfig.json ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY scripts ./scripts
 COPY src ./src
+# The version of this image, such as 0.1.123, and the commit. `snakeden setup` installs a den from them.
+ARG SNAKEDEN_VERSION=
+ARG SNAKEDEN_COMMIT=
 # Without the secret, as in a pull request, the program isn't signed.
 RUN --mount=type=secret,id=agent_release_key \
   AGENT_RELEASE_KEY="$(cat /run/secrets/agent_release_key 2>/dev/null || true)" \

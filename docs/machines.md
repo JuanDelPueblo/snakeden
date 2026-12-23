@@ -12,6 +12,7 @@ Every server in SnakeDen runs [SnakeDen's system](system-image.md) and joins the
 | `src/agent/backups`        | The part that makes [backups](backups.md) and restores them                                              |
 | `src/agent/docker`         | The only code that speaks with Docker                                                                    |
 | `src/agent/command`        | The [command line](command-line.md)                                                                      |
+| `src/agent/setup`          | [`snakeden setup`](#the-first-machine), which makes the first machine with its den                       |
 | `src/agent/install.sh`     | What the pasted command runs. It installs the agent.                                                     |
 | `src/drivers/agent`        | The den's side: the connection, the keys, and one driver for each machine                                |
 | `src/core/machine-list.ts` | `MachineList`, the one list of machines                                                                  |
@@ -21,12 +22,45 @@ Every server in SnakeDen runs [SnakeDen's system](system-image.md) and joins the
 ## Joining
 
 1. A person gives the machine a name. The den makes a one-time key of 32 random bytes, stores its SHA-256 hash with the name and an end 30 minutes later, and shows the command. The key itself is only in the reply. The command also has the den's public key.
-2. The command downloads `install.sh` from the den and runs it with the key. The script stops with one sentence if the machine runs another system. Otherwise it downloads the agent for the processor to `/var/lib/snakeden/bin/snakeden` and runs `snakeden join`.
+2. The command downloads `install.sh` from the den and runs it with the key. The script stops with one sentence if the machine runs another system. Otherwise it downloads the agent for the processor to `/var/lib/snakeden/bin/snakeden` and runs `snakeden join`. If the program that came with the system has the right version, it downloads nothing.
 3. The agent makes an Ed25519 key pair in `/var/lib/snakeden` and opens a WebSocket to the den. It sends the one-time key, its public key, and a signature that proves that it has the private half.
 4. The den compares the hash, marks the key as used, stores the public key, and answers with a signature of its own. The agent checks it with the public key from the command, and never accepts another den from then on.
-5. systemd starts the agent as `snakeden-agent.service`, now and after every start of the machine. The unit is part of the system image and does nothing until the program is there.
+5. systemd starts the agent as `snakeden-agent.service`, now and after every start of the machine. The unit is part of the system image and does nothing until the machine has joined.
 
 If the answer in step 4 gets lost, the same command works again on the same machine: a used key still counts for the public key that used it, until its 30 minutes are over. It never works for another one.
+
+### The first machine
+
+"Add machine" needs a den, and a den needs a machine. [`snakeden setup`](setup.md) makes both at once. The code is in `src/agent/setup`:
+
+| File                                         | What it does                                  |
+| -------------------------------------------- | --------------------------------------------- |
+| `answers.ts`, `questions.ts`                 | Every question, and the check of every answer |
+| `github.ts`, `cloudflare.ts`, `tailscale.ts` | What setup asks the outside                   |
+| `files.ts`, `traefik.ts`                     | The files for the config repo                 |
+| `own-den.ts`                                 | The keys of the machine and its den           |
+| `secrets.ts`, `renew.ts`                     | Tokens in the config repo that have ended     |
+| `steps.ts`, `index.ts`                       | The steps in their order                      |
+
+Setup has no memory of what it has done. Each step looks at what is there and does what is missing, so it can be interrupted anywhere. Only the answers are kept, in `/var/lib/snakeden/setup.env`, until everything is done.
+
+The machine joins without a command:
+
+1. Setup makes the key pair of the den and writes `den-key.json` into its data folder, before the den has ever run.
+2. It makes the key pair of the machine, and writes `own-machine.json` next to it, with the id, the name and the public key of the machine.
+3. It writes `state.json` for the agent, with the address and the public key of the den.
+4. The agent starts and installs Traefik and the den like any other app, because it needs only Git for that.
+5. When the den starts, it stores the machine that `own-machine.json` names, and deletes the file. Then the agent connects.
+
+After a new installation, the same happens again. The den may still know the machine under its old key, and the note replaces it. That gives nobody a new way in: whoever can write into the data folder of the den has its private key and its database anyway.
+
+This is a file and not a setting in Git, because a setting would stay there and could let an old key back in.
+
+A new token for the config repo reaches the den only through that repo, and until then the den would tell the machine the old one again. So a token from setup stays in place until the den says the same one. After that, the den decides again.
+
+A machine whose den runs elsewhere needs a new command from "Set up again", as for any other new key.
+
+`bun test src/agent/setup` runs all of this with a real den, the real service and real Git, and interrupts it at each point. Docker and the internet are pretended there. `bun scripts/setup-test.ts` does the same with a real Docker, Traefik, btrfs and a certificate authority, in namespaces of their own, and kills setup at each step. It needs root and deletes containers and folders in there, so run it only on a computer for tests. GitHub Actions runs it for every pull request.
 
 ### How the agent knows the system
 
@@ -89,7 +123,7 @@ The den can ask for exactly these things, and `parseRequest` in `protocol.ts` ch
 | `resume-updates`  | None                                      | Ends the pause, and gets the newest version ready for the next start                              |
 | `show-file`       | The id of a file that it has reported     | Sends how somebody has changed it, unless it could hold a secret                                  |
 | `update-agent`    | A signed description of the program       | Replaces itself, see below                                                                        |
-| `leave`           | None                                      | Stops the agent, and deletes the program and the keys                                             |
+| `leave`           | None                                      | Stops the agent, and deletes the keys                                                             |
 
 These are about apps. Each names the app by its folder in the config repo:
 

@@ -14,6 +14,12 @@ test("a den that has just started doesn't empty the screen", () => {
   expect(keepKnown(next, { apps: [app] }).apps).toEqual([app]);
 });
 
+test("the last entry can go while another system hasn't answered yet", () => {
+  const next = { connections: [connection("connecting")], apps: [] };
+  const filled = new Set(["apps"]);
+  expect(keepKnown(next, { apps: [app] }, filled).apps).toEqual([]);
+});
+
 test("a list is unknown, not empty, until its system has answered", () => {
   const next = { connections: [connection("connecting")], apps: [] };
   expect(keepKnown(next, {}).apps).toBeUndefined();

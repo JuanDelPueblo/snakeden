@@ -212,11 +212,12 @@ test("every variable has a value", () => {
 test("a port of the machine is open on purpose", () => {
   const service = 'ports: ["8053:53/udp"]';
   expect(inCompose(service)).toEqual([
-    'compose.yaml:4 The firewall keeps the port 53/udp closed. Add ports = ["53/udp"] to app.toml, or remove the port here if only Traefik uses it.',
+    'compose.yaml:4 The firewall keeps the port 53/udp closed. Add ports = ["53/udp"] to app.toml, or ports = [] if only devices in Tailscale may use it. Remove the port here if only Traefik uses it.',
   ]);
-  expect(inCompose(service, "", { "app.toml": 'ports = ["53/udp"]' })).toEqual(
-    [],
-  );
+  for (const ports of ['["53/udp"]', "[]"]) {
+    const files = { "app.toml": `ports = ${ports}` };
+    expect(inCompose(service, "", files)).toEqual([]);
+  }
   expect(inCompose('ports: ["127.0.0.1:8053:53/udp"]')).toEqual([]);
   expect(inCompose("", "", { "app.toml": 'ports = ["53/udp"]' })[0]).toContain(
     "open for nothing",
