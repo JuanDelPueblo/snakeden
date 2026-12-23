@@ -4,7 +4,7 @@
 # The machine with the den. It runs next to the server at home, with a tap and files of its own.
 at_cloud() {
   export VM_HOST=10.0.2.10 VM_SLOT=-cloud VM_MEMORY=3072 VM_VARS=cloud
-  lan=(-netdev "tap,id=net,ifname=den0,script=$WORK/plug,downscript=no" -device "virtio-net-pci,netdev=net,mac=$den_mac")
+  lan=(-nodefaults -vga std -netdev "tap,id=net,ifname=den0,script=$WORK/plug,downscript=no" -device "virtio-net-pci,netdev=net,mac=$den_mac")
 }
 
 make_images() {

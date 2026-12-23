@@ -12,16 +12,30 @@ tn_start() {
   local name="$1"; shift
   sudo qemu-system-x86_64 -name "$name" -machine q35,accel=kvm -cpu host -smp 4 -m 8192 \
     -netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8080-:80 \
-    -device virtio-net-pci,netdev=net -device virtio-rng-pci -display none \
+    -device virtio-net-pci,netdev=net -device virtio-rng-pci -nodefaults -vga std -display none \
     -serial "file:$WORK/$name.log" -monitor "unix:$WORK/monitor,server,nowait" \
     -pidfile "$WORK/pid" -daemonize "$@"
 }
 
+# midclt gives up when TrueNAS is too busy to greet it within ten seconds, which happens after a start. It
+# has asked for nothing by then, so asking again is safe. Any other mistake counts.
+tn_calls='
+  api() { patient call "$@"; }
+  job() { patient call --job --job-print description "$@"; }
+  patient() {
+    local try code says; says="$(mktemp)"
+    for try in 1 2 3 4 5 6; do
+      code=0; midclt "$@" < /dev/null 2> "$says" || code=$?
+      if [ "$code" = 0 ] || ! grep -q "Failed connection handshake" "$says"; then break; fi
+      echo "RETRIED: TrueNAS did not greet midclt, try $try: $*" >&2; sleep 5
+    done
+    cat "$says" >&2; return "$code"
+  }
+'
 # tn SCRIPT: runs a script as root in TrueNAS. "api METHOD ..." calls its middleware.
 tn() {
   { printf '%s\n' 'set -euo pipefail' \
-      'api() { midclt call "$@" < /dev/null; }' \
-      'job() { midclt call --job --job-print description "$@" < /dev/null; }' "$1"
+      "$tn_calls" "$1"
   } | VM_USER=truenas_admin on sudo bash -s
 }
 
@@ -49,15 +63,17 @@ tn_install() {
     aria2c --quiet --max-connection-per-server=8 --split=8 --max-tries=5 --dir="$WORK" --out=truenas.iso "$TN_ISO"
   fi
   echo "$TN_SHA256  $WORK/truenas.iso" | sha256sum --check
-  # Sometimes the installer doesn't find the partitions that it has just made.
+  # Sometimes the installer doesn't find the partitions that it has just made. Its CD isn't on the AHCI
+  # controller: QEMU 10.2 can crash there while the system looks at the drives (ahci_pio_transfer reads a
+  # command that a reset of the port has taken away).
   for try in 1 2 3; do
     if [ $# = 0 ]; then truncate -s 0 "$file"; truncate -s 20G "$file"; fi
     tn_start truenas-installer $(disk "$file" system) "$@" \
-      -drive "if=none,id=cd,media=cdrom,readonly=on,file=$WORK/truenas.iso" -device ide-cd,drive=cd,bootindex=1
+      -drive "if=none,id=cd,media=cdrom,readonly=on,file=$WORK/truenas.iso" -device virtio-scsi-pci -device scsi-cd,drive=cd,bootindex=1
     if MACHINE="$(sudo cat "$WORK/pid${VM_SLOT:-}")" python3 "$HERE/truenas-call.py" install "$password"; then break; fi
-    echo "Try $try has failed"; free -m; sudo dmesg | tail -15; sudo tail -c 1500 "$WORK/truenas-installer.log"
+    echo "RETRIED: installing TrueNAS, try $try has failed"; free -m; sudo dmesg | tail -15; sudo tail -c 1500 "$WORK/truenas-installer.log"
     [ "$try" -lt 3 ] || fail "TrueNAS cannot be installed"
-    # The machine itself can be gone too, when this computer had no memory left.
+    # The machine itself can be gone too.
     sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")" || true; sleep 3
   done
   # The installer has closed its pool, so nothing is lost by switching it off.

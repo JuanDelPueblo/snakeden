@@ -10,7 +10,8 @@ sam_password="$(openssl rand -hex 10)"
 # at_home: what comes next is about this server, and not about another machine.
 at_home() {
   export VM_HOST="$home" VM_SLOT=-home VM_MEMORY=6144 VM_VARS=home TRUENAS="$home"
-  lan=(-netdev "tap,id=net,ifname=home0,script=$WORK/plug,downscript=no" -device "virtio-net-pci,netdev=net,mac=$home_mac")
+  # Without the CD drive that QEMU adds by itself: its AHCI controller can crash.
+  lan=(-nodefaults -vga std -netdev "tap,id=net,ifname=home0,script=$WORK/plug,downscript=no" -device "virtio-net-pci,netdev=net,mac=$home_mac")
 }
 # The disk of the system, and those with the pools: one SSD and two hard disks.
 boot="$(disk "$WORK/boot.raw" system)"
@@ -151,7 +152,7 @@ truenas_works() {
   # A virtual machine in a virtual machine doesn't always start on the computers of GitHub. That says nothing
   # about the move, so it gets a second start here, in TrueNAS. In SnakeDen, it doesn't.
   vm_answers || {
-    echo "The virtual machine in TrueNAS gets a second start"
+    echo "RETRIED: the virtual machine in TrueNAS gets a second start"
     tnw 'api vm.query | show name status; { tail -n 20 /var/log/libvirt/qemu/*.log || true; }; id="$(api vm.query "[]" "{\"get\": true}" | field id)"
       job vm.stop "$id" "{\"force\": true}" || true; api vm.start "$id"'
     vm_answers || { tnw 'api vm.query | show name status; { tail -n 20 /var/log/libvirt/qemu/*.log || true; }'; fail "$1: the virtual machine does not answer"; }
