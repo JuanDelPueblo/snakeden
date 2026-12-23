@@ -143,7 +143,7 @@ function InstallSetting() {
   if (isInstalled()) return null;
   return (
     <Setting
-      title="Install app"
+      title="Install SnakeDen"
       description={
         install
           ? "Opens in its own window, with an icon among your other apps."
@@ -152,7 +152,7 @@ function InstallSetting() {
     >
       {install && (
         <Button variant="outline" onClick={install}>
-          Install app
+          Install SnakeDen
         </Button>
       )}
     </Setting>

@@ -30,11 +30,16 @@ export function AccessField({
 }) {
   const all: Chosen[] = ["everyone", "login", "tailscale"];
   const hints = accessHints({ login, reach });
+  const { everyone } = hints;
   return (
     <div className="flex flex-col gap-3">
       <SelectField
         label="Who can open it"
-        hint={value ? hints[value] : `With "Everyone": ${hints.everyone}`}
+        hint={
+          value
+            ? hints[value]
+            : `With "Everyone", ${everyone.charAt(0).toLowerCase()}${everyone.slice(1)}`
+        }
         value={value}
         mistake={mistake}
         onChange={(next) => next && onChange(next as Chosen)}

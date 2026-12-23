@@ -72,7 +72,7 @@ export default function InstallScreen() {
       <Waiting>
         <Card>
           <EmptyState
-            title="There is no machine for apps yet"
+            title="There's no machine for apps yet"
             action={
               <Link href={addMachinePath} className={buttonVariants()}>
                 Add machine
