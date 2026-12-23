@@ -160,7 +160,11 @@ function OutsideLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className={buttonVariants({ variant: "ghost", size: "sm" })}
+      className={cn(
+        buttonVariants({ variant: "ghost", size: "sm" }),
+        // Without a button before it, its text stands below the others.
+        "first:-ml-[11px]",
+      )}
     >
       {children}
       <ArrowUpRightIcon aria-hidden />

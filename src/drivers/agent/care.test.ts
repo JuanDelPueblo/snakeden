@@ -346,7 +346,7 @@ test("a machine goes to a version by its date, and shows what was changed on it"
     ...{ updates: { versions: ["20261212"] }, changedFiles },
   });
   expect(await problemOf(den.care.switchTo(id, "20261213", nobody))).toBe(
-    "The version of 13 December 2026 isn't there anymore. Choose another one.",
+    "The version of December 13, 2026 isn't there anymore. Choose another one.",
   );
   const going = den.care.switchTo(id, "20261212", nobody);
   const request = await line.request();

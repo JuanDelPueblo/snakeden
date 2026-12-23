@@ -76,7 +76,16 @@ export function sampleCare(
       async run(answer, signal) {
         await wait(600);
         send = answer;
-        send({ connection: { state: "connected" } });
+        const isOffline =
+          homelab.machines.find((one) => one.id === id)?.online === false;
+        send({
+          connection: isOffline
+            ? {
+                state: "failed",
+                problem: `SnakeDen's program on ${name} doesn't answer. If it stays that way, restart the machine by hand.`,
+              }
+            : { state: "connected" },
+        });
         while (!signal.aborted) {
           report();
           await wait(2000);

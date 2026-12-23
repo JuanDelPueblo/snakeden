@@ -34,9 +34,7 @@ test("config changes are looked at, agreed to and applied", async ({
   await page.getByRole("link", { name: "4 config changes" }).click();
 
   // What Git has for the machine itself comes before its apps.
-  await expect(
-    page.getByText(/^Every day at 0?3:00.*The newest/),
-  ).toBeVisible();
+  await expect(page.getByText(/^Every day at 0?3:00.*The last/)).toBeVisible();
   await page
     .getByRole("button", { name: "Apply changes from Git for Home server" })
     .click();
@@ -103,4 +101,10 @@ test("a long question can be answered in a very short window", async ({
     await part.scrollIntoViewIfNeeded();
     await expect(part).toBeInViewport({ ratio: 1 });
   }
+});
+
+test("a screen reader hears one line as one line", async ({ page }) => {
+  await logIn(page, "/config");
+  const jellyfin = page.getByRole("button", { name: /^Jellyfin on/ });
+  await expect(jellyfin).toHaveAccessibleName(/3 lines added.*1 line removed/);
 });

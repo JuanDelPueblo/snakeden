@@ -74,7 +74,7 @@ export default function BackupsScreen() {
                     />
                   }
                   title={machine.name}
-                  detail="Nothing is backed up"
+                  detail="Nothing is backed up yet"
                   actions={<AddLink machine={machine} isFirst />}
                 />
               ))}
@@ -120,7 +120,7 @@ function NothingYet({ machines }: { machines: Machine[] }) {
     <Card>
       <EmptyState
         icon={<ArchiveIcon />}
-        title="Nothing is backed up"
+        title="Nothing is backed up yet"
         action={
           only && !second && !isHome ? (
             <Link href={addBackupPath(only.id)} className={buttonVariants()}>
