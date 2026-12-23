@@ -417,12 +417,90 @@ test("a machine can be thrown out while its apps run", async ({ page }) => {
   await expect(page.getByText("replace its tokens for GitHub")).toBeVisible();
   await expect(page.getByText("the session key of this den")).toHaveCount(0);
 
-  // Reading it takes longer than one visit. It goes when somebody has read it, or with a log-out.
-  await page.reload();
+  // Reading it takes longer than one visit, and a new password ends the session.
+  await page.context().clearCookies();
+  await page.getByRole("link", { name: "Add machine" }).click();
+  await page.getByLabel("Name").fill("Attic");
+  await page.getByRole("button", { name: "Get command" }).click();
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  await logIn(page, "/machines");
   await show({ machines: [], apps: [] });
   await expect(command).toBeVisible();
-  await page.getByRole("button", { name: "Hide note about Shed" }).click();
+  const hide = page.getByRole("button", { name: "Hide note about Shed" });
+  await hide.press("Enter");
   await expect(command).toBeHidden();
+  await expect(title(page, "Machines")).toBeFocused();
+});
+
+test("a note about a removed machine never comes from another time", async ({
+  page,
+}) => {
+  await page.route("**/api/machines/remove", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  const removal = {
+    ...{ id: "9", title: "Remove Shed", action: "remove", steps: [] },
+    ...{ target: { kind: "machine", id: "shed", name: "Shed" } },
+    ...{ status: "succeeded", startedAt: ago(0), finishedAt: ago(0) },
+  } as unknown as Operation;
+  const show = await openShed(page, {
+    machines: [{ ...shed, online: false, offlineSince: ago(2) }],
+    apps: [],
+  });
+  const remove = async () => {
+    await page.getByRole("button", { name: "Remove machine" }).click();
+    await question(page, "Remove Shed?")
+      .getByRole("button", { name: "Remove machine" })
+      .click();
+    await expect(question(page, "Remove Shed?")).toBeHidden();
+    await show({ machines: [], apps: [], operations: [removal] });
+    await expect(title(page, "Machines")).toBeVisible();
+  };
+  const note = page.getByText("After removing Shed");
+  await remove();
+  await expect(note).toBeVisible();
+  // Added again, and removed while it answers: its program goes too.
+  await show({ machines: [shed], apps: [], operations: [] });
+  await expect(note).toBeHidden();
+  await page.getByRole("link", { name: "Shed" }).click();
+  await remove();
+  await expect(note).toBeHidden();
+});
+
+test("the advice comes also when the browser keeps nothing", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  });
+  await page.route("**/api/machines/expel", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  // A home den that has never started is no app yet, and goes too.
+  const home = {
+    ...{ url: "https://home.den.example.com", appId: "shed/home-den" },
+    ...{ machineId: "shed", connected: false, machines: [] },
+  };
+  const show = await openShed(page, {
+    machines: [shed],
+    dens: { role: "main", home },
+  });
+  await show({ apps: [], dens: { role: "main", home }, machines: [shed] });
+  await page.getByRole("button", { name: "Remove machine" }).click();
+  await expect(question(page, "Remove Shed?")).toContainText(
+    "The home den on it goes too.",
+  );
+  await page.keyboard.press("Escape");
+  await show({ dens: { role: "main", home }, machines: [shed] });
+  await page.getByRole("button", { name: "Remove it anyway" }).click();
+  await question(page, "Remove Shed anyway?")
+    .getByRole("button", { name: "Remove machine" })
+    .click();
+  await show({ machines: [], apps: [] });
+  await expect(page.getByText("sudo snakeden leave")).toBeVisible();
+  await expect(page.getByText("the session key of this den")).toBeVisible();
 });
 
 test("a disk that its pool has given up is called the same as in the storage", async ({

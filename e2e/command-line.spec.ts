@@ -111,7 +111,7 @@ test("how to set up a computer comes first until there is one", async ({
     }),
   );
   await logIn(page, "/settings/command-line");
-  const headings = page.getByRole("heading", { level: 2 });
+  const headings = page.getByRole("main").getByRole("heading", { level: 2 });
   const [setUp, logInOne, all] = [
     "Set up a computer",
     "Log in a computer",
@@ -122,7 +122,27 @@ test("how to set up a computer comes first until there is one", async ({
   await page.goto("/settings/command-line?code=bbbb-bbbb");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(headings).toHaveText([logInOne, all, setUp]);
-  keys = [key];
+  // Its place stays when the code has left the address, before the list has the new computer.
+  await page.route("**/api/keys/find", (route) =>
+    route.fulfill({ json: { code: "BBBB-BBBB", name: "Laptop" } }),
+  );
+  await page.route("**/api/keys/allow", (route) => {
+    keys = [key];
+    return route.fulfill({ status: 204 });
+  });
+  await page.reload();
+  const [wait, goOn] = [Promise.withResolvers<void>(), "**/api/keys"];
+  await expect(headings).toHaveText(["Allow Laptop?", all, setUp]);
+  await page.route(goOn, async (route) => {
+    await wait.promise;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Allow computer" }).click();
+  await expect(page).toHaveURL(/command-line$/);
+  await expect(headings).toHaveText([logInOne, all, setUp]);
+  wait.resolve();
+  await expect(page.getByRole("listitem")).toContainText("Laptop");
+  await expect(headings).toHaveText([logInOne, all, setUp]);
   await page.goto("/settings/command-line");
   await expect(headings).toHaveText([logInOne, all, setUp]);
 });

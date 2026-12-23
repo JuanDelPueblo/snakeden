@@ -71,7 +71,7 @@ export function BrowsePage({
   ) {
     confirm({
       title: `Restore ${name}?`,
-      description: "It goes next to where it was, under another name.",
+      description: "The copy goes next to the original, under another name.",
       action: kind === "folder" ? "Restore folder" : "Restore file",
       run: () => send("/api/backups/restore-files", { target, backup, path }),
     });
@@ -119,8 +119,8 @@ export function BrowsePage({
         )}
         {value?.isCut && (
           <ProblemNote level="info">
-            There's more in this folder than fits here. To get all of it,
-            restore the whole folder.
+            Not everything in this folder fits here. To get all of it, restore
+            the whole folder.
           </ProblemNote>
         )}
         {!problem && (

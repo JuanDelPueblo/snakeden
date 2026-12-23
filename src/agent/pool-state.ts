@@ -157,7 +157,7 @@ function listDisks(pool: PoolLayout, known: KnownDisks): FoundDisk[] {
       kind: info?.kind ?? "unknown",
       condition: isBad(leaf.status)
         ? "failed"
-        : errors > 0
+        : isSuspect(leaf)
           ? "unknown"
           : "healthy",
       temperatureC: info?.temperatureC,
@@ -168,12 +168,19 @@ function listDisks(pool: PoolLayout, known: KnownDisks): FoundDisk[] {
   });
 }
 
-/** Spares report other states, such as "AVAIL", when all is well. */
+/** ZFS doesn't use it anymore. Spares report other states, such as "AVAIL", when all is well. */
 function isBad(status: string): boolean {
-  return ["DEGRADED", "FAULTED", "OFFLINE", "REMOVED", "UNAVAIL"].includes(
-    status,
-  );
+  return ["FAULTED", "OFFLINE", "REMOVED", "UNAVAIL"].includes(status);
 }
+
+/** ZFS goes on using a disk that is "DEGRADED", because it has read too much that was wrong. */
+const isSuspect = ({
+  status,
+  errors = 0,
+}: {
+  status: string;
+  errors?: number;
+}) => status === "DEGRADED" || errors > 0;
 
 function judge(
   pool: PoolLayout,
@@ -239,7 +246,7 @@ function judge(
         'Run "zpool status -v" on the machine to find them, and restore them from a backup.',
     };
   }
-  const suspects = disks.filter((disk) => disk.errors > 0);
+  const suspects = disks.filter(isSuspect);
   if (suspects.length > 0) {
     return {
       condition: "degraded",

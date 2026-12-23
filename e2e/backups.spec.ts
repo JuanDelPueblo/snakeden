@@ -62,7 +62,7 @@ test("an app gets its data back from a backup, after a question", async ({
   await incomplete.getByRole("button", { name: "Restore" }).click();
   const question = page.getByRole("alertdialog", { name: `Restore ${name}` });
   await expect(question).toContainText("Also go back to its version from then");
-  await expect(question).toContainText("What it has saved since is gone");
+  await expect(question).toContainText("Everything saved since then is gone");
   await question.getByRole("button", { name: "Restore app" }).click();
   await expect(
     page.getByRole("button", { name: "Restore anyway" }),

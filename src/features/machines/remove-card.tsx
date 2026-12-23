@@ -8,7 +8,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useDen } from "@/web/live.ts";
 import { thrownOut, useMachineChange } from "./changes.ts";
-import { sayFarewell } from "./farewells.tsx";
+import { forgetFarewell, sayFarewell } from "./farewells.tsx";
 import { whatToStop } from "./words.ts";
 
 export function RemoveCard({ machine }: { machine: Machine }) {
@@ -22,7 +22,10 @@ export function RemoveCard({ machine }: { machine: Machine }) {
   const isInUse = apps.length > 0 && !isOffline;
   const dens = useDen("dens");
   const hasHome = dens?.role === "main" && dens.home?.machineId === id;
-  const homeToo = hasHome ? " The home den on it goes too." : "";
+  const describe = (apps: string) =>
+    [own.length > 0 && apps, hasHome && "The home den on it goes too."]
+      .filter(Boolean)
+      .join(" ") || undefined;
   // It also has a problem while it takes too long.
   const canThrowOut = isInUse || operation?.problem !== undefined;
 
@@ -54,16 +57,17 @@ export function RemoveCard({ machine }: { machine: Machine }) {
             onClick={() =>
               confirm({
                 title: `Remove ${name}?`,
-                description:
-                  own.length > 0
-                    ? `Its apps and their data stay on it, but you can't see or start them here anymore.${homeToo}`
-                    : undefined,
+                description: describe(
+                  "Its apps and their data stay on it, but you can't see or start them here anymore.",
+                ),
                 action: "Remove machine",
                 destructive: true,
                 async run() {
                   await send("/api/machines/remove", { id });
-                  if (!isOffline && !hasHome) return;
-                  sayFarewell({ id, name, hasProgram: isOffline, hasHome });
+                  // Also when nothing is left to do, or a note from another time would come back.
+                  if (!isOffline && !hasHome) forgetFarewell(id);
+                  else
+                    sayFarewell({ id, name, hasProgram: isOffline, hasHome });
                 },
               })
             }
@@ -85,10 +89,9 @@ export function RemoveCard({ machine }: { machine: Machine }) {
             onClick={() =>
               confirm({
                 title: `Remove ${name} anyway?`,
-                description:
-                  own.length > 0
-                    ? `Its apps keep running, but you can't see or stop them here anymore.${homeToo}`
-                    : undefined,
+                description: describe(
+                  "Its apps keep running, but you can't see or stop them here anymore.",
+                ),
                 action: "Remove machine",
                 destructive: true,
                 run: throwOut,

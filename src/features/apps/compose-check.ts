@@ -217,7 +217,7 @@ function checkService(
       if (typeof one !== "string" || one.includes("$")) continue;
       if (known[kind].has(one)) continue;
       const place = Array.isArray(value) ? index : one;
-      report([key, place], `There's no ${word} "${one}".`);
+      report([key, place], `No ${word} has the name "${one}".`);
     }
   }
 }
