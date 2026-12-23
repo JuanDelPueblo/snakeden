@@ -648,7 +648,10 @@ class Service implements Backups {
   ): Promise<T> {
     if (target.kind !== "disk") return await work();
     const looking = setInterval(() => {
-      if (!this.disks.isThere(target.uuid)) isGone();
+      if (this.disks.isThere(target.uuid)) return;
+      // When it comes back before the next look, it still counts as plugged in anew.
+      this.seen.set(target.uuid, false);
+      isGone();
     }, 1_000);
     try {
       return await work();

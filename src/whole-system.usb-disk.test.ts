@@ -69,7 +69,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       },
       {
         environment: { REAL_BACKUPS: process.env.USB_BACKUPS ?? "all" },
-        patienceMs: 5 * minutes,
+        patienceMs: 3 * minutes,
       },
     );
     await system.join();
@@ -206,19 +206,21 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       async () => {
         const size = 150_000_000;
         writeFileSync(data(`large-${round}`), randomBytes(size));
+        const freeIn = (folder: string) => {
+          const { bavail, bsize } = statfsSync(folder);
+          return bavail * bsize;
+        };
+        const before = await lookInto(linkOf(uuid), freeIn);
         const id = await system.begin("/api/backups/run", {
           ...{ id: target, action: "back-up" },
         });
-        const free = () => {
-          const { bavail, bsize } = statfsSync(join(place, uuid.toLowerCase()));
-          return bavail * bsize;
-        };
         await system.until(
           (state) => films(state)?.busy?.step.startsWith("Backing up wiki"),
           "the backup of the app",
         );
-        const before = free();
-        while (before - free() < size * share) await Bun.sleep(10);
+        // Without the disk, this throws.
+        const mounted = join(place, uuid.toLowerCase());
+        while (before - freeIn(mounted) < size * share) await Bun.sleep(10);
         await usb.pullOut();
         expect(await system.endOf(id)).toMatchObject({
           status: "failed",
