@@ -37,9 +37,11 @@ import {
   type InstallRequest,
   type InstallSite,
 } from "./shared.ts";
+import { holds, isWeak, seemsToHavePassword } from "./own-secrets.ts";
 import {
   checkAnswers,
   fillTemplate,
+  isFolderInstead,
   passwordName,
   type Secret,
   type Template,
@@ -185,15 +187,31 @@ export function planInstall(
   const { machines } = readRepo(repo);
   const neighbours = machines.find((one) => one.id === machine.id)!;
   const url = opens && `https://${host}`;
-  let compose = fillTemplate(template, request.answers, {
-    ...{ url: url ?? "", host },
-  });
+  let compose = fillTemplate(
+    template,
+    request.answers,
+    isOwn ? undefined : { url: url ?? "", host },
+  );
   const changes = [...(own.changes ?? [])];
   let isInHostNetwork = false;
   if (isOwn) {
     const exposed = exposeOwn(compose, { name, opens });
     ({ compose, isInHostNetwork } = exposed);
     changes.push(...exposed.changes);
+    for (const [path, id] of Object.entries(template.files)) {
+      const question = template.questions.find((one) => one.id === id)!;
+      changes.push(
+        isFolderInstead(question, request.answers)
+          ? {
+              what: `${question.orFolder} is an empty folder in the data of the app.`,
+              why: "You chose that it's a folder and not a file.",
+            }
+          : {
+              what: `The file ${path.split("/").at(-1)} is in Git next to the Compose file.`,
+              why: "The app can only read it. Change it in the settings of the app.",
+            },
+      );
+    }
   }
   const isOpened = opens !== undefined && !isInHostNetwork;
   let service = opens?.service ?? "";
@@ -228,14 +246,20 @@ export function planInstall(
     [composeFile, compose],
     [settingsFile, `${settings.join("\n")}\n${template.settings}`],
     ...(traefik ? [[traefikFile, traefik] as const] : []),
-    ...Object.entries(template.files).map(
-      ([path, question]) => [path, request.answers[question] ?? ""] as const,
-    ),
+    ...Object.entries(template.files).flatMap(([path, id]) => {
+      const question = template.questions.find((one) => one.id === id)!;
+      return isFolderInstead(question, request.answers)
+        ? []
+        : [[path, request.answers[id] ?? ""] as const];
+    }),
   ]);
   const secrets = [
     ...template.secrets,
     ...template.questions
-      .filter(({ kind }) => kind === "password")
+      .filter(
+        ({ kind, id: question, canBeEmpty }) =>
+          kind === "password" && !(canBeEmpty && !request.answers[question]),
+      )
       .map((question) => ({
         ...{ name: passwordName(question.id), length: 0 },
         value: request.answers[question.id]!,
@@ -268,6 +292,8 @@ export function planInstall(
     );
   }
   if (mistakes.length > 0) return { mistakes };
+  if (isOwn) mistakes.push(...findReadable(files, secrets));
+  if (mistakes.length > 0) return { mistakes };
   mistakes.push(...problemsWith(files, secrets, id, surroundings));
   if (mistakes.length > 0) return { mistakes };
 
@@ -278,6 +304,13 @@ export function planInstall(
     secrets: secrets.map((one) => one.name),
     warnings: [
       ...(own.warnings ?? []),
+      ...Object.keys(template.files).flatMap((path) =>
+        seemsToHavePassword(files.get(path) ?? "")
+          ? [
+              `The file ${path.split("/").at(-1)} may have a password in it, and everybody who can open the repository could read it there.`,
+            ]
+          : [],
+      ),
       ...(isOpened && site.warning ? [site.warning] : []),
       ...(warning ? [warning] : []),
       ...(isInHostNetwork
@@ -295,6 +328,29 @@ export function planInstall(
     plan: { id: hash.digest("hex").slice(0, 32), ...known },
     ...{ files, secrets },
   };
+}
+
+/** The last look before anything gets into Git: no password may still be in one of the files. */
+function findReadable(
+  files: Map<string, string>,
+  secrets: Secret[],
+): AnswerMistake[] {
+  return secrets.flatMap(({ name, value = "" }) => {
+    // A word such as "immich" is also in the file for other reasons.
+    if (isWeak(value)) return [];
+    for (const [path, text] of files) {
+      const line = text.split("\n").findIndex((one) => holds(one, value));
+      if (line < 0) continue;
+      const file = path.split("/").at(-1);
+      return [
+        {
+          field: "compose",
+          text: `The value of ${name} is also in line ${line + 1} of ${file}, as SnakeDen would write it. Everybody who can open the repository could read it there. Take it out, or choose another password.`,
+        },
+      ];
+    }
+    return [];
+  });
 }
 
 /** What the labels in the file call the app. */

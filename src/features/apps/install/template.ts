@@ -1,8 +1,8 @@
 import { identify } from "../../../config/identity.ts";
 import { readApp } from "../../../config/app.ts";
 import { variablesIn } from "../../../config/data.ts";
-import type { AnswerMistake, Question } from "./shared.ts";
-import { fillIn, placeholdersIn } from "./yaml-text.ts";
+import { type AnswerMistake, kindOf, type Question } from "./shared.ts";
+import { dropVariables, fillIn, placeholdersIn } from "./yaml-text.ts";
 
 /**
  * An app that can be installed: the files of its folder in the config repo, with placeholders for what
@@ -178,14 +178,21 @@ function readQuestion(entry: unknown): Question {
   const isOptional = table.flag("optional");
   const hint = table.optionalText("hint");
   const proposed = table.optionalText("default");
+  const example = table.optionalText("example");
   const question: Question = {
     ...{ id: table.text("id"), kind, label: table.text("label") },
     ...(hint && { hint }),
     ...(proposed && { default: proposed }),
     ...(options.length > 0 && { options }),
     ...(isOptional && { optional: true }),
+    ...(example && { example }),
   };
   table.end();
+  must(
+    (kind === "folder") === (example !== undefined) &&
+      /^[a-z-]*$/.test(example ?? ""),
+    `A folder needs an "example" such as "photos", and nothing else has one. Change ${place}.`,
+  );
   must(
     (kind === "choice") === options.length > 0,
     kind === "choice"
@@ -286,6 +293,12 @@ function checkTemplate({
   }
 }
 
+/** Whether something that looks like a file is a folder, as the person says. */
+export const isFolderInstead = (
+  { id, orFolder }: Question,
+  answers: Record<string, string>,
+) => orFolder !== undefined && answers[kindOf(id)] === "folder";
+
 const maxLength: Record<Question["kind"], number> = {
   ...{ folder: 300, text: 1000, password: 1000, choice: 200, file: 100_000 },
 };
@@ -300,37 +313,47 @@ export function checkAnswers(
   return questions.flatMap((question) => {
     const { id } = question;
     const answer = Object.hasOwn(answers, id) ? answers[id]! : "";
+    if (isFolderInstead(question, answers)) return [];
     const text = problemWith(question, answer, pools);
     return text ? [{ field: id, text }] : [];
   });
 }
 
 function problemWith(
-  { kind, options, optional }: Question,
+  { kind, options, optional, canBeEmpty, example }: Question,
   answer: string,
   pools: string[],
 ): string | undefined {
   if (answer.trim() === "") {
     // Without one, the folder is in the data of the app.
-    if ((optional || kind === "folder") && answer === "") return undefined;
+    const isFine = optional || canBeEmpty || kind === "folder";
+    if (isFine && answer === "") return undefined;
     return kind === "choice" ? "Choose one." : "This can't be empty.";
   }
   if (answer.length > maxLength[kind]) {
     return `Use at most ${maxLength[kind]} characters.`;
   }
-  if (kind === "file") return undefined;
+  if (kind === "file") {
+    return /-----BEGIN [A-Z ]*PRIVATE KEY/.test(answer)
+      ? "This has a private key in it, and everybody who can open the repository could read it there. Take it out."
+      : undefined;
+  }
   if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(answer)) {
     return "Leave out line breaks and tabs.";
   }
-  if (kind === "folder") return problemWithFolder(answer, pools);
+  if (kind === "folder") return problemWithFolder(answer, pools, example);
   if (kind === "choice" && !options?.some(({ value }) => value === answer)) {
     return "Choose one of the options.";
   }
   return undefined;
 }
 
-function problemWithFolder(path: string, pools: string[]): string | undefined {
-  const example = `/mnt/${pools[0] ?? "tank"}/films`;
+function problemWithFolder(
+  path: string,
+  pools: string[],
+  name = "files",
+): string | undefined {
+  const example = `/mnt/${pools[0] ?? "tank"}/${name}`;
   const [, start, pool, ...steps] = path.split("/");
   if (path[0] !== "/" || start !== "mnt" || !pool) {
     return `Write a folder on a pool of the machine, such as ${example}.`;
@@ -352,19 +375,38 @@ function problemWithFolder(path: string, pools: string[]): string | undefined {
 
 /** The Compose file with the answers in it. */
 export function fillTemplate(
-  { compose, questions }: Pick<Template, "compose" | "questions">,
+  {
+    compose,
+    questions,
+    files,
+  }: Pick<Template, "compose" | "questions" | "files">,
   answers: Record<string, string>,
-  address: { url: string; host: string },
+  /** Only for the catalog. In a file from elsewhere, {{url}} is a text like any other. */
+  address?: { url: string; host: string },
 ): string {
   const plain: Record<string, string> = { ...address };
   const raw: Record<string, string> = {};
-  for (const { id, kind, optional } of questions) {
+  const unset: string[] = [];
+  for (const question of questions) {
+    const { id, kind, optional, canBeEmpty, orFolder } = question;
     const answer = answers[id] ?? "";
+    if (kind === "file") {
+      const path = Object.keys(files).find((one) => files[one] === id)!;
+      const isFolder = isFolderInstead(question, answers);
+      raw[id] = isFolder ? `\${APP_DATA}/${orFolder}` : `./${path}`;
+      raw[`${id}_end`] = isFolder ? "" : ":ro";
+      continue;
+    }
+    if (canBeEmpty && answer === "") {
+      if (kind === "password") unset.push(passwordName(id));
+      else raw[id] = "";
+      continue;
+    }
     const isOwnFolder = kind === "folder" && answer === "" && !optional;
     if (isOwnFolder) raw[id] = `\${APP_DATA}/${id.replaceAll("_", "-")}`;
     else if (kind === "text" || kind === "folder" || kind === "choice") {
       plain[id] = answer;
     }
   }
-  return fillIn(compose, plain, raw);
+  return dropVariables(fillIn(compose, plain, raw), unset);
 }

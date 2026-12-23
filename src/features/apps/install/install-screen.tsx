@@ -1,7 +1,9 @@
 import { ArrowUpRightIcon, FileCodeIcon } from "lucide-react";
 import {
+  Fragment,
   type ReactNode,
   type SubmitEvent,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -43,12 +45,13 @@ import {
 import { canInstall, useCatalog, useSite } from "./load.ts";
 import { OwnFile, type Pasted } from "./own-file.tsx";
 import { Review } from "./review.tsx";
-import type {
-  AnswerMistake,
-  CatalogEntry,
-  InstallPlan,
-  InstallRequest,
-  OwnApp,
+import {
+  type AnswerMistake,
+  type CatalogEntry,
+  type InstallPlan,
+  type InstallRequest,
+  kindOf,
+  type OwnApp,
 } from "./shared.ts";
 
 const above = installPath();
@@ -163,9 +166,14 @@ function InstallPage({
   const form = useRef<HTMLFormElement>(null);
   const mainButton = useRef<HTMLButtonElement>(null);
   /** What takes the focus once the form is on the page again. */
-  const focusNext = useRef<"mistake" | "button">(undefined);
+  const focusNext = useRef<"mistake" | "button" | "form">(undefined);
   useLayoutEffect(() => {
     if (!form.current || isPending || !focusNext.current) return;
+    if (focusNext.current === "form") {
+      focusNext.current = undefined;
+      form.current.focus({ preventScroll: true });
+      return;
+    }
     const wrong =
       focusNext.current === "mistake" &&
       form.current.querySelector<HTMLElement>("[aria-invalid=true]");
@@ -178,13 +186,18 @@ function InstallPage({
     pasted.env !== "" ||
     Object.keys(typed).length > 1 ||
     Object.keys(typed.answers).length > 0;
-  useLeaveQuestion(isDirty && !started, above, (leave) =>
-    confirm({
-      title: "Discard this install?",
-      action: "Discard install",
-      destructive: true,
-      run: async () => leave(),
-    }),
+  const stepBack = review ? closeReview : own ? changeFile : undefined;
+  useLeaveQuestion(
+    isDirty && !started,
+    above,
+    (leave) =>
+      confirm({
+        title: "Discard this install?",
+        action: "Discard install",
+        destructive: true,
+        run: async () => leave(),
+      }),
+    !started && stepBack ? () => !isPending && stepBack() : undefined,
   );
 
   /** What was wrong with these may be right now. */
@@ -245,6 +258,7 @@ function InstallPage({
       });
       if (isRefused(answer)) return refuse(answer);
       setOwn(answer);
+      focusNext.current = "form";
       scrollTo(0, 0);
     });
 
@@ -284,6 +298,13 @@ function InstallPage({
       : attempt(() => plan(requestOf(machineId, subject, fields, pasted))));
   }
 
+  function changeFile() {
+    focusNext.current = "form";
+    setOwn(undefined);
+    setMistakes([]);
+    setProblem(undefined);
+  }
+
   function closeReview() {
     focusNext.current = "button";
     setProblem(undefined);
@@ -308,8 +329,10 @@ function InstallPage({
           <Progress
             started={started}
             onBack={() => {
+              focusNext.current = "form";
               setStarted(undefined);
               setReview(undefined);
+              scrollTo(0, 0);
             }}
           />
         ) : review ? (
@@ -322,7 +345,14 @@ function InstallPage({
             onInstall={install}
           />
         ) : (
-          <form ref={form} noValidate onSubmit={submit}>
+          <form
+            ref={form}
+            noValidate
+            onSubmit={submit}
+            aria-label={isPasting ? "Your file" : "Your answers"}
+            tabIndex={-1}
+            className="outline-none"
+          >
             <fieldset
               disabled={isPending}
               className="flex min-w-0 flex-col gap-4"
@@ -398,11 +428,7 @@ function InstallPage({
                   {own && (
                     <Button
                       variant="outline"
-                      onClick={() => {
-                        setOwn(undefined);
-                        setMistakes([]);
-                        setProblem(undefined);
-                      }}
+                      onClick={changeFile}
                       className="max-sm:grow"
                     >
                       Change file
@@ -539,16 +565,35 @@ function Questions({
       {questions.length > 0 && (
         <SectionCard title={own ? "What the file leaves open" : "Settings"}>
           <div className="flex flex-col gap-4">
-            {questions.map((question) => (
-              <QuestionField
-                key={question.id}
-                question={question}
-                pool={pool}
-                value={fields.answers[question.id]!}
-                mistake={mistakeAt(question.id)}
-                onChange={(value) => onAnswer(question.id, value)}
-              />
-            ))}
+            {questions.map((question) => {
+              const { id, orFolder } = question;
+              const isWhat = kindOf(id);
+              return (
+                <Fragment key={id}>
+                  {orFolder && (
+                    <SelectField
+                      label={`What ${orFolder} is`}
+                      hint="The Compose file doesn't say it."
+                      value={fields.answers[isWhat]!}
+                      onChange={(value) => onAnswer(isWhat, value)}
+                      options={[
+                        { value: "file", label: "A file" },
+                        { value: "folder", label: "An empty folder" },
+                      ]}
+                    />
+                  )}
+                  {fields.answers[isWhat] !== "folder" && (
+                    <QuestionField
+                      question={question}
+                      pool={pool}
+                      value={fields.answers[id]!}
+                      mistake={mistakeAt(id)}
+                      onChange={(value) => onAnswer(id, value)}
+                    />
+                  )}
+                </Fragment>
+              );
+            })}
           </div>
         </SectionCard>
       )}
@@ -605,8 +650,17 @@ function Progress({
   const app = useDen("apps")?.find(({ id }) => id === started.target.id);
   const { status, firstStep, target } = operation;
   const [link] = app?.links ?? [];
+  const region = useRef<HTMLDivElement>(null);
+  // The button that had it is gone.
+  useEffect(() => region.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="flex flex-col gap-4">
+    <div
+      ref={region}
+      role="group"
+      aria-label="Install"
+      tabIndex={-1}
+      className="flex flex-col gap-4 outline-none"
+    >
       <Card className="p-4">
         <OperationProgress operation={operation} />
       </Card>

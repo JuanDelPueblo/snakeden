@@ -173,6 +173,44 @@ test("the name and the address of an app can't be used twice", async () => {
   expect(mistakes.map(({ field }) => field)).toEqual(["name", "address"]);
 });
 
+test("of two installs at once, only one gets the address", async () => {
+  const wanted = ["One", "Two"].map((name) =>
+    request({ ...news, name, address: "same.example.com" }),
+  );
+  const plans = await Promise.all(
+    wanted.map((one) => ask<InstallPlan>("/api/install/plan", one)),
+  );
+  const ids = await Promise.all(
+    wanted.map((one, i) =>
+      system.begin("/api/install/start", { ...one, plan: plans[i]!.id }),
+    ),
+  );
+  const [first, second] = await Promise.all(ids.map((id) => system.endOf(id)));
+  expect([first!.status, second!.status]).toEqual(["succeeded", "failed"]);
+  expect(second!.problem).toBe(
+    "Another app already has this address. Nothing was installed.",
+  );
+  await expect(inGit("two/compose.yaml")).rejects.toThrow();
+}, 30_000);
+
+test("a password in an address from .env stays out of Git", async () => {
+  const wanted = request({
+    compose: `services:
+  web: { image: news, environment: { DATABASE_URL: "\${DATABASE_URL}" } }
+`,
+    env: "DB_PASSWORD=hunter2xyz\nDATABASE_URL=postgres://a:${DB_PASSWORD}@db/a",
+    ...{ name: "Url", address: "url.example.com", opens: news.opens },
+  });
+  const { plan, id } = await install(wanted);
+  expect(plan.secrets).toEqual(["DB_PASSWORD"]);
+  expect(await system.endOf(id)).toMatchObject({ status: "succeeded" });
+  expect(await inGit("url/compose.yaml")).toContain(
+    "postgres://a:${DB_PASSWORD}@db/a",
+  );
+  const own = join(system.agentFolder, "secrets/url/.env");
+  expect(readFileSync(own, "utf8")).toContain("hunter2xyz");
+}, 30_000);
+
 test("an install that doesn't work leaves nothing behind", async () => {
   const before = await system.github.log();
   const { id } = await install(

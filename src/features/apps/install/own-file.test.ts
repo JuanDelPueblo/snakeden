@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import type { ImageFacts } from "../../../core/drivers.ts";
 import { Problem } from "../../../core/drivers.ts";
-import { readEnv } from "./compose-parts.ts";
 import { exposeOwn } from "./expose.ts";
 import { type OwnFile, readOwnFile } from "./own-file.ts";
+import { checkAnswers, fillTemplate } from "./template.ts";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const about: Record<string, Partial<ImageFacts>> = {
@@ -55,7 +55,8 @@ test("a file that needs nothing stays as it is, with its comments", async () => 
 test("volumes and folders next to the file go into the data of the app", async () => {
   const { template, changes } = await accept(`${service(`volumes:
   - data:/data # The library
-  - ./config:/config:ro
+  - ./config:/config
+  - ./config/:/config-to-read:ro
   - /cache
   - /mnt/tank/films:/films
   - { type: volume, source: data, target: /again }`)}volumes:
@@ -64,10 +65,11 @@ test("volumes and folders next to the file go into the data of the app", async (
   expect(template.compose).toBe(
     service(`volumes:
   - \${APP_DATA}/data:/data # The library
-  - \${APP_DATA}/config:/config:ro
+  - \${APP_DATA}/config:/config
+  - \${APP_DATA}/config:/config-to-read:ro
   - \${APP_DATA}/cache:/cache
   - /mnt/tank/films:/films
-  - {type: bind, source: "\${APP_DATA}/data", target: /again}`),
+  - \${APP_DATA}/data:/again`),
   );
   expect(changes).toHaveLength(1);
   expect(changes[0]!.what).toContain("data, config, cache");
@@ -104,8 +106,9 @@ test("a file next to the Compose file gets a plain name in one folder", async ()
     "files/app.conf": "file_1",
     "files/2-app.conf": "file_2",
   });
-  expect(template.compose).toContain("- ./files/app.conf:/etc/app.conf:ro");
-  expect(template.compose).toContain("- ./files/2-app.conf:/etc/other.conf:ro");
+  const compose = fillTemplate(template, { file_1: "a", file_2: "b" });
+  expect(compose).toContain("- ./files/app.conf:/etc/app.conf:ro");
+  expect(compose).toContain("- ./files/2-app.conf:/etc/other.conf:ro");
 });
 
 test("floating versions become the ones of today, and exact ones stay", async () => {
@@ -122,8 +125,6 @@ test("floating versions become the ones of today, and exact ones stay", async ()
   expect(whatOf(found)).toEqual([
     "Each image stays at the version of today: node 24.1.0.",
   ]);
-  // An app with a user of its own has to own its folders.
-  expect(found.template.settings).toBe('owner = "1000:1000"\n');
   expect(found.services[0]).toEqual({ name: "app", port: 3000 });
 
   expect(await refuse(service("", "app", "private/tool"))).toEqual([
@@ -189,7 +190,6 @@ VERSION=1.2.3
 PLAIN="cost: $$5 # no comment" # comment
 EMPTY=
 SET=1
-export ADMIN_PASSWORD='it''s'
 ADMIN_PASSWORD=hunter2
 `,
   );
@@ -345,22 +345,6 @@ test("an app in the network of the machine has no address", () => {
   expect(compose).not.toContain("proxy");
 });
 
-test("a .env is read as Compose reads it", () => {
-  const values = readEnv(`A=1
-B = two words # comment
-C="quoted # not a comment"
-D='$A literally'
-E=\${A}2
-export F=x
-# G=1
-H=
-`);
-  expect(Object.fromEntries(values)).toEqual({
-    ...{ A: "1", B: "two words", C: "quoted # not a comment" },
-    ...{ D: "$A literally", E: "12", F: "x", H: "" },
-  });
-});
-
 test("a password that everybody knows is asked for, once for all its places", async () => {
   const { template } = await accept(
     `${service("environment: { DB_PASSWORD: changeme, KEY_FILE: /x }")}  db:
@@ -371,8 +355,8 @@ test("a password that everybody knows is asked for, once for all its places", as
     "ADMIN_PASSWORD=<your password>",
   );
   expect(template.questions.map(({ id, kind }) => [id, kind])).toEqual([
-    ["DB_PASSWORD", "password"],
     ["ADMIN_PASSWORD", "password"],
+    ["DB_PASSWORD", "password"],
   ]);
   expect(template.secrets).toEqual([]);
   expect(template.compose).toContain('POSTGRES_PASSWORD: "${DB_PASSWORD}"');
@@ -412,7 +396,7 @@ test("the app is called as people know it, and databases aren't what they open",
 
 test("a password in an address says which characters fit", async () => {
   const { template } = await accept(
-    service('environment: ["URL=pg://app:${DB_PASS}@db", "KEY=${API_KEY}"]'),
+    service('environment: ["URL=pg://app:${DB_PASS?}@db", "KEY=${API_KEY?}"]'),
   );
   expect(template.questions.map(({ id, hint }) => [id, hint])).toEqual([
     ["DB_PASS", "It's part of an address, so use only letters and digits."],
@@ -439,7 +423,7 @@ devices: ["/dev/dri:/dev/dri"]`),
   );
   expect(template.compose).toContain("- /var/run/docker.sock:");
   expect(template.compose).toContain("- /etc/machine-id:");
-  expect(template.compose).toContain("./files/app.yml:/app.yml:ro");
+  expect(template.files).toEqual({ "files/app.yml": "file_1" });
   expect(template.questions.map(({ label }) => label)).toEqual([
     "What is in app.yml",
     "Folder for /data",
@@ -448,7 +432,7 @@ devices: ["/dev/dri:/dev/dri"]`),
 
 test("a password in a command is pointed out", async () => {
   const warningsFor = async (command: string) =>
-    (await accept(service(`command: ${command}`), "PASS=x")).warnings;
+    (await accept(service(`command: ${command}`), "PASS=x8d-kq2w")).warnings;
   for (const one of [
     "redis-server --requirepass hunter2",
     '["redis-server", "--requirepass", "hunter2"]',
@@ -464,4 +448,215 @@ test("a password in a command is pointed out", async () => {
   ]) {
     expect(await warningsFor(one)).toEqual([]);
   }
+});
+
+/** What a password in the wrong place looks like. */
+const known = "hunter2xyz";
+
+test("a password inside of something else leaves the file too", async () => {
+  const { template } = await accept(
+    service(`command: ["run", "--db=\${DATABASE_URL}", "-p${known}"]
+environment:
+  DATABASE_URL: \${DATABASE_URL}
+  WITH_DEFAULT: \${NOT_SET:-postgres://a:${known}@db/a}
+  DSN: host=db user=a password=${known} port=1
+  MYSQL_DSN: a:${known}@tcp(db:3306)/a
+  WITH_AT: redis://:p@ss@cache
+  JWT: ey.a.b
+healthcheck: { test: "check --password ${known}" }
+labels: { widget.password: ${known} }`) +
+      `configs: { a: { content: "auth ${known}" } }\n`,
+    `DB_PASSWORD=${known}\nDATABASE_URL=postgres://a:\${DB_PASSWORD}@db/a\n`,
+  );
+  expect(template.compose).not.toContain(known);
+  // Each place has the same name, and it's the one from .env.
+  expect(template.secrets.map(({ name }) => name)).toEqual([
+    "JWT",
+    "DB_PASSWORD",
+    "WITH_AT_PASSWORD",
+  ]);
+  expect(template.compose).toContain("redis://:${WITH_AT_PASSWORD}@cache");
+  expect(template.compose).toContain(
+    'DATABASE_URL: "postgres://a:${DB_PASSWORD}@db/a"'.replaceAll('"', ""),
+  );
+  expect(template.compose).toContain("password=${DB_PASSWORD} port=1");
+});
+
+test("a variable in the place of a password is one, whatever its name", async () => {
+  const { template } = await accept(
+    service(`environment:
+  APP_PASSWORD: \${FIRST}
+  URL: redis://:\${SECOND}@cache
+  THIRD: \${THIRD}`),
+    `FIRST=${known}`,
+  );
+  expect(template.secrets.map(({ name }) => name)).toEqual(["FIRST"]);
+  expect(template.questions.map(({ id, kind }) => [id, kind])).toEqual([
+    ["SECOND", "password"],
+    ["THIRD", "text"],
+  ]);
+  expect(template.compose).toContain("redis://:${SECOND}@cache");
+});
+
+test("an ordinary word is only replaced where a password belongs", async () => {
+  const { template, warnings } = await accept(
+    service(`environment:
+  DB_USER: immich
+  DB_PASSWORD: immich
+  DB_URL: postgres://immich:immich@db/immich`),
+  );
+  expect(template.compose).toContain("DB_USER: immich");
+  expect(template.compose).toContain(
+    "postgres://immich:${DB_PASSWORD}@db/immich",
+  );
+  expect(warnings).toEqual([expect.stringContaining("easy to guess")]);
+});
+
+test("a password in a comment is pointed out, and a key is refused", async () => {
+  const { warnings } = await accept(
+    service("environment:\n  A: 1\n  # API_TOKEN: 5f0c2a"),
+  );
+  expect(warnings).toEqual([expect.stringContaining("A comment")]);
+  const [mistake] = await refuse(
+    service("command: |\n  -----BEGIN RSA PRIVATE KEY-----"),
+  );
+  expect(mistake!.text).toContain("private key");
+});
+
+test("a folder in another one isn't split, and a part of a volume isn't merged", async () => {
+  for (const volumes of [
+    "[./data:/data, ./data/web:/web]",
+    "[/srv/a:/a, /srv/a/b:/b]",
+    "[v:/all, { type: volume, source: v, target: /b, volume: { subpath: b } }]",
+  ]) {
+    const [mistake, ...more] = await refuse(
+      service(`volumes: ${volumes}`) + "volumes: { v: }\n",
+    );
+    expect(more).toEqual([]);
+    expect(mistake!.text).toContain("which is inside of it");
+  }
+  const { template } = await accept(
+    service(`volumes:
+  - { type: volume, source: v, target: /a, volume: { subpath: one } }
+  - { type: volume, source: v, target: /b, volume: { subpath: two } }
+  - { type: volume, source: v, target: /c, volume: { subpath: two } }`) +
+      "volumes: { v: }\n",
+  );
+  expect(template.compose).toContain("${APP_DATA}/v-one:/a");
+  expect(template.compose).toContain("${APP_DATA}/v-two:/b");
+  expect(template.compose).toContain("${APP_DATA}/v-two:/c");
+});
+
+test("a folder that comes with the project is refused, not left empty", async () => {
+  for (const volume of [
+    "./provisioning:/etc/app/provisioning:ro",
+    "./init:/docker-entrypoint-initdb.d",
+    ".:/app",
+  ]) {
+    const [mistake] = await refuse(service(`volumes: ["${volume}"]`));
+    expect(mistake!.text).toContain("comes with the project");
+  }
+});
+
+test("a person can say whether something is a file or a folder", async () => {
+  const { template } = await accept(
+    service(`volumes:
+  - ./Caddyfile:/etc/caddy/Caddyfile
+  - ./sync.app:/sync
+  - ./app.yml:/etc/app.yml`),
+  );
+  expect(template.questions).toMatchObject([
+    { id: "file_1", orFolder: "Caddyfile" },
+    { id: "file_2", orFolder: "sync.app", default: "folder" },
+    { id: "file_3" },
+  ]);
+  expect(template.questions[2]).not.toHaveProperty("orFolder");
+  const answers = {
+    ...{ file_1: ":80", file_1_kind: "file", file_2_kind: "folder" },
+    file_3: "a: 1",
+  };
+  expect(checkAnswers(template, answers, [])).toEqual([]);
+  expect(fillTemplate(template, answers)).toBe(
+    service(`volumes:
+  - ./files/Caddyfile:/etc/caddy/Caddyfile:ro
+  - \${APP_DATA}/sync.app:/sync
+  - ./files/app.yml:/etc/app.yml:ro`),
+  );
+  const key = "-----BEGIN PRIVATE KEY-----";
+  expect(checkAnswers(template, { ...answers, file_3: key }, [])).toEqual([
+    { field: "file_3", text: expect.stringContaining("private key") },
+  ]);
+});
+
+test("a file that the app writes, and a key, are never put into Git", async () => {
+  for (const [volume, reason] of [
+    ["./app.db:/app/app.db", "writes to the file"],
+    ["./data.sqlite3:/data.sqlite3", "writes to the file"],
+    ["./acme.json:/acme.json", "writes to the file"],
+    ["./tls.key:/tls.key:ro", "is a key"],
+  ]) {
+    const [mistake] = await refuse(service(`volumes: ["${volume}"]`));
+    expect(mistake!.text).toContain(reason!);
+  }
+});
+
+test("a value may be empty, as long as the file doesn't insist", async () => {
+  const { template } = await accept(
+    service(`environment:
+  - SMTP_HOST=\${SMTP_HOST}
+  - SMTP_PASSWORD=\${SMTP_PASSWORD}
+  - OTHER=\${OTHER}
+  - NEEDED=\${NEEDED:?}`),
+    "SMTP_HOST=\nSMTP_PASSWORD=\n",
+  );
+  expect(
+    template.questions.map(({ id, canBeEmpty }) => [id, canBeEmpty]),
+  ).toEqual([
+    ["SMTP_PASSWORD", true],
+    ["OTHER", true],
+    ["NEEDED", undefined],
+  ]);
+  expect(checkAnswers(template, {}, [])).toEqual([
+    { field: "NEEDED", text: "This can't be empty." },
+  ]);
+  expect(fillTemplate(template, { NEEDED: "x" })).toBe(
+    service(`environment:
+  - SMTP_HOST=
+  - SMTP_PASSWORD=
+  - OTHER=
+  - NEEDED=x`),
+  );
+});
+
+test("a text that only looks like a placeholder stays one", async () => {
+  const text = service(
+    'environment: { A: "{{url}} {{host}} {{NAME}}", B: "${NAME}" }',
+  );
+  const { template } = await accept(text);
+  expect(template.questions.map(({ id }) => id)).toEqual(["NAME_2"]);
+  expect(fillTemplate(template, { NAME_2: "x" })).toContain(
+    'A: "{{url}} {{host}} {{NAME}}", B: x',
+  );
+});
+
+test("a few lines can't stand for more than fits", async () => {
+  const doubling = Array.from(
+    { length: 26 },
+    (_, i) => `A${i + 1}=$A${i}$A${i}`,
+  );
+  const started = performance.now();
+  expect(await refuse(service(""), `A0=x\n${doubling.join("\n")}`)).toEqual([
+    { field: "env", line: 17, text: "The value of A16 gets too long." },
+  ]);
+  const long = `A=${"x".repeat(30_000)}`;
+  const uses = Array.from({ length: 100 }, (_, i) => `  V${i}: $A`);
+  const [mistake] = await refuse(
+    service(`environment:\n${uses.join("\n")}`),
+    long,
+  );
+  expect(mistake!.text).toContain("gets too long");
+  for (const env of [`A=${" ".repeat(90_000)}x`, `A="${"\\".repeat(45_000)}`]) {
+    await read(service(""), env);
+  }
+  expect(performance.now() - started).toBeLessThan(2000);
 });

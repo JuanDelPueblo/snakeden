@@ -20,6 +20,7 @@ options = [
 id = "consume"
 kind = "folder"
 label = "A folder for new documents"
+example = "scans"
 hint = "Paperless-ngx imports each file in it and then deletes it there."
 
 [[question]]

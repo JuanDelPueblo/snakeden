@@ -8,4 +8,5 @@ open_until_then = true
 id = "media"
 kind = "folder"
 label = "Where are your films and series?"
+example = "films"
 hint = "Jellyfin can also save subtitles there and delete files."

@@ -8,7 +8,7 @@ import {
 } from "../../../core/drivers.ts";
 import { type Api, readBody } from "../../../core/http.ts";
 import { catalog } from "./catalog.ts";
-import { startInstall } from "./install.ts";
+import { startInstall, Turns } from "./install.ts";
 import { type OwnFile, readOwnFile } from "./own-file.ts";
 import {
   planInstall,
@@ -35,6 +35,7 @@ export const installApi =
   (den: Den): Api => {
     const { state } = den;
     const describe = remember(describeImage);
+    const turns = new Turns();
 
     /** What an install on this machine needs, or a `Problem` that says what is missing. */
     function connect(machineId: string) {
@@ -181,9 +182,10 @@ export const installApi =
       "/api/install/start": {
         async POST(request) {
           const body = await readBody(request);
-          const found = await plan(readRequest(body));
+          const wanted = readRequest(body);
+          const found = await plan(wanted);
           if ("mistakes" in found) return Response.json(found);
-          const { planned, template, surroundings, connected } = found;
+          const { planned, template, connected } = found;
           if (planned.plan.id !== body.plan) {
             throw new Problem(
               "Something has changed since you looked. Look at it again.",
@@ -191,7 +193,9 @@ export const installApi =
             );
           }
           return Response.json(
-            startInstall(den, planned, template, surroundings, connected),
+            startInstall(den, planned, template, connected, turns, () =>
+              plan(wanted),
+            ),
           );
         },
       },

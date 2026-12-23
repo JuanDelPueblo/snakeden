@@ -8,12 +8,14 @@ open_until_then = true
 id = "photos"
 kind = "folder"
 label = "Where should Immich keep your photos?"
+example = "photos"
 hint = "Choose an empty folder. Immich arranges the files in it itself."
 
 [[question]]
 id = "library"
 kind = "folder"
 label = "A folder with photos that you already have"
+example = "old-photos"
 hint = "Immich only reads it. Add /library as an external library in Immich afterwards."
 optional = true
 

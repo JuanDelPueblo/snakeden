@@ -8,4 +8,5 @@ open_until_then = true
 id = "music"
 kind = "folder"
 label = "Where is your music?"
+example = "music"
 hint = "Navidrome only reads it."

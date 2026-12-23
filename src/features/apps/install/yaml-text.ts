@@ -70,7 +70,9 @@ export function fillIn(
         (name) => Object.hasOwn(values, name) || Object.hasOwn(raw, name),
       );
       if (names.length === 0) return;
-      if (names.some((name) => values[name] === "" && !raw[name])) {
+      if (
+        names.some((name) => values[name] === "" && !Object.hasOwn(raw, name))
+      ) {
         node.value = removed;
         return;
       }
@@ -88,6 +90,24 @@ export function fillIn(
   return write(document);
 }
 
+/** Leaves out variables that have no value, as Compose does with a warning. */
+export function dropVariables(compose: string, names: string[]): string {
+  if (names.length === 0) return compose;
+  const document = parse(compose);
+  visit(document, {
+    Scalar(key, node) {
+      if (key === "key" || typeof node.value !== "string") return;
+      const before = node.value;
+      const text = names.reduce(
+        (one, name) => one.replaceAll(`\${${name}}`, ""),
+        before,
+      );
+      if (text !== before) setText(node, text);
+    },
+  });
+  return write(document);
+}
+
 const removed = Symbol("removed");
 
 /** Removes the marked entries, and lists that have become empty through that. */
@@ -101,6 +121,9 @@ function prune(node: unknown): boolean {
   }
   return node.items.length === 0;
 }
+
+/** The entries of a list, or none. */
+const itemsOf = (node: unknown) => (isSeq(node) ? node.items : []);
 
 export const isFilled = (node: unknown): node is YAMLMap | YAMLSeq =>
   (isMap(node) || isSeq(node)) && node.items.length > 0;
@@ -214,6 +237,12 @@ export function renameService(compose: string, from: string, to: string) {
         network.value = settings;
       }
       service.set("networks", networks);
+    }
+    for (const one of itemsOf(service.get("links", true))) {
+      if (!isScalar(one)) continue;
+      // Without an alias, the others know it by the name that it had.
+      const [name, alias = from] = String(one.value).split(":");
+      if (name === from) setText(one, `${to}:${alias}`);
     }
     const waits = service.get("depends_on", true) as unknown;
     if (isSeq(waits)) {

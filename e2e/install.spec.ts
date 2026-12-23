@@ -93,6 +93,17 @@ test("a password is typed or made up, and never comes back", async ({
   await expect(page.getByText("2, and only")).toBeVisible();
   await button(page, "Back").click();
   await expect(password).toHaveValue(value);
+
+  // Back in the browser does the same, and only then asks about leaving.
+  await button(page, "Review install").click();
+  await expect(page.getByText("2, and only")).toBeVisible();
+  await page.goBack();
+  await expect(password).toHaveValue(value);
+  await expect(button(page, "Review install")).toBeFocused();
+  await page.goBack();
+  await expect(
+    page.getByRole("alertdialog", { name: "Discard this install?" }),
+  ).toBeVisible();
 });
 
 /** Two apps can't open the same port, so each size has its own. */
@@ -102,10 +113,12 @@ const pastedWith = (port: number) => `services:
     ports: ["8080:3000", "${port}:53/udp"]
     environment:
       DB_PASSWORD: hunter2 hunter2
-      SITE: \${SITE}
+      SITE: \${SITE:?}
+      MAIL: \${MAIL}
     volumes:
       - data:/data
       - ./notes.conf:/etc/notes.conf
+      - ./Pagefile:/Pagefile
       - /home/sam/films:/films
 volumes: { data: {} }
 `;
@@ -129,11 +142,18 @@ test("a pasted Compose file is changed to fit, with a reason for each change", a
   await text.fill(pasted);
   await button(page, "Read file").click();
 
+  await expect(page.getByRole("form", { name: "Your answers" })).toBeFocused();
   await expect(field(page, "Name")).toHaveValue("Notes");
   await expect(field(page, "Port in the app")).toHaveValue("3000");
   await field(page, "Name").fill(name);
   await button(page, "Review install").click();
+  // The other variable may stay empty.
+  await expect(page.getByText("This can't be empty.")).toHaveCount(3);
+  await page
+    .getByLabel("What Pagefile is")
+    .selectOption({ label: "An empty folder" });
   await expect(page.getByText("This can't be empty.")).toHaveCount(2);
+  await expect(field(page, "What is in Pagefile")).toBeHidden();
   await field(page, "SITE").fill("My site");
   await field(page, "What is in notes.conf").fill("a = 1\n");
   await button(page, "Review install").click();
@@ -142,6 +162,7 @@ test("a pasted Compose file is changed to fit, with a reason for each change", a
   for (const change of [
     "The value of DB_PASSWORD is encrypted.",
     "The app has its own folder for data: data.",
+    "Pagefile is an empty folder in the data of the app.",
     "The file notes.conf is in Git next to the Compose file.",
     "Each image stays at the version of today: notes 4.2.0.",
     "The machine doesn't open port 8080.",
@@ -163,12 +184,14 @@ test("an install that doesn't work can be tried again with other answers", async
   await field(page, "Name").fill(name);
   await button(page, "Review install").click();
   await button(page, `Install ${name}`).click();
+  await expect(page.getByRole("group", { name: "Install" })).toBeFocused();
   await expect(page.getByText("Saving the app in Git")).toBeVisible(slow);
   await expect(page.getByText(`Couldn't install ${name}`)).toBeVisible(slow);
   await expect(
     page.getByText(`Nothing of ${name} is left on the machine or in Git.`),
   ).toBeVisible();
   await button(page, "Change answers").click();
+  await expect(page.getByRole("form", { name: "Your answers" })).toBeFocused();
   await expect(field(page, "Name")).toHaveValue(name);
   // The name is free again.
   await button(page, "Review install").click();
@@ -226,4 +249,39 @@ test("a machine that can't be used says why, and without one there is a way to a
     page.getByText("There is no machine for apps yet"),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Add machine" })).toBeVisible();
+});
+
+test("Back leads from the answers to the file, and from the review to the answers", async ({
+  page,
+}) => {
+  await logIn(page, "/install");
+  await page.getByRole("link", { name: "Another app" }).click();
+  const text = field(page, "Text of the Compose file");
+  const compose = `services:
+  bot:
+    image: ghcr.io/example/notes:4.2.0
+    environment: { KEY: "\${KEY}" }
+`;
+  await text.fill(compose);
+  await field(page, "What is in .env (optional)").fill('KEY="x');
+  await button(page, "Read file").click();
+  await expect(
+    page.getByText("Line 1: The value of KEY has a quote that never ends."),
+  ).toBeVisible();
+  await field(page, "What is in .env (optional)").fill("");
+  await button(page, "Read file").click();
+  await expect(page.getByLabel("KEY (optional)")).toHaveValue("");
+  await page.getByLabel("What people open").selectOption("");
+  await button(page, "Review install").click();
+  await expect(
+    page.getByRole("group", { name: "Review install" }),
+  ).toBeFocused();
+  await page.goBack();
+  await expect(field(page, "Name")).toBeVisible();
+  await page.goBack();
+  await expect(text).toHaveValue(compose);
+  await page.goBack();
+  await expect(
+    page.getByRole("alertdialog", { name: "Discard this install?" }),
+  ).toBeVisible();
 });

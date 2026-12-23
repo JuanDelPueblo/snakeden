@@ -80,7 +80,12 @@ export function OwnFile({
             onChange={({ target }) => onChange({ env: target.value })}
             className="max-h-96 font-mono text-base md:text-xs"
           />
-          {inEnv && <MistakeText>{inEnv.text}</MistakeText>}
+          {inEnv && (
+            <MistakeText>
+              {inEnv.line && `Line ${inEnv.line}: `}
+              {inEnv.text}
+            </MistakeText>
+          )}
           <p
             id={`${id}-hint`}
             className="text-[0.8125rem] text-muted-foreground"

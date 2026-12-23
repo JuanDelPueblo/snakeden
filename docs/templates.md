@@ -39,6 +39,7 @@ The example adds an app named Notes.
    id = "files"
    kind = "folder"
    label = "Where are your files?"
+   example = "notes"
 
    [[secret]]
    name = "DB_PASSWORD"
@@ -144,6 +145,7 @@ Each `[[question]]` becomes a field of the form. Ask only what nobody can guess,
 | `kind`     | `folder`, `text`, `password` or `choice`                                                                                                            |
 | `label`    | A short question or a noun                                                                                                                          |
 | `hint`     | Optional. A real consequence of the answer, or a step that follows from it                                                                          |
+| `example`  | Only for a folder, and needed there: a name that fits, such as `photos`. The empty field shows it as `/mnt/tank/photos`.                            |
 | `default`  | Optional. The answer that the form starts with. A password can't have one.                                                                          |
 | `options`  | Only for a choice: a list such as `[{ value = "eng", label = "English" }]`                                                                          |
 | `optional` | Optional. With `true`, the answer can stay empty. The list item or the setting with its placeholder is then left out. A password can't be optional. |
@@ -181,7 +183,7 @@ The tests refuse most mistakes. These points need your eyes:
 - Write an exact version, such as `1.4.2`. The usual rules of Renovate then find new ones, and nothing has to be added for the app.
 - Use the versions of the database and the cache that the makers of the app recommend for this version.
 - Mount every folder that an image declares as a volume. `check-templates.ts` names the ones that are missing.
-- Put what the app can make again into `${APP_CACHE}`, such as thumbnails and downloaded models. It then isn't in snapshots and backups.
+- Put what the app can download again into `${APP_CACHE}`, such as models. Leave thumbnails and the like in `${APP_DATA}`, if the app remembers in its database that they are there. What is in `${APP_CACHE}` isn't in snapshots and backups.
 - Give a slow app a long `start_period`. It only sets how long failures don't count, so an app that is ready earlier doesn't wait for it. `start_interval` lets the check notice that quickly.
 - Write a dollar sign in a command as `$$`. Compose takes a single one for the start of a variable.
 
@@ -201,7 +203,7 @@ docker run --rm --entrypoint sh example/notes:1.4.2 -c "command -v curl wget"
 
 **The log says "permission denied"**
 
-The image runs as a user that may not write to the folders. Find out which user it is, and set `owner` to it in `app.toml`:
+The program in the image runs as a user that may not write to a folder. New folders belong to [the user that the image names](config-repo.md#composeyaml), but some programs change to another one. Find out which user it is, and set `owner` to it in `app.toml`:
 
 ```bash
 docker run --rm --entrypoint id example/notes:1.4.2

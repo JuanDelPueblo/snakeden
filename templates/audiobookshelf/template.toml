@@ -8,10 +8,12 @@ open_until_then = true
 id = "audiobooks"
 kind = "folder"
 label = "Where are your audiobooks?"
+example = "audiobooks"
 
 [[question]]
 id = "podcasts"
 kind = "folder"
 label = "Where should podcasts go?"
+example = "podcasts"
 hint = "Add /podcasts as a library in Audiobookshelf afterwards."
 optional = true

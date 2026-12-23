@@ -21,7 +21,19 @@ export type Question = {
   options?: { value: string; label: string }[];
   /** Without an answer, the app does without what it is about. */
   optional?: true;
+  /** An empty text is an answer too. */
+  canBeEmpty?: true;
+  /** For a folder: the last part of a path that would fit, such as "photos". */
+  example?: string;
+  /**
+   * For a file that may be a folder in truth. Then the answer to `kindOf` its id is "folder", and the
+   * app gets one with this name in its data. `default` says what it seems to be.
+   */
+  orFolder?: string;
 };
+
+/** Names the answer that says whether something is a file or a folder. */
+export const kindOf = (id: string) => `${id}_kind`;
 
 /** What a machine has already, and what an install there can use. */
 export type InstallSite = {

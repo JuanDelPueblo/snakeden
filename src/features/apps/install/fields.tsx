@@ -206,7 +206,7 @@ function makePassword(): string {
 
 /** One question of a template, or something that a Compose file leaves open. */
 export function QuestionField({
-  question: { kind, label, hint, optional, options = [] },
+  question: { kind, label, hint, optional, canBeEmpty, example, options = [] },
   pool,
   ...control
 }: {
@@ -214,7 +214,10 @@ export function QuestionField({
   /** One of the machine, for an example. */
   pool: string;
 } & Pick<Control, "value" | "onChange" | "mistake">) {
-  const about = { label, hint, optional, ...control };
+  const about = {
+    ...{ label, hint, optional: optional || canBeEmpty },
+    ...control,
+  };
   switch (kind) {
     case "password":
       return <PasswordField {...about} />;
@@ -236,7 +239,7 @@ export function QuestionField({
               ? hint
               : `${hint ? `${hint} ` : ""}Leave it empty to keep the files with the app's own data.`
           }
-          placeholder={`/mnt/${pool}/films`}
+          placeholder={`/mnt/${pool}/${example ?? "files"}`}
         />
       );
     case "file":

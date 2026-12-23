@@ -10,6 +10,7 @@ import {
 import type { Unfinished } from "../../../core/operations.ts";
 import type { Operation } from "../../../core/types.ts";
 import { checkFinished, type Planned, type Surroundings } from "./plan.ts";
+import type { AnswerMistake } from "./shared.ts";
 import type { Template } from "./template.ts";
 
 /** Large images on a slow connection take a while. */
@@ -49,17 +50,93 @@ export function makePassword(length: number): string {
   return text;
 }
 
+/** The plan that somebody has agreed to, as it would be with what Git and the machine say now. */
+export type PlanAgain = () => Promise<
+  | { planned: Planned; surroundings: Surroundings }
+  | { mistakes: AnswerMistake[] }
+>;
+
+/** Lets one install after the other look at Git and write to it. Otherwise two could take one address. */
+export class Turns {
+  private last: Promise<unknown> = Promise.resolve();
+  private waiting = 0;
+
+  async take<Result>(
+    work: () => Promise<Result>,
+    onWait: () => void,
+  ): Promise<Result> {
+    if (this.waiting > 0) onWait();
+    this.waiting += 1;
+    const turn = this.last.then(work);
+    this.last = turn
+      .catch(() => {})
+      .finally(() => {
+        this.waiting -= 1;
+      });
+    return await turn;
+  }
+}
+
 export function startInstall(
   { operations }: Den,
-  { plan: { appId, name }, files, secrets }: Planned,
+  { plan: { id: planId, appId, name } }: Planned,
   { firstStep, isOpenUntilThen }: Template,
-  surroundings: Surroundings,
   { driver, git }: Pick<Install, "driver" | "git">,
+  turns: Turns,
+  planAgain: PlanAgain,
 ): Operation {
   const id = appId.split("/")[1]!;
-  const texts = new Map(files);
   /** Without the secrets, whose id nobody knows before the machine has encrypted them. */
   const context: Record<string, string> = {};
+  /** Writes the app into Git, unless something has changed since the person looked. */
+  async function save(progress: Progress): Promise<Install> {
+    const again = await planAgain();
+    if ("mistakes" in again) {
+      const texts = again.mistakes.map(({ text }) => text).join(" ");
+      throw new Problem(`${texts} Nothing was installed.`, 409);
+    }
+    const { files, secrets, plan } = again.planned;
+    if (plan.id !== planId) {
+      throw new Problem(
+        "Something has changed since you looked, so nothing was installed. Look at it again.",
+        409,
+      );
+    }
+    const texts = new Map(files);
+    if (secrets.length > 0) {
+      progress.step("Encrypting the passwords");
+      const { text } = await driver.sealSecrets!(
+        appId,
+        secrets.map(({ name: secret, value, length }) => ({
+          ...{ name: secret, value: value ?? makePassword(length) },
+        })),
+      );
+      texts.set(secretsFile, text);
+    }
+    const [problem] = checkFinished(texts, id, again.surroundings);
+    if (problem) throw new Problem(problem, 422);
+    const contents = Object.fromEntries(
+      [...texts].map(([path, text]) => [path, contentId(text)]),
+    );
+    const install = { appId, name, contents, driver, git };
+    context.contents = JSON.stringify(contents);
+
+    progress.step("Saving the app in Git");
+    note(progress, { at: "git" });
+    try {
+      await git.addFolder({
+        folder: appId,
+        files: Object.fromEntries(texts),
+        // A name is text from a person, and this has to stay one line.
+        message: `Install ${name}`.replace(/\s+/g, " "),
+      });
+    } catch (error) {
+      if (!(error instanceof Problem) || error.status < 500) throw error;
+      // The answer may have got lost on its way back.
+      throw await takeOutOfGit(install, error);
+    }
+    return install;
+  }
   return operations.start(
     {
       ...{ title: `Install ${name}`, action: "install" },
@@ -74,38 +151,10 @@ export function startInstall(
       }),
     },
     async (progress) => {
-      if (secrets.length > 0) {
-        progress.step("Encrypting the passwords");
-        const { text } = await driver.sealSecrets!(
-          appId,
-          secrets.map(({ name, value, length }) => ({
-            ...{ name, value: value ?? makePassword(length) },
-          })),
-        );
-        texts.set(secretsFile, text);
-      }
-      const [problem] = checkFinished(texts, id, surroundings);
-      if (problem) throw new Problem(problem, 422);
-      const contents = Object.fromEntries(
-        [...texts].map(([path, text]) => [path, contentId(text)]),
+      const install = await turns.take(
+        () => save(progress),
+        () => progress.step("Waiting for another install"),
       );
-      const install = { appId, name, contents, driver, git };
-      context.contents = JSON.stringify(contents);
-
-      progress.step("Saving the app in Git");
-      note(progress, { at: "git" });
-      try {
-        await git.addFolder({
-          folder: appId,
-          files: Object.fromEntries(texts),
-          // A name is text from a person, and this has to stay one line.
-          message: `Install ${name}`.replace(/\s+/g, " "),
-        });
-      } catch (error) {
-        if (!(error instanceof Problem) || error.status < 500) throw error;
-        // The answer may have got lost on its way back.
-        throw await takeOutOfGit(install, error);
-      }
       await putOnMachine(install, progress);
     },
   );

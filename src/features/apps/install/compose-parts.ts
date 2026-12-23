@@ -18,6 +18,8 @@ export type Parts = {
   target: string;
   /** What stands behind the target, such as "ro". */
   options: string[];
+  /** Only this part of a volume. */
+  subpath?: string;
 };
 
 /** Undefined for what isn't a folder on a disk. */
@@ -40,22 +42,23 @@ export function partsOf(entry: unknown): Parts | undefined {
   if (type !== "volume" && type !== "bind") return undefined;
   const source = textOf(entry.get("source", true) ?? entry.get("src", true));
   const target = entry.get("target", true) ?? entry.get("dst", true);
+  const isReadOnly = /^(true|yes|on)$/i.test(
+    textOf(entry.get("read_only", true)) ?? "",
+  );
+  const bind = entry.get("bind", true) as unknown;
+  const propagation = isMap(bind) && textOf(bind.get("propagation", true));
+  const volume = entry.get("volume", true) as unknown;
+  const subpath = isMap(volume) && textOf(volume.get("subpath", true));
   return {
     type,
     ...(source !== undefined && { source }),
-    ...{ target: textOf(target) ?? "", options: [] },
+    target: textOf(target) ?? "",
+    options: [
+      ...(isReadOnly ? ["ro"] : []),
+      ...(propagation ? [propagation] : []),
+    ],
+    ...(subpath && { subpath }),
   };
-}
-
-/** Whether a mount is one file and not a folder, as far as the names tell. */
-export function isFile(source: string, target: string): boolean {
-  const ending = /\.[a-z][a-z0-9]{0,9}$/i;
-  const [end] = ending.exec(source) ?? [];
-  return (
-    end !== undefined &&
-    !/\.d$/.test(end) &&
-    end.toLowerCase() === ending.exec(target)?.[0].toLowerCase()
-  );
 }
 
 export const isDevice = (path: string) => /^\/dev\//.test(path);
@@ -91,30 +94,6 @@ export function portOf(entry: unknown): {
     protocol: protocol.toLowerCase(),
     ...(place && { published: place.slice(0, -1).split(":").at(-1) }),
   };
-}
-
-/** Reads a ".env" as Compose does: with quotes, comments and other variables in it. */
-export function readEnv(text: string): Map<string, string> {
-  const values = new Map<string, string>();
-  for (const line of text.split(/\r?\n/)) {
-    const [, name, raw = ""] =
-      /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s?(.*)$/.exec(line) ?? [];
-    if (!name) continue;
-    const quoted = /^\s*(["'])(.*?)\1\s*(#.*)?$/.exec(raw);
-    const value = quoted ? quoted[2]! : raw.replace(/\s+#.*$|^#.*$/, "").trim();
-    const isLiteral = quoted?.[1] === "'";
-    values.set(
-      name,
-      isLiteral
-        ? value
-        : value.replace(
-            /\$(?:\{(\w+)\}|([A-Za-z_]\w*))/g,
-            (whole, braced?: string, plain?: string) =>
-              values.get((braced ?? plain)!) ?? whole,
-          ),
-    );
-  }
-  return values;
 }
 
 export function plainName(text: string): string {

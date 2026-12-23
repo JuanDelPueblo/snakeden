@@ -78,6 +78,20 @@ const mealieLogin = async (ask: Ask) => {
   const { access_token } = (await reply.json()) as { access_token: string };
   return { Authorization: `Bearer ${access_token}` };
 };
+const stirlingLogin = async (ask: Ask) => {
+  const login = (secret: string) =>
+    ask(
+      "/api/v1/auth/login",
+      json({ username: "admin", password: secret }),
+    ).then((reply) => reply.json() as Promise<{ user: { username: string } }>);
+  // The password that everybody can read in its documentation.
+  const isOpen = await login("stirling").then(
+    () => true,
+    () => false,
+  );
+  if (isOpen) throw new Error("Strangers can log in.");
+  return (await login(password)).user.username;
+};
 const hashOf = (file: string) =>
   new Bun.CryptoHasher("sha256").update(readFileSync(file)).digest("hex");
 const keyOf = (data: string) => hashOf(join(data, "data/rsa_key.pem"));
@@ -209,9 +223,8 @@ const trials: Record<string, Trial> = {
   },
   "stirling-pdf": {
     page: "/",
-    // It keeps nothing but its settings.
-    write: async (_, { data }) => hashOf(join(data, "configs/settings.yml")),
-    check: async (_, { data }) => hashOf(join(data, "configs/settings.yml")),
+    write: stirlingLogin,
+    check: stirlingLogin,
   },
 };
 

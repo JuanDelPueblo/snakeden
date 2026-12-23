@@ -114,6 +114,7 @@ first_step = "Open Notes."
 id = "files"
 kind = "folder"
 label = "Where?"
+example = "notes"
 
 [[secret]]
 name = "DB_PASSWORD"

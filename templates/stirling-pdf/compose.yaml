@@ -4,8 +4,10 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ}
-      # Everybody who can open the page can use it. It keeps no files.
-      SECURITY_ENABLELOGIN: "false"
+      SECURITY_ENABLELOGIN: "true"
+      # Without these, everybody knows the first user and its password.
+      SECURITY_INITIALLOGIN_USERNAME: "{{admin_user}}"
+      SECURITY_INITIALLOGIN_PASSWORD: ${ADMIN_PASSWORD}
     volumes:
       - ${APP_DATA}/configs:/configs
     networks: [proxy]

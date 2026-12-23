@@ -40,25 +40,35 @@ Use this for an app that isn't in the catalog. Its makers often have a Compose f
 
 ### What SnakeDen changes in the file
 
-| In the file                                               | What becomes of it                                                                          |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Volumes that Docker manages, and folders such as `./data` | A folder in the data of the app, which snapshots and backups include                        |
-| A folder that only the image names                        | A folder in the data of the app too                                                         |
-| A folder of another computer, such as `/home/sam/films`   | A question. A folder on a pool of the machine stays.                                        |
-| A single file, such as `./app.conf`                       | A question for its content. The file is then in Git, and the app can only read it.          |
-| `latest`, `17` and other versions that move on            | The version of today with its digest, from the registry                                     |
-| The port that people open                                 | An address. The machine opens the other ports.                                              |
-| Labels for Traefik                                        | `traefik.yaml` with the same address. Other settings in the labels are named, but left out. |
-| Passwords in the file or in `.env`                        | Encrypted in `secrets.env`, with their names in the file                                    |
-| A password that only stands for one, such as `changeme`   | A question                                                                                  |
-| Other values from `.env`                                  | Written into the file. Names without a value are left out.                                  |
-| `/etc/localtime` and `TZ`                                 | The time zone of the machine                                                                |
-| Networks that have to exist already                       | Left out                                                                                    |
-| A service without `restart`                               | `restart: unless-stopped`, unless another service waits for its end                         |
+| In the file                                                   | What becomes of it                                                                                                                                      |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Volumes that Docker manages, and folders such as `./data`     | A folder in the data of the app, which snapshots and backups include                                                                                    |
+| A folder that only the image names                            | A folder in the data of the app too                                                                                                                     |
+| A part of a volume, with `subpath`                            | A folder of its own in the data of the app                                                                                                              |
+| A folder of another computer, such as `/home/sam/films`       | A question. A folder on a pool of the machine stays.                                                                                                    |
+| A single file, such as `./app.conf`                           | A question for its content. The file is then in Git, and the app can only read it. If the name doesn't say whether it's a file or a folder, you choose. |
+| `latest`, `17` and other versions that move on                | The version of today with its digest, from the registry                                                                                                 |
+| The port that people open                                     | An address. The machine opens the other ports.                                                                                                          |
+| Labels for Traefik                                            | `traefik.yaml` with the same address. Other settings in the labels are named, but left out.                                                             |
+| Passwords in the file or in `.env`, also inside of an address | Encrypted in `secrets.env`, with their names in the file                                                                                                |
+| A variable without a value                                    | A question. The answer can stay empty, unless the file says with `:?` that it can't.                                                                    |
+| A password that only stands for one, such as `changeme`       | A question                                                                                                                                              |
+| Other values from `.env`                                      | Written into the file. Names without a value are left out.                                                                                              |
+| `/etc/localtime` and `TZ`                                     | The time zone of the machine                                                                                                                            |
+| Networks that have to exist already                           | Left out                                                                                                                                                |
+| A service without `restart`                                   | `restart: unless-stopped`, unless another service waits for its end                                                                                     |
 
-SnakeDen finds passwords by the names of settings. It can't change one in a command, so the review warns you about it. Look at the files once yourself before you install.
+SnakeDen finds passwords by the names of settings and by their place in an address, and then everywhere else in the file. Before it writes to Git, it looks through all files once more and refuses to go on if one of the passwords is still there. It can't recognize a password that stands only in a command or in a comment, so the review warns you when something looks like one. Look at the files once yourself before you install.
 
-A file can't be installed when it builds an image, takes settings from other files with `extends` or `include`, or uses `secrets` or `configs` from a file. The page then says what to change.
+`.env` is read as Docker Compose reads it, with quotes, comments and variables in values. If a line can't be read, the page names it.
+
+A file can't be installed when it needs one of these. The page then says what to change:
+
+- An image that has to be built first
+- Settings from other files, with `extends` or `include`, or with `secrets` or `configs` from a file
+- A folder with files that come with the project, such as `./provisioning` that the app only reads. Put the folder on a pool of the machine, and write that path into the file.
+- A single file that the app writes to, such as `./app.db`, or a private key
+- A folder and another one inside of it, such as `./data` and `./data/web`
 
 ## Remove an app
 
@@ -85,6 +95,8 @@ If the den restarts in the middle, the next one goes on: it looks at what Git an
 
 When the machine doesn't answer after a failure, the den leaves the app in Git, because it could be running. Open the page of the app later, and start or remove it there.
 
+Installs take turns when they write to Git. Each one looks at the repository once more before that, so two at once can't get the same name or address.
+
 ## Troubleshooting
 
 **"Git has no folder for this machine yet"**
@@ -109,7 +121,7 @@ A pasted file is text from outside, so SnakeDen doesn't follow it into your own 
 
 **The app ends again and again**
 
-The message has the exit code. If the app writes to a folder of its own as another user, it may not be allowed to. Look in its documentation for that user, and set `user` in the Compose file or `PUID` and `PGID`, if the app knows those.
+The message has the exit code. If the app writes to a folder of its own as another user than its image names, it may not be allowed to. Look in its documentation for that user, and set `user` in the Compose file or `PUID` and `PGID`, if the app knows those.
 
 **The app is installed, but its address doesn't open**
 

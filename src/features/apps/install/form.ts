@@ -3,6 +3,7 @@ import {
   folderFor,
   type InstallRequest,
   type InstallSite,
+  kindOf,
   type OwnApp,
   type Question,
 } from "./shared.ts";
@@ -65,15 +66,25 @@ export function fillIn(
     ...{ name, service, address: typed.address ?? proposed },
     port: typed.port ?? (port ? String(port) : ""),
     updatesItself: typed.updatesItself ?? false,
-    answers: Object.fromEntries(
-      questionsOf(subject).map(({ id, default: usual, kind, options }) => [
-        id,
-        typed.answers[id] ??
-          usual ??
-          (kind === "choice" ? (options?.[0]?.value ?? "") : ""),
-      ]),
-    ),
+    answers: Object.assign(
+      {},
+      ...questionsOf(subject).map((question) =>
+        answersTo(question, typed.answers),
+      ),
+    ) as Fields["answers"],
   };
+}
+
+function answersTo(
+  { id, kind, default: usual, options, orFolder }: Question,
+  typed: Fields["answers"],
+): Fields["answers"] {
+  if (kind === "file") {
+    const isWhat = typed[kindOf(id)] ?? usual ?? "file";
+    return { [id]: typed[id] ?? "", ...(orFolder && { [kindOf(id)]: isWhat }) };
+  }
+  const first = kind === "choice" ? options?.[0]?.value : undefined;
+  return { [id]: typed[id] ?? usual ?? first ?? "" };
 }
 
 /** The name itself, or the first free one with a number. */

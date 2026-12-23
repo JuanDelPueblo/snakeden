@@ -60,3 +60,19 @@ test("a pasted file proposes its own address and the service to open", () => {
     "address",
   );
 });
+
+test("a file that may be a folder begins as what it seems to be", () => {
+  const about = { kind: "file", label: "" } as const;
+  const own: OwnApp = {
+    ...{ name: "Web", services: [], changes: [] },
+    questions: [
+      { id: "file_1", ...about },
+      { id: "file_2", ...about, orFolder: "a", default: "folder" },
+      { id: "file_3", ...about, orFolder: "b" },
+    ],
+  };
+  expect(fillIn({ answers: {} }, { own }, site, den).answers).toEqual({
+    ...{ file_1: "", file_2: "", file_3: "" },
+    ...{ file_2_kind: "folder", file_3_kind: "file" },
+  });
+});

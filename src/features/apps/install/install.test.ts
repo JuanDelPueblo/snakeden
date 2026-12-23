@@ -8,7 +8,13 @@ import {
 } from "../../../core/drivers.ts";
 import type { NewOperation } from "../../../core/operations.ts";
 import { catalog } from "./catalog.ts";
-import { makePassword, resumeInstall, startInstall } from "./install.ts";
+import {
+  makePassword,
+  type PlanAgain,
+  resumeInstall,
+  startInstall,
+  Turns,
+} from "./install.ts";
 import { planInstall, type Surroundings } from "./plan.ts";
 
 const key = `age1${"q".repeat(58)}`;
@@ -42,10 +48,17 @@ type Fakes = {
   isThere?: boolean;
   gitProblem?: Problem;
   removeProblem?: Problem;
+  planAgain?: PlanAgain;
 };
 
 /** Installs with a machine and a Git that only exist here. */
-async function install({ problem, isThere, gitProblem, removeProblem }: Fakes) {
+async function install({
+  problem,
+  isThere,
+  gitProblem,
+  removeProblem,
+  planAgain,
+}: Fakes) {
   const calls: string[] = [];
   const stages: string[] = [];
   let git: Record<string, string> = {};
@@ -96,7 +109,12 @@ async function install({ problem, isThere, gitProblem, removeProblem }: Fakes) {
     },
   } as unknown as Den;
   if ("mistakes" in planned) throw new Error("There is no plan.");
-  startInstall(den, planned, template, surroundings, { driver, git: updates });
+  const now = { planned, surroundings };
+  const connected = { driver, git: updates };
+  startInstall(
+    ...([den, planned, template, connected, new Turns()] as const),
+    planAgain ?? (async () => now),
+  );
   const error = await done.then(
     () => undefined,
     (reason: unknown) => String(reason),
@@ -177,4 +195,40 @@ test("made up passwords have the wanted length and are never the same", () => {
   const all = Array.from({ length: 50 }, () => makePassword(40));
   expect(all.every((one) => /^[A-Za-z0-9]{40}$/.test(one))).toBeTrue();
   expect(new Set(all).size).toBe(50);
+});
+
+test("what has changed since the person looked stops an install", async () => {
+  const mistakes = [{ field: "address", text: "Another app has it." }];
+  const taken = await install({ planAgain: async () => ({ mistakes }) });
+  expect(taken.calls).toEqual([]);
+  expect(taken.error).toEndWith("Another app has it. Nothing was installed.");
+
+  if ("mistakes" in planned) throw new Error("There is no plan.");
+  const other = { ...planned, plan: { ...planned.plan, id: "other" } };
+  const changed = await install({
+    planAgain: async () => ({ planned: other, surroundings }),
+  });
+  expect(changed.calls).toEqual([]);
+  expect(changed.error).toContain("Something has changed");
+});
+
+test("installs take turns, also after one that fails", async () => {
+  const turns = new Turns();
+  const seen: string[] = [];
+  const work = (name: string, fails = false) =>
+    turns.take(
+      async () => {
+        seen.push(`${name} begins`);
+        await Bun.sleep(1);
+        seen.push(`${name} ends`);
+        if (fails) throw new Error(name);
+      },
+      () => seen.push(`${name} waits`),
+    );
+  await Promise.allSettled([work("a", true), work("b")]);
+  await work("c");
+  expect(seen).toEqual([
+    ...["b waits", "a begins", "a ends"],
+    ...["b begins", "b ends", "c begins", "c ends"],
+  ]);
 });

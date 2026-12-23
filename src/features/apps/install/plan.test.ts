@@ -88,7 +88,7 @@ async function planOwn(
   around = surroundings(wiki),
 ) {
   const read = await readOwnFile(compose, {
-    ...{ env: "", pools: ["tank"] },
+    ...{ env: more.env ?? "", pools: ["tank"] },
     describe: async (image) => ({ image, volumes: [], ports: [] }),
   });
   if ("mistakes" in read) throw new Error(JSON.stringify(read.mistakes));
@@ -205,6 +205,7 @@ test("a service gets another name when a neighbour has it already", async () => 
     image: own:1.0.0
     restart: always
     depends_on: [web]
+    links: [web, "web:page", worker]
 `,
     { opens: { service: "web", port: 80 } },
   );
@@ -217,6 +218,9 @@ test("a service gets another name when a neighbour has it already", async () => 
         aliases:
           - web`);
   expect(text).toContain("depends_on: [own]");
+  expect(text).toContain(
+    'links: ["own:web", "own:page", worker]'.replaceAll('"', ""),
+  );
   expect(planned.files.get("traefik.yaml")).toContain("http://own:80");
   expect(planned.plan.changes.at(-1)!.what).toBe(
     "The service web is called own.",
@@ -286,4 +290,64 @@ test("the same answers make the same plan, and others another", () => {
   expect(accept({}).plan.id).toBe(id);
   expect(accept({ updatesItself: true }).plan.id).not.toBe(id);
   expect(accept({}, surroundings(wiki)).plan.id).not.toBe(id);
+});
+
+test("no password gets into Git, wherever it is", async () => {
+  const more = {
+    ...{ address: undefined, env: "DB_PASSWORD=hunter2/xyz" },
+    answers: { file_1: "a: 1" },
+  };
+  const file = (lines: string) => `services:
+  bot:
+    image: own:1.0.0
+    volumes: ["./app.yml:/app.yml"]
+    environment: { A: "\${DB_PASSWORD}" }
+    ${lines}
+`;
+  const fine = await planOwn(file("command: run hunter2/xyz"), more);
+  if ("mistakes" in fine) throw new Error(JSON.stringify(fine));
+  const texts = JSON.stringify([...fine.files, fine.plan]);
+  expect(texts).not.toContain("hunter2");
+
+  // What nobody can replace is refused, with its place.
+  const refused = async (lines: string, answers = more.answers) => {
+    const planned = await planOwn(file(lines), { ...more, answers });
+    if (!("mistakes" in planned)) throw new Error(`${lines} was accepted.`);
+    return planned.mistakes[0]!.text;
+  };
+  expect(await refused("# It was hunter2/xyz once")).toContain(
+    "The value of DB_PASSWORD is also in line",
+  );
+  expect(await refused("# hunter2%2Fxyz")).toContain("DB_PASSWORD is also");
+  expect(await refused("container_name: hunter2/xyz")).toContain(
+    "DB_PASSWORD is also",
+  );
+  expect(await refused("", { file_1: "a: 1\nb: hunter2/xyz" })).toContain(
+    "line 2 of app.yml",
+  );
+});
+
+test("a password that somebody types isn't in another answer", async () => {
+  const text = `services:
+  bot:
+    image: own:1.0.0
+    environment: { API_TOKEN: "\${API_TOKEN}", NOTE: "\${NOTE}" }
+`;
+  const answers = { API_TOKEN: "correct horse", NOTE: "it's correct horse" };
+  const more = { address: undefined, answers };
+  const planned = await planOwn(text, more);
+  if (!("mistakes" in planned)) throw new Error("It was accepted.");
+  expect(planned.mistakes[0]!.text).toContain("API_TOKEN is also in line");
+
+  // Without a password, there is nothing to keep.
+  const empty = await planOwn(text, { ...more, answers: { NOTE: "x" } });
+  if ("mistakes" in empty) throw new Error(JSON.stringify(empty));
+  expect(empty.secrets).toEqual([]);
+  expect(empty.files.get("compose.yaml")).toContain('API_TOKEN: ""');
+});
+
+test("an example fits the question", () => {
+  expect(refuse({ answers: { music: "x" } })[0]).toEndWith(
+    "such as /mnt/tank/music.",
+  );
 });

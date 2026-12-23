@@ -19,7 +19,7 @@ services:
     volumes:
       - "{{photos}}:/data"
       - "{{library}}:/library:ro"
-      - ${APP_CACHE}/server:/cache
+      - ${APP_DATA}/cache:/cache
     networks: [default, proxy]
     labels:
       homepage.name: Immich
