@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, first-machine]
+    branches: [main]
   pull_request:
 
 permissions:
