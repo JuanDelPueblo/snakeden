@@ -121,12 +121,6 @@ say "Without the virtual machine's Incus"
 on 'systemctl restart incus; sleep 3; incus list' | tee -a "$answers/vms-running.txt"
 listens "$guest" 22 || fail "Restarting Incus stops the virtual machine"
 result "The virtual machine goes on while Incus restarts" yes
-
-say "Virtual machines that SELinux keeps apart"
-on 'mkdir -p /etc/systemd/system/incus.service.d; printf "[Service]\nEnvironment=INCUS_SECURITY_SELINUX=true\n" > /etc/systemd/system/incus.service.d/selinux.conf
-  systemctl daemon-reload; incus stop devbox --timeout 90; systemctl restart incus; incus start devbox; sleep 5; incus list; ps -eo label,user,comm | grep qemu; ls -laZ /dev/zd* /var/lib/snakeden/seed.img; journalctl -b -u incus --no-pager -o cat | tail -15' 2>&1 | tee "$answers/vms-svirt.txt" || true
-started=no; for _ in $(seq 120); do if in_guest true 2> /dev/null; then started=yes; break; fi; sleep 2; done
-result "With INCUS_SECURITY_SELINUX, the virtual machine starts" "$started, as $(on 'ps -eo label,comm | grep qemu-kvm | cut -d" " -f1')"
 denials
 on 'systemctl --failed --no-pager; journalctl -b -p err --no-pager | tail -40' | tee "$answers/vms-errors.txt"
 vm_stop

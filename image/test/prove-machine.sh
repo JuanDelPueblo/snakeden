@@ -82,7 +82,7 @@ smb() { smbclient --user "sam%$password" "//$VM_HOST/$1" --command "$2"; }
 guest_answers() {
   local limit=$((SECONDS + 500))
   until in_guest true 2> /dev/null; do
-    [ "$SECONDS" -lt "$limit" ] || { on 'incus list; journalctl -b -u incus --no-pager | tail -30; iptables -S DOCKER-USER; bridge link'; denials; fail "$1: the virtual machine does not answer"; }
+    [ "$SECONDS" -lt "$limit" ] || { on 'incus list; for vm in dev private; do echo "--- $vm"; incus console "$vm" --show-log | tail -c 3000; incus info "$vm" | head -20; done; ls -la /var/log/incus/*; top -b -n 1 | head -15; zpool status; journalctl -b -u incus --no-pager | tail -10; iptables -S DOCKER-USER; bridge link'; denials; fail "$1: the virtual machine does not answer"; }
     sleep 2
   done
 }

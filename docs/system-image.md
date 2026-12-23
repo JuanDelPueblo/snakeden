@@ -94,7 +94,7 @@ The list of pools that ZFS keeps is in `/etc`, which goes back together with the
 
 SSH waits until the pools are open. A pool that takes minutes to open keeps the machine away for that long.
 
-Nothing starts a scrub, which finds silent damage on the disks. OpenZFS has a timer for each pool, `zfs-scrub-monthly@tank.timer`, and the agent has to switch it on. smartd and the event daemon of ZFS run, but they have nobody to tell. The agent has to read what they know.
+A scrub finds silent damage on the disks. The agent starts one each month for each pool in `machine.toml`, so the timers of OpenZFS for that stay off. smartd and the event daemon of ZFS write what they find into the journal, where the agent reads it.
 
 ## Installing
 
@@ -195,7 +195,7 @@ As AlmaLinux ships greenboot 0.16.6, it never goes back. Its bootloader part is 
 
 ## Virtual machines
 
-Incus runs virtual machines only. Containers of Incus aren't set up. Incus starts when something talks to it or when a virtual machine has to start with the machine. SELinux lets it run without additions, because AlmaLinux's rules for containers know Incus. QEMU runs as the user `incus`.
+Incus runs virtual machines only. Containers of Incus aren't set up. Incus starts when something talks to it or when a virtual machine has to start with the machine. SELinux lets it run without additions, because AlmaLinux's rules for containers know Incus. A virtual machine runs as the user `incus`, not as `root`. Incus also has an option that gives each virtual machine its own label of SELinux (`INCUS_SECURITY_SELINUX`). AlmaLinux's rules don't fit it: with the option on, no virtual machine starts. So it is off.
 
 Three things are left out: the program that lets Incus run commands inside a virtual machine, folders of the machine inside a virtual machine, and a network of Incus's own with DHCP.
 
@@ -285,7 +285,7 @@ There is no way back to the lists from that, except to a snapshot from before.
 
 ### Encrypted datasets
 
-TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. The system opens the pool without its encrypted datasets after each start, until `zfs load-key` and `zfs mount -a` have run. Nothing in the image does that. Until then, the folder of a locked dataset inside an open pool is an ordinary, empty folder, and an app that has its data there would begin anew. The agent has to hold such apps back.
+TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. Put the key of `tank/private` into `/var/lib/snakeden/machine/keys/tank/private.key`, readable only for root, and the agent unlocks the dataset after each start. ZFS itself opens a pool without its encrypted datasets. Until they are unlocked, the folder of a locked dataset is an ordinary, empty folder, so an app that has its data there must not start before.
 
 ## Secure Boot
 
