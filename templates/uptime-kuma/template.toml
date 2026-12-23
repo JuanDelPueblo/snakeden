@@ -1,0 +1,5 @@
+website = "https://uptimekuma.org"
+service = "uptime-kuma"
+port = 3001
+first_step = "Open Uptime Kuma and create your account."
+open_until_then = true

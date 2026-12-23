@@ -1,6 +1,7 @@
 import { statfsSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join, normalize } from "node:path";
+import { join, normalize, resolve } from "node:path";
+import type { Owner } from "../../config/app-settings.ts";
 import { composeFile, secretsFile } from "../../config/app.ts";
 import { machineFile } from "../../config/check-repo.ts";
 import { readMachine } from "../../config/machine.ts";
@@ -109,7 +110,10 @@ export async function prepare(
     ports: plan.ports,
     addresses: plan.addresses,
     services: servicesOf(resolved),
-    folders: plan.folders,
+    folders: plan.folders.map((folder) => ({
+      ...folder,
+      uses: usesOf(folder, paths, resolved, images),
+    })),
     ...(plan.owner && { owner: plan.owner }),
     isTraefik: resolved.services.some(({ ports }) =>
       ports.some(({ port }) => port === options.traefik.port),
@@ -182,6 +186,41 @@ function checkImages(
       );
     }
   }
+}
+
+/** Which services mount a folder, and who runs in them. */
+function usesOf(
+  { in: place, path }: Plan["folders"][number],
+  { data, cache }: AppPaths,
+  { services }: ResolvedProject,
+  images: Map<string, Image>,
+): NonNullable<Version["folders"][number]["uses"]> {
+  const folder = join(place === "APP_DATA" ? data : cache, path);
+  return services
+    .flatMap(({ image = "", mounts, user }) =>
+      mounts
+        .filter(({ source }) => source && resolve(source) === resolve(folder))
+        .map(({ target, readOnly }) => {
+          const own = readUser(user);
+          const usual = readUser(images.get(image)?.user);
+          return {
+            readOnly,
+            use: {
+              ...{ image, target },
+              ...(own && { user: own }),
+              ...(usual && { imageUser: usual }),
+            },
+          };
+        }),
+    )
+    .sort((a, b) => Number(a.readOnly) - Number(b.readOnly))
+    .map(({ use }) => use);
+}
+
+/** Undefined for a name, which only the image knows the number of. */
+function readUser(text = ""): Owner | undefined {
+  const [, user, group = user] = /^(\d{1,9})(?::(\d{1,9}))?$/.exec(text) ?? [];
+  return user ? { user: Number(user), group: Number(group) } : undefined;
 }
 
 /** Without those that only start when somebody names their profile, except for automations. */

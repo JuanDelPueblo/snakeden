@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DescribeImage } from "./core/drivers.ts";
 import { MachineList } from "./core/machine-list.ts";
 import { readSettings } from "./core/settings.ts";
 import type { App, DenState, LogLine, Operation } from "./core/types.ts";
@@ -28,9 +29,11 @@ export async function wholeSystem(
   files: Files,
   {
     environment = {},
+    describeImage = async (image) => ({ image, volumes: [], ports: [] }),
     patienceMs = 15_000,
   }: {
     environment?: Record<string, string>;
+    describeImage?: DescribeImage;
     /** How long to wait for anything. Shorter than the limit of a test, so that it can say what is missing. */
     patienceMs?: number;
   } = {},
@@ -81,6 +84,7 @@ export async function wholeSystem(
             ...([5, 500] as const),
           ),
         ],
+        describeImage,
       };
     };
     den = start(settings, connect, {}, { updates: { lookMs: 50 } });
@@ -214,6 +218,7 @@ export async function wholeSystem(
   }
 
   const system = {
+    origin,
     github,
     folder,
     agentFolder,

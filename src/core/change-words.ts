@@ -1,6 +1,7 @@
 import type { Operation } from "./types.ts";
 
 const words: Record<string, { doing: string; done: string }> = {
+  install: { doing: "Installing", done: "installed" },
   start: { doing: "Starting", done: "started" },
   stop: { doing: "Stopping", done: "stopped" },
   restart: { doing: "Restarting", done: "restarted" },

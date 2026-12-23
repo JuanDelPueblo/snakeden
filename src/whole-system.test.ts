@@ -231,6 +231,60 @@ test("somebody goes back to an earlier state, with its data", async () => {
   expect(dataOfWiki()).toBe("1\n");
 }, 30_000);
 
+test("another computer uses the den from the command line, also while the den restarts", async () => {
+  /** The program itself, as somebody runs it in a terminal. */
+  function run(...args: string[]) {
+    const program = join(import.meta.dir, "command/main.ts");
+    const child = Bun.spawn([process.execPath, program, ...args], {
+      ...{ stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+      env: { ...process.env, XDG_CONFIG_HOME: join(system.folder, "laptop") },
+    });
+    return {
+      error: child.stderr,
+      async answer() {
+        const out = await new Response(child.stdout).text();
+        return { code: await child.exited, out };
+      },
+    };
+  }
+  const json = async (...args: string[]) =>
+    JSON.parse((await run(...args, "--json").answer()).out);
+
+  const login = run("login", system.origin, "--name", "Laptop");
+  let said = "";
+  for await (const part of login.error.pipeThrough(new TextDecoderStream())) {
+    said += part;
+    if (/this code: \S+\n/.test(said)) break;
+  }
+  const code = /this code: (\S+)/.exec(said)![1];
+  await system.post("/api/keys/allow", { code, rights: "change" });
+  expect((await login.answer()).code).toBe(0);
+
+  expect(await json("apps")).toMatchObject([
+    { id: wikiId, state: "running", services: [{ image: "wiki:1.0.0" }] },
+  ]);
+  expect(await json("logs", "wiki")).toMatchObject({
+    ...{ service: "web", text: "wiki:1.0.0 says hello" },
+  });
+  expect(await json("run", "wiki/clean")).toMatchObject({
+    ...{ status: "succeeded", from: "Laptop" },
+  });
+
+  const goOn = system.holdDocker();
+  const restart = run("restart", "wiki");
+  await system.until(
+    ({ operations: [last] }) =>
+      last!.action === "restart" && last!.steps.length > 0,
+    "the restart",
+  );
+  await system.stopDen();
+  await system.startDen();
+  goOn();
+  expect(await restart.answer()).toEqual({ code: 0, out: "Wiki restarted.\n" });
+  const [last] = await json("activity", "wiki", "-n", "1");
+  expect(last).toMatchObject({ action: "restart", from: "Laptop" });
+}, 30_000);
+
 test("an app that updates by itself gets a new version without anybody", async () => {
   await system.github.push("main", {
     ...wiki("1.0.0"),
@@ -284,10 +338,12 @@ test("an app is removed, and its data stays when somebody wants that", async () 
   const app = await appNow();
   const wrong = await system.post("/api/apps/remove", {
     ...{ id: app!.id, installed: "another", keepData: true },
+    fromGit: false,
   });
   expect(wrong.status).toBe(409);
   const done = await system.change("/api/apps/remove", {
     ...{ id: app!.id, installed: app!.installed, keepData: true },
+    fromGit: false,
   });
   expect(done).toMatchObject({ status: "succeeded" });
   expect(await appNow()).toMatchObject({

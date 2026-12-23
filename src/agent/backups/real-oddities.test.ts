@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { run, type Run } from "../run.ts";
 import { FakeZfs } from "./fake-zfs.ts";
 import { ZfsFolders } from "./frozen.ts";
-import { Lab, sh } from "./test-lab.ts";
+import { Lab, resticOf, sh, until } from "./test-lab.ts";
 import type { BackupDiffers } from "./types.ts";
 
 /** What went wrong once, or could. Needs root. */
@@ -272,7 +272,7 @@ while True:
       }),
     });
     const going = backUp();
-    while (!isChecking) await Bun.sleep(50);
+    await until("the check", () => isChecking);
     const { id: backup } = await newest();
     const from = { target: "Vault", backup, path: "pages/1" };
     await lab.backups.restoreFiles(from);
@@ -360,19 +360,15 @@ describe.skipIf(!process.env.BACKUP_TEST)("a small target", () => {
     const backup = before!.backups[0]!.id;
     fill(60);
     await lab.backups.backUp("Vault");
-    const locks = () =>
-      readdirSync(join(lab.pool, "vault", "locks")).filter((name) =>
-        /^[\da-f]{64}$/.test(name),
-      );
+    const locks = () => lab.locks(join(lab.pool, "vault"));
     const stood = Promise.withResolvers<number>();
     // A slow line: the restore stands still for a while.
     lab.start({
       run: async (command, options) => {
         const running = run(command, options);
         if (!command.includes("restore")) return await running;
-        while (locks().length === 0) await Bun.sleep(1);
-        const { out } = await run(["pgrep", "-x", "restic"]);
-        const pid = Number(out.trim().split("\n").at(-1));
+        await until("the lock of the restore", () => locks().length > 0);
+        const pid = resticOf(join(lab.pool, "vault"));
         process.kill(pid, "SIGSTOP");
         stood.resolve(pid);
         return await running;

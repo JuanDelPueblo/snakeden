@@ -155,6 +155,7 @@ function denOn(root: string) {
         const { url, dataFolder } = settings;
         return {
           ...{ machines, drivers: [] },
+          describeImage: async (image) => ({ image, volumes: [], ports: [] }),
           ...machineCare(
             {
               ...{ database, dataFolder, url, machines, repo },

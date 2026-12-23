@@ -1,4 +1,5 @@
-import { denAddress, type Line, LineProblem, openLine } from "./connection.ts";
+import { denAddress } from "./address.ts";
+import { type Line, LineProblem, openLine } from "./connection.ts";
 import type { State, Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 

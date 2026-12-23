@@ -4,6 +4,7 @@ import {
   MonitorSmartphoneIcon,
   MoonIcon,
   SunIcon,
+  TerminalIcon,
   UnplugIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -19,13 +20,14 @@ import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { endSession, readLive, useDen } from "@/web/live.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
+import { commandLineSection } from "@/web/routes.tsx";
 import { setTheme, type Theme, useTheme } from "@/web/theme.ts";
 
 export default function SettingsScreen() {
@@ -69,6 +71,21 @@ export default function SettingsScreen() {
             </Setting>
           </div>
         </SectionCard>
+        <Card>
+          <List>
+            <ListRow
+              href={commandLineSection.href}
+              icon={
+                <TerminalIcon
+                  aria-hidden
+                  className="size-5 shrink-0 text-muted-foreground"
+                />
+              }
+              title={commandLineSection.label}
+              detail="Use SnakeDen from a terminal on another computer"
+            />
+          </List>
+        </Card>
         <SectionCard title="Connections" padded={false}>
           <Connections />
         </SectionCard>

@@ -89,9 +89,10 @@ jobs:
       - name: Set up a first machine
         if: matrix.part == 'setup'
         run: sudo env "PATH=$PATH" bun scripts/setup-test.ts
-      - name: Encrypt with SOPS, and restore a backup from a den
+      - name: Encrypt with SOPS, install apps and restore a backup from a den
         if: matrix.part == 'den'
-        run: bun test src/whole-system.backups.test.ts src/agent/seal src/agent/machine-files.test.ts
+        run: >
+          bun test src/whole-system.install.test.ts src/whole-system.backups.test.ts src/agent/seal src/agent/machine-files.test.ts
 
   backups:
     name: Backups on real disks (${{ matrix.part }})
@@ -105,10 +106,10 @@ jobs:
             tests: real.test.ts docker.test.ts
           - part: disks
             tests: real-targets.test.ts real-oddities.test.ts
-            only: a disk|full target|one at a time|while a long|a small target
+            only: a disk|full target|one at a time|very first moment|while a long|a small target
           - part: other targets
             tests: real-targets.test.ts
-            only: ^(?!.*(a disk|full target|one at a time|while a long))
+            only: ^(?!.*(a disk|full target|one at a time|very first moment|while a long))
           - part: odd things
             tests: real-oddities.test.ts
             only: ^odd things
@@ -186,7 +187,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # `snakeden setup` in the image installs a den of this version.
+      # `snakeden setup` in the image installs a den of this version. The last number is also the version of
+      # the program for the machines, so every machine can tell which one is newer.
       - run: >
           docker build --tag "$IMAGE"
           --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}"

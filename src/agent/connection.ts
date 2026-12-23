@@ -1,3 +1,4 @@
+import { denAddress } from "./address.ts";
 import {
   type DenMessage,
   type AgentMessage,
@@ -24,19 +25,6 @@ import {
 } from "./seal.ts";
 import { addressesOf, type State, type Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
-
-/** Checks an address of the den. Without TLS, only the same machine is allowed. */
-export function denAddress(value: string): string | undefined {
-  const url = URL.parse(value);
-  if (!url || url.username || url.password || url.search || url.hash) {
-    return undefined;
-  }
-  if (url.pathname !== "/") return undefined;
-  const local = ["localhost", "127.0.0.1"].includes(url.hostname);
-  return url.protocol === "https:" || (url.protocol === "http:" && local)
-    ? url.origin
-    : undefined;
-}
 
 /** Why there is no connection. The message is for a terminal and for the log. */
 export class LineProblem extends AgentProblem {

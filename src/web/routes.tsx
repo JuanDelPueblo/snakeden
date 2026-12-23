@@ -9,6 +9,7 @@ import {
   MonitorIcon,
   ServerIcon,
   SettingsIcon,
+  TerminalIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { type ComponentType, lazy } from "react";
@@ -30,6 +31,9 @@ const screens: Record<string, Screen> = {
   "/apps/:machine/:name": () => import("@/features/apps/app-screen.tsx"),
   "/apps/:machine/:name/settings": () =>
     import("@/features/apps/settings-screen.tsx"),
+  "/install": () => import("@/features/apps/install/catalog-screen.tsx"),
+  "/install/:template": () =>
+    import("@/features/apps/install/install-screen.tsx"),
   "/storage": () => import("@/features/storage/screen.tsx"),
   "/storage/backups": () => import("@/features/backups/screen.tsx"),
   "/storage/backups/add": () => import("@/features/backups/add-screen.tsx"),
@@ -42,6 +46,7 @@ const screens: Record<string, Screen> = {
     import("@/features/notifications/notification-screen.tsx"),
   "/config": () => import("@/features/config/screen.tsx"),
   "/settings": () => import("@/web/settings.tsx"),
+  "/settings/command-line": () => import("@/features/command-line/screen.tsx"),
 };
 
 if (process.env.NODE_ENV !== "production") {
@@ -65,7 +70,7 @@ export type Section = {
 
 const sections: Section[] = [
   { href: "/", label: "Home", icon: HouseIcon },
-  { href: "/apps", label: "Apps", icon: BoxesIcon },
+  { href: "/apps", label: "Apps", icon: BoxesIcon, also: "/install" },
   { href: "/machines", label: "Machines", icon: ServerIcon },
   {
     href: "/storage",
@@ -87,6 +92,13 @@ export const settingsSection: Section = {
   href: "/settings",
   label: "Settings",
   icon: SettingsIcon,
+};
+
+/** The settings lead there. The search does too. */
+export const commandLineSection: Section = {
+  href: "/settings/command-line",
+  label: "Command line",
+  icon: TerminalIcon,
 };
 
 /** The header leads there while there is something to apply. At other times the search does. */
