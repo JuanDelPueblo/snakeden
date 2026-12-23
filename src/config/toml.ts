@@ -89,23 +89,31 @@ export class Table {
 
   /** A `[key]` with its own keys. */
   table(key: string): Table | undefined {
-    const data = this.read<Data>(key, isData, `a table that starts [${key}]`);
-    return data && new Table(data, `[${key}]`, this.sendReport);
+    const place = `[${this.pathOf(key)}]`;
+    const data = this.read<Data>(key, isData, `a table that starts ${place}`);
+    return data && new Table(data, place, this.sendReport);
   }
 
   /** Each `[[key]]`. The name is the value that tells them apart for people. */
   tables(key: string, name = "name"): Table[] {
+    const place = `[[${this.pathOf(key)}]]`;
     const list =
       this.read<Data[]>(
         key,
         (value) => Array.isArray(value) && value.every(isData),
-        `a table that starts [[${key}]]`,
+        `a table that starts ${place}`,
       ) ?? [];
     return list.map((data, index) => {
       const called =
         typeof data[name] === "string" ? `"${data[name]}"` : `${index + 1}`;
-      return new Table(data, `[[${key}]] ${called}`, this.sendReport);
+      return new Table(data, `${place} ${called}`, this.sendReport);
     });
+  }
+
+  /** With the tables around it, as the file has it. */
+  private pathOf(key: string): string {
+    const [, outer] = /^\[+([\w.]+)\]/.exec(this.place) ?? [];
+    return outer ? `${outer}.${key}` : key;
   }
 
   /** The keys that the owner of the file chose. */
