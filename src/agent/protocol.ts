@@ -673,6 +673,7 @@ const appReport = object({
     ),
   ),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
+  jobsSince: optional(list(object({ job: service, at: date }), 100)),
 });
 /** What the engine says about one app, as it travels. */
 export type ReportedApp = ReturnType<typeof appReport>;

@@ -694,9 +694,97 @@ test("a command that goes on is ended with the app, and after a kill", async () 
   await Bun.sleep(20);
   await home.engine.stopJob("wiki", "run.scan-it");
   expect(await job).toContain("Somebody stopped it");
-  const ended = spyOn(home.docker, "endRuns");
+  const ends = () =>
+    home.docker.calls.splice(0).filter((one) => one.startsWith("end exec"));
+  expect(ends()).not.toEqual([]);
+
+  // An agent that is killed leaves the run to the next one.
+  void home.engine.runJob("wiki", "run.scan-it").catch(() => {});
+  await Bun.sleep(20);
+  const { run } = home.state("wiki");
+  expect(run).toBeString();
   await home.start().recover();
-  expect(ended).toHaveBeenCalledWith("wiki");
+  expect(ends()).toEqual([`end exec ${run}`]);
+  expect(home.state("wiki")).not.toHaveProperty("run");
+});
+
+test("what a command has left running at its end is left alone", async () => {
+  await deploy("1", withJobs(scan().replace(/command = .*/, 'command = ":"')));
+  await home.engine.runJob("wiki", "run.scan-it");
+  expect(home.state("wiki")).not.toHaveProperty("run");
+  await home.engine.stopJob("wiki", "run.scan-it");
+  await home.start().recover();
+  expect(home.docker.calls.join()).not.toContain("end exec");
+});
+
+test("a run that takes too long is ended, and says so", async () => {
+  await deploy("1", withJobs(scan()));
+  home.docker.exec = async () => {
+    throw new Error("env took longer than 21600 seconds.");
+  };
+  await expect(home.engine.runJob("wiki", "run.scan-it")).rejects.toThrow(
+    "more than 6 hours",
+  );
+  expect(home.docker.calls.at(-1)).toStartWith("end exec");
+});
+
+test("runs belong to an automation until it goes, and follow it to another name", async () => {
+  const named = (name: string, more = "echo hi; exit 4") =>
+    withJobs(`[[job]]
+name = "${name}"
+service = "web"
+command = "${more}"
+`);
+  const jobsOf = async () =>
+    (await report()).history.flatMap(({ job }) => job ?? []);
+  const log = (job: string) => home.engine.logs("wiki", { of: { job } });
+  await deploy("1", named("Scan"));
+  await home.engine.runJob("wiki", "run.scan").catch(() => {});
+  const { jobsSince } = await report();
+  await deploy("1", named("Look"));
+  expect(await jobsOf()).toEqual(["run.look"]);
+  expect(await log("run.look")).toMatchObject([{ text: "hi" }]);
+  expect(await log("run.scan")).toEqual([]);
+  expect((await report()).jobsSince).toEqual([
+    { job: "run.look", at: jobsSince![0]!.at },
+  ]);
+
+  // One that does something else at the same place is another one.
+  await deploy("1", named("Scan", "true"));
+  expect(await jobsOf()).toEqual([]);
+  await home.engine.runJob("wiki", "run.scan");
+  await deploy("1", withJobs(""));
+  expect(await jobsOf()).toEqual([]);
+  const before = Date.now();
+  await deploy("1", named("Scan", "true"));
+  expect(await jobsOf()).toEqual([]);
+  expect(await log("run.scan")).toEqual([]);
+  const [since] = (await report()).jobsSince!;
+  expect(Date.parse(since!.at)).toBeGreaterThanOrEqual(before);
+  // The same when the app itself changes too.
+  await home.engine.runJob("wiki", "run.scan");
+  await deploy("2");
+  expect(await jobsOf()).toEqual([]);
+});
+
+test("a number that is only spelled in another way is a change of the app", async () => {
+  const compose = wiki("1")["compose.yaml"]!;
+  const withMask = (mask: string) => ({
+    "compose.yaml": compose.replace(
+      'environment: ["PASSWORD=${PASSWORD}"]',
+      `environment:\n      PASSWORD: "\${PASSWORD}"\n      MASK: ${mask}`,
+    ),
+  });
+  let count = 1;
+  await deploy("1", withMask("022"));
+  for (const mask of [
+    ...["22", '"22"', "1234567890123456789", "1234567890123456780"],
+  ]) {
+    await deploy("1", withMask(mask));
+    expect(downs(), mask).toHaveLength(++count);
+  }
+  await deploy("1", withMask("1234567890123456780 # the same"));
+  expect(downs()).toHaveLength(count);
 });
 
 test("the app goes on while only its automations change", async () => {

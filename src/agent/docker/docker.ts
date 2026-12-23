@@ -342,7 +342,6 @@ class RealDocker implements Docker {
   }
 
   async endRuns(project: string): Promise<void> {
-    await this.program.end(project);
     for (const { id, isOneOff } of await this.containers(project)) {
       if (isOneOff) await this.removeContainer(id);
     }
@@ -380,13 +379,12 @@ class RealDocker implements Docker {
     }
   }
 
-  async exec(container: Container, options: ExecOptions): Promise<number> {
-    try {
-      return await this.program.run(container.id, options);
-    } catch (error) {
-      await this.program.end(options.project);
-      throw error;
-    }
+  exec(container: Container, options: ExecOptions): Promise<number> {
+    return this.program.run(container.id, options);
+  }
+
+  endExec(id: string): Promise<void> {
+    return this.program.end(id);
   }
 
   private async removeContainer(id: string): Promise<void> {

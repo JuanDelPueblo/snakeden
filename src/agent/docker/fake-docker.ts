@@ -301,17 +301,22 @@ export class FakeDocker implements Docker {
 
   /** Runs in a real shell, outside of any container. */
   async exec(
-    { service }: Container,
-    { command, user, project, onLine }: ExecOptions,
+    { project = "", service }: Container,
+    { command, user, id, onLine }: ExecOptions,
   ): Promise<number> {
     this.calls.push(`exec ${project} ${service}${user ? ` as ${user}` : ""}`);
     if (this.endless.has(command)) {
       onLine("It goes on");
-      await new Promise<void>((resolve) => this.ends.set(project, resolve));
+      await new Promise<void>((resolve) => this.ends.set(id, resolve));
       return 137;
     }
     const { code } = await run(["sh", "-c", command], { onLine });
     return code;
+  }
+
+  async endExec(id: string): Promise<void> {
+    this.calls.push(`end exec ${id}`);
+    this.ends.get(id)?.();
   }
 }
 

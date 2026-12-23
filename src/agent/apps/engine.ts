@@ -208,7 +208,7 @@ class Engine implements AppEngine {
     });
     this.changes = new Changes({
       ...{ layout, docker, repo, states, volumes, snapshots, atPoint },
-      ...{ runner: this.runner, builds },
+      ...{ runner: this.runner, builds, keptLogs },
       keep: options.keepSnapshots ?? { count: 5, days: 14 },
     });
     this.reports = new Reports({
@@ -533,7 +533,7 @@ class Engine implements AppEngine {
     step?: Step,
   ): Promise<AppResult> {
     const extra = { job: id };
-    return await this.change(app, "job", extra, step, async (step) => {
+    return await this.change(app, "job", extra, step, async (step, begun) => {
       const version = this.requireDeployed(app);
       const isThere = isBuildId(id)
         ? version.builds?.some(({ image }) => buildIdOf(image) === id)
@@ -546,7 +546,8 @@ class Engine implements AppEngine {
       }
       const lines = new LastLines(id);
       const stopping = new AbortController();
-      const job: RunningJob = { id, lines, stopping, byItself };
+      const run = begun.id;
+      const job: RunningJob = { id, run, lines, stopping, byItself };
       this.jobs.set(app, job);
       try {
         return isBuildId(id)
@@ -574,18 +575,45 @@ class Engine implements AppEngine {
   private async runService(
     app: string,
     version: Version,
-    { id, lines }: RunningJob,
+    { id, run, lines }: RunningJob,
     step: Step,
   ): Promise<Outcome> {
     this.runner.requireMounts(version);
     this.markSeen(app, id, this.news.get(`${app} ${id}`));
     step("Running");
     const { runs } = version.about.jobs.find((one) => one.service === id) ?? {};
-    const code = runs
-      ? await this.runner.runCommand(app, runs, lines.add, jobLimitMs)
-      : await this.runner.runJob(app, version, id, lines.add, jobLimitMs);
+    const start = async () => {
+      if (!runs) {
+        const { runner } = this;
+        return await runner.runJob(app, version, id, lines.add, jobLimitMs);
+      }
+      // Another agent may have to end it.
+      this.states.update(app, { run });
+      const found = [app, runs, run, lines.add, jobLimitMs] as const;
+      return await this.runner.runCommand(...found);
+    };
+    let code: number;
+    try {
+      code = await start();
+    } catch (error) {
+      await this.endRun(app);
+      if (!/took longer than/.test(`${error}`)) throw error;
+      throw new AppProblem(
+        "Stopped, because no run may take more than 6 hours.",
+      );
+    }
+    // What it has left running belongs to the app from now on.
+    this.states.update(app, { run: undefined });
     if (code === 0) return {};
     throw new AppProblem(`Exit code ${code}. The log says more.`);
+  }
+
+  /** Ends a command in the app that hasn't ended by itself, with all that it has started. */
+  private async endRun(app: string): Promise<void> {
+    const { run } = this.states.read(app);
+    if (run === undefined) return;
+    await this.docker.endExec(run);
+    this.states.update(app, { run: undefined });
   }
 
   /** Builds the newest version of a project, unless that is here already. */
@@ -788,6 +816,7 @@ class Engine implements AppEngine {
     // Its container may only just be made, so one time isn't always enough.
     while (this.jobs.get(app) === job) {
       await this.docker.endRuns(app);
+      await this.docker.endExec(job.run);
       await sleep(this.endingMs);
     }
     // The next one may have begun already.
@@ -981,7 +1010,10 @@ class Engine implements AppEngine {
   private async recoverApp(app: string): Promise<AppResult | undefined> {
     const { change, deployed, stopped, restarts } = this.states.read(app);
     // Nobody hears an automation from before any more, or could stop it.
-    if (deployed) await this.docker.endRuns(app);
+    if (deployed) {
+      await this.docker.endRuns(app);
+      await this.endRun(app);
+    }
     if (change) {
       const { id, action, startedAt, version } = change;
       const begun = {
@@ -1205,6 +1237,8 @@ class Engine implements AppEngine {
 type RunningJob = {
   /** The Compose service, or the id of a command or a build. */
   id: string;
+  /** Names this one run. */
+  run: string;
   lines: LastLines;
   stopping: AbortController;
   /** Nobody has asked for it now. */

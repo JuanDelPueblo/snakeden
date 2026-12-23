@@ -1,4 +1,5 @@
-import { asData, asList, readYaml } from "./data.ts";
+import { parseDocument, Scalar, visit } from "yaml";
+import { asData, asList, type Data, isData } from "./data.ts";
 
 // The page of the settings uses this too, so nothing here may need Bun.
 
@@ -20,16 +21,41 @@ export function differOnlyInAutomations(
 function lastingOf({ settings, compose }: AutomationFiles): string | undefined {
   // A text over several lines can hold what looks like the start of a table.
   if (/"""|'''/.test(settings)) return undefined;
-  const yaml = readYaml(compose);
-  if ("mistake" in yaml) return undefined;
-  const { services, ...rest } = yaml.data;
+  const data = spelledIn(compose);
+  if (!data) return undefined;
+  const { services, ...rest } = data;
   return JSON.stringify([
     linesWithoutJobs(settings),
     Object.entries(rest).filter(([key]) => !key.startsWith("x-")),
     Object.entries(asData(services)).filter(
-      ([, value]) => !asList(asData(value).profiles).includes("job"),
+      ([, value]) =>
+        !asList(asData(value).profiles).some((one) => /^=?job$/.test(`${one}`)),
     ),
   ]);
+}
+
+/**
+ * The content of a Compose file with each value as it is spelled, and "=" before those without quotes.
+ * Compose reads 022 as another number than 22, and "022" as a text.
+ */
+function spelledIn(compose: string): Data | undefined {
+  // Nobody uses these here, and they can change what everything below them means.
+  if (/^%|(^|[\s[{,])!/m.test(compose)) return undefined;
+  const document = parseDocument(compose, { schema: "failsafe", merge: true });
+  if (document.errors.length > 0) return undefined;
+  visit(document, {
+    Scalar(key, node) {
+      if (key === "key" || node.type !== Scalar.PLAIN) return;
+      node.value = `=${node.source ?? String(node.value)}`;
+    },
+  });
+  try {
+    const data: unknown = document.toJS();
+    return isData(data) ? data : undefined;
+  } catch {
+    // An alias without an anchor, or one that would grow without an end.
+    return undefined;
+  }
 }
 
 function linesWithoutJobs(settings: string): string[] {

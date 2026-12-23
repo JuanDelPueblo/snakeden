@@ -219,6 +219,8 @@ export type AppReport = {
   }[];
   /** Why the repo that an automation waits for couldn't be asked. */
   jobProblems?: { job: string; text: string }[];
+  /** Since when some of its automations are there. What was before is about another one. */
+  jobsSince?: { job: string; at: string }[];
 };
 
 export type ServiceReport = {

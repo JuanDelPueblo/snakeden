@@ -10,6 +10,7 @@ import type { Builds } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
 import { isRunning, isStoppedByHand } from "./health.ts";
 import type { Layout } from "./layout.ts";
+import type { KeptLogs } from "./logs.ts";
 import type { Runner } from "./runner.ts";
 import type { Snapshots } from "./snapshots.ts";
 import type { AppState, AppStates, Change, Version } from "./state.ts";
@@ -37,6 +38,7 @@ export type ChangesOptions = {
   snapshots: Snapshots;
   runner: Runner;
   builds: Builds;
+  keptLogs: KeptLogs;
   keep: { count: number; days: number };
   /** Called between the parts of a change. */
   atPoint: (name: string) => Promise<void>;
@@ -120,7 +122,7 @@ export class Changes {
   async takeOver(app: string, version: Version): Promise<Outcome> {
     const { layout, states, volumes, atPoint } = this.options;
     const { folder, nextFolder } = layout.app(app);
-    const { failed, images, deployed, seen = [] } = states.read(app);
+    const { failed, images, deployed } = states.read(app);
     states.update(app, { images: [...images, ...imagesOf(version)] });
     // One file after the other. To change the folder would take what containers have mounted from it away.
     for (const name of [composeFile, settingsFile]) {
@@ -135,8 +137,56 @@ export class Changes {
       state: {
         deployed: { ...version, at: new Date().toISOString() },
         failed: failed.filter((one) => one.folder !== version.folder),
-        seen: stillSeen(deployed, version, seen),
+        ...this.takeOverJobs(app, deployed, version),
       },
+    };
+  }
+
+  /**
+   * What the machine remembers about automations goes with them, or one that gets the name of an old one
+   * would begin with its failures. One that only has another name keeps it.
+   */
+  private takeOverJobs(
+    app: string,
+    before: Version | undefined,
+    after: Version,
+  ): Pick<AppState, "seen" | "jobsSince"> {
+    const { states, keptLogs } = this.options;
+    const { history, seen = [], jobsSince = [] } = states.read(app);
+    const old = before?.about.jobs ?? [];
+    const now = after.about.jobs;
+    const renamed = renamedIn(old, now);
+    const nameOf = (job: string) => renamed.get(job) ?? job;
+    const ids = now.map(({ service }) => service);
+    const known = old
+      .map(({ service }) => nameOf(service))
+      .filter((id) => ids.includes(id));
+    // For the result of the change that runs now, this is read again.
+    states.update(app, {
+      history: history.flatMap((one) => {
+        if (one.job === undefined) return [one];
+        const job = nameOf(one.job);
+        return known.includes(job) ? [{ ...one, job }] : [];
+      }),
+    });
+    keptLogs.keepJobs(app, known, renamed);
+    const at = new Date().toISOString();
+    return {
+      jobsSince: ids.flatMap((job) => {
+        if (!known.includes(job)) return [{ job, at }];
+        const since = jobsSince.find((one) => nameOf(one.job) === job);
+        return since ? [{ ...since, job }] : [];
+      }),
+      seen: seen.flatMap((one) => {
+        const job = nameOf(one.job);
+        const [was, is] = [
+          old.find(({ service }) => service === one.job)?.source,
+          now.find(({ service }) => service === job)?.source,
+        ];
+        // What it has seen of another repo says nothing about the one that it looks at now.
+        const isSame = was && is && was.repo === is.repo && was.ref === is.ref;
+        return isSame ? [{ ...one, job }] : [];
+      }),
     };
   }
 
@@ -245,7 +295,7 @@ export class Changes {
   /** The new version has worked, so nothing here may take it back. */
   private async finish(app: string): Promise<Outcome> {
     const { states, snapshots, atPoint } = this.options;
-    const { change, deployed, failed, seen } = states.read(app);
+    const { change, deployed, failed } = states.read(app);
     const { version, action, snapshot, keepDataIn } = change!;
     // There is nothing to go back to when this is its first version.
     if (snapshot && !deployed) await snapshots.remove(app, snapshot);
@@ -266,7 +316,7 @@ export class Changes {
         ...{ change: undefined, down: undefined },
         deployed: { ...version!, at: new Date().toISOString() },
         failed: [...left, ...others],
-        ...(seen && { seen: stillSeen(deployed, version!, seen) }),
+        ...this.takeOverJobs(app, deployed, version!),
       },
       ...(snapshot && deployed && { snapshot }),
       ...(keepDataIn && {
@@ -446,18 +496,29 @@ export class Changes {
   }
 }
 
-/** What an automation has seen of another repo says nothing about the one that it looks at now. */
-const stillSeen = (
-  before: Version | undefined,
-  { about }: Version,
-  seen: NonNullable<AppState["seen"]>,
-) =>
-  seen.filter(({ job }) => {
-    const [old, now] = [before?.about, about].map(
-      (one) => one?.jobs.find(({ service }) => service === job)?.source,
-    );
-    return old && now && old.repo === now.repo && old.ref === now.ref;
-  });
+/**
+ * The names from now of commands that had another one before. Nothing in the files says so, but such a
+ * command stands at the same place, and does the same.
+ */
+function renamedIn(
+  before: Version["about"]["jobs"],
+  after: Version["about"]["jobs"],
+): Map<string, string> {
+  if (before.length !== after.length) return new Map();
+  const isIn = (jobs: typeof before, id: string) =>
+    jobs.some(({ service }) => service === id);
+  return new Map(
+    before.flatMap((old, i) => {
+      const now = after[i]!;
+      const isRenamed =
+        old.runs &&
+        old.runs.command === now.runs?.command &&
+        !isIn(after, old.service) &&
+        !isIn(before, now.service);
+      return isRenamed ? [[old.service, now.service] as const] : [];
+    }),
+  );
+}
 
 const imagesOf = (version: Version | undefined): string[] =>
   version?.services.map(({ image }) => image) ?? [];

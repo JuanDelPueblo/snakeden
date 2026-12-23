@@ -209,6 +209,10 @@ const parseState = object({
   failedBuilds: optional(
     list(object({ image: word, commit: word, at: word, message: sentences })),
   ),
+  /** The run of an automation in a container of the app that hasn't ended yet, as far as anybody knows. */
+  run: optional(word),
+  /** Since when each automation is there, by its id. Missing for those from before this was written down. */
+  jobsSince: optional(list(object({ job: word, at: word }))),
   /** What the newest version of a repo was called when an automation last had a look at it. */
   seen: optional(list(object({ job: word, version: word }))),
   /** Every image that was downloaded for it and may still be there. */

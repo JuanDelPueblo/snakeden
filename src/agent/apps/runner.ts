@@ -218,6 +218,7 @@ export class Runner {
   async runCommand(
     app: string,
     { in: part, command, user }: { in: string; command: string; user?: string },
+    id: string,
     onLine: (line: string) => void,
     timeoutMs: number,
   ): Promise<number> {
@@ -233,7 +234,7 @@ export class Runner {
     }
     let last = "";
     const code = await docker.exec(container, {
-      ...{ command, project: app, timeoutMs },
+      ...{ command, id, timeoutMs },
       ...(user && { user }),
       onLine: (line) => onLine((last = line)),
     });
