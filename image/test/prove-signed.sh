@@ -87,7 +87,7 @@ on bootc switch --quiet "$name@$(digest_of signed-old)"
 status switched-to-digest-staged
 vm_reboot; vm_settled
 status switched-to-digest
-[ "$(booted)" = "$old" ] || fail "The dated version does not run"
+[ "$(booted)" = "$(digest_of signed-old)" ] || fail "The dated version does not run"
 on bootc switch --quiet "$name:stable"
 vm_reboot; vm_settled
 status switched-back

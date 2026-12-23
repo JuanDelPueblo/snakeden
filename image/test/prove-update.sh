@@ -5,9 +5,9 @@ cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 published="${PUBLISHED:-ghcr.io/juandelpueblo/snakeden-os:stable}"
 if ! skopeo inspect --no-tags "docker://$published" > "$answers/published.json" 2> "$answers/published-problem.txt"; then
-  # Anything else than "there is none" must not pass for that.
-  grep -qiE 'manifest unknown|name unknown|denied|not found' "$answers/published-problem.txt" || { cat "$answers/published-problem.txt"; fail "Nobody knows whether something is published"; }
-  result "Update from the published version" "NOT TESTED, because nothing is published yet"
+  # GitHub also says "forbidden" for what isn't there. Anything else must not pass for that.
+  grep -qiE 'manifest unknown|name unknown|denied|forbidden|not found' "$answers/published-problem.txt" || { cat "$answers/published-problem.txt"; fail "Nobody knows whether something is published"; }
+  result "Update from the published version" "NOT TESTED, because nothing is published yet, or not for everybody"
   exit
 fi
 skopeo copy --quiet --dest-tls-verify=false "docker://$published" "docker://$REGISTRY/$NAME:published"

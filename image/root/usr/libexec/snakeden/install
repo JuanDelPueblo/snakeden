@@ -60,11 +60,19 @@ fi
 if [ -e /run/.containerenv ] || [ -e /.dockerenv ]; then
   [ "$(readlink /proc/1/ns/mnt)" != "$(readlink /proc/self/ns/mnt)" ] || fail "This needs --pid=host, to see whether the disk is in use"
 fi
+# alone PATH: whether nothing else uses this. The kernel knows, also about swap, an open pool and other containers.
+# udev may look at a disk for a moment. Opened for writing, it would look again and hide the partitions meanwhile.
+alone() {
+  for _ in 1 2 3 4 5; do
+    if python3 -c 'import os, sys; os.open(sys.argv[1], os.O_RDONLY | os.O_EXCL)' "$1" 2> /dev/null; then return; fi
+    sleep 1
+  done
+  return 1
+}
 mounted="$(findmnt --task 1 --raw --noheadings --output SOURCE | sed 's/\[.*//' | sort --unique)"
 while read -r path; do
   if grep --quiet --line-regexp --fixed-strings "$path" <<< "$mounted"; then fail "$disk is in use: $path is mounted"; fi
-  # The kernel knows about everything else, such as swap, an open pool, or another container.
-  wipefs --all --no-act --quiet "$path" > /dev/null 2>&1 || fail "$disk is in use: something has opened $path"
+  alone "$path" || fail "$disk is in use: something has opened $path"
 done < <(lsblk --noheadings --raw --output PATH "$disk")
 [ -z "$name" ] || [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "This is no name for a machine: $name"
 [ -z "$key" ] || ssh-keygen -l -f "$key" > /dev/null || fail "There is no key in $key"
