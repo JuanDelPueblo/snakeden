@@ -35,8 +35,7 @@ import {
 //   DOCKER_TEST=1 bun test src/whole-system.own-den.test.ts
 //
 // It needs sops. DOCKER_SOCKET names another socket. Everything made in Docker is called "snakeden" or
-// "home-den", except for the
-// network "proxy", so don't run it on a machine that has a den.
+// "home-den", except for the network "proxy", so don't run it on a machine that has a den.
 const isWanted = process.env.DOCKER_TEST === "1";
 const socket = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
 const app = "snakeden";
@@ -327,20 +326,26 @@ describe.skipIf(!isWanted)("a den that updates itself", () => {
       // One message says it. The phone only hears of it when the person may have looked away by then.
       const tookMs =
         Date.parse(failed.finishedAt!) - Date.parse(failed.startedAt);
-      await Bun.sleep(3000);
-      const { notifications } =
-        await system.get<NotificationPage>("/api/notifications");
-      expect(
-        notifications.filter(({ at }) => at >= failed.startedAt),
-      ).toMatchObject([
+      const wanted = tookMs < 30_000 ? 0 : 1;
+      const own = async () =>
+        (
+          await system.get<NotificationPage>("/api/notifications")
+        ).notifications.filter(({ at }) => at >= failed.startedAt);
+      const end = performance.now() + 30_000;
+      const isTold = async () =>
+        (await own()).length > 0 && pushes.deliveries.length - before >= wanted;
+      while (!(await isTold()) && performance.now() < end) {
+        await Bun.sleep(200);
+      }
+      // The den looks every five seconds whether there is something to say, so a second one would be here.
+      await Bun.sleep(6000);
+      expect(await own()).toMatchObject([
         {
           title: `Couldn't update Snakeden to ${version}`,
           text: failed.problem,
         },
       ]);
-      expect(pushes.deliveries.slice(before)).toHaveLength(
-        tookMs < 30_000 ? 0 : 1,
-      );
+      expect(pushes.deliveries.slice(before)).toHaveLength(wanted);
     }, 240_000);
   }
 
