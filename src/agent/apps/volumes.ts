@@ -1,6 +1,8 @@
 import { constants, existsSync, statfsSync, statSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import type { Run } from "../run.ts";
+import { isIn } from "./layout.ts";
+import { mountPoints } from "./machine.ts";
 import { AppProblem } from "./types.ts";
 
 const btrfs = 0x9123683e;
@@ -50,7 +52,25 @@ export class Volumes {
     }
   }
 
+  /**
+   * Refuses a folder that has something in it that a copy wouldn't have. To go back to such a copy would
+   * delete it.
+   */
+  async requireWhole(path: string): Promise<void> {
+    requireNoMounts(path);
+    if (!isSubvolume(path)) return;
+    const list = ["btrfs", "subvolume", "list", "-o", path];
+    const { code, out, error } = await this.run(list);
+    if (code !== 0) throw new Error(`btrfs ended with ${code}: ${error}`);
+    if (out.trim()) {
+      throw new AppProblem(
+        `There are btrfs subvolumes in ${path}, and a snapshot wouldn't have what is in them. Make them ordinary folders first.`,
+      );
+    }
+  }
+
   async remove(path: string): Promise<void> {
+    requireNoMounts(path);
     if (isSubvolume(path)) {
       const command = ["btrfs", "subvolume", "delete", path];
       const { code } = await this.run(command, { timeoutMs: hours });
@@ -91,6 +111,14 @@ export class Volumes {
     }
     throw new Error(`${command[0]} ended with ${code}: ${error}`);
   }
+}
+
+function requireNoMounts(path: string): void {
+  const mount = mountPoints().find((one) => isIn(path, one));
+  if (!mount) return;
+  throw new AppProblem(
+    `Something is mounted at ${mount}, inside the data of this app. Mount it outside of SnakeDen's folder, and use its path in the Compose file.`,
+  );
 }
 
 const isBtrfs = (path: string) => statfsSync(path).type === btrfs;

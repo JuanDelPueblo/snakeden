@@ -78,6 +78,7 @@ class SavedMachine {
     rmSync(home.root, { recursive: true });
     copyAll(this.copy, home.root);
     home.docker.running = structuredClone(this.running);
+    home.docker.stopping.clear();
     home.docker.images.clear();
     for (const image of this.images) home.docker.images.add(image);
     home.openPorts.clear();
@@ -95,10 +96,12 @@ async function dieAt(
     docker: killer.docker(home.docker),
     atPoint: (name) => killer.moment(name),
   });
+  home.docker.whileStopping = () => killer.moment("while stopping");
   const ended = await Promise.race([
     work(engine).catch(() => {}),
     killer.killed.promise,
   ]);
+  home.docker.whileStopping = async () => {};
   return ended === "killed" && killer.moments;
 }
 
@@ -106,6 +109,10 @@ async function dieAt(
 function versionNow(): string {
   const paths = home.layout.app("wiki");
   const state = home.state("wiki");
+  // What Docker was told to stop before the kill ends in any case.
+  if (home.docker.stopping.has("wiki")) {
+    home.docker.change("wiki", { state: "exited" });
+  }
   expect(state.change).toBeUndefined();
   for (const place of ["apps", "deployed", "secrets"]) {
     const names = allIn(join(home.root, place));

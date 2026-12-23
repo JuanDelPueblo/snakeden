@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DockerError } from "../docker/types.ts";
 import { run, type Run } from "../run.ts";
 import {
   allIn,
@@ -56,7 +57,13 @@ test("installs an app and then a new version of it", async () => {
   const steps: string[] = [];
   const first = home.repo.save("wiki", wiki("1"));
   expect(await home.engine.check()).toMatchObject([
-    { id: "wiki", state: "missing", changes: { commit: first } },
+    {
+      ...{ id: "wiki", state: "missing", changes: { commit: first } },
+      files: [
+        ...["app.toml", "compose.yaml", "secrets.env", "secrets/key.pem"],
+        ...["traefik.yaml", "wiki.conf"],
+      ],
+    },
   ]);
   const step = (title: string) => steps.push(title);
   const result = await home.engine.deploy("wiki", first, {}, step);
@@ -326,6 +333,7 @@ test("says what Git has that isn't deployed", async () => {
     id: "wiki",
     state: "running",
     goneFromGit: true,
+    files: expect.arrayContaining(["compose.yaml", "app.toml"]),
   });
 });
 
@@ -377,7 +385,7 @@ test("an undo brings back data and version, and can be undone", async () => {
 });
 
 test("keeps a few snapshots and the image from before", async () => {
-  home.start({ keep: { snapshots: { count: 2, days: 14 } } });
+  home.start({ keepSnapshots: { count: 2, days: 14 } });
   for (const tag of ["1", "2", "3", "4"]) await deploy(tag);
   const images = (await report()).snapshots.map(({ images }) => images[0]);
   expect(images).toMatchObject([{ image: "wiki:3" }, { image: "wiki:2" }]);
@@ -386,7 +394,7 @@ test("keeps a few snapshots and the image from before", async () => {
   ]);
 
   // The last one stays, however old it is.
-  home.start({ keep: { snapshots: { count: 2, days: -1 } } });
+  home.start({ keepSnapshots: { count: 2, days: -1 } });
   await deploy("5");
   expect((await report()).snapshots).toHaveLength(1);
   // An image from before is downloaded again when it is needed.
@@ -572,9 +580,7 @@ test("no secret gets into what people see", async () => {
   await deploy("1");
   const secrets = { "secrets.env": fakeSecret({ PASSWORD: "very-secret" }) };
   spyOn(home.docker, "up").mockRejectedValueOnce(
-    new (await import("../docker/types.ts")).DockerError(
-      "invalid value very-secret for web",
-    ),
+    new DockerError("invalid value very-secret for web"),
   );
   await expect(deploy("2", secrets)).rejects.toThrow("invalid value ••• for");
   expect(JSON.stringify(await home.engine.list())).not.toContain("very-secret");
@@ -596,4 +602,24 @@ test("a token never shows, and the folder is closed to others", async () => {
   complain.mockRestore();
   expect(seen.join()).toContain("credential.https://git.invalid.helper");
   expect(seen.join()).not.toContain("very-secret-token");
+});
+
+test("looks after an app as soon as Docker answers", async () => {
+  await deploy("1");
+  home.docker.running.clear();
+  const complain = spyOn(console, "error").mockImplementation(() => {});
+  const broken = spyOn(home.docker, "containers").mockRejectedValue(
+    new DockerError("Docker doesn't answer on this machine."),
+  );
+  await home.start().recover();
+  expect(await report()).toMatchObject({
+    ...{ state: "unknown", problem: "Docker doesn't answer on this machine." },
+  });
+  broken.mockRestore();
+  complain.mockRestore();
+  const ended = new AbortController();
+  await home.engine.watch(([app]) => {
+    if (app?.state === "running" && !app.busy) ended.abort();
+  }, ended.signal);
+  expectVersion("1");
 });

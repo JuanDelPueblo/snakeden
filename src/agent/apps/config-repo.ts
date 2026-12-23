@@ -87,6 +87,12 @@ export class ConfigRepo {
     return type === "tree" ? id : undefined;
   }
 
+  /** The paths of all files in a folder. Empty when this copy doesn't have it. */
+  async filesIn(folder: string): Promise<string[]> {
+    if (!(await this.has(folder))) return [];
+    return (await this.entries(folder)).map(({ path }) => path).sort();
+  }
+
   /** The folders in a folder that have a file with this name, and what names their content. */
   async foldersWith(
     commit: string,
@@ -110,9 +116,9 @@ export class ConfigRepo {
     );
   }
 
-  /** The text of a file, or undefined when it isn't there. */
-  async text(commit: string, path: string): Promise<string | undefined> {
-    const id = await this.find(`${commit}:${path}`);
+  /** The text of a file at a commit or in a folder, or undefined when it isn't there. */
+  async text(within: string, path: string): Promise<string | undefined> {
+    const id = await this.find(`${within}:${path}`);
     return id && (await this.git(["cat-file", "blob", id]));
   }
 
@@ -197,11 +203,12 @@ export class ConfigRepo {
   /** Keeps what is deployed from being cleaned up when the history of the main branch is replaced. */
   async keep(app: string, commit: string | undefined): Promise<void> {
     const reference = `refs/deployed/${app}`;
-    await this.git(
-      commit
-        ? ["update-ref", reference, commit]
-        : ["update-ref", "-d", reference],
-    );
+    // A copy that was made anew may not have it any more.
+    if (commit && (await this.find(`${commit}^{commit}`))) {
+      await this.git(["update-ref", reference, commit]);
+    } else if (existsSync(this.options.folder)) {
+      await this.git(["update-ref", "-d", reference]);
+    }
   }
 
   async has(id: string): Promise<boolean> {

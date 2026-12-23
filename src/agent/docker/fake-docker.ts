@@ -31,6 +31,8 @@ export class FakeDocker implements Docker {
   readonly facts = new Map<string, Image>();
   /** The exit codes of automations, by service. */
   readonly codes = new Map<string, number>();
+  /** Projects whose containers look as if they ran, but Docker has already told them to end. */
+  readonly stopping = new Set<string>();
   private number = 0;
   private tell: ((project: string | undefined) => void) | undefined;
 
@@ -157,7 +159,8 @@ export class FakeDocker implements Docker {
         (one) => one.service === name && one.image === image,
       );
       if (same?.state === "running") {
-        now.push(same);
+        const end = { state: "exited", exitCode: 143 } as const;
+        now.push(this.stopping.has(project.name) ? { ...same, ...end } : same);
         continue;
       }
       if (image.endsWith("-refuses")) {
@@ -171,6 +174,7 @@ export class FakeDocker implements Docker {
         ...{ id: `${++this.number}`, name: `${project.name}-${name}-1` },
         ...{ project: project.name, service: name, isOneOff: false, image },
         ...behaviourOf(behaviour),
+        hasFailed: false,
         comesBack: restart !== "no",
         startedAt: new Date(0).toISOString(),
         networks: [],
@@ -190,8 +194,14 @@ export class FakeDocker implements Docker {
     return image;
   }
 
+  /** Called while containers are being stopped. */
+  whileStopping = async () => {};
+
   async down(project: string): Promise<void> {
     this.calls.push(`down ${project}`);
+    this.stopping.add(project);
+    await this.whileStopping();
+    this.stopping.delete(project);
     this.running.delete(project);
   }
 

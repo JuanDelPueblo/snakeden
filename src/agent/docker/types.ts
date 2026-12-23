@@ -102,6 +102,8 @@ export type Container = {
   /** Missing without a health check. */
   health?: "starting" | "healthy" | "unhealthy";
   exitCode: number;
+  /** Docker itself couldn't start it. */
+  hasFailed: boolean;
   restarts: number;
   /** Whether Docker starts it again when it ends. */
   comesBack: boolean;

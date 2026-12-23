@@ -132,6 +132,11 @@ export type AppReport = {
   changes?: AppChanges;
   /** Git doesn't have it any more. It runs until somebody removes it. */
   goneFromGit?: true;
+  /**
+   * The paths of the files in its folder in Git, or in the deployed folder when Git doesn't have it any
+   * more. Sorted, and 200 at the most.
+   */
+  files: string[];
   /** Newest first. */
   snapshots: SnapshotReport[];
   /** How much space its data takes. It can be a day old. */
@@ -220,10 +225,10 @@ export type AppPlan = {
   ports: { from: number; to: number; protocol: "tcp" | "udp" }[];
   /** Where Traefik must reach it when it is healthy, and which server Traefik asks then. */
   addresses: { host: string; path: string; server?: string }[];
-  /** The image of each service, as the Compose file has it. */
-  images: { service: string; image: string }[];
   /** Who owns a file from secrets/. Root, for one that isn't here. */
   secretOwners: Record<string, { user: number; group: number }>;
+  /** Who owns new folders in its data and cache. Without one, that's who its containers run as. */
+  owner?: { user: number; group: number };
 };
 
 /** What the files say about the app for people and for the den. */

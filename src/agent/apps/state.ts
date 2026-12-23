@@ -107,6 +107,8 @@ const parseState = object({
   deployed: optional(parseVersion),
   /** Somebody has stopped it. */
   stopped: optional(flag),
+  /** It is being stopped to be started again. */
+  restarts: optional(flag),
   /** The mount point that was missing when it should have started. */
   waitsFor: optional(path),
   change: optional(parseChange),

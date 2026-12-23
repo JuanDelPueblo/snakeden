@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { YAML } from "bun";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Container } from "../docker/types.ts";
 import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
+import { composeFile, isName } from "./layout.ts";
 import type { PrepareOptions } from "./prepare.ts";
 import { missingMount, missingWords, readPlan } from "./prepare.ts";
 import type { Snapshots } from "./snapshots.ts";
@@ -40,6 +42,8 @@ export class Reports {
   private inGit?: InGit;
   /** Two folders always differ in the same way, so each pair is only compared once. */
   private readonly comparisons = new Map<string, Comparison>();
+  /** By the name of the folder, which always holds the same. */
+  private readonly files = new Map<string, string[]>();
   private readonly lastCpu = new Map<string, { at: number; used: number }>();
   /** Apps whose containers may have changed. "*" stands for all of them. */
   private readonly stale = new Set<string>();
@@ -62,7 +66,7 @@ export class Reports {
   async watch(
     tell: (apps: AppReport[]) => void,
     signal: AbortSignal,
-    lookAfter: () => Promise<void>,
+    lookAfter: () => void,
   ): Promise<void> {
     const stopped = new Promise<void>((resolve) => {
       if (signal.aborted) resolve();
@@ -70,11 +74,11 @@ export class Reports {
     });
     void this.listen(signal);
     const clock = setInterval(() => {
-      void lookAfter();
+      lookAfter();
       // A line to Docker can be silent for another reason than that nothing happens.
       this.wake();
     }, lookAfterMs);
-    void lookAfter();
+    lookAfter();
     let told = "";
     let containers: Map<string, Container[]> | undefined;
     this.wake();
@@ -172,7 +176,8 @@ export class Reports {
     const commit = await repo.head();
     if (!commit) return undefined;
     if (this.inGit?.commit !== commit) {
-      const folders = await repo.foldersWith(commit, machine, "compose.yaml");
+      const all = await repo.foldersWith(commit, machine, composeFile);
+      const folders = new Map([...all].filter(([app]) => isName(app)));
       this.inGit = { commit, folders };
     }
     return this.inGit;
@@ -194,7 +199,7 @@ export class Reports {
         if (!(error instanceof AppProblem)) console.error(`${app}:`, error);
         reports.push({
           ...{ id: app, state: "unknown", services: [], about: aboutOf(app) },
-          ...{ snapshots: [], history: [] },
+          ...{ files: [], snapshots: [], history: [] },
           problem:
             error instanceof AppProblem
               ? error.message
@@ -214,7 +219,7 @@ export class Reports {
     const { deployed, stopped, change, history, data } = state;
     const folder = git?.folders.get(app);
     // It was removed here and in Git.
-    if (!deployed && !folder && !this.options.busy.has(app)) return undefined;
+    if (!deployed && !folder) return undefined;
     const compared =
       folder && folder !== deployed?.folder
         ? await this.compare(app, deployed, git!.commit, folder)
@@ -248,6 +253,7 @@ export class Reports {
         },
       }),
       ...(git && deployed && !folder && { goneFromGit: true }),
+      files: await this.filesOf(folder ?? deployed!.folder),
       snapshots: this.snapshotsOf(app, change?.snapshot),
       ...(data?.bytes !== undefined && {
         data: { bytes: data.bytes, measuredAt: data.measuredAt },
@@ -265,6 +271,16 @@ export class Reports {
     if (!containers) return "Docker doesn't answer on this machine.";
     const missing = !stopped && missingMount(deployed, this.options.isMounted);
     return missing ? missingWords(missing) : undefined;
+  }
+
+  private async filesOf(folder: string): Promise<string[]> {
+    const known = this.files.get(folder);
+    if (known) return known;
+    const files = (await this.options.repo.filesIn(folder)).slice(0, 200);
+    if (this.files.size > 500) this.files.clear();
+    // Without any, this copy of the repo may only not have it yet.
+    if (files.length > 0) this.files.set(folder, files);
+    return files;
   }
 
   private snapshotsOf(app: string, unfinished: string | undefined) {
@@ -296,13 +312,14 @@ export class Reports {
     if (known) return known;
     const { repo } = this.options;
     const plan = await readPlan(this.options, app, commit, folder);
+    const compose = await repo.text(folder, composeFile);
     const from = deployed?.folder ?? emptyTree;
     const isThere = !deployed || (await repo.has(from));
     const comparison: Comparison = {
       ...{ id, folder, about: plan.about, problems: plan.problems },
       // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
       files: isThere ? await repo.compare(from, folder) : [],
-      images: compareImages(deployed?.services ?? [], plan.images),
+      images: compareImages(deployed?.services ?? [], imagesIn(compose)),
     };
     if (this.comparisons.size > 200) this.comparisons.clear();
     this.comparisons.set(`${app} ${id}`, comparison);
@@ -324,12 +341,27 @@ const aboutOf = (app: string): AppAbout => ({
   ...{ name: app, links: [], updates: "ask", jobs: [] },
 });
 
+/** The image of each service, as the Compose file has it. Empty when it can't be read. */
+function imagesIn(compose = ""): Map<string, string> {
+  const images = new Map<string, string>();
+  try {
+    const { services } = YAML.parse(compose) as {
+      services: Record<string, { image?: unknown }>;
+    };
+    for (const [service, { image }] of Object.entries(services)) {
+      if (typeof image === "string") images.set(service, image);
+    }
+  } catch {
+    // The checks say what is wrong with it.
+  }
+  return images;
+}
+
 function compareImages(
   before: Version["services"],
-  after: { service: string; image: string }[],
+  to: Map<string, string>,
 ): AppChanges["images"] {
   const from = new Map(before.map(({ name, image }) => [name, image]));
-  const to = new Map(after.map(({ service, image }) => [service, image]));
   return [...new Set([...from.keys(), ...to.keys()])]
     .filter((service) => from.get(service) !== to.get(service))
     .map((service) => {

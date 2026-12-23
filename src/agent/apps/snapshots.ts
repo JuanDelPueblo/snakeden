@@ -37,7 +37,6 @@ export class Snapshots {
   async take(app: string, snapshot: Snapshot): Promise<void> {
     const paths = this.layout.app(app);
     const target = this.folder(app, snapshot.id);
-    await this.remove(app, snapshot.id);
     await mkdir(target, { recursive: true, mode: 0o700 });
     for (const [name, from] of [
       ["folder", paths.folder],
@@ -55,8 +54,8 @@ export class Snapshots {
    * Puts everything back as it was. Whatever is there now is gone afterwards. After a kill, it can start
    * again from the beginning.
    */
-  async restore(app: string, id: string): Promise<Snapshot> {
-    const snapshot = this.require(app, id);
+  async restore(app: string, id: string): Promise<void> {
+    this.require(app, id);
     const paths = this.layout.app(app);
     const source = this.folder(app, id);
     // The space for the copy may only be there when the old data is gone.
@@ -77,17 +76,12 @@ export class Snapshots {
       await rename(next, now);
     }
     await this.volumes.sync(this.layout.root);
-    return snapshot;
   }
 
   /** The files and secrets of a snapshot, to look at them before it is used. */
   contents(app: string, id: string): { folder: string; secrets: string } {
     const source = this.folder(app, id);
     return { folder: join(source, "folder"), secrets: join(source, "secrets") };
-  }
-
-  has(app: string, id: string): boolean {
-    return this.read(app, id) !== undefined;
   }
 
   require(app: string, id: string): Snapshot {
