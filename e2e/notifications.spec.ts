@@ -446,26 +446,23 @@ test("a topic is added, tested, muted and removed", async ({ page }, {
   const row = card.getByRole("listitem").filter({ hasText: topic });
   await expect(row).toContainText("No messages yet");
 
+  await row.getByRole("button", { name: "Connect an app" }).click();
+  const connect = page.getByRole("dialog", {
+    name: `Send messages to ${topic}`,
+  });
+  await expect(connect).toContainText(`https://ntfy.example.com/${topic}`);
+  await connect.getByRole("button", { name: "Close" }).click();
+
+  const isOn = row.getByRole("switch", { name: `Notifications for ${topic}` });
+  await isOn.click();
+  await expect(isOn).not.toBeChecked();
   const more = row.getByRole("button", { name: `More for ${topic}` });
   await more.click();
   await page.getByRole("menuitem", { name: "Send test message" }).click();
   await expect(page.getByText(`Test message sent to ${topic}`)).toBeVisible();
   await expect(row).toContainText("Last message");
-
-  const isOn = row.getByRole("switch", { name: `Notifications for ${topic}` });
-  await isOn.click();
-  await expect(isOn).not.toBeChecked();
   await page.reload();
   await expect(isOn).not.toBeChecked();
-
-  await more.click();
-  await page.getByRole("menuitem", { name: "Connect an app" }).click();
-  const connect = page.getByRole("dialog", {
-    name: `Send messages to ${topic}`,
-  });
-  await expect(connect).toContainText("https://ntfy.example.com");
-  await expect(connect).toContainText(`https://ntfy.example.com/${topic}`);
-  await connect.getByRole("button", { name: "Close" }).click();
 
   await more.click();
   await page.getByRole("menuitem", { name: "Remove topic" }).click();

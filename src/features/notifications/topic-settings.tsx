@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
+import { TextButton } from "@/web/components/text-link.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useCloseOnBack } from "@/web/navigation.ts";
@@ -190,7 +191,10 @@ function TopicRow({
             Last message <RelativeTime at={lastAt} />
           </>
         ) : (
-          "No messages yet"
+          <>
+            No messages yet.{" "}
+            <TextButton onClick={() => onConnect()}>Connect an app</TextButton>
+          </>
         )
       }
       actions={
@@ -263,11 +267,6 @@ function AddDialog({
     try {
       onChange(await send<Settings>(topicsPath, { name }));
       change(false);
-      toast.add({
-        type: "success",
-        title: `Following ${name}`,
-        description: "Its menu shows how to connect an app.",
-      });
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
       setProblem(error.message);

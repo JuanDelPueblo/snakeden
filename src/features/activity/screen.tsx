@@ -25,7 +25,11 @@ export default function ActivityScreen() {
           !isHome && (
             <Link
               href="/settings#notifications"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
+              className={buttonVariants({
+                variant: "outline",
+                size: "sm",
+                className: "max-sm:min-w-11",
+              })}
             >
               <SettingsIcon aria-hidden />
               <span className="max-sm:sr-only">Notification settings</span>
