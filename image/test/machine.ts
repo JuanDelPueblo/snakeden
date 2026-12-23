@@ -1,16 +1,23 @@
 /**
- * The part of the agent that makes a machine what its machine.toml says, as a program for the proof in
- * prove-machine.sh. The real agent gets the file from Git and asks the den whether it still answers.
+ * Parts of the agent as a program for the proofs, through agent.sh. The real agent gets machine.toml from
+ * Git and asks the den whether it still answers.
  *
  *   machine look|apply|recover|repair|tend|state [ROUTER]
+ *   machine save VM | undo VM STATE | delete VM [disk] | console VM
+ *   machine updates
  *
  * It reads machine.toml and secrets.env in /root/config.
  */
 import { readFileSync } from "node:fs";
+import { bootcUpdater } from "../../src/agent/bootc.ts";
+import { LastLook } from "../../src/agent/last-look.ts";
+import { systemPaths } from "../../src/agent/machine/files.ts";
 import { createMachineSettings } from "../../src/agent/machine/settings.ts";
 import { run } from "../../src/agent/run.ts";
+import { VmConsoles } from "../../src/agent/vm-console.ts";
 
-const [command = "look", router = "10.0.2.2"] = process.argv.slice(2);
+const [command = "look", first = "", second = ""] = process.argv.slice(2);
+const router = /^[\d.]+$/.test(first) ? first : "10.0.2.2";
 const read = (name: string) => readFileSync(`/root/config/${name}`, "utf8");
 
 const settings = createMachineSettings({
@@ -39,8 +46,46 @@ const actions: Record<string, () => Promise<unknown>> = {
   repair: () => settings.repair(step),
   tend: () => settings.tend(),
   state: () => settings.state(),
+  save: () => settings.saveVm(first),
+  undo: () => settings.undoVm(first, second, step),
+  delete: () => settings.deleteVm(first, second === "disk"),
+  console: async () => ({ text: await readConsole(first) }),
+  updates: readUpdates,
 };
+
+/** What the console shows after somebody has pressed Enter. */
+async function readConsole(vm: string): Promise<string> {
+  let text = "";
+  const consoles = new VmConsoles({
+    socket: systemPaths.incus,
+    open: (name, size) => settings.openConsole(name, size),
+    send(message) {
+      if (message.type === "console") text += atob(message.data);
+      if (message.type === "console-end") text += message.problem ?? "";
+    },
+    waitingBytes: () => 0,
+  });
+  await consoles.start("one", vm, { columns: 80, rows: 24 });
+  for (let tries = 0; tries < 60 && !/login: /.test(text); tries++) {
+    consoles.input("one", btoa("\r"));
+    await Bun.sleep(1000);
+  }
+  consoles.stop("one");
+  return text;
+}
+
+/** What the agent knows about the versions of the system. */
+async function readUpdates() {
+  const look = new LastLook("/var/tmp/updates");
+  const updater = bootcUpdater({ look });
+  return {
+    found: await updater.findUpdates(true),
+    previous: await updater.previous(),
+    lost: await updater.lostDownload(),
+  };
+}
+
 const action = actions[command];
 if (!action) throw new Error(`There is no command ${command}`);
-console.log(JSON.stringify(await action(), null, 2));
+console.log(JSON.stringify((await action()) ?? {}, null, 2));
 process.exit(0);
