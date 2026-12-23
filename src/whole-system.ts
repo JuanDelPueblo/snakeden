@@ -174,6 +174,13 @@ export async function wholeSystem(
     },
     /** Lets no container start until the answer is called. */
     holdDocker: () => system.hold("wait"),
+    /** The same for backups, which copy everything in a moment otherwise. */
+    holdBackups: () => system.hold("backup-waits"),
+    get<T>(path: string): Promise<T> {
+      return fetch(origin + path, { headers: { cookie } }).then(
+        (response) => response.json() as Promise<T>,
+      );
+    },
     /** The same for automations. */
     holdJobs: () => system.hold("job-waits"),
     hold(name: string) {

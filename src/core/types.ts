@@ -352,6 +352,106 @@ export type Disk = {
   temperatureC?: number;
 };
 
+/** What a machine copies to other places, and where. There is one entry for each machine that can do it. */
+export type MachineBackups = {
+  /** That of the machine. */
+  id: string;
+  machineId: string;
+  /** Why there are fewer than somebody has asked for. */
+  problem?: string;
+  /** Where the copies go. Empty until somebody has set up the first one. */
+  targets: BackupTarget[];
+  /** Everything that could be lost, also what has no backup. */
+  items: BackupItem[];
+  /** There is a password for the backups already, which all targets of the machine share. */
+  hasPassword: boolean;
+  /** Pools that a copy could go to. */
+  pools: string[];
+  /** Disks that somebody has plugged in and that nothing uses. */
+  disks: { uuid: string; name: string; sizeBytes: number }[];
+};
+
+export type BackupTarget = {
+  /** "<machine id>/<name>" */
+  id: string;
+  /** For example "Google Drive". */
+  name: string;
+  kind: "cloud" | "server" | "folder" | "disk";
+  /** What runs now. */
+  busy?: { step: string; startedAt: string };
+  /** The last time that everything was copied without a problem, as an ISO date. */
+  goodAt?: string;
+  last?: {
+    at: string;
+    succeeded: boolean;
+    /** Somebody or a restart has ended it. */
+    interrupted?: true;
+    message?: string;
+  };
+  /** ISO date. Missing for a disk that somebody has to plug in. */
+  nextAt?: string;
+  /** Only for a disk that somebody plugs in. */
+  disk?: { isThere: boolean; seenAt?: string; mayBeRemoved: boolean };
+  /** What the backups take there. */
+  bytes?: number;
+  freeBytes?: number;
+  /** When all of it was last read again, as an ISO date. */
+  checkedAt?: string;
+  /** The last try to restore something from it. */
+  test?: { at: string; succeeded: boolean; message: string };
+  problems: BackupProblem[];
+};
+
+export type BackupProblem = {
+  kind: "late" | "failed" | "damaged" | "test" | "away" | "clock";
+  /** What is wrong and what to do. */
+  text: string;
+  /** Backups with a date that can't be right. They can be deleted. */
+  backups?: string[];
+};
+
+/** What is copied and restored as one. */
+export type BackupItem = {
+  /** "app:wiki", "folder:/mnt/tank/photos", "vm:dev" or "machine" */
+  id: string;
+  kind: "app" | "folder" | "vm" | "machine";
+  name: string;
+  /** Set for an app that is on the machine. */
+  appId?: string;
+  /** The newest good copy in each place that it goes to. */
+  copies: { target: string; at?: string; bytes?: number }[];
+  /** Somebody has decided that it needs none. */
+  isLeftOut?: true;
+  /** Why it can't be copied now. */
+  problem?: string;
+  /** What isn't in the copies, although somebody may think so. */
+  note?: string;
+};
+
+/** One copy of one item, as a target has listed it. */
+export type Backup = {
+  id: string;
+  target: string;
+  /** ISO date */
+  at: string;
+  /** That of the `BackupItem`. */
+  item: string;
+  bytes?: number;
+  files?: number;
+  /** Something is missing in it. */
+  isIncomplete?: true;
+  /** Its date can't be right. */
+  isFromFuture?: true;
+};
+
+/** Something in a folder of a backup. */
+export type BackupEntry = {
+  name: string;
+  kind: "file" | "folder" | "other";
+  bytes?: number;
+  changedAt?: string;
+};
+
 export type Level = "info" | "warning" | "critical";
 
 /** A problem that exists now. It disappears when its source says that it is over. */
@@ -369,6 +469,7 @@ export type Alert = {
   vmId?: string;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
+  isAboutBackups?: true;
   source: ConnectionId;
   level: Level;
   title: string;
@@ -453,6 +554,7 @@ export type DenState = {
   pools: Pool[];
   shares: Share[];
   snapshots: SnapshotSchedule[];
+  backups: MachineBackups[];
   alerts: Alert[];
   automations: Automation[];
   configSources: ConfigSource[];
@@ -474,7 +576,14 @@ export type NotificationCount = {
   diskIsFull?: true;
 };
 
-export type TargetKind = "app" | "vm" | "automation" | "config" | "machine";
+export type TargetKind =
+  | "app"
+  | "vm"
+  | "automation"
+  | "config"
+  | "machine"
+  /** `id` is that of a `BackupTarget`. */
+  | "backup";
 
 /** One change that SnakeDen made or is making. Every change goes through this. */
 export type Operation = {
@@ -494,6 +603,8 @@ export type Operation = {
   problem?: string;
   /** Takes the place of the usual words when it failed only in part. */
   outcome?: string;
+  /** Nothing has changed yet. Whoever wants it anyway agrees to exactly this. */
+  asks?: string;
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
 };

@@ -1,3 +1,4 @@
+import { Problem } from "../../core/drivers.ts";
 import type {
   Alert,
   Level,
@@ -5,7 +6,9 @@ import type {
   Pool,
   Usage,
 } from "../../core/types.ts";
+import { aboutBackups } from "./backups.ts";
 import type {
+  BackupsState,
   DiskReport,
   OwnState,
   Report,
@@ -36,6 +39,7 @@ export function alertsOf(
   isCopied: boolean,
   apps?: ReportedApp[],
   own?: OwnState,
+  backups?: BackupsState,
 ) => Alert[] {
   let before = new Map<string, { level: Level; since: string }>();
   /** The alerts that the den shows, by key. */
@@ -76,7 +80,7 @@ export function alertsOf(
     ];
   }
 
-  return (report, pools, isCopied, apps = [], own) => {
+  return (report, pools, isCopied, apps = [], own, backups) => {
     const now = new Date();
     const levelBefore = (key: string) => before.get(key)?.level;
     const { name } = machine;
@@ -166,6 +170,7 @@ export function alertsOf(
 
     found.push(...aboutApps(machine, apps));
     if (own) found.push(...aboutMachine(machine, own, report, pools, now));
+    if (backups) found.push(...aboutBackups(machine, backups));
 
     // `since` belongs to the problem, also when it gets worse.
     const known = before;
@@ -254,6 +259,18 @@ export const copiedTitle = (name: string) =>
 export const copiedProblem = (name: string) =>
   `Nothing can be changed while two copies of ${name} are running.`;
 export const copiedAdvice = "Add the copy as a new machine, with another name.";
+/** Two machines with one key answer in turns, so nobody knows which one a change would reach. */
+export function requireSingle({
+  isCopied,
+  name,
+}: {
+  isCopied: boolean;
+  name: string;
+}): void {
+  if (isCopied) {
+    throw new Problem(`${copiedProblem(name)} ${copiedAdvice}`, 409);
+  }
+}
 
 function heatLevel(
   { temperatureC, hottestC, kind }: DiskReport,

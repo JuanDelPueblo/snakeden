@@ -10,6 +10,7 @@ import type {
   Bookmark,
   ConfigSource,
   Machine,
+  MachineBackups,
   MachineSystem,
   Pool,
   RunState,
@@ -18,6 +19,7 @@ import type {
   SystemDisk,
   Vm,
 } from "../../core/types.ts";
+import { sampleBackups } from "./backups.ts";
 import { fileOf, filesOf } from "./files.ts";
 import {
   calmUps,
@@ -39,6 +41,7 @@ export type Homelab = {
   pools: Pool[];
   shares: Share[];
   snapshots: SnapshotSchedule[];
+  backups: MachineBackups[];
   alerts: Alert[];
   storageAlerts: Alert[];
   automations: Automation[];
@@ -91,6 +94,9 @@ export function buildHomelab(kind: SampleKind): Homelab {
       pools: [],
       shares: [],
       snapshots: [],
+      backups: sampleBackups([home], [], true).map((one) => ({
+        ...{ ...one, hasPassword: false, targets: [], items: [] },
+      })),
       alerts: [],
       storageAlerts: [],
       automations: [],
@@ -160,6 +166,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     pools: pools(),
     shares: sampleShares(home),
     snapshots: sampleSnapshots(home),
+    backups: sampleBackups([home, cloud, garage], allApps, kind === "calm"),
     alerts: alerts(),
     storageAlerts: storageAlerts(),
     automations: automations(),

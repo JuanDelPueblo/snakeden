@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { Problem } from "../../core/drivers.ts";
+import { NeedsAgreement, Problem } from "../../core/drivers.ts";
 import type {
   AppsState,
   ConfigAccess,
   DenMessage,
   AgentMessage,
+  BackupsState,
   Job,
   LogLine,
   OwnState,
@@ -12,7 +13,7 @@ import type {
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { tidy, tidyApps, tidyOwn } from "./report.ts";
+import { tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -56,7 +57,12 @@ type LogReader = {
   end: (problem?: Problem) => void;
 };
 
-export type LinkEvent = "report" | "apps" | "own" | "lost";
+type Answer = Extract<
+  AgentMessage,
+  { type: "sealed" | "listed-backups" | "backup-entries" | "sealed-backup" }
+>;
+
+export type LinkEvent = "report" | "apps" | "own" | "backups" | "lost";
 
 /** An agent that fails over and over makes a new number each time. */
 const mostRuns = 100;
@@ -74,6 +80,8 @@ export class Link {
   apps: AppsState | undefined;
   /** What it last said about itself, on the clock of the den. */
   own: OwnState | undefined;
+  /** The same about its backups. */
+  backups: BackupsState | undefined;
   /** What each app that runs needed a moment ago. */
   usage: ReadonlyMap<string, { cores?: number; memoryBytes: number }> =
     new Map();
@@ -91,8 +99,8 @@ export class Link {
   private pause: Timer | undefined;
   private readonly waiting = new Map<string, Waiting>();
   private readonly readers = new Map<string, LogReader>();
-  /** Those who wait for an encrypted file. */
-  private readonly sealed = new Map<string, (text: string) => void>();
+  /** Those who wait for an answer that is more than a success. */
+  private readonly answers = new Map<string, (answer: Answer) => void>();
   private readonly listeners = new Set<(event: LinkEvent) => void>();
   /** The processes of the agent that have connected, the last one at the end. */
   private runs: string[] = [];
@@ -198,8 +206,13 @@ export class Link {
         reader?.end(message.problem ? new Problem(message.problem) : undefined);
       return;
     }
-    if (message.type === "sealed") {
-      this.sealed.get(message.id)?.(message.text);
+    if (message.type === "backups") {
+      this.backups = tidyBackups(message.backups);
+      this.tell("backups");
+      return;
+    }
+    if (message.type !== "report") {
+      this.answers.get(message.id)?.(message);
       return;
     }
     const { report } = message;
@@ -273,21 +286,22 @@ export class Link {
     }
   }
 
-  /** The machine puts secrets into a file, because only it can open the ones that are there. */
-  async seal(
-    request: Extract<Request, { kind: "seal-secrets" }>,
+  /** Sends a request whose answer comes as a message of this type. */
+  async ask<T extends Answer["type"]>(
+    request: Request,
+    type: T,
     options: Follow,
-  ): Promise<string> {
+  ): Promise<Extract<Answer, { type: T }>> {
     const id = randomUUID();
-    let answer: string | undefined;
-    this.sealed.set(id, (text) => (answer = text));
+    let answer: Answer | undefined;
+    this.answers.set(id, (given) => (answer = given));
     try {
       await this.request(request, options, id).done;
     } finally {
-      this.sealed.delete(id);
+      this.answers.delete(id);
     }
-    if (answer === undefined) throw new Problem(options.late, 502);
-    return answer;
+    if (answer?.type !== type) throw new Problem(options.late, 502);
+    return answer as Extract<Answer, { type: T }>;
   }
 
   /** Waits for the end of a request. Without a line, another den has sent it. */
@@ -406,7 +420,7 @@ export class Link {
     }
   }
 
-  private hearJob({ id, status, step, problem, note }: Job): void {
+  private hearJob({ id, status, step, problem, note, asks }: Job): void {
     if (status === "failed") {
       const why = problem ?? `${this.name} can't do that.`;
       this.readers.get(id)?.end(new Problem(why));
@@ -420,9 +434,8 @@ export class Link {
       waiting.settle();
     }
     if (status === "failed") {
-      waiting.settle(
-        new Problem(problem ?? `${this.name} couldn't do that. Try again.`),
-      );
+      const why = problem ?? `${this.name} couldn't do that. Try again.`;
+      waiting.settle(asks ? new NeedsAgreement(asks, why) : new Problem(why));
     }
   }
 

@@ -14,7 +14,7 @@ import type {
   AppsState,
   ReportedApp,
 } from "../../agent/protocol.ts";
-import { copiedAdvice, copiedProblem } from "./alerts.ts";
+import { requireSingle } from "./alerts.ts";
 import {
   appIdOf,
   changeOf,
@@ -32,13 +32,6 @@ const verbs = { add: "Adding", change: "Changing", remove: "Removing" };
 
 type Changes = NonNullable<ReportedApp["changes"]>;
 type Actions = Omit<AppsDriver, "id" | "name" | "run">;
-
-/** Two machines with one key answer in turns, so nobody knows which one a change would reach. */
-function requireSingle({ isCopied, name }: Link): void {
-  if (isCopied) {
-    throw new Problem(`${copiedProblem(name)} ${copiedAdvice}`, 409);
-  }
-}
 
 /** What the den does with the VMs of one machine. */
 export const agentVms = (
@@ -398,11 +391,12 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       const app = find(appId);
       const { commit } = state();
       if (!commit) throw link.silent();
-      const text = await link.seal(
+      const { text } = await link.ask(
         {
           ...{ kind: "seal-secrets", app: app.id },
           ...{ commit: commit.id, values },
         },
+        "sealed",
         quick(`${machine} hasn't encrypted the secrets. Try again.`),
       );
       return {

@@ -13,6 +13,7 @@ import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, Machine } from "../../core/types.ts";
+import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
@@ -59,6 +60,7 @@ export function sampleHomelab(
     drivers: [
       apps,
       storageDriver(homelab, wait),
+      backupsDriver(homelab, wait, () => apps.publish()),
       ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],

@@ -1,5 +1,10 @@
 import type { MachineSystem, Pool } from "../../core/types.ts";
-import type { AppsState, OwnState, Report } from "../../agent/protocol.ts";
+import type {
+  AppsState,
+  BackupsState,
+  OwnState,
+  Report,
+} from "../../agent/protocol.ts";
 
 const earliest = Date.UTC(2000, 0);
 
@@ -83,6 +88,54 @@ export function tidyOwn(state: OwnState): OwnState {
     vms: unique(state.vms, ({ name }) => name),
     news: state.news.map((one) => ({ ...one, at: move(one.at) })),
   };
+}
+
+/** The same for its backups. */
+export function tidyBackups(state: BackupsState): BackupsState {
+  const { move, moveNext } = clockOf(state.now);
+  const maybe = (date: string | undefined) => date && move(date);
+  const next = (date: string | undefined) => date && moveNext(date);
+  const busyIn = <T extends { startedAt: string }>(busy: T | undefined) =>
+    busy && { ...busy, startedAt: move(busy.startedAt) };
+  const targets = unique(state.targets, ({ name }) => name);
+  return {
+    ...state,
+    targets: targets.map((one) => ({
+      ...one,
+      busy: busyIn(one.busy),
+      goodAt: maybe(one.goodAt),
+      last: one.last && { ...one.last, endedAt: move(one.last.endedAt) },
+      nextAt: next(one.nextAt),
+      disk: one.disk && { ...one.disk, seenAt: maybe(one.disk.seenAt) },
+      checkedAt: maybe(one.checkedAt),
+      test: one.test && { ...one.test, at: move(one.test.at) },
+      alerts: unique(one.alerts, ({ kind }) => kind),
+    })),
+    items: unique(state.items, ({ item }) => itemId(item)).map((one) => ({
+      ...one,
+      backups: one.backups.map((copy) => ({ ...copy, at: maybe(copy.at) })),
+    })),
+    vms: unique(state.vms, ({ name }) => name).map((one) => ({
+      ...one,
+      busy: busyIn(one.busy),
+      goodAt: maybe(one.goodAt),
+      nextAt: next(one.nextAt),
+    })),
+  };
+}
+
+type Item = BackupsState["items"][number]["item"];
+export const itemId = (item: Item): string =>
+  item.kind === "app"
+    ? `app:${item.app}`
+    : item.kind === "folder"
+      ? `folder:${item.path}`
+      : "machine";
+export function readItemId(id: string): Item | undefined {
+  const [, kind, name = ""] = /^(app|folder):(.+)$/.exec(id) ?? [];
+  if (id === "machine") return { kind: "machine" };
+  if (kind === "app") return { kind, app: name };
+  return kind === "folder" ? { kind, path: name } : undefined;
 }
 
 /** One folder can be there for several clients. */
