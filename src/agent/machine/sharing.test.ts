@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, rmdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import type { Dataset } from "./datasets.ts";
+import { exportsFile } from "./exports.ts";
+import { networkProfiles } from "./network.ts";
+import { sharesFile } from "./shares.ts";
 import { TestMachine } from "./test-machine.ts";
 
 let machine: TestMachine;
@@ -228,4 +232,48 @@ test("a new folder never lands behind a link", async () => {
   const { changes, problems } = await machine.settings().look();
   expect(changes.map(({ title }) => title).join()).not.toContain("folder");
   expect(problems[0]?.text).toContain("would be behind a link to another one.");
+});
+
+test("a value that a check has let through still can't become a line of its own", () => {
+  const network = {
+    ...{ address: "192.0.2.10/24", gateway: "192.0.2.1", dns: [] },
+    nicOffload: true,
+  };
+  const user = { name: "sam", uid: 1000, groups: ["family"] };
+  const groups = [{ name: "family", gid: 1000 }];
+  const datasets = [{ name: "tank", mountpoint: "/mnt/tank" }] as Dataset[];
+  const exported = (path: string, client: string) =>
+    exportsFile(
+      {
+        ...{ users: [user], groups },
+        exports: [{ path, client, user: "sam" }],
+      },
+      ...([datasets, new Map()] as const),
+    );
+  expect(exported("/mnt/tank/a b", "2001:db8::7/64")).toContain(
+    '"/mnt/tank/a b" 2001:db8::/64(rw,',
+  );
+  for (const [path, client] of [
+    ["/mnt/tank", '::1]?\n"\\057etc" *(rw,no_root_squash)\n#['],
+    ["/mnt/tank", "*"],
+    ["/mnt/tank", "192.0.2.1(rw) *"],
+    ['/mnt/tank/" *(rw) "/mnt/tank', "192.0.2.1"],
+    ["/mnt/tank/a\n/etc", "192.0.2.1"],
+    ["/mnt/tank/\\057..", "192.0.2.1"],
+  ] as const) {
+    expect(() => exported(path, client)).toThrow("nothing was written");
+  }
+
+  const share = {
+    ...{ name: "Photos", path: "/mnt/tank", users: ["sam"] },
+    ...{ isWritable: true, clients: [] },
+  };
+  const shares = [{ ...share, path: "/mnt/tank/a\n  root preexec = reboot" }];
+  expect(() =>
+    sharesFile({ shares, network, snapshots: [] }, datasets, new Map()),
+  ).toThrow("nothing was written");
+  const gateway = "::1]?\n[proxy]\nmethod=1\n#[";
+  expect(() =>
+    networkProfiles({ ...network, gateway }, "02:00:00:00:00:01"),
+  ).toThrow("nothing was written");
 });

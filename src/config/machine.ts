@@ -1,3 +1,4 @@
+import { isIPv4, isIPv6 } from "node:net";
 import { posix } from "node:path";
 import { type Backup, checkBackup, readBackup } from "./backup.ts";
 import { isName, nameRule } from "./files.ts";
@@ -162,15 +163,18 @@ export const sshKeys = {
 const isPlain = (path: string) =>
   posix.normalize(path) === path && !path.endsWith("/");
 
+/**
+ * These end in files that root reads, so nothing else may pass. isIPv4 refuses a zero in front, which some
+ * programs read as an octal number. isIPv6 takes the name of a network card behind a "%".
+ */
 const isIp = (text: string) =>
-  /^\d+(\.\d+){3}$/.test(text)
-    ? text.split(".").every((part) => Number(part) < 256)
-    : text.includes(":") && URL.canParse(`http://[${text}]`);
+  isIPv4(text) || (isIPv6(text) && !text.includes("%"));
 const addresses = { is: isIp, hint: "Write an address such as 192.0.2.1." };
 const withSize = (text: string) => {
-  const [address = "", size = ""] = text.split("/");
+  const [address = "", size = "", ...rest] = text.split("/");
   const isRight =
-    /^\d+$/.test(size) &&
+    rest.length === 0 &&
+    /^[1-9]\d*$/.test(size) &&
     // A smaller number would mean half of the internet or more.
     Number(size) >= 8 &&
     Number(size) <= (address.includes(":") ? 128 : 32);
@@ -301,6 +305,8 @@ export function readMachine(text: string, report: Report): Machine {
   const backup = file.table("backup");
   if (backup) machine.backup = readBackup(backup);
   file.finish();
+  // After the others, because those say what belongs there instead.
+  file.refuseHidden();
   checkTogether(machine, report);
   return machine;
 }
