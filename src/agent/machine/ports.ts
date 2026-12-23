@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Machine } from "../../config/machine.ts";
 import { portText } from "../../config/ports.ts";
+import type { Queue } from "../apps/queue.ts";
 import type { Run } from "../run.ts";
 import { isVersion6, networkOf } from "./addresses.ts";
 import {
@@ -52,6 +53,7 @@ export function lookAtPorts(
   run: Run,
   memory: Memory,
   paths: Paths,
+  changes: Queue,
 ): Findings {
   const found: Findings = { changes: [], problems: [] };
   // No app can have a name that begins like this, and each app has a file of its own.
@@ -80,15 +82,13 @@ export function lookAtPorts(
     exact: content,
     make: async () => {
       if (rows.length > 0) await checkRules(content, run);
-      await memory.finish("ports", async () => {
+      const change = async () => {
         if (rows.length > 0) putFile(wanted);
         else removeFile(path);
-        await must(
-          run,
-          ["systemctl", "reload", "snakeden-firewall.service"],
-          "Couldn't open the ports.",
-        );
-      });
+        const reload = ["systemctl", "reload", "snakeden-firewall.service"];
+        await must(run, reload, "Couldn't open the ports.");
+      };
+      await changes.run(() => memory.finish("ports", change));
     },
   });
   return found;

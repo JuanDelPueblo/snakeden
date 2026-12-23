@@ -3,7 +3,14 @@ import { Problem } from "../../core/drivers.ts";
 import type { Api } from "../../core/http.ts";
 import type { TargetKind } from "../../core/types.ts";
 
-const kinds: TargetKind[] = ["app", "vm", "automation", "config", "machine"];
+const kinds: TargetKind[] = [
+  "app",
+  "vm",
+  "automation",
+  "config",
+  "machine",
+  "backup",
+];
 
 export function activityApi({ operations }: Den): Api {
   return {

@@ -24,12 +24,13 @@ function announceFinished() {
     }
     if (isOnScreen(operation)) continue;
     const succeeded = operation.status === "succeeded";
+    const isGood = succeeded || operation.status === "stopped";
     toast.add({
-      type: succeeded ? "success" : "error",
+      type: isGood ? "success" : "error",
       title: describeChange(operation),
       description: succeeded ? `Took ${took(operation)}.` : operation.problem,
       // A failure stays until someone has read it.
-      timeout: succeeded ? 5000 : 0,
+      timeout: isGood ? 5000 : 0,
     });
   }
 }

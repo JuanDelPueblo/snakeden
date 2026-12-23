@@ -4,6 +4,8 @@ import type {
   AppAction,
   AppUpdate,
   Automation,
+  Backup,
+  BackupEntry,
   Bookmark,
   ConfigSource,
   Connection,
@@ -11,8 +13,11 @@ import type {
   Link,
   LogLine,
   Machine,
+  MachineBackups,
   OtherChanges,
   Pool,
+  Share,
+  SnapshotSchedule,
   Vm,
   VmAction,
 } from "./types.ts";
@@ -30,6 +35,9 @@ export type DriverUpdate = {
   bookmarks?: Bookmark[];
   vms?: Vm[];
   pools?: Pool[];
+  shares?: Share[];
+  snapshots?: SnapshotSchedule[];
+  backups?: MachineBackups[];
   alerts?: Alert[];
   automations?: Automation[];
   configSources?: ConfigSource[];
@@ -106,9 +114,10 @@ export type Progress = {
   fail?: () => void;
   /**
    * Whatever happens to this den now, the next one can find out how the change ends. `job` is what the
-   * driver needs for that in `resumeChange`.
+   * driver needs for that in `resumeChange`. With `isPart`, more would have followed, which the next den
+   * doesn't do.
    */
-  continues?: (job: string) => void;
+  continues?: (job: string, isPart?: boolean) => void;
 };
 
 export interface Driver {
@@ -131,9 +140,12 @@ export interface AppsDriver extends Driver {
     progress: Progress,
     version?: NewVersion,
   ): Promise<void>;
-  /** Whether this driver can go on with a change of this app that began under another den. */
+  /**
+   * Whether this driver can go on with a change of this app that began under another den. It does that
+   * for everything on its machines, such as a VM or a backup, and then the id ends with the slash.
+   */
   canResume?(appId: string): boolean;
-  /** Goes on with it. `job` is what `Progress.continues` got. */
+  /** Goes on with it, however long it takes. `job` is what `Progress.continues` got. */
   resumeChange?(
     appId: string,
     job: string,
@@ -233,10 +245,12 @@ export interface UpdatesDriver extends Driver {
   updateNotes(id: string): string | undefined;
   /** In the same order. */
   readFiles(files: string[]): Promise<FileInGit[]>;
-  /** Changes one file that belongs to no app. `change` gets its text, or nothing when it isn't there. */
-  changeFile(
-    file: string,
-    change: (text: string) => string,
+  /**
+   * Changes files that belong to no app, all in one commit. `change` gets the text of the file, or nothing
+   * when it isn't there, and may be called again when somebody else was faster.
+   */
+  changeFiles(
+    files: { file: string; change: (text: string) => string }[],
     message: string,
   ): Promise<void>;
   /**
@@ -262,6 +276,81 @@ export interface UpdatesDriver extends Driver {
 
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
+}
+
+/** Where a new copy of a machine goes. Its name and place are in Git, and the rest encrypted next to it. */
+export type NewBackupSecrets = {
+  /** Only for the first target, because all of a machine share it. */
+  password?: string;
+  /** How rclone signs in to a service, as rclone writes it. */
+  rclone?: string;
+};
+
+export interface BackupsDriver extends Driver {
+  /** `target` is the id of a `BackupTarget`, as everywhere here. */
+  backUp(target: string, progress: Progress): Promise<void>;
+  /** Ends what runs for a target. */
+  stopBackup(target: string): Promise<void>;
+  /** Reads everything there again. */
+  checkBackups(target: string, progress: Progress): Promise<void>;
+  /** Takes out what is damaged, and copies everything again. */
+  repairBackups(target: string, progress: Progress): Promise<void>;
+  /** Restores something to a place where nobody uses it, and compares it. */
+  testRestore(target: string, progress: Progress): Promise<void>;
+  /** Deletes those whose date can't be right. */
+  removeFutureBackups(
+    target: string,
+    backups: string[],
+    progress: Progress,
+  ): Promise<void>;
+  /** `item` is that of a `BackupItem`. A target that can't be asked says why. */
+  listBackups(
+    machineId: string,
+    item: string,
+  ): Promise<{
+    backups: Backup[];
+    problems: { target: string; text: string }[];
+  }>;
+  /** The empty path is the top. */
+  browseBackup(
+    target: string,
+    backup: string,
+    path: string,
+  ): Promise<{
+    entries: BackupEntry[];
+    /** There are more. */ isCut?: boolean;
+  }>;
+  /** Puts a file or folder next to where it was, with the date in its name. */
+  restoreFiles(
+    from: { target: string; backup: string; path: string },
+    progress: Progress,
+  ): Promise<void>;
+  /** Throws a `NeedsAgreement` when the backup isn't whole, unless `accepts` has the same words. */
+  restoreApp(
+    app: { machineId: string; name: string },
+    from: {
+      target: string;
+      backup: string;
+      /** The version of the app to run with it. */
+      version: "now" | "then";
+      accepts?: string;
+    },
+    progress: Progress,
+  ): Promise<void>;
+  /** After a new installation: every app that Git has and that isn't there yet, with its newest backup. */
+  restoreMachine(target: string, progress: Progress): Promise<void>;
+  /**
+   * Encrypts for the machine. The answer has whole files, by their names as `gitFile` writes them, and
+   * what the service is called in them. That is another name when the given one belongs to an older one.
+   */
+  sealBackupSecrets(
+    machineId: string,
+    secrets: NewBackupSecrets,
+  ): Promise<{ files: { file: string; text: string }[]; remote?: string }>;
+  /** Where the settings of the machine are in Git. */
+  machineFile(machineId: string): string;
+  /** Asks Git for news, and resolves when the machine has this target. */
+  waitForTarget(target: string): Promise<void>;
 }
 
 /** What `saveSettings` answers when somebody else was faster. */
@@ -355,5 +444,17 @@ export class Problem extends Error {
     options?: ErrorOptions,
   ) {
     super(message, options);
+  }
+}
+
+/** What a change throws when it would do something else than the person knows. Nothing has changed yet. */
+export class NeedsAgreement extends Problem {
+  override name = "NeedsAgreement";
+  constructor(
+    /** What the person has to know, and agrees to with the same words. */
+    readonly asks: string,
+    message: string,
+  ) {
+    super(message, 409);
   }
 }

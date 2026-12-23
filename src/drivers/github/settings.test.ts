@@ -458,3 +458,55 @@ test("a file that isn't there or isn't text says so", async () => {
     "isn't a text file",
   );
 });
+
+test("several files are changed in one commit, on top of what others push meanwhile", async () => {
+  const { driver, connected } = startDriver();
+  await connected();
+  let pushed = false;
+  github.intercept((name, go) => {
+    if (!name.startsWith("PATCH") || pushed) return undefined;
+    pushed = true;
+    return github.push("main", { "other.txt": "theirs" }).then(go);
+  });
+  const change = [
+    { file: nameOf(films), change: (text: string) => `${text}\n# more` },
+    { file: nameOf("new/machine.toml"), change: (text: string) => text || "#" },
+    { file: nameOf(more), change: (text: string) => text },
+  ];
+  await driver.changeFiles(change, "Change two");
+  expect(await github.log()).toEqual(["Change two", "Another change", "Start"]);
+  expect(await github.file(films)).toBe(`${before}\n# more`);
+  expect(await github.file("new/machine.toml")).toBe("#");
+  expect(await github.file(more)).toBe("a: 1\n");
+  expect(await github.file("other.txt")).toBe("theirs");
+
+  // Nothing to change makes no commit.
+  await driver.changeFiles(change.slice(1), "Nothing");
+  expect(await github.log()).toHaveLength(3);
+});
+
+test("a change of several files whose answer got lost isn't made twice", async () => {
+  const { driver, connected } = startDriver();
+  await connected();
+  github.intercept((name, go) =>
+    name.startsWith("PATCH")
+      ? go().then(() => new Response("", { status: 502 }))
+      : undefined,
+  );
+  const change = (text: string) => `${text}# more\n`;
+  await driver.changeFiles([{ file: nameOf(more), change }], "Once");
+  expect(await github.log()).toEqual(["Once", "Start"]);
+  expect(await github.file(more)).toBe("a: 1\n# more\n");
+});
+
+test("a protected branch refuses several files too, and says why", async () => {
+  const { driver, connected } = startDriver();
+  await connected();
+  github.protect("Repository rule violations found\n\nChanges must be made");
+  const change = () => "b: 2\n";
+  const saving = driver.changeFiles([{ file: nameOf(more), change }], "No");
+  await expect(saving).rejects.toThrow(
+    "don't let SnakeDen change the branch main",
+  );
+  expect(await github.file(more)).toBe("a: 1\n");
+});

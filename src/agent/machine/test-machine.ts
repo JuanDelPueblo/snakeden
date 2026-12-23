@@ -44,7 +44,6 @@ const readers =
 
 /** A machine whose programs exist only in memory. Its files are in a folder. */
 export class TestMachine {
-  readonly folder = mkdtempSync(join(tmpdir(), "machine-"));
   readonly paths: Paths;
   toml = "";
   secrets: Record<string, string> = {};
@@ -90,8 +89,7 @@ export class TestMachine {
   private killed = Promise.withResolvers<void>();
   private server;
 
-  constructor() {
-    const { folder } = this;
+  constructor(readonly folder = mkdtempSync(join(tmpdir(), "machine-"))) {
     this.paths = {
       data: join(folder, "data"),
       etc: join(folder, "etc"),
@@ -120,6 +118,8 @@ export class TestMachine {
       join(etc, "samba/shares.conf"),
       "# Shares of this machine.\n",
     );
+    // It stays behind when the process was killed.
+    rmSync(this.paths.incus, { force: true });
     this.server = Bun.serve({
       unix: this.paths.incus,
       fetch: (request) => this.answerIncus(request),

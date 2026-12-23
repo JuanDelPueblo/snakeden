@@ -39,3 +39,6 @@ export const realPace = {
   /** How often to ask it until then. */
   askMs: 2 * second,
 };
+
+/** For a first backup of everything over a slow line, and for a change that nobody knows more about. */
+export const longestMs = 14 * 24 * 60 * 60_000;

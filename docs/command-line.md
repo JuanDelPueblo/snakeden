@@ -49,11 +49,28 @@ sudo snakeden compose photos exec database psql -U photos
 
 SnakeDen doesn't know about changes that you make with it. The next update or restart of the app undoes them.
 
+## Backups
+
+| Command                                | What it does                                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `snakeden backups`                     | Shows each target with its last and its next backup, and what has none                                               |
+| `snakeden backups <app>`               | Lists the backups of an app in all targets                                                                           |
+| `snakeden backup [target]`             | Backs up everything that goes to a target now. With only one target, leave out its name.                             |
+| `snakeden restore <app> <id>`          | Gives an app the data of a backup. `--then` also brings back the version of the app from that time.                  |
+| `snakeden restore <app> <id> --anyway` | Does it although some files are missing in the backup. Without `--anyway`, the command says what is missing.         |
+| `snakeden restore --all <target>`      | After a new installation: installs each app that Git has and that isn't there yet, with the data of its last backup. |
+
+[Backups](backups.md) explains how to set them up. `snakeden undo <app>` takes a restore back.
+
 ## The machine
 
 | Command                         | What it does                                                                                                                            |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `snakeden status`               | Shows whether the machine is connected, how many apps run, and what is being changed                                                    |
+| `snakeden machine`              | Asks Git, and shows what differs from `machine.toml`. Also shows the shares, the snapshots and the UPS.                                 |
+| `snakeden apply`                | Shows the same and makes the changes. Look at `snakeden machine` first, because it doesn't ask.                                         |
+| `snakeden vms`                  | Lists the VMs                                                                                                                           |
+| `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                             |
 | `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before. |
 | `snakeden address <address>`    | Uses another address of the same den                                                                                                    |
 | `snakeden repo`                 | Shows the address of the config repo                                                                                                    |
@@ -61,6 +78,8 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                       |
 | `snakeden leave`                | Leaves the den, and deletes the program, its passwords and its keys, except the one for secrets. Apps and their data stay.              |
 | `snakeden version`              | Shows the version of the program                                                                                                        |
+
+An app and a VM can have the same name. So `snakeden start` is only for apps, and `snakeden vm start` only for VMs.
 
 ### The key for secrets
 
@@ -90,6 +109,6 @@ Steps and warnings are on the error output too, so the output holds only the ans
 
 ## How it works
 
-The commands about apps talk to the service of SnakeDen on the same machine, through the socket `/run/snakeden/agent.sock`. Only root can open it. The service treats them like requests from the den: the same checks, one change at a time for each app, and none while the system itself is being updated. The den sees these changes too.
+The commands about apps, backups, VMs and `machine.toml` talk to the service of SnakeDen on the same machine, through the socket `/run/snakeden/agent.sock`. Only root can open it. The service treats them like requests from the den: the same checks, one change at a time for each app and VM, and none while the system itself is being updated. The den sees these changes too.
 
 The code is in `src/agent/command` and `src/agent/local.ts`.

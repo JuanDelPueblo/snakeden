@@ -12,8 +12,15 @@ import type {
   ConfigSource,
   RunState,
 } from "../../core/types.ts";
-import type { AppsState, Job, ReportedApp } from "../../agent/protocol.ts";
-import { describeSchedule } from "./schedule-words.ts";
+import type {
+  AppsState,
+  Job,
+  OwnState,
+  ReportedApp,
+} from "../../agent/protocol.ts";
+import { isImageOf } from "../../config/image.ts";
+import { ownChanges } from "./own.ts";
+import { describeSchedule } from "../../config/schedule-words.ts";
 
 export type Place = {
   machine: { id: string; name: string };
@@ -40,6 +47,7 @@ export function describeApps(
   state: AppsState,
   jobs: Job[],
   usage: ReadonlyMap<string, AppNeeds> = new Map(),
+  own?: OwnState,
 ): Pick<DriverUpdate, "apps" | "appFiles" | "automations" | "configSources"> {
   const { apps } = state;
   return {
@@ -48,7 +56,7 @@ export function describeApps(
       ? apps.flatMap((app) => describeFiles(place, app) ?? [])
       : [],
     automations: apps.flatMap((app) => automationsOf(place, app, state, jobs)),
-    configSources: place.repo ? [configSourceOf(place, state)] : [],
+    configSources: place.repo ? [configSourceOf(place, state, own)] : [],
   };
 }
 
@@ -148,15 +156,13 @@ function actionsFor(
 export function mustKeepRunning(place: Place, app: ReportedApp): boolean {
   return (
     place.hasDen &&
-    (isDen(app) || app.services.some(({ image }) => isImage(image, "traefik")))
+    (isDen(app) ||
+      app.services.some(({ image }) => isImageOf(image, "traefik")))
   );
 }
 
 export const isDen = ({ services }: ReportedApp) =>
-  services.some(({ image }) => isImage(image, "snakeden"));
-
-const isImage = (image: string, name: string) =>
-  image.split("@")[0]!.split("/").at(-1)!.split(":")[0] === name;
+  services.some(({ image }) => isImageOf(image, "snakeden"));
 
 /** Undefined for an app that Git doesn't have, because nobody can change its files. */
 function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
@@ -252,22 +258,34 @@ function automationsOf(
   });
 }
 
-function configSourceOf(place: Place, state: AppsState): ConfigSource {
+function configSourceOf(
+  place: Place,
+  state: AppsState,
+  own: OwnState | undefined,
+): ConfigSource {
   const { commit, checkedAt, problem, apps } = state;
+  const open = [
+    ...(own?.problem ? [own.problem] : []),
+    ...(own?.look?.problems ?? []),
+  ];
   return {
     id: sourceIdOf(place),
     name: `Git for ${place.machine.name}`,
     ...(commit && { commit }),
     ...(checkedAt && { checkedAt }),
     ...(problem && { problem }),
-    changes: apps.flatMap((app) => changeOf(place, app) ?? []),
+    changes: [
+      ...(own ? ownChanges(own) : []),
+      ...apps.flatMap((app) => changeOf(place, app) ?? []),
+    ],
+    ...(open.length > 0 && { open }),
   };
 }
 
 export function changeOf(
   { machine }: Place,
   { id: app, about, deployed, changes, goneFromGit }: ReportedApp,
-): ConfigChange | undefined {
+): (ConfigChange & { kind: "add" | "change" | "remove" }) | undefined {
   const title = `${about.name} on ${machine.name}`;
   if (goneFromGit && deployed) {
     return { id: `${app} ${deployed.folder}`, kind: "remove", title };

@@ -6,12 +6,10 @@ test("config changes are looked at, agreed to and applied", async ({
   isMobile,
 }) => {
   test.skip(isMobile, "Both sizes share one pretend homelab.");
+  test.slow();
   await logIn(page);
-  await page.getByRole("link", { name: "3 config changes" }).click();
+  await page.getByRole("link", { name: "6 config changes" }).click();
   await expect(title(page, "Config changes")).toBeFocused();
-
-  // The only change of a machine is open from the start.
-  await expect(page.getByText("jellyfin/jellyfin:10.11.5")).toBeVisible();
 
   await page
     .getByRole("button", { name: "Apply changes from Git for Cloud server" })
@@ -33,9 +31,26 @@ test("config changes are looked at, agreed to and applied", async ({
   await expect(page.getByText("Checked just now").first()).toBeVisible();
   // What another machine has stays.
   await page.goto("/");
+  await page.getByRole("link", { name: "4 config changes" }).click();
+
+  // What Git has for the machine itself comes before its apps.
   await expect(
-    page.getByRole("link", { name: "1 config change" }),
+    page.getByText(/^Every day at 0?3:00.*The newest/),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Apply changes from Git for Home server" })
+    .click();
+  const next = page.getByRole("alertdialog", { name: "Apply 4 changes" });
+  await expect(
+    next.getByRole("list", { name: "On the machine itself" }),
+  ).toContainText("Change the VM linux-testlinux-test restarts.");
+  await next.getByRole("button", { name: "Apply changes" }).click();
+  await expect(next).toBeHidden();
+  await expect(page.getByText("Add the user grandma").first()).toBeVisible();
+  await expect(page.getByText("Changing Jellyfin")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByText("Nothing to apply")).toHaveCount(2);
 });
 
 test("the keyboard keeps its place while the config is checked", async ({

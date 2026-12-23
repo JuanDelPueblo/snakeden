@@ -64,7 +64,7 @@ test("an offline machine is one problem and says since when", async ({
   page,
 }) => {
   await logIn(page);
-  await expect(page.getByText(/^\d problems need attention$/)).toBeVisible();
+  await expect(page.getByText(/^\d+ problems need attention$/)).toBeVisible();
   const problems = page.getByRole("list", { name: "Problems" });
   await expect(problems.getByRole("link").first()).toHaveText(
     "Workshop server is offline",
@@ -174,7 +174,7 @@ test("old values aren't passed off as new ones", async ({ page }) => {
   await page.route("**/api/{events,session}", (route) => route.abort());
   await page.goto("/");
   await expect(
-    page.getByText(/^\d problems needed attention 3 hr ago$/),
+    page.getByText(/^\d+ problems needed attention 3 hr ago$/),
   ).toBeVisible();
 });
 

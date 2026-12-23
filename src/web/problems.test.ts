@@ -233,12 +233,16 @@ test("a machine that someone restarts isn't a problem, and neither is what follo
 
 test("a problem without a page of its own leads to its machine", () => {
   const alerts = [
-    alert("failing", { machineId: "home", isAboutStorage: true }),
+    alert("failing", {
+      ...{ machineId: "home", isAboutStorage: true, diskId: "a" },
+    }),
+    alert("off", { machineId: "home", isAboutStorage: true }),
     alert("strange", { machineId: "none" }),
   ];
   const found = findProblems({ alerts, machines: [machine("home", true)] });
   expect(found.map(({ href }) => href)).toEqual([
     "/machines/home",
+    "/storage",
     "/activity",
   ]);
 });

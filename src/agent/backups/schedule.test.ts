@@ -121,6 +121,13 @@ test("alerts say what is wrong, and only then", () => {
       text: `The backup to "Drive" went wrong 2 times in a row. It's full.`,
     },
   ]);
+  // One cause is one alert, which says how old the last good one is.
+  expect(alertsFor(daily, failed(4), at(5, 5))).toEqual([
+    {
+      kind: "failed",
+      text: `The backup to "Drive" went wrong 4 times in a row. It's full. The last good backup in "Drive" is 4 days old.`,
+    },
+  ]);
   expect(kinds(disk, good, new Date(2026, 1, 20))).toEqual(["away"]);
   expect(kinds(daily, { ...good, damage: "A pack." }, at(3, 5))).toEqual([
     "damaged",

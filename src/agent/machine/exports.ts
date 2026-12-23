@@ -64,10 +64,10 @@ export async function lookAtExports(
   for (const { path } of exports) {
     const problem = broken.get(path);
     if (problem)
-      found.problems.push(`The export of ${path} is off. ${problem}`);
+      found.problems.push(`Sharing ${path} over NFS is off. ${problem}`);
     const gap = !problem && gapIn(path, datasets);
     if (gap)
-      found.problems.push(`The export of ${path} isn't complete. ${gap}`);
+      found.problems.push(`Not all of ${path} is shared over NFS. ${gap}`);
   }
   if (!isFree(file, paths)) {
     found.problems.push(

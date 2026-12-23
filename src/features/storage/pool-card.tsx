@@ -52,7 +52,7 @@ export function PoolCard({
           </ProblemNote>
         )}
         {isSizeKnown && <UsageBar label="Space in use" usage={usage} />}
-        <ul className="flex flex-wrap gap-x-6 gap-y-2">
+        <ul className="flex flex-wrap gap-x-6 gap-y-2 empty:hidden">
           {safety && (
             <Remark
               icon={isSafe ? ShieldCheckIcon : ShieldAlertIcon}
@@ -73,9 +73,9 @@ export function PoolCard({
             </Remark>
           )}
         </ul>
-        <div className="mt-1 grid gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="mt-1 grid empty:hidden gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {isSizeKnown && <Contents pool={pool} />}
-          <Disks disks={pool.disks} />
+          {pool.disks.length > 0 && <Disks disks={pool.disks} />}
         </div>
       </div>
     </SectionCard>

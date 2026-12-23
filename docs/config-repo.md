@@ -281,7 +281,7 @@ schedule = "30 3 * * *"
 
 The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`. The backups have their own file, `backup.env`, with `BACKUP_PASSWORD` in it.
 
-`src/config` reads and checks this file. So far, the agent uses only `docker_socket`, `system_access`, `[[registry]]` and what begins with `backup`.
+A change here waits under "Config changes" until somebody applies it. [Machines](machines.md#the-settings-of-a-machine) explains what the agent does by itself. What is about backups counts as soon as the machine has seen it in Git.
 
 ## Checks
 

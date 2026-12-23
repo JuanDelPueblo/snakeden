@@ -148,6 +148,48 @@ export function connect(api: string, repo: string, token: string) {
       };
       return commit.sha;
     },
+    /**
+     * Makes one commit out of several files, on top of `onto`. Nobody sees it until `moveBranch` has put
+     * the branch there.
+     */
+    commit: async (
+      onto: string,
+      files: { path: string; text: string }[],
+      message: string,
+    ) => {
+      const post = async <T>(path: string, body: unknown) =>
+        (await whole(
+          (
+            await request(path, { method: "POST", body: JSON.stringify(body) })
+          ).json(),
+        )) as T;
+      const before = (await whole(
+        (await request(`/git/commits/${onto}`)).json(),
+      )) as { tree: { sha: string } };
+      const tree = await post<{ sha: string }>("/git/trees", {
+        base_tree: before.tree.sha,
+        tree: files.map(({ path, text }) => ({
+          ...{ path, mode: "100644", type: "blob", content: text },
+        })),
+      });
+      const { sha } = await post<{ sha: string }>("/git/commits", {
+        ...{ message, tree: tree.sha, parents: [onto] },
+      });
+      return sha;
+    },
+    /** The newest commit of a branch. */
+    head: async (branch: string) => {
+      const answer = (await whole(
+        (await request(`/git/ref/heads/${encodeURIComponent(branch)}`)).json(),
+      )) as { object: { sha: string } };
+      return answer.object.sha;
+    },
+    /** GitHub refuses with 422 when the branch has moved on, so nothing of anybody gets lost. */
+    moveBranch: async (branch: string, sha: string) => {
+      await request(`/git/refs/heads/${encodeURIComponent(branch)}`, {
+        ...{ method: "PATCH", body: JSON.stringify({ sha, force: false }) },
+      });
+    },
     put: async <T>(path: string, body: unknown) =>
       (await whole(
         (

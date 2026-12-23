@@ -1,3 +1,4 @@
+import { isImageOf } from "../config/image.ts";
 import type { Access, RepoAccess } from "./access.ts";
 import { fitApps } from "./app-reports.ts";
 import { Queue } from "./apps/queue.ts";
@@ -14,6 +15,7 @@ import type {
   ConfigAccess,
   Request,
 } from "./protocol.ts";
+import type { RestoreApp } from "./machine-backups.ts";
 import type { Main } from "./read-main.ts";
 import { Schedules } from "./schedules.ts";
 import { type SealOptions, sealSecrets } from "./seal-secrets.ts";
@@ -45,6 +47,8 @@ const actionOf = (request: AppRequest): AppAction => {
       return "remove";
     case "run-job":
       return "job";
+    case "restore-app":
+      return "restore";
   }
 };
 
@@ -138,6 +142,7 @@ export class MachineApps {
     } finally {
       // Whoever hears that the look is over also knows what it has found.
       this.tell();
+      await this.options.checked?.();
     }
   }
 
@@ -157,6 +162,13 @@ export class MachineApps {
         ...{ app, memoryBytes: Math.round(memoryBytes / 1e6) * 1e6 },
         ...(cores !== undefined && { cores: Math.round(cores * 100) / 100 }),
       }));
+  }
+
+  /** Whether the den itself runs here. */
+  get hasDen(): boolean {
+    return this.apps.some(({ services }) =>
+      services.some(({ image }) => isImageOf(image, "snakeden")),
+    );
   }
 
   /** What the den and the command line get to see. */
@@ -220,6 +232,8 @@ export class MachineApps {
       }
       case "run-job":
         return (await engine.runJob(app, request.job, step)).message;
+      case "restore-app":
+        return await this.options.restoreApp(request, step);
     }
   }
 
@@ -379,6 +393,10 @@ export type MachineAppsOptions = {
   /** What sealing a secret needs. Without a public key, this machine has none. */
   seal(): Omit<SealOptions, "publicKey"> & { publicKey?: string };
   tell(state: AppsState): void;
+  /** Gets the data of an app from a backup. The engine takes it over from there. */
+  restoreApp(request: RestoreApp, step: Step): Promise<string | undefined>;
+  /** Called after each look at Git, before anybody hears that it's over. */
+  checked?(): Promise<void>;
   /** Starts an automation whose time has come. False when it has to wait. */
   runByItself(app: string, job: string): Promise<boolean>;
   now?: () => number;
