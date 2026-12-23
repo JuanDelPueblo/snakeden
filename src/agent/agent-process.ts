@@ -252,7 +252,7 @@ export async function runAgent(
       if (job.app) {
         return await apps.tellNow().catch(report("tell about the apps"));
       }
-      if (/-vm$/.test(job.kind)) return await tellMachine();
+      if (/-vm(-state)?$/.test(job.kind)) return await tellMachine();
       if (job.kind === "apply-machine") await tellMachine();
       // Pools and disks can be others by now.
       await connection.sendReport(false).catch(report("report"));

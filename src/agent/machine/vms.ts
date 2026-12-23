@@ -11,6 +11,7 @@ import { Incus, IncusError, type Instance } from "./incus.ts";
 import type { Memory } from "./memory.ts";
 import { must } from "./programs.ts";
 import { seedOf } from "./seed.ts";
+import { copyBack, readStates, saveState } from "./vm-states.ts";
 import {
   describeWork,
   type DiskTools,
@@ -141,6 +142,12 @@ export async function lookAtVms(
       found.problems.push(
         `There already is a VM named ${vm.name} on this machine that SnakeDen hasn't made. Rename one of them.`,
       );
+      continue;
+    }
+    // Its settings can wait, and until then it must not start.
+    if (now && isGoingBack(vm.name, memory)) {
+      const isNow = busy.get(memory)?.has(vm.name);
+      if (!isNow) found.problems.push(halfDone(vm.name));
       continue;
     }
     const twin = twinOf(vm);
@@ -376,6 +383,8 @@ async function turnOff(
   memory: Memory,
 ): Promise<void> {
   forget(name, memory);
+  const goingBack = memory.read().goingBack?.filter((one) => one !== name);
+  memory.update({ goingBack });
   await stop(name, incus);
   // Afterwards, nothing else would know which one it had.
   const now = await incus.find<Instance>(instancePath(name));
@@ -489,6 +498,17 @@ export async function deleteVm(
   const incus = new Incus(paths.incus);
   const now = await incus.find<Instance>(instancePath(name));
   const disk = memory.read().leftDisks?.find((one) => one.vm === name)?.disk;
+  if (disk && withDisk) {
+    const all = await incus.find<Instance[]>("/1.0/instances?recursion=1");
+    const other = all?.find((one) =>
+      disksOf(one).includes(`/dev/zvol/${disk}`),
+    );
+    if (other) {
+      throw new MachineProblem(
+        `${other.name} has the disk of ${name} now, so it can't be deleted.`,
+      );
+    }
+  }
   if (now) {
     const isLeft =
       now.config[mark] === "yes" &&
@@ -627,6 +647,9 @@ export async function controlVm(
   if (now?.config[mark] !== "yes") {
     throw new MachineProblem(`SnakeDen hasn't made a VM named ${name} here.`);
   }
+  if (action !== "stop" && isGoingBack(name, memory)) {
+    throw new MachineProblem(halfDone(name));
+  }
   if (action === "start") return await start(name, incus);
   if (action === "stop") {
     // A person wants it off now, whatever was planned.
@@ -640,7 +663,80 @@ export async function controlVm(
   });
 }
 
-export async function readVms(vms: Vm[], paths: Paths): Promise<VmState[]> {
+/** Those that go back right now, in this process. */
+const busy = new WeakMap<Memory, Set<string>>();
+const isGoingBack = (name: string, memory: Memory) =>
+  memory.read().goingBack?.includes(name) === true;
+const halfDone = (name: string) =>
+  `Going back to an earlier state of ${name} was interrupted, so its disk is incomplete. Go back again.`;
+
+/**
+ * Makes the disk of a VM what it was. Whatever ends this in the middle leaves the VM off, and it can't
+ * start before somebody has done it again.
+ */
+export async function undoVm(
+  { name, disk }: { name: string; disk: string },
+  state: string,
+  step: Step,
+  run: Run,
+  memory: Memory,
+  paths: Paths,
+  now: Date,
+): Promise<void> {
+  const incus = new Incus(paths.incus);
+  const before = await attempt(`Couldn't look at the VM ${name}.`, () =>
+    incus.find<Instance>(instancePath(name)),
+  );
+  if (
+    before?.config[mark] !== "yes" ||
+    before.devices.disk?.source !== `/dev/zvol/${disk}`
+  ) {
+    throw new MachineProblem(
+      `The VM ${name} isn't as its settings say. Look at the changes of this machine first.`,
+    );
+  }
+  const states = (await readStates([disk], run)).get(disk);
+  if (!states?.some(({ id }) => id === state)) {
+    throw new MachineProblem(`This state of ${name} isn't there anymore.`);
+  }
+  const isAgain = isGoingBack(name, memory);
+  forget(name, memory);
+  if (before.status !== "Stopped") {
+    step(`Shutting down ${name}`);
+    await stop(name, incus);
+  }
+  if (!isAgain) {
+    // Half of a disk is no state that anybody wants back.
+    step("Saving how it is now");
+    await saveState(name, disk, "undo", run, now);
+  }
+  const autostart = before.config["boot.autostart"] ?? "false";
+  // Incus would start it with the machine, whatever is on its disk.
+  await update(name, { config: { "boot.autostart": "false" } }, incus);
+  const others = () =>
+    (memory.read().goingBack ?? []).filter((one) => one !== name);
+  const all = busy.get(memory) ?? new Set<string>();
+  busy.set(memory, all.add(name));
+  memory.update({ goingBack: [...others(), name] });
+  try {
+    await copyBack(name, disk, state, run, paths, step);
+  } finally {
+    all.delete(name);
+  }
+  memory.update({ goingBack: others() });
+  await update(name, { config: { "boot.autostart": autostart } }, incus);
+  // One that was interrupted has forgotten whether it ran.
+  if (before.status === "Stopped" && !isAgain) return;
+  step(`Starting ${name}`);
+  await start(name, incus);
+}
+
+export async function readVms(
+  vms: Vm[],
+  run: Run,
+  memory: Memory,
+  paths: Paths,
+): Promise<VmState[]> {
   if (vms.length === 0) return [];
   let instances: Instance[] | undefined;
   let problem: string | undefined;
@@ -666,12 +762,22 @@ export async function readVms(vms: Vm[], paths: Paths): Promise<VmState[]> {
       }),
     ),
   );
-  return vms.map(({ name, cpus, memory, autostart }) => {
+  const saved = await readStates(
+    vms.flatMap(({ disk }) => (disk.startsWith("/") ? [] : [disk])),
+    run,
+  );
+  return vms.map(({ name, cpus, memory: size, autostart, disk }) => {
     const address = addresses.get(name);
     const base = {
-      ...{ name, cpus, memory, autostart },
+      ...{ name, cpus, memory: size, autostart },
       ...(address && { address }),
+      states: saved.get(disk),
     };
+    if (isGoingBack(name, memory)) {
+      const isNow = busy.get(memory)?.has(name);
+      const stopped = { ...base, state: "stopped" as const };
+      return isNow ? stopped : { ...stopped, problem: halfDone(name) };
+    }
     if (!instances) {
       return { ...base, state: "unknown", ...(problem && { problem }) };
     }

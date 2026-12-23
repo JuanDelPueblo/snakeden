@@ -44,11 +44,13 @@ import { lookAtUps, readUps } from "./ups.ts";
 import { contentId } from "../../core/content-id.ts";
 import { lookAtFolders } from "./folders.ts";
 import { findPlaces } from "./places.ts";
+import { deleteState, saveState } from "./vm-states.ts";
 import type { DiskTools } from "./vm-disks.ts";
 import {
   controlVm,
   deleteVm,
   openConsole,
+  undoVm,
   diskFolders,
   lookAtVms,
   readVms,
@@ -333,7 +335,7 @@ export function createMachineSettings(
         return error.message;
       }),
       machine.ups && readUpsState(),
-      readVms(machine.vms, paths),
+      readVms(machine.vms, run, memory, paths),
     ]);
     const withProblem = (path: string) => {
       const problem =
@@ -366,6 +368,17 @@ export function createMachineSettings(
   }
 
   const quiet: Step = () => {};
+  /** The volume of a VM that somebody has agreed to. */
+  function diskOf(name: string): string {
+    const vm = agreedMachine()?.vms.find((one) => one.name === name);
+    if (!vm) throw new MachineProblem(`This machine has no VM named ${name}.`);
+    if (vm.disk.startsWith("/")) {
+      throw new MachineProblem(
+        `The disk of ${name} is a file, so it has no earlier states.`,
+      );
+    }
+    return vm.disk;
+  }
   return {
     async look(): Promise<MachineLook> {
       const { toml, secrets } = await readConfig();
@@ -458,6 +471,18 @@ export function createMachineSettings(
       changes.run(() => controlVm(name, action, step, memory, paths)),
     findPlaces: () => findPlaces(run, paths),
     openConsole: (name, size) => openConsole(name, size, paths),
+    saveVm: (name) =>
+      changes.run(async () => {
+        const disk = diskOf(name);
+        await saveState(name, disk, "person", run, now());
+      }),
+    undoVm: (name, state, step = quiet) =>
+      changes.run(() => {
+        const vm = { name, disk: diskOf(name) };
+        return undoVm(vm, state, step, run, memory, paths, now());
+      }),
+    deleteVmState: (name, state) =>
+      changes.run(() => deleteState(name, diskOf(name), state, run)),
     deleteVm: (name, withDisk) =>
       changes.run(() => deleteVm(name, withDisk, run, memory, paths)),
   };

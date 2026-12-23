@@ -125,6 +125,7 @@ export type Release = ReturnType<typeof release>;
 export const signedRelease = object({ release, signature });
 export type SignedRelease = ReturnType<typeof signedRelease>;
 
+const savedState = text(20, /^\d{8}T\d{6}Z$/);
 const consoleSize = { columns: whole(1, 1000), rows: whole(1, 1000) };
 /** In Base64, because a letter can come in two halves. */
 const consoleBytes = text(128 * 1024, /^[A-Za-z0-9+/]*={0,2}$/);
@@ -207,6 +208,13 @@ const requests = {
     kind: oneOf("control-vm"),
     vm: vmName,
     action: oneOf("start", "stop", "restart"),
+  }),
+  /** Saves how the disk of a VM is now. */
+  "save-vm": object({ kind: oneOf("save-vm"), vm: vmName }),
+  /** Saves it too, and then makes it what it was at one of the states that the machine has named. */
+  "undo-vm": object({ kind: oneOf("undo-vm"), vm: vmName, state: savedState }),
+  "delete-vm-state": object({
+    ...{ kind: oneOf("delete-vm-state"), vm: vmName, state: savedState },
   }),
   /**
    * Deletes a VM that machine.toml doesn't have any more. Its disk goes only with `withDisk`, and the
@@ -712,6 +720,16 @@ const ownState = object({
       autostart: flag,
       state: oneOf("running", "stopped", "missing", "failed", "unknown"),
       address: optional(text(100, /^[0-9a-f.:]+$/i)),
+      states: optional(
+        list(
+          object({
+            id: savedState,
+            at: date,
+            isBeforeUndo: optional(oneOfTrue),
+          }),
+          20,
+        ),
+      ),
       problem: optional(words),
     }),
     100,

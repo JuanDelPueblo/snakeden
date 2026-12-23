@@ -156,7 +156,7 @@ export function sampleMachine(
       await wait(1500);
       const added: Vm = {
         ...{ id: idOf(vm.name), machineId: home, name: vm.name },
-        ...{ state: "running", actions: [], ...settings },
+        ...{ state: "running", actions: [], states: [], ...settings },
       };
       homelab.vms = [...homelab.vms, added];
       show();
@@ -198,6 +198,19 @@ export function sampleMachine(
       return problem && path === one.path ? { ...one, problem } : one;
     });
     for (const { path } of all) made.add(path);
+    show();
+  }
+
+  function find(id: string): Vm {
+    const vm = homelab.vms.find((one) => one.id === id);
+    if (!vm) throw new Problem("This VM doesn't exist anymore.", 404);
+    return vm;
+  }
+  function save(vm: Vm, isBeforeUndo?: true) {
+    const at = new Date().toISOString();
+    const id = at.replace(/[-:]|\.\d+/g, "");
+    const state = { id, at, ...(isBeforeUndo && { isBeforeUndo }) };
+    vm.states = [state, ...(vm.states ?? [])];
     show();
   }
 
@@ -245,6 +258,38 @@ export function sampleMachine(
       progress.step("Waiting until Home server has it");
       await wait(1200);
       await apply(text, progress);
+    },
+
+    async saveVm(vmId, progress) {
+      progress.step("Saving how it is now");
+      await wait(600);
+      save(find(vmId));
+    },
+    async undoVm(vmId, _, progress) {
+      const vm = find(vmId);
+      const { state } = vm;
+      if (state === "running") {
+        progress.step(`Shutting down ${vm.name}`);
+        await wait(1500);
+      }
+      vm.state = "stopped";
+      show();
+      progress.step("Saving how it is now");
+      await wait(600);
+      save(vm, true);
+      progress.step("Putting the earlier state back");
+      await wait(1500);
+      if (state !== "running") return;
+      progress.step(`Starting ${vm.name}`);
+      await wait(1000);
+      vm.state = "running";
+      show();
+    },
+    async deleteVmState(vmId, state) {
+      await wait(500);
+      const vm = find(vmId);
+      vm.states = vm.states?.filter(({ id }) => id !== state);
+      show();
     },
 
     async deleteVm(vmId, _, progress) {

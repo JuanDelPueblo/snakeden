@@ -64,6 +64,11 @@ export interface MachineSettings {
     action: "start" | "stop" | "restart",
     step?: Step,
   ): Promise<void>;
+  /** Saves how the disk of a VM is now. The VM can go on. */
+  saveVm(name: string): Promise<void>;
+  /** Saves how it is now, and then makes it what it was. The VM is off meanwhile. */
+  undoVm(name: string, state: string, step?: Step): Promise<void>;
+  deleteVmState(name: string, state: string): Promise<void>;
   /** Deletes a VM that machine.toml doesn't have any more. */
   deleteVm(name: string, withDisk: boolean): Promise<void>;
   /** What somebody can choose from for something new. */
@@ -165,7 +170,17 @@ export type VmState = {
   state: "running" | "stopped" | "missing" | "failed" | "unknown";
   /** Where it can be reached, as far as this machine has heard from it. */
   address?: string;
+  /** The earlier states of its disk, newest first. Undefined when its disk can't have any. */
+  states?: VmSavedState[];
   problem?: string;
+};
+
+export type VmSavedState = {
+  id: string;
+  /** ISO date */
+  at: string;
+  /** Saved by itself, before the VM went back to an older one. */
+  isBeforeUndo?: true;
 };
 
 export type News = {

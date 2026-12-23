@@ -369,6 +369,11 @@ export interface MachinesDriver extends Driver {
     save: () => Promise<string>,
     progress: Progress,
   ): Promise<void>;
+  /** Saves how the disk of a VM is now. */
+  saveVm(vmId: string, progress: Progress): Promise<void>;
+  /** Saves it too, and then makes it one of `Vm.states`. */
+  undoVm(vmId: string, state: string, progress: Progress): Promise<void>;
+  deleteVmState(vmId: string, state: string, progress: Progress): Promise<void>;
   /** Deletes what is left of a VM that isn't in Git anymore. */
   deleteVm(vmId: string, withDisk: boolean, progress: Progress): Promise<void>;
   /** The text console of a VM. Only one person can have it at a time. */

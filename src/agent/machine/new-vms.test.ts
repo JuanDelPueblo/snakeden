@@ -161,6 +161,91 @@ test("a VM is only deleted after it's gone from the file, and its disk only when
   await settings().deleteVm("dev", true);
 });
 
+test("a VM goes back to an earlier state, and comes back from there", async () => {
+  await apply();
+  const one = settings();
+  const states = async () => (await one.state()).vms[0]!.states!;
+  expect(await states()).toEqual([]);
+  await one.saveVm("dev");
+  const [first] = await states();
+  expect(first).toEqual({
+    ...{ id: "20260301T120000Z", at: "2026-03-01T12:00:00.000Z" },
+  });
+
+  // Longer than one piece, and it differs only in the middle.
+  const other = `${"a".repeat(100_000)} was here`;
+  writeFileSync(volume(), other);
+  machine.time = new Date("2026-03-02T12:00:00Z");
+  machine.incusChanges = [];
+  await one.undoVm("dev", first!.id);
+  expect(readFileSync(volume(), "utf8").replaceAll("\0", "")).toBe(
+    "a whole system",
+  );
+  expect(machine.incusChanges).toEqual([
+    ...["instances/dev/state stop", "instances/dev", "instances/dev"],
+    "instances/dev/state start",
+  ]);
+  const dev = machine.instances.get("dev")!;
+  expect(dev).toMatchObject({
+    ...{ status: "Running", config: { "boot.autostart": "true" } },
+  });
+  const [now, before] = await states();
+  expect(now).toMatchObject({ isBeforeUndo: true });
+  expect(before).toEqual(first!);
+  machine.time = new Date("2026-03-03T12:00:00Z");
+  await one.undoVm("dev", now!.id);
+  expect(readFileSync(volume(), "utf8")).toBe(other);
+  expect((await one.look()).changes).toEqual([]);
+
+  await one.deleteVmState("dev", first!.id);
+  expect(await states()).toHaveLength(2);
+  await expect(one.undoVm("dev", first!.id)).rejects.toThrow(
+    "This state of dev isn't there anymore.",
+  );
+  // What somebody else has saved is nobody's business here.
+  machine.snapshots.set("tank/vms/dev@snakeden-saved-20260101T000000Z", {});
+  await expect(one.deleteVmState("dev", "20260101T000000Z")).rejects.toThrow(
+    "isn't there anymore",
+  );
+});
+
+test("a VM whose way back was interrupted stays off until it's done", async () => {
+  await apply();
+  const one = settings();
+  await one.saveVm("dev");
+  const [first] = (await one.state()).vms[0]!.states!;
+  writeFileSync(volume(), "a newer system");
+  machine.time = new Date("2026-03-02T12:00:00Z");
+  const hidden = `${volume("tank/vms/dev@snakeden-saved-20260301T120000Z")}.hidden`;
+  const content = readFileSync(hidden);
+  rmSync(hidden);
+  mkdirSync(hidden.replace(".hidden", ""));
+  await expect(one.undoVm("dev", first!.id)).rejects.toThrow();
+
+  const next = settings();
+  await next.recover();
+  await next.repair();
+  const dev = machine.instances.get("dev")!;
+  expect(dev).toMatchObject({
+    ...{ status: "Stopped", config: { "boot.autostart": "false" } },
+  });
+  const { changes, problems } = await next.look();
+  expect(changes).toEqual([]);
+  expect(problems[0]?.text).toContain("was interrupted");
+  await expect(next.controlVm("dev", "start")).rejects.toThrow("Go back again");
+  expect((await next.state()).vms[0]).toMatchObject({
+    ...{ state: "stopped", problem: expect.stringContaining("interrupted") },
+  });
+
+  rmSync(hidden.replace(".hidden", ""), { recursive: true });
+  writeFileSync(hidden, content);
+  await next.undoVm("dev", first!.id);
+  expect(readFileSync(volume(), "utf8")).toBe("a whole system");
+  expect(dev.status).toBe("Running");
+  // The state from before the first try is the one to come back to, and there is no half one.
+  expect((await next.state()).vms[0]!.states).toHaveLength(2);
+});
+
 test("a VM without its disk or its people is a mistake", async () => {
   for (const [more, problem] of [
     ['size = "8GB"', 'Write it like "32GiB"'],

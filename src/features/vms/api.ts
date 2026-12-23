@@ -1,6 +1,8 @@
 import type { Den } from "../../core/den.ts";
 import {
   type ConsoleSize,
+  type MachinesDriver,
+  type Progress,
   type OpenConsole,
   Problem,
 } from "../../core/drivers.ts";
@@ -53,6 +55,44 @@ export const vmsApi =
     const targetOf = ({ id, name }: Pick<Vm, "id" | "name">) => ({
       ...{ kind: "vm" as const, id, name },
     });
+
+    /** For the earlier states of a VM. Only saving doesn't name one of them. */
+    function changeState(
+      body: Record<string, unknown>,
+      {
+        action,
+        title,
+        run,
+      }: {
+        action: string;
+        title: string;
+        run: (
+          driver: MachinesDriver,
+          vm: string,
+          state: string | undefined,
+          progress: Progress,
+        ) => Promise<void>;
+      },
+    ): Response {
+      const { entry: vm } = find(textField(body, "id"));
+      const { driver } = new MachineSettings(state, vm.machineId);
+      if (!vm.states) {
+        throw new Problem(`${vm.name} can't have earlier states.`, 409);
+      }
+      const id = action === "save-state" ? undefined : textField(body, "state");
+      if (id && !vm.states.some((one) => one.id === id)) {
+        throw new Problem("This state isn't there anymore.", 404);
+      }
+      return Response.json(
+        operations.start(
+          {
+            ...{ title: `${title} ${vm.name}`, action, timeoutMs: longMs },
+            target: targetOf(vm),
+          },
+          (progress) => run(driver, vm.id, id, progress),
+        ),
+      );
+    }
 
     return {
       "/api/vms/action": {
@@ -228,6 +268,30 @@ export const vmsApi =
             ),
           );
         },
+      },
+
+      "/api/vms/save": {
+        POST: async (request) =>
+          changeState(await readBody(request), {
+            ...{ action: "save-state", title: "Save the state of" },
+            run: (driver, vm, _, progress) => driver.saveVm(vm, progress),
+          }),
+      },
+      "/api/vms/undo": {
+        POST: async (request) =>
+          changeState(await readBody(request), {
+            ...{ action: "undo-state", title: "Go back to a state of" },
+            run: (driver, vm, state, progress) =>
+              driver.undoVm(vm, state!, progress),
+          }),
+      },
+      "/api/vms/delete-state": {
+        POST: async (request) =>
+          changeState(await readBody(request), {
+            ...{ action: "delete-state", title: "Delete a state of" },
+            run: (driver, vm, state, progress) =>
+              driver.deleteVmState(vm, state!, progress),
+          }),
       },
 
       /** The bytes of its screen and of the keyboard. A text is the size of the window, as JSON. */

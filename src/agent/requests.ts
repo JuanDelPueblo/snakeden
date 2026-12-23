@@ -169,14 +169,11 @@ const handlers: { [K in Handled]: Handler<K> } = {
     stopsApps: ({ seen }, { own }) => own.changesNetwork(seen),
     run: (request, { own }, step) => own.change(request, step),
   },
-  "control-vm": {
-    how: "own",
-    run: (request, { own }, step) => own.change(request, step),
-  },
-  "delete-vm": {
-    how: "own",
-    run: (request, { own }, step) => own.change(request, step),
-  },
+  "control-vm": changesVm(),
+  "delete-vm": changesVm(),
+  "save-vm": changesVm(),
+  "undo-vm": changesVm(),
+  "delete-vm-state": changesVm(),
   "find-places": {
     how: "read",
     run: async (_, machine, __, id) =>
@@ -222,6 +219,14 @@ function worksOnBackups<K extends BackupWork["kind"]>(
   };
 }
 
+function changesVm<K extends VmRequest["kind"]>(): Handler<K> {
+  return {
+    how: "own",
+    run: (request, { own }, step) =>
+      own.change(request as unknown as VmRequest, step),
+  };
+}
+
 function changesApp<K extends AppRequest["kind"]>(): Handler<K> {
   return {
     how: "app",
@@ -239,11 +244,19 @@ const changesAnApp = (request: Request | undefined): request is AppRequest =>
   request !== undefined &&
   isHandled(request) &&
   handlers[request.kind].how === "app";
+type VmRequest = Extract<
+  Request,
+  {
+    kind:
+      | ("control-vm" | "delete-vm")
+      | ("save-vm" | "undo-vm" | "delete-vm-state");
+  }
+>;
 type OwnRequest = Extract<
   Request,
   {
     kind:
-      | ("apply-machine" | "control-vm" | "delete-vm")
+      | ("apply-machine" | VmRequest["kind"])
       | ("restore-files" | "restore-machine");
   }
 >;

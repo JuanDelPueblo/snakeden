@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DenState, Operation } from "./core/types.ts";
 import type { ShareOptions } from "./features/storage/share-options.ts";
@@ -168,6 +168,31 @@ test("a VM gets other settings, and its disk only grows", async () => {
     ...{ state: "running", startsWithMachine: false },
     memoryBytes: 2 * 2 ** 30,
   });
+}, 30_000);
+
+test("a VM goes back to how it was, and the state of now is saved first", async () => {
+  const disk = join(system.agentFolder, "pretend/dev/zvol/tank/vms/web");
+  const states = async () => (await system.read()).vms[0]!.states!;
+  expect(await states()).toEqual([]);
+  const saved = await system.change("/api/vms/save", { id: vm });
+  expect(saved).toMatchObject({ status: "succeeded" });
+  const [first] = await states();
+  writeFileSync(disk, "Something");
+  const body = { id: vm, state: first!.id };
+  const back = await system.change("/api/vms/undo", body);
+  expect(back).toMatchObject({ status: "succeeded" });
+  expect(steps(back)).toEqual([
+    ...["Shutting down web", "Saving how it is now"],
+    ...["Putting the earlier state back", "Starting web"],
+  ]);
+  expect(readFileSync(disk, "utf8")).toBe("Debian 13");
+  expect(await states()).toMatchObject([{ isBeforeUndo: true }, first!]);
+  expect(await system.change("/api/vms/delete-state", body)).toMatchObject({
+    status: "succeeded",
+  });
+  expect(await problemOf(system.post("/api/vms/undo", body))).toBe(
+    "This state isn't there anymore.",
+  );
 }, 30_000);
 
 test("a VM goes, and its disk stays until somebody wants it gone", async () => {

@@ -25,6 +25,7 @@ import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { machinePath, vmConsolePath, vmSettingsPath } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
+import { StatesCard } from "./states-card.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 
 const path = "/api/vms/action";
@@ -91,6 +92,13 @@ export function VmPage({ id }: { id: string }) {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
           <div className="flex flex-col gap-4">
             <VmState vm={vm} />
+            {canChange && !outdated && vm.states && (
+              <StatesCard
+                vm={vm}
+                states={vm.states}
+                disabled={running !== undefined}
+              />
+            )}
             {canChange && !outdated && (
               <RemoveCard vm={vm} disabled={running !== undefined} />
             )}

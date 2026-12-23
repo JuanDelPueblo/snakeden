@@ -322,9 +322,18 @@ export type Vm = {
   startsWithMachine: boolean;
   /** Where it can be reached, as far as its machine has heard from it. */
   address?: string;
+  /** The earlier states of its disk, newest first. Undefined when it can't have any. */
+  states?: VmSavedState[];
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;
+};
+export type VmSavedState = {
+  id: string;
+  /** ISO date */
+  at: string;
+  /** Saved by itself, before the VM went back to an older one. */
+  isBeforeUndo?: true;
 };
 export type VmAction = "start" | "stop" | "restart";
 

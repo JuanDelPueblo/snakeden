@@ -126,6 +126,12 @@ export function agentMachine(
     return { look: own.look, commit: apps.commit.id };
   }
 
+  async function change(request: Request, progress: Progress): Promise<void> {
+    requireSingle(link);
+    const late = `${machine} still hasn't finished. Check the machine.`;
+    await follow(link, pace, request, progress, { late });
+  }
+
   return {
     hasMachine: (id) => id === link.id,
     machineFile: () => machineFile(place),
@@ -183,16 +189,23 @@ export function agentMachine(
       if (news.length > 0) throw new Problem(news.join(" "), 409);
     },
 
+    async saveVm(vmId, progress) {
+      const vm = findVm(link, vmId);
+      await change({ kind: "save-vm", vm }, progress);
+    },
+    async undoVm(vmId, state, progress) {
+      const vm = findVm(link, vmId);
+      await change({ kind: "undo-vm", vm, state }, progress);
+    },
+    async deleteVmState(vmId, state, progress) {
+      const vm = findVm(link, vmId);
+      await change({ kind: "delete-vm-state", vm, state }, progress);
+    },
+
     async deleteVm(vmId, withDisk, progress) {
-      requireSingle(link);
       // The machine doesn't name it anymore, so its id has to do.
       const vm = vmId.slice(link.id.length + 1);
-      await follow(
-        ...([link, pace] as const),
-        { kind: "delete-vm", vm, withDisk },
-        progress,
-        { late: `${machine} still hasn't finished. Check the machine.` },
-      );
+      await change({ kind: "delete-vm", vm, withDisk }, progress);
     },
 
     openConsole(vmId, size, reader) {

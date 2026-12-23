@@ -95,7 +95,7 @@ export function sharesApi({ state, operations }: Den): Api {
         return Response.json(
           operations.start(
             {
-              ...{ title, action: before ? "change" : "add" },
+              ...{ title, action: before ? "change-share" : "add-share" },
               target: {
                 ...{ kind: "machine", id: settings.id, name: settings.name },
               },
@@ -126,7 +126,7 @@ export function sharesApi({ state, operations }: Den): Api {
         return Response.json(
           operations.start(
             {
-              ...{ title, action: "remove", timeoutMs: 10 * minute },
+              ...{ title, action: "remove-share", timeoutMs: 10 * minute },
               target: { kind: "machine", id, name },
             },
             ({ step }) =>

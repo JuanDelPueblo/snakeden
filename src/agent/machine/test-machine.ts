@@ -36,6 +36,8 @@ export type FakeDataset = {
   isUnfinished?: boolean;
 };
 type FakeSnapshot = {
+  /** Of the disk of a VM, with the reason. */
+  saved?: string;
   schedule?: string;
   source?: string;
   clones?: string;
@@ -176,6 +178,8 @@ export class TestMachine {
       } else mkdirSync(join(this.paths.mnt, path), { recursive: true });
     }
   }
+
+  private placeOf = (volume: string) => join(this.paths.dev, "zvol", volume);
 
   private makeVolume(path: string) {
     const link = join(this.paths.dev, "zvol", path);
@@ -496,6 +500,14 @@ export class TestMachine {
             .join("\n"),
         );
       case "get":
+        if (rest.includes("snakeden:saved")) {
+          return good(
+            [...this.snapshots]
+              .filter(([name]) => rest.includes(name.split("@")[0]!))
+              .map(([name, { saved = "-" }]) => `${name}\t${saved}\n`)
+              .join(""),
+          );
+        }
         if (rest.includes("volsize")) {
           const { size } = this.datasets.get(last) ?? {};
           return good(`${(size ?? 32) * 2 ** 30}\n`);
@@ -537,8 +549,14 @@ export class TestMachine {
           return bad(
             `cannot create snapshot '${taken}': dataset already exists`,
           );
-        const schedule = rest[rest.indexOf("-o") + 1]!.split("=")[1]!;
-        for (const one of names) this.snapshots.set(one, { schedule });
+        const [property, value] = rest[rest.indexOf("-o") + 1]!.split("=");
+        if (property === "snakeden:saved") {
+          this.snapshots.set(last, { saved: value });
+          const content = readFileSync(this.placeOf(last.split("@")[0]!));
+          writeFileSync(`${this.placeOf(last)}.hidden`, content);
+          return good();
+        }
+        for (const one of names) this.snapshots.set(one, { schedule: value });
         return good();
       }
       case "create":
@@ -550,11 +568,21 @@ export class TestMachine {
         this.makeVolume(last);
         return good();
       case "set":
+        if (rest[0] === "snapdev=visible") {
+          for (const name of this.snapshots.keys()) {
+            const place = this.placeOf(name);
+            if (!name.startsWith(`${last}@`)) continue;
+            if (!existsSync(`${place}.hidden`)) continue;
+            writeFileSync(place, readFileSync(`${place}.hidden`));
+          }
+          return good();
+        }
         this.datasets.get(last)!.size = Number.parseInt(
           rest[0]!.split("=")[1]!,
         );
         return good();
       case "inherit":
+        if (rest[0] === "snapdev") return good();
         delete this.datasets.get(last)!.isUnfinished;
         return good();
       case "rename": {

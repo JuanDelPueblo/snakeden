@@ -35,6 +35,8 @@ const parseMemory = object({
   vmsToStart: list(object({ name: word, at: word })),
   /** The disks of VMs that machine.toml doesn't have any more, until somebody deletes these. */
   leftDisks: optional(list(object({ vm: word, disk: word }), 100)),
+  /** VMs whose disk is being made what it was. Until that is done, it's half of both, and must not start. */
+  goingBack: optional(list(word, 100)),
   /** Parts whose files were written, while the program that reads them may not know it yet. */
   unfinished: list(word),
   /** What the agent has done by itself, and how it went. */

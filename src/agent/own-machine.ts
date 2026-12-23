@@ -16,7 +16,15 @@ import { AgentProblem, type Step } from "./system.ts";
 
 type OwnRequest = Extract<
   Request,
-  { kind: "apply-machine" | "control-vm" | "delete-vm" }
+  {
+    kind:
+      | "apply-machine"
+      | "control-vm"
+      | "delete-vm"
+      | "save-vm"
+      | "undo-vm"
+      | "delete-vm-state";
+  }
 >;
 
 /** What the last change of the machine couldn't do. It's still true after a restart. */
@@ -137,6 +145,15 @@ export class OwnMachine {
     if (request.kind === "control-vm") {
       return await this.settings.controlVm(request.vm, request.action, step);
     }
+    if (request.kind === "save-vm") {
+      return await this.settings.saveVm(request.vm);
+    }
+    if (request.kind === "undo-vm") {
+      return await this.settings.undoVm(request.vm, request.state, step);
+    }
+    if (request.kind === "delete-vm-state") {
+      return await this.settings.deleteVmState(request.vm, request.state);
+    }
     if (request.kind === "delete-vm") {
       step(`Deleting ${request.vm}`);
       return await this.settings.deleteVm(request.vm, request.withDisk);
@@ -163,11 +180,17 @@ export class OwnMachine {
   async endingOf(
     request: OwnRequest,
   ): Promise<{ status: "succeeded" } | { status: "failed"; problem: string }> {
-    if (request.kind === "delete-vm") {
+    if (request.kind !== "apply-machine" && request.kind !== "control-vm") {
+      const left = {
+        "delete-vm": "Some of the VM may still be there.",
+        "save-vm": "Look at its earlier states, and try again if you need to.",
+        "delete-vm-state":
+          "Look at its earlier states, and try again if you need to.",
+        "undo-vm": "Look at the VM, and go back again.",
+      }[request.kind];
       return {
         status: "failed",
-        problem:
-          "SnakeDen's program on the machine was restarted before this was done. Some of the VM may still be there.",
+        problem: `SnakeDen's program on the machine was restarted before this was done. ${left}`,
       };
     }
     const isDone =

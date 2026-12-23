@@ -879,6 +879,11 @@ function mediaApp(): App {
   };
 }
 
+const sampleStates = (): Vm["states"] =>
+  [ago(3 * day), ago(20 * day)].map((at) => ({
+    ...{ id: at.replace(/[-:]|\.\d+/g, ""), at },
+  }));
+
 function vms(): Vm[] {
   const vm = (
     name: string,
@@ -895,6 +900,7 @@ function vms(): Vm[] {
     memoryBytes: memory * GiB,
     startsWithMachine,
     actions: [],
+    states: name === "Home Assistant" ? sampleStates() : [],
   });
   return [
     vm("Home Assistant", "running", 2, 4, true),
