@@ -1,0 +1,190 @@
+import type { Den } from "../../core/den.ts";
+import { Problem } from "../../core/drivers.ts";
+import { type Api, readBody, textField } from "../../core/http.ts";
+import { hideInLog } from "../../core/log.ts";
+import { MachineSettings, orProblem } from "../../core/machine-settings.ts";
+import type { Share } from "../../core/types.ts";
+import {
+  findShare,
+  type NewShare,
+  read,
+  removeShare,
+  saveShare,
+  type ShareRef,
+} from "../../config/change-machine.ts";
+import { type Machine, sharePasswordName } from "../../config/machine.ts";
+import type { ShareOptions } from "./share-options.ts";
+
+const minute = 60_000;
+
+export function sharesApi({ state, operations }: Den): Api {
+  function find(id: string): Share {
+    const share = state.read().shares.find((one) => one.id === id);
+    if (!share) throw new Problem("This share doesn't exist anymore.", 404);
+    return share;
+  }
+
+  return {
+    /** What the page for a new share, or one that is there, can offer. */
+    "/api/shares/options": {
+      async GET(request) {
+        const { searchParams } = new URL(request.url);
+        const id = searchParams.get("share");
+        const share = id ? find(id) : undefined;
+        const settings = new MachineSettings(
+          state,
+          share?.machineId ?? searchParams.get("machine") ?? "",
+        );
+        const [text, names, { folders, isCut }] = await Promise.all([
+          settings.read(),
+          settings.secretNames(),
+          settings.driver.findPlaces(settings.id),
+        ]);
+        const found = read(text);
+        if ("mistake" in found) {
+          throw new Problem(
+            "machine.toml has a mistake. Correct it in Git first.",
+            409,
+          );
+        }
+        const { machine } = found;
+        const options: ShareOptions = {
+          folders,
+          ...(isCut && { isCut }),
+          people: machine.users.map(({ name }) => ({
+            name,
+            hasPassword: names.has(sharePasswordName(name)),
+          })),
+          ...(share && { share: describe(machine, refOf(share)) }),
+        };
+        return Response.json(options);
+      },
+    },
+
+    "/api/shares/save": {
+      async POST(request) {
+        const body = await readBody(request);
+        const before =
+          typeof body.id === "string" ? refOf(find(body.id)) : undefined;
+        const settings = new MachineSettings(state, textField(body, "machine"));
+        const share = readShare(body);
+        const passwords = readPasswords(body.passwords);
+        hideInLog(passwords.map(({ password }) => password));
+        // What can go wrong with the settings goes wrong here, before anything has happened.
+        orProblem(saveShare(await settings.read(), share, before));
+        if (share.kind === "smb") {
+          const known = await settings.secretNames();
+          const missing = share.users.find(
+            (user) =>
+              !known.has(sharePasswordName(user)) &&
+              !passwords.some(({ name }) => name === user),
+          );
+          if (missing) {
+            throw new Problem(`${missing} needs a password first.`, 400);
+          }
+        }
+        const title = `${before ? "Change" : "Add"} the share ${nameOf(share)}`;
+        return Response.json(
+          operations.start(
+            {
+              ...{ title, action: before ? "change" : "add" },
+              target: {
+                ...{ kind: "machine", id: settings.id, name: settings.name },
+              },
+              timeoutMs: 10 * minute,
+            },
+            (progress) =>
+              settings.change(
+                (text) => saveShare(text, share, before),
+                `${title} on ${settings.name}`,
+                { step: progress.step },
+                passwords.map(({ name, password }) => ({
+                  ...{ name: sharePasswordName(name), value: password },
+                })),
+              ),
+          ),
+        );
+      },
+    },
+
+    "/api/shares/remove": {
+      async POST(request) {
+        const share = find(textField(await readBody(request), "id"));
+        const settings = new MachineSettings(state, share.machineId);
+        const ref = refOf(share);
+        orProblem(removeShare(await settings.read(), ref));
+        const title = `Remove the share ${share.name ?? share.path}`;
+        const { id, name } = settings;
+        return Response.json(
+          operations.start(
+            {
+              ...{ title, action: "remove", timeoutMs: 10 * minute },
+              target: { kind: "machine", id, name },
+            },
+            ({ step }) =>
+              settings.change(
+                (text) => removeShare(text, ref),
+                `${title} on ${name}`,
+                { step },
+              ),
+          ),
+        );
+      },
+    },
+  };
+}
+
+const refOf = ({ name, path, clients }: Share): ShareRef =>
+  name === undefined ? { path, client: clients[0] ?? "" } : { name };
+
+const nameOf = (share: NewShare) =>
+  share.kind === "smb" ? share.name : share.path;
+
+function describe(machine: Machine, ref: ShareRef): NewShare {
+  const found = findShare(machine, ref);
+  if (!found) throw new Problem("This share isn't in Git anymore.", 404);
+  if ("users" in found) {
+    const { name, path, users, isWritable } = found;
+    return { kind: "smb", name, path, users, isWritable };
+  }
+  const { path, client, user, isReadOnly } = found;
+  return { kind: "nfs", path, client, user, isWritable: !isReadOnly };
+}
+
+function readShare(body: Record<string, unknown>): NewShare {
+  const path = textField(body, "path").replace(/\/+$/, "");
+  const isWritable = body.isWritable === true;
+  if (body.kind === "nfs") {
+    const client = textField(body, "client").trim();
+    const user = textField(body, "user").trim();
+    return { kind: "nfs", path, client, user, isWritable };
+  }
+  const { users } = body;
+  const isList =
+    Array.isArray(users) &&
+    users.length <= 100 &&
+    users.every((one): one is string => typeof one === "string");
+  if (!isList || users.length === 0) {
+    throw new Problem("Choose who may open it.", 400);
+  }
+  const name = textField(body, "name").trim();
+  return { kind: "smb", name, path, users: [...new Set(users)], isWritable };
+}
+
+/** SMB takes no more. */
+const longestPassword = 127;
+
+function readPasswords(value: unknown): { name: string; password: string }[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 20) {
+    throw new Problem("The request isn't valid. Reload the page.", 400);
+  }
+  return value.map((one: Record<string, unknown> | null) => {
+    const name = textField(one ?? {}, "name");
+    const password = textField(one ?? {}, "password");
+    if (/\p{Cc}/u.test(password) || password.length > longestPassword) {
+      throw new Problem(`Choose a shorter password for ${name}.`, 400);
+    }
+    return { name, password };
+  });
+}

@@ -1,6 +1,7 @@
 import {
   type AppsDriver,
   type Driver,
+  type MachinesDriver,
   moreChanges,
   newerChanges,
   Problem,
@@ -26,6 +27,7 @@ import {
   withVmActions,
 } from "./homelab.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
+import { sampleMachine } from "./machine-settings.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
 import { updatesDriver } from "./updates.ts";
@@ -379,11 +381,19 @@ function appsDriver(
   };
 }
 
-function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
+function storageDriver(
+  homelab: Homelab,
+  wait: Wait,
+): VmsDriver & MachinesDriver {
   let report: Report = () => {};
   const reportVms = () => report({ vms: homelab.vms.map(withVmActions) });
 
+  const showAll = () => {
+    reportVms();
+    report({ shares: homelab.shares });
+  };
   return {
+    ...sampleMachine(homelab, wait, showAll),
     id: `sample-storage:${home}`,
     name: "Storage on Home server",
 

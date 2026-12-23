@@ -23,6 +23,7 @@ import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
 import { profileApi } from "./features/profile/api.ts";
 import { backupsApi } from "./features/backups/api.ts";
+import { sharesApi } from "./features/storage/api.ts";
 import { vmsApi } from "./features/vms/api.ts";
 
 const hour = 60 * 60 * 1000;
@@ -75,7 +76,8 @@ export function start(
   const features = [
     appsApi,
     settingsApi,
-    vmsApi,
+    vmsApi({ origin: settings.url.origin }),
+    sharesApi,
     backupsApi,
     automationsApi,
     configApi,

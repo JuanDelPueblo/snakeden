@@ -280,6 +280,69 @@ export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
 }
 
+/**
+ * Changes what a machine is, through its settings in Git. Its answers are about the machine with this id,
+ * and `Machine.canChange` says whether there is one.
+ */
+export interface MachinesDriver extends Driver {
+  hasMachine(machineId: string): boolean;
+  /** Where the settings of the machine are in Git. */
+  machineFile(machineId: string): string;
+  /** What there is on the pools of the machine, for whoever chooses a place for something new. */
+  findPlaces(machineId: string): Promise<Places>;
+  /**
+   * Encrypts secrets of the machine itself. The answer is the whole file with them, by its name as
+   * `gitFile` writes it.
+   */
+  sealMachineSecrets(
+    machineId: string,
+    values: { name: string; value: string }[],
+  ): Promise<{ file: string; text: string }>;
+  /**
+   * Refuses when something else waits for this machine, because nobody has looked at that. `save` then
+   * puts the new settings into Git, and answers with the whole text of the file. Resolves when the machine
+   * is as this says.
+   */
+  changeMachine(
+    machineId: string,
+    save: () => Promise<string>,
+    progress: Progress,
+  ): Promise<void>;
+  /** Deletes what is left of a VM that isn't in Git anymore. */
+  deleteVm(vmId: string, withDisk: boolean, progress: Progress): Promise<void>;
+  /** The text console of a VM. Only one person can have it at a time. */
+  openConsole(
+    vmId: string,
+    size: ConsoleSize,
+    reader: ConsoleReader,
+  ): OpenConsole;
+}
+
+export type Places = {
+  pools: { name: string; freeBytes: number }[];
+  /** Folders on them, such as "/mnt/tank/photos". */
+  folders: string[];
+  /** Files to install a system from. */
+  isos: { path: string; bytes: number }[];
+  /** The names of the disks of VMs, such as "tank/vms/dev". */
+  disks: string[];
+  /** There are more folders. */
+  isCut?: boolean;
+};
+
+export type ConsoleSize = { columns: number; rows: number };
+/** What somebody with the console of a VM hears. */
+export type ConsoleReader = {
+  tell: (bytes: Buffer) => void;
+  /** Called once, at the end. */
+  end: (problem?: Problem) => void;
+};
+export type OpenConsole = {
+  input(bytes: Buffer): void;
+  resize(size: ConsoleSize): void;
+  close(): void;
+};
+
 /** Where a new copy of a machine goes. Its name and place are in Git, and the rest encrypted next to it. */
 export type NewBackupSecrets = {
   /** Only for the first target, because all of a machine share it. */

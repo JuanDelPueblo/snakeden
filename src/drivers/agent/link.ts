@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { NeedsAgreement, Problem } from "../../core/drivers.ts";
+import {
+  type ConsoleReader,
+  type ConsoleSize,
+  NeedsAgreement,
+  type OpenConsole,
+  Problem,
+} from "../../core/drivers.ts";
 import type {
   AppsState,
   ConfigAccess,
@@ -56,19 +62,6 @@ type LogReader = {
   tell: (lines: LogLine[]) => void;
   end: (problem?: Problem) => void;
 };
-
-/** What somebody with the console of a VM hears, and what they can do. */
-export type ConsoleReader = {
-  tell: (bytes: Buffer) => void;
-  /** Called once, at the end. */
-  end: (problem?: Problem) => void;
-};
-export type OpenConsole = {
-  input(bytes: Buffer): void;
-  resize(size: ConsoleSize): void;
-  close(): void;
-};
-export type ConsoleSize = { columns: number; rows: number };
 
 type Answer = Extract<
   AgentMessage,

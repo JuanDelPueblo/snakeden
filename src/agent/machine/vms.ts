@@ -504,6 +504,11 @@ export async function deleteVm(
     );
   }
   rmSync(seedPath(name, paths), { force: true });
+  if (withDisk && now && !disk) {
+    throw new MachineProblem(
+      `The VM ${name} is deleted. Its disk is a file, and SnakeDen leaves that where it is.`,
+    );
+  }
   if (withDisk && disk) {
     // With its own snapshots. When something else was made from one of them, ZFS refuses.
     await must(

@@ -124,3 +124,67 @@ export function eventStream(
     },
   });
 }
+
+/** What a feature does with a browser that stays connected both ways. */
+export type SocketListener = {
+  open(send: (data: string | Uint8Array) => void, close: () => void): void;
+  message(data: string | Buffer): void;
+  /** Called once, whoever has ended it. */
+  closed(): void;
+};
+
+/** What the den knows about such a line. */
+export class BrowserLine {
+  private timer: Timer | undefined;
+
+  constructor(
+    private readonly listener: SocketListener,
+    private readonly endsAt: number,
+  ) {}
+
+  open(socket: Bun.ServerWebSocket<unknown>): void {
+    const close = () => socket.close();
+    const leftMs = Math.min(longestStreamMs, this.endsAt - Date.now());
+    this.timer = setTimeout(close, leftMs);
+    this.listener.open((data) => socket.send(data), close);
+  }
+
+  message(data: string | Buffer): void {
+    // Nobody types that much, and a pasted text comes in pieces.
+    if (data.length <= 64 * 1024) this.listener.message(data);
+  }
+
+  closed(): void {
+    clearTimeout(this.timer);
+    this.listener.closed();
+  }
+}
+
+/**
+ * Keeps a line to a browser open until the session ends. The browser sends the login cookie with it even
+ * when a page of somebody else asks, so the origin decides, and one that is missing doesn't count.
+ */
+export function acceptSocket(
+  request: Request,
+  server: Server<undefined>,
+  origin: string,
+  listener: SocketListener,
+): Response {
+  if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    throw new Problem("The request isn't valid. Reload the page.", 400);
+  }
+  const endsAt = sessionEnds.get(request);
+  if (request.headers.get("origin") !== origin || endsAt === undefined) {
+    throw new Problem(
+      `This request came from another address. Open ${origin} and try again.`,
+      403,
+    );
+  }
+  const data = new BrowserLine(listener, endsAt);
+  const isOpen = (server as unknown as Server<BrowserLine>).upgrade(request, {
+    data,
+  });
+  if (!isOpen) throw new Problem("The line couldn't be opened. Try again.");
+  // Bun answers an upgrade itself.
+  return undefined as unknown as Response;
+}

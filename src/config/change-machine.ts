@@ -1,0 +1,229 @@
+import {
+  addTable,
+  addToList,
+  changeTable,
+  type Place,
+  removeTable,
+} from "./edit-toml.ts";
+import { type Machine, readMachine } from "./machine.ts";
+import { hasErrors, type Problem as Mistake, reportTo } from "./problem.ts";
+
+/** The mistake is a sentence for people, for when the machine wouldn't take it. */
+export type Changed = { text: string } | { mistake: string };
+
+export type NewVm = {
+  name: string;
+  cpus: number;
+  /** In MiB. */
+  memory: number;
+  /** The ZFS volume, which isn't there yet. */
+  disk: string;
+  /** In GiB. */
+  size: number;
+  image?: string;
+  login?: string;
+  sshKeys?: string[];
+  iso?: string;
+  mac: string;
+  autostart: boolean;
+};
+export type VmChange = Partial<
+  Pick<NewVm, "cpus" | "memory" | "size" | "autostart">
+> & {
+  /** The system is installed, so the ISO isn't needed any more. */
+  withoutIso?: boolean;
+};
+
+export type NewShare =
+  | {
+      kind: "smb";
+      name: string;
+      path: string;
+      users: string[];
+      isWritable: boolean;
+    }
+  | {
+      kind: "nfs";
+      path: string;
+      client: string;
+      user: string;
+      isWritable: boolean;
+    };
+/** Which one of machine.toml somebody means. */
+export type ShareRef = { name: string } | { path: string; client: string };
+
+const strange = {
+  mistake:
+    "machine.toml is written in a way that SnakeDen can't change safely. Change it in Git yourself.",
+};
+
+const memoryText = (mebibytes: number) =>
+  mebibytes % 1024 === 0 ? `${mebibytes / 1024}GiB` : `${mebibytes}MiB`;
+
+export const addVm = (text: string, vm: NewVm): Changed =>
+  change(text, (text, machine) => {
+    const others = new Set([
+      ...machine.vms.map(({ name }) => name),
+      ...machine.vms.map(({ disk }) => disk),
+    ]);
+    if (others.has(vm.name)) {
+      return { mistake: `There already is a VM named ${vm.name}.` };
+    }
+    const next = addTable(text, "vm", {
+      ...{ name: vm.name, cpus: vm.cpus, memory: memoryText(vm.memory) },
+      ...{ disk: vm.disk, size: `${vm.size}GiB`, image: vm.image },
+      login: vm.login,
+      ssh_keys: vm.sshKeys?.length ? vm.sshKeys : undefined,
+      ...{ iso: vm.iso, mac: vm.mac },
+      autostart: vm.autostart ? undefined : false,
+    });
+    const pool = vm.disk.split("/")[0]!;
+    return next && withPool(next, pool);
+  });
+
+export const changeVm = (
+  text: string,
+  name: string,
+  { cpus, memory, size, autostart, withoutIso }: VmChange,
+): Changed =>
+  change(text, (text, { vms }) => {
+    const now = vms.find((one) => one.name === name);
+    if (!now) return gone(`the VM ${name}`);
+    return changeTable(
+      text,
+      { key: "vm", by: { name } },
+      {
+        // Whoever has written "16384MiB" keeps that when nothing changes.
+        ...(cpus !== undefined && cpus !== now.cpus && { cpus }),
+        ...(memory !== undefined &&
+          memory !== now.memory && { memory: memoryText(memory) }),
+        ...(size !== undefined && size !== now.size && { size: `${size}GiB` }),
+        ...(autostart !== undefined &&
+          autostart !== now.autostart && { autostart }),
+        ...(withoutIso && { iso: undefined }),
+      },
+    );
+  });
+
+export const removeVm = (text: string, name: string): Changed =>
+  change(text, (text) => removeTable(text, { key: "vm", by: { name } }));
+
+/**
+ * Adds a share, or changes the one that `before` means. Users that aren't in the file yet are added, with
+ * a number and a group that nobody else has.
+ */
+export const saveShare = (
+  text: string,
+  share: NewShare,
+  before?: ShareRef,
+): Changed =>
+  change(text, (text, machine) => {
+    const people = share.kind === "smb" ? share.users : [share.user];
+    const pool = share.path.split("/")[2] ?? "";
+    let next = withPool(text, pool);
+    for (const user of people) {
+      if (next !== undefined) next = withUser(next, user);
+    }
+    // An empty file is one too.
+    if (next === undefined) return undefined;
+    const values =
+      share.kind === "smb"
+        ? {
+            ...{ name: share.name, path: share.path, users: share.users },
+            writable: share.isWritable,
+          }
+        : {
+            ...{ path: share.path, client: share.client, user: share.user },
+            // Without it, a client can write.
+            writable: share.isWritable ? undefined : false,
+          };
+    const key = share.kind === "smb" ? "share" : "export";
+    if (!before) return addTable(next, key, values);
+    const now = findShare(machine, before);
+    if (!now) return gone("this share");
+    const isSame = (a: unknown, b: unknown) =>
+      JSON.stringify(a) === JSON.stringify(b);
+    const old: Record<string, unknown> =
+      "users" in now
+        ? { ...now, writable: now.isWritable }
+        : { ...now, writable: now.isReadOnly ? false : undefined };
+    const different = Object.fromEntries(
+      Object.entries(values).filter(([key, value]) => !isSame(old[key], value)),
+    );
+    return changeTable(next, placeOf(before), different);
+  });
+
+export const removeShare = (text: string, share: ShareRef): Changed =>
+  change(text, (text) => removeTable(text, placeOf(share)));
+
+export const findShare = (
+  { shares, exports }: Pick<Machine, "shares" | "exports">,
+  share: ShareRef,
+) =>
+  "name" in share
+    ? shares.find(({ name }) => name === share.name)
+    : exports.find(
+        ({ path, client }) => path === share.path && client === share.client,
+      );
+
+const placeOf = (share: ShareRef): Place =>
+  "name" in share
+    ? { key: "share", by: { name: share.name } }
+    : { key: "export", by: { path: share.path, client: share.client } };
+
+const gone = (what: string) => ({
+  mistake: `Git doesn't have ${what} anymore. Look again.`,
+});
+
+/** For its folders and disks, a pool has to be in the list. */
+function withPool(text: string, pool: string): string | undefined {
+  const { pools } = readMachine(text, () => {});
+  return pools.includes(pool) ? text : addToList(text, "pools", pool);
+}
+
+/** Numbers from here on are neither those of the system nor those that installers give. */
+const firstId = 3000;
+const usualGroup = "shares";
+
+function withUser(text: string, user: string): string | undefined {
+  const { users, groups } = readMachine(text, () => {});
+  if (users.some(({ name }) => name === user)) return text;
+  const free = (taken: number[]) => {
+    let id = firstId;
+    while (taken.includes(id)) id++;
+    return id;
+  };
+  // Whoever shares a folder with others needs their group to change what they have made.
+  const group = users.at(0)?.groups[0] ?? groups.at(0)?.name ?? usualGroup;
+  let next: string | undefined = text;
+  if (!groups.some(({ name }) => name === group)) {
+    const gid = free(groups.map((one) => one.gid));
+    next = addTable(next, "group", { name: group, gid });
+  }
+  const uid = free(users.map((one) => one.uid));
+  return next && addTable(next, "user", { name: user, uid, groups: [group] });
+}
+
+function change(
+  text: string,
+  edit: (
+    text: string,
+    machine: Machine,
+  ) => string | undefined | { mistake: string },
+): Changed {
+  const before = read(text);
+  if ("mistake" in before) {
+    return { mistake: "machine.toml has a mistake. Correct it in Git first." };
+  }
+  const next = edit(text, before.machine);
+  if (next === undefined) return strange;
+  if (typeof next !== "string") return next;
+  const after = read(next);
+  return "mistake" in after ? after : { text: next };
+}
+
+export function read(text: string): { machine: Machine } | { mistake: string } {
+  const mistakes: Mistake[] = [];
+  const machine = readMachine(text, reportTo(mistakes, "machine.toml"));
+  return hasErrors(mistakes) ? { mistake: mistakes[0]!.text } : { machine };
+}

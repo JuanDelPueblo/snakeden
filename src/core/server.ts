@@ -6,6 +6,7 @@ import { Problem } from "./drivers.ts";
 import {
   accessEnds,
   type Api,
+  BrowserLine,
   type Handler,
   eventStream,
   problemResponse,
@@ -186,6 +187,8 @@ export function serveDen(
             );
           }
         }
+        // Such as a line that stays open.
+        if (!response) return response;
         response.headers.set("Cache-Control", "no-store");
         for (const [name, value] of Object.entries(securityHeaders)) {
           response.headers.set(name, value);
@@ -195,8 +198,35 @@ export function serveDen(
       ...door?.routes,
       ...app,
     },
-    websocket: door?.websocket ?? { message: (socket) => socket.close() },
+    websocket: forBoth(door?.websocket),
   });
+}
+
+/** The server has one handler for all lines: those of machines, and those of browsers. */
+function forBoth(
+  door: Partial<MachineDoor["websocket"]> = {},
+): MachineDoor["websocket"] {
+  const lineOf = ({ data }: { data: unknown }) =>
+    data instanceof BrowserLine ? data : undefined;
+  return {
+    ...door,
+    open(socket) {
+      const line = lineOf(socket);
+      if (line) line.open(socket);
+      else door.open?.(socket);
+    },
+    message(socket, message) {
+      const line = lineOf(socket);
+      if (line) line.message(message);
+      else if (door.message) door.message(socket, message);
+      else socket.close();
+    },
+    close(socket, code, reason) {
+      const line = lineOf(socket);
+      if (line) line.closed();
+      else door.close?.(socket, code, reason);
+    },
+  };
 }
 
 function notOpen({ rights }: CommandKey, method: string, path: string) {

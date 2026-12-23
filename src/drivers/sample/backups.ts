@@ -16,6 +16,7 @@ import type {
   MachineBackups,
 } from "../../core/types.ts";
 import type { Homelab } from "./homelab.ts";
+import { machineFile } from "./machine-settings.ts";
 import type { Wait } from "./index.ts";
 
 const GB = 1e9;
@@ -365,8 +366,7 @@ export function backupsDriver(
       return { files };
     },
 
-    machineFile: (machineId) =>
-      gitFile("example/homelab", "main", `${machineId}/machine.toml`),
+    machineFile,
 
     async waitForTarget(id) {
       await wait(1500);

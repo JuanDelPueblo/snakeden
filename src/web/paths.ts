@@ -6,6 +6,13 @@ const encode = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 export const appPath = (id: string) => `/apps/${encode(id)}`;
 export const appSettingsPath = (id: string) => `${appPath(id)}/settings`;
 export const vmPath = (id: string) => `/vms/${encode(id)}`;
+export const vmSettingsPath = (id: string) => `${vmPath(id)}/settings`;
+export const vmConsolePath = (id: string) => `${vmPath(id)}/console`;
+export const addVmPath = "/vms/add";
+export const addSharePath = (machine: string) =>
+  `/storage/shares/add?${new URLSearchParams({ machine })}`;
+export const changeSharePath = (share: string) =>
+  `/storage/shares/change?${new URLSearchParams({ share })}`;
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;
 export const backupsPath = "/storage/backups";

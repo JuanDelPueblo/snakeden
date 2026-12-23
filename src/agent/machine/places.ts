@@ -9,6 +9,8 @@ export type Places = {
   folders: string[];
   /** Files to install a system from. */
   isos: { path: string; bytes: number }[];
+  /** The names of the disks of VMs, such as "tank/vms/dev". */
+  disks: string[];
   /** There are more folders. */
   isCut?: true;
 };
@@ -58,6 +60,10 @@ export async function findPlaces(
       .slice(0, 50),
     folders: folders.sort((a, b) => a.localeCompare(b)),
     isos: found.flatMap((one) => one.isos).slice(0, mostIsos),
+    disks: datasets
+      .filter(({ isVolume }) => isVolume)
+      .map(({ name }) => name)
+      .slice(0, 500),
     ...(folders.length < all.length && { isCut: true }),
   };
 }

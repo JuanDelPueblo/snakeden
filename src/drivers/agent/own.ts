@@ -28,7 +28,7 @@ export function describeOwn(
       })),
       ...exports.map((one) => ({
         ...{ id: idOf(`export ${exportId(one)}`), machineId, path: one.path },
-        ...{ clients: [one.client], isWritable: true },
+        ...{ clients: [one.client], isWritable: !one.isReadOnly },
         ...(one.problem && { problem: one.problem }),
       })),
     ],
@@ -61,7 +61,7 @@ export const vmIdOf = (machineId: string, { name }: Pick<ReportedVm, "name">) =>
   `${machineId}/${name}`;
 
 function describeVm(machineId: string, vm: ReportedVm): Vm {
-  const { name, state, cpus, memory, autostart, problem } = vm;
+  const { name, state, cpus, memory, autostart, problem, address } = vm;
   const why =
     problem ??
     (state === "missing"
@@ -74,6 +74,7 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
     state: vmStates[state],
     memoryBytes: memory * 2 ** 20,
     startsWithMachine: autostart,
+    ...(address && { address }),
     actions: vmActions[state],
     ...(why && { problem: why }),
   };

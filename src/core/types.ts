@@ -13,6 +13,8 @@ export type Machine = {
   /** Null until the first answer arrives. */
   online: boolean | null;
   capabilities: Capability[];
+  /** SnakeDen can add VMs and shares to it, and change them. */
+  canChange?: true;
   // What follows stays as it was when a machine goes offline.
   /** From 0 to 1. */
   cpuUse?: number;
@@ -318,6 +320,8 @@ export type Vm = {
   cpus: number;
   memoryBytes: number;
   startsWithMachine: boolean;
+  /** Where it can be reached, as far as its machine has heard from it. */
+  address?: string;
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;

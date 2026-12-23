@@ -758,6 +758,7 @@ const agentMessages = {
       pools: list(object({ name: text(100), freeBytes: bytes }), 50),
       folders: list(text(300), 1000),
       isos: list(object({ path: text(300), bytes }), 100),
+      disks: list(text(300), 500),
       isCut: optional(oneOfTrue),
     }),
   }),

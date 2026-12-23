@@ -108,7 +108,7 @@ beforeEach(() => {
         done.push(`change ${what}`);
         await changing[what]?.promise;
       },
-      findPlaces: async () => ({ pools: [], folders: [], isos: [] }),
+      findPlaces: async () => ({ pools: [], folders: [], isos: [], disks: [] }),
       changesNetwork: (seen) => seen === "network",
       endingOf: async ({ kind }) =>
         kind === "apply-machine"

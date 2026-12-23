@@ -1,0 +1,291 @@
+import {
+  gitFile,
+  type MachinesDriver,
+  Problem,
+  type Progress,
+} from "../../core/drivers.ts";
+import type { Share, Vm } from "../../core/types.ts";
+import { read } from "../../config/change-machine.ts";
+import { findImage } from "../../config/vm-images.ts";
+import { seal } from "./files.ts";
+import { home, type Homelab } from "./homelab.ts";
+import type { Wait } from "./index.ts";
+
+const GiB = 2 ** 30;
+const nameOf = (machineId: string, file: string) =>
+  gitFile("example/homelab", "main", `${machineId}/${file}`);
+export const machineFile = (machineId: string) =>
+  nameOf(machineId, "machine.toml");
+
+/** What Git has for the pretend server, written by a person. */
+export const sampleSettings = `# The server in the living room
+pools = ["fast", "tank"]
+
+[network]
+address = "192.0.2.10/24" # The router knows it too.
+gateway = "192.0.2.1"
+dns = ["192.0.2.1"]
+bridge = "br0"
+
+[[group]]
+name = "family"
+gid = 1100
+
+[[user]]
+name = "sam"
+uid = 1101
+groups = ["family"]
+
+[[user]]
+name = "ada"
+uid = 1102
+groups = ["family"]
+
+[[user]]
+name = "kids"
+uid = 1103
+groups = ["family"]
+
+[[share]]
+name = "Photos"
+path = "/mnt/tank/photos"
+users = ["sam", "ada"]
+writable = true
+
+[[share]]
+name = "Films"
+path = "/mnt/tank/media/films"
+users = ["sam", "ada", "kids"]
+
+# The scanner in the hall
+[[share]]
+name = "Scans"
+path = "/mnt/tank/scans"
+users = ["sam"]
+writable = true
+
+[[export]]
+path = "/mnt/fast/projects"
+client = "192.0.2.20"
+user = "sam"
+
+[[vm]]
+name = "home-assistant"
+cpus = 2
+memory = "4GiB"
+disk = "fast/vms/home-assistant"
+size = "32GiB"
+mac = "02:00:00:00:00:01"
+
+[[vm]]
+name = "windows-11"
+cpus = 4
+memory = "8GiB"
+disk = "fast/vms/windows-11"
+mac = "02:00:00:00:00:02"
+autostart = false
+
+[[vm]]
+name = "linux-test"
+cpus = 2
+memory = "2GiB"
+disk = "fast/vms/linux-test"
+size = "16GiB"
+iso = "/mnt/tank/isos/debian-13-netinst.iso"
+mac = "02:00:00:00:00:03"
+autostart = false
+
+[[vm]]
+name = "old-accounting"
+cpus = 1
+memory = "2GiB"
+disk = "fast/vms/old-accounting"
+size = "20GiB"
+mac = "02:00:00:00:00:04"
+autostart = false
+`;
+export const samplePasswords = (machineId: string) =>
+  [
+    nameOf(machineId, "secrets.env"),
+    seal({
+      ...{ SHARE_PASSWORD_SAM: "a", SHARE_PASSWORD_ADA: "b" },
+      SHARE_PASSWORD_KIDS: "c",
+    }),
+  ] as const;
+
+type Methods = Omit<MachinesDriver, "id" | "name" | "run">;
+
+/** Changes the pretend server as its settings in the pretend Git say. */
+export function sampleMachine(
+  homelab: Homelab,
+  wait: Wait,
+  show: () => void,
+): Methods {
+  /** The folders that were made since the start. */
+  const made = new Set<string>();
+
+  async function apply(text: string, progress: Progress): Promise<void> {
+    const found = read(text);
+    if ("mistake" in found) throw new Problem(found.mistake, 409);
+    const { vms, shares, exports } = found.machine;
+    const idOf = (name: string) => `${home}/${name}`;
+    for (const vm of vms) {
+      const now = homelab.vms.find(({ id }) => id === idOf(vm.name));
+      const settings = {
+        ...{ cpus: vm.cpus, memoryBytes: (vm.memory / 1024) * GiB },
+        startsWithMachine: vm.autostart,
+      };
+      if (now) {
+        const isDifferent =
+          now.cpus !== settings.cpus ||
+          now.memoryBytes !== settings.memoryBytes;
+        if (isDifferent) {
+          progress.step(`Changing ${vm.name}`);
+          await wait(1500);
+        }
+        Object.assign(now, settings);
+        show();
+        continue;
+      }
+      const image = findImage(vm.image);
+      if (image) {
+        progress.step(`Downloading ${image.name}`);
+        await wait(3000);
+      }
+      progress.step(`Making a disk with ${vm.size} GiB`);
+      await wait(1500);
+      const added: Vm = {
+        ...{ id: idOf(vm.name), machineId: home, name: vm.name },
+        ...{ state: "running", actions: [], ...settings },
+      };
+      homelab.vms = [...homelab.vms, added];
+      show();
+      if (image) {
+        void wait(4000).then(() => {
+          added.address = "192.0.2.77";
+          show();
+        });
+      }
+    }
+    const names = new Set(vms.map(({ name }) => idOf(name)));
+    const gone = homelab.vms.filter(({ id }) => !names.has(id));
+    for (const { name } of gone) {
+      progress.step(`Shutting down ${name}`);
+      await wait(2000);
+    }
+    homelab.vms = homelab.vms.filter(({ id }) => names.has(id));
+
+    const all: Share[] = [
+      ...shares.map(({ name, path, users, isWritable }) => ({
+        ...{ id: idOf(`share ${name}`), machineId: home, name, path },
+        ...{ clients: users, isWritable },
+      })),
+      ...exports.map(({ path, client, isReadOnly }) => ({
+        ...{ id: idOf(`export ${path} ${client}`), machineId: home, path },
+        ...{ clients: [client], isWritable: !isReadOnly },
+      })),
+    ];
+    const old = new Map(homelab.shares.map((one) => [one.id, one]));
+    const isChanged =
+      JSON.stringify(all) !==
+      JSON.stringify(homelab.shares.map(({ problem: _, ...one }) => one));
+    if (isChanged) {
+      progress.step("Changing the shares");
+      await wait(1000);
+    }
+    homelab.shares = all.map((one) => {
+      const { path, problem } = old.get(one.id) ?? {};
+      return problem && path === one.path ? { ...one, problem } : one;
+    });
+    for (const { path } of all) made.add(path);
+    show();
+  }
+
+  return {
+    hasMachine: (id) => id === home && homelab.machineFiles.size > 0,
+    machineFile,
+
+    async findPlaces() {
+      await wait(800);
+      const folders = [
+        ...["/mnt/fast", "/mnt/fast/projects", "/mnt/tank"],
+        ...["/mnt/tank/documents", "/mnt/tank/media", "/mnt/tank/media/films"],
+        ...["/mnt/tank/media/music", "/mnt/tank/photos"],
+        ...["/mnt/tank/photos/2025", "/mnt/tank/photos/2026"],
+      ];
+      return {
+        pools: [
+          { name: "fast", freeBytes: 610 * GiB },
+          { name: "tank", freeBytes: 5200 * GiB },
+        ],
+        folders: [...new Set([...folders, ...made])]
+          .filter((path) => path !== "/mnt/tank/scans")
+          .toSorted(),
+        isos: [
+          {
+            ...{ path: "/mnt/tank/isos/debian-13-netinst.iso" },
+            bytes: 0.7 * GiB,
+          },
+          { path: "/mnt/tank/isos/windows-11.iso", bytes: 6.2 * GiB },
+        ],
+        disks: homelab.vms.map(({ id }) => `fast/vms/${id.split("/")[1]}`),
+      };
+    },
+
+    async sealMachineSecrets(machineId, values) {
+      await wait(600);
+      const file = nameOf(machineId, "secrets.env");
+      const own = values.map(({ name, value }) => [name, value]);
+      const before = homelab.machineFiles.get(file);
+      return { file, text: seal(Object.fromEntries(own), before) };
+    },
+
+    async changeMachine(_, save, progress) {
+      const text = await save();
+      progress.step("Waiting until Home server has it");
+      await wait(1200);
+      await apply(text, progress);
+    },
+
+    async deleteVm(vmId, _, progress) {
+      progress.step(`Deleting ${vmId.split("/")[1]}`);
+      await wait(1000);
+    },
+
+    openConsole(vmId, _, { tell, end }) {
+      const name = vmId.split("/")[1]!;
+      const vm = homelab.vms.find(({ id }) => id === vmId);
+      if (vm?.state !== "running") {
+        throw new Problem(`${name} isn't running. Start it first.`, 409);
+      }
+      const say = (text: string) => tell(Buffer.from(text));
+      say(`\r\nDebian GNU/Linux 13 ${name} ttyS0\r\n\r\n${name} login: `);
+      let typed = "";
+      let isOpen = true;
+      return {
+        input(bytes) {
+          for (const letter of bytes.toString()) {
+            if (letter === "\r") {
+              const answer = typed === "" ? "" : `Hello, ${typed}.\r\n`;
+              say(`\r\n${answer}${name} login: `);
+              typed = "";
+            } else if (letter === "\u007f") {
+              if (typed === "") continue;
+              typed = typed.slice(0, -1);
+              say("\b \b");
+            } else if (letter >= " ") {
+              typed += letter;
+              say(letter);
+            }
+          }
+        },
+        resize() {},
+        close() {
+          if (!isOpen) return;
+          isOpen = false;
+          end();
+        },
+      };
+    },
+  };
+}

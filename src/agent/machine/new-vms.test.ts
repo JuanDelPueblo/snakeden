@@ -181,6 +181,7 @@ test("the places on the pools can be chosen from", async () => {
     mkdirSync(join(mnt, "tank", path), { recursive: true });
   }
   writeFileSync(join(mnt, "tank/photos/linux.ISO"), "1234");
+  machine.datasets.set("tank/old", { type: "volume" });
   expect(await settings().findPlaces()).toEqual({
     pools: [{ name: "tank", freeBytes: 500 * 2 ** 30 }],
     folders: [
@@ -188,6 +189,7 @@ test("the places on the pools can be chosen from", async () => {
       "/mnt/tank/photos/2025/deep",
     ],
     isos: [{ path: "/mnt/tank/photos/linux.ISO", bytes: 4 }],
+    disks: ["tank/old"],
   });
 });
 
