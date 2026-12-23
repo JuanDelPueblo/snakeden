@@ -1,0 +1,50 @@
+# Every web address of this server, and the certificates for them.
+services:
+  traefik:
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    restart: unless-stopped
+    user: "568:568"
+    command:
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+      - --ping=true
+      - --providers.file.directory=/etc/traefik/apps
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.asdefault=true
+      - --entrypoints.websecure.http.tls=true
+      - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=600s
+      - --entrypoints.websecure.transport.respondingtimeouts.idletimeout=180s
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider=cloudflare
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53
+    environment:
+      TZ: ${TZ}
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/lib/snakeden/traefik:/etc/traefik/apps:ro
+      - ${APP_DATA}:/letsencrypt
+    networks:
+      proxy:
+        # Notes trusts only this address as its proxy.
+        ipv4_address: 172.30.255.2
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    labels:
+      - homepage.group=System
+      - homepage.name=Traefik
+
+networks:
+  proxy:
+    external: true

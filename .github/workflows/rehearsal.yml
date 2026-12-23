@@ -1,0 +1,93 @@
+name: Rehearsal
+
+# Turns a rented server with Debian into a machine with SnakeDen, the way that the guides say: in a virtual
+# machine, twice, with real programs and a pretended internet. image/test/rehearse-vps.sh explains it.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 2 * * 0"
+  push:
+    branches: [rehearse-vps]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        # The same two as in image.yml, so that both can use the cache of the other.
+        include:
+          - version: first
+            base: quay.io/almalinuxorg/almalinux-bootc@sha256:4e2f007b123c0ab3e2e4552aa29a95de9b9eece1be85d6300682be0ec6895f81
+          - version: second
+            base: quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: registry.tar
+          key: image-${{ matrix.base }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ matrix.version }}
+          BASE: ${{ matrix.base }}
+        run: image/test/build.sh "$VERSION" "$BASE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: registry-${{ matrix.version }}
+          path: registry.tar
+          compression-level: 0
+          retention-days: 3
+
+  rehearse:
+    name: A rented server (${{ matrix.way }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [replace, rescue]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: registry-*
+      - run: image/test/prepare.sh
+      - name: Get SOPS
+        env:
+          SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+        run: |
+          id=$(docker create "$SOPS")
+          sudo docker cp "$id:/usr/local/bin/sops" /usr/local/bin/sops
+          docker rm "$id"
+      - env:
+          WAY: ${{ matrix.way }}
+        run: image/test/rehearse-vps.sh "$WAY"
+      - if: failure()
+        run: sudo tail -n 100 /home/runner/snakeden-os/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: answers-${{ matrix.way }}
+          path: /home/runner/snakeden-os/answers
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,19 @@
+#!/usr/bin/expect -f
+# Answers the questions of "snakeden setup" like a person at the terminal. The answers are in the
+# environment. What is shown goes to the file in OUTPUT, where somebody finds the link of Tailscale.
+set timeout 1500
+log_file -a -noappend $env(OUTPUT)
+spawn -noecho {*}$env(SSH) -tt $env(COMMAND)
+expect {
+  "The config repo*: " { send "$env(REPO)\r"; exp_continue }
+  "The token that can only read*: " { send "$env(READ_TOKEN)\r"; exp_continue }
+  "The key for secrets of this machine*: " { send "$env(KEY)\r"; exp_continue }
+  "Your time zone*: " { send "Europe/Berlin\r"; exp_continue }
+  "Change it?*: " { send "yes\r"; exp_continue }
+  "Restore from*: " { send "$env(RESTORE)\r"; exp_continue }
+  "Start them without data?*: " { send "yes\r"; exp_continue }
+  "Begin?*:" { send "\r"; exp_continue }
+  timeout { puts "\nNothing happens any more"; exit 3 }
+  eof
+}
+exit [lindex [wait] 3]

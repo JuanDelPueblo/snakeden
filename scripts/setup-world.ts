@@ -31,10 +31,26 @@ export const world = {
   login: "Someone",
   repo: "someone/config",
 };
+
+/** What else is on the internet, for the rehearsal in image/test. It comes as JSON in the variable WORLD. */
+type More = {
+  /** Names that lead to another address, where something else answers. */
+  names?: Record<string, string>;
+  /** Names behind which another server answers over HTTP. */
+  proxies?: Record<string, string>;
+  /** Below these paths of a proxy, only this user with this password gets in. */
+  private?: { path: string; user: string; password: string }[];
+  /** Names that aren't pretended, because the machine reaches the real ones. */
+  real?: string[];
+  records?: Omit<PretendRecord, "id">[];
+};
+const more: More = JSON.parse(process.env.WORLD ?? "{}");
+const { names = {}, proxies = {}, real = [] } = more;
 const hosts = [
   ...["github.com", "api.github.com", "api.cloudflare.com"],
   ...["acme-v02.api.letsencrypt.org", "registry-1.docker.io", "ghcr.io"],
-];
+  ...Object.keys(proxies),
+].filter((host) => !real.includes(host));
 const acme = 14_000;
 const recordTypes = { A: 1, NS: 2, SOA: 6, TXT: 16 };
 
@@ -63,7 +79,8 @@ function answerTo(
   const toAddress = (text: string) => Buffer.from(text.split(".").map(Number));
   const values: Buffer[] = [];
   const isDomain = name === domain;
-  const isServer = hosts.includes(name) || name === `ns.${domain}`;
+  const isServer =
+    hosts.includes(name) || name in names || name === `ns.${domain}`;
   if (type === recordTypes.TXT) {
     for (const { content, type } of own) {
       if (type !== "TXT") continue;
@@ -71,7 +88,7 @@ function answerTo(
       values.push(Buffer.from([text.length, ...Buffer.from(text)]));
     }
   } else if (type === recordTypes.A) {
-    if (isServer) values.push(toAddress(world.address));
+    if (isServer) values.push(toAddress(names[name] ?? world.address));
     for (const { content, type } of own) {
       if (type === "A") values.push(toAddress(content));
     }
@@ -144,10 +161,11 @@ async function serveNames(domain: string, records: PretendRecord[]) {
 }
 
 async function makeCertificate(folder: string) {
-  const names = [...hosts, "localhost"].map((name) => `DNS:${name}`);
+  const all = [...hosts, ...Object.keys(names), "localhost"];
+  const alternatives = all.map((name) => `DNS:${name}`);
   await Bun.write(
     join(folder, "names"),
-    `subjectAltName=${names.join(",")},IP:127.0.0.1\nextendedKeyUsage=serverAuth\n`,
+    `subjectAltName=${alternatives.join(",")},IP:127.0.0.1\nextendedKeyUsage=serverAuth\n`,
   );
   const openssl = (...args: string[]) => $`openssl ${args}`.cwd(folder).quiet();
   const key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"];
@@ -166,8 +184,35 @@ async function makeCertificate(folder: string) {
   );
 }
 
+/** Asks another server, and gives its answer back without looking into it. Images can be large. */
+async function passOn(request: Request, target: string): Promise<Response> {
+  const { pathname, search } = new URL(request.url);
+  const lock = more.private?.find(({ path }) => pathname.startsWith(path));
+  if (lock) {
+    const login = Buffer.from(`${lock.user}:${lock.password}`);
+    if (
+      request.headers.get("authorization") !==
+      `Basic ${login.toString("base64")}`
+    ) {
+      return new Response("Sign in first\n", {
+        status: 401,
+        headers: { "WWW-Authenticate": 'Basic realm="Private images"' },
+      });
+    }
+  }
+  const { method, headers } = request;
+  const hasBody = method !== "GET" && method !== "HEAD";
+  return await fetch(target + pathname + search, {
+    ...{ method, headers, redirect: "manual", decompress: false },
+    ...(hasBody && { body: await request.arrayBuffer() }),
+  });
+}
+
 async function serve(folder: string, domain: string) {
-  const records: PretendRecord[] = [];
+  const records: PretendRecord[] = (more.records ?? []).map((record) => ({
+    ...record,
+    id: Bun.randomUUIDv7(),
+  }));
   await mkdir(join(folder, "git"), { recursive: true });
   await emptyRepository(join(folder, `git/${world.repo}.git`));
   await makeCertificate(folder);
@@ -213,12 +258,16 @@ async function serve(folder: string, domain: string) {
   const ca = await Bun.file(join(folder, "ca.pem")).text();
   Bun.serve({
     ...{ hostname: world.address, port: 443 },
+    // A part of a backup or an image.
+    ...{ maxRequestBodySize: 1024 ** 3, idleTimeout: 255 },
     tls: {
       cert: Bun.file(join(folder, "world.pem")),
       key: Bun.file(join(folder, "world.key")),
     },
     async fetch(request) {
       const { hostname, pathname } = new URL(request.url);
+      const target = proxies[hostname];
+      if (target) return await passOn(request, target);
       console.log(`${request.method} ${hostname}${pathname}`);
       if (hostname === "github.com" && pathname !== "/") {
         return github.git(request, pathname);
