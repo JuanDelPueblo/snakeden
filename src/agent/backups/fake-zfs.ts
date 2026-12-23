@@ -16,6 +16,8 @@ export class FakeZfs {
   readonly datasets = new Map<string, Dataset>();
   readonly commands: string[] = [];
   readonly mounts: { source: string; target: string }[] = [];
+  /** Datasets that should be mounted. */
+  readonly locked: { source: string; target: string }[] = [];
   /** Lets the next copy break off, as when a machine goes down. */
   breaksOff = false;
   isFull = false;
@@ -104,6 +106,11 @@ export class FakeZfs {
         return "";
       }
       case "list": {
+        if (last === "name,mountpoint,mounted,canmount") {
+          return this.locked
+            .map(({ source, target }) => `${source}\t${target}\tno\ton`)
+            .join("\n");
+        }
         if (last === "snapshot") {
           return [...this.datasets]
             .flatMap(([name, { snapshots }]) =>

@@ -321,6 +321,20 @@ test("a folder of a pool is read from a snapshot, with the datasets in it", asyn
     `mount -t zfs -o ro tank/media@now ${to}.whole`,
     `mount --bind ${to}.whole/music ${to}`,
   ]);
+
+  zfs.locked.push({ source: "tank/private", target: join(pool, "private") });
+  mkdirSync(join(pool, "private/letters"), { recursive: true });
+  await folders.release(to, "a");
+  await folders.take(join(pool, "media/music"), to, "a");
+  for (const path of [
+    pool,
+    join(pool, "private"),
+    join(pool, "private/letters"),
+  ]) {
+    await expect(folders.take(path, to, "a")).rejects.toThrow(
+      "The dataset tank/private isn't mounted",
+    );
+  }
   await expect(
     new ZfsFolders(new FakeZfs().run).take(pool, to, "a"),
   ).rejects.toThrow("Check that its pool is open.");

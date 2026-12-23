@@ -227,6 +227,16 @@ export class ZfsFolders implements FolderSnapshots {
         `The folder ${path} isn't there. Check that its pool is open.`,
       );
     }
+    // In the place of a locked dataset, there is an empty folder, which would look like a good backup.
+    const locked = (await this.zfs.unmounted()).find(
+      ({ folder }) =>
+        isIn(path, folder) || (isIn(folder, path) && isIn(top.folder, folder)),
+    );
+    if (locked) {
+      throw new BackupProblem(
+        `The dataset ${locked.dataset} isn't mounted, so its files can't be saved. Unlock or mount it.`,
+      );
+    }
     const name = snapshotOf(slot, to);
     await this.zfs.snapshot(top.dataset, name, true);
     await mkdir(to, { recursive: true, mode: 0o700 });

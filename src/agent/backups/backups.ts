@@ -153,7 +153,7 @@ class Service implements Backups {
       });
     this.restores = new Restores({
       ...{ run, apps, layout, state: this.state, volumes, engine, putData },
-      machineFiles,
+      ...{ machineFiles, isMounted },
     });
     this.vmCopies = new VmCopies(run);
   }

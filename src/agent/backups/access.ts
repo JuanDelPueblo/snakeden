@@ -57,7 +57,7 @@ export async function openWay(
 
   if (target.kind === "folder") {
     // Without its pool, everything would land on the disk of the system.
-    const pool = target.path.split("/").slice(0, 3).join("/");
+    const pool = poolOf(target.path);
     if (!isMounted(pool)) {
       throw new TargetProblem(
         "unreachable",
@@ -125,6 +125,9 @@ export async function openWay(
     close,
   };
 }
+
+/** Where the pool of a folder below /mnt is mounted. */
+export const poolOf = (path: string) => path.split("/").slice(0, 3).join("/");
 
 /** How much can still be written to a folder. */
 export function freeBytesOf(folder: string): number {

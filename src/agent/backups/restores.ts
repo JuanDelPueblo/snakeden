@@ -6,7 +6,7 @@ import type { AppEngine, AppResult } from "../apps/types.ts";
 import type { Volumes } from "../apps/volumes.ts";
 import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
-import { freeBytesOf, spareBytesOf } from "./access.ts";
+import { freeBytesOf, poolOf, spareBytesOf } from "./access.ts";
 import {
   type BackupLayout,
   dataFolder,
@@ -40,6 +40,7 @@ export type RestoreOptions = {
   engine: Pick<AppEngine, "list">;
   putData: PutData;
   machineFiles: string[];
+  isMounted: (path: string) => boolean;
 };
 
 /** Brings things back from an open repository. Nothing here ever writes over something. */
@@ -97,8 +98,14 @@ export class Restores {
         );
       }
     } else if (item.kind === "folder") {
+      if (!inside && poolOf(item.path) === item.path) {
+        throw new BackupProblem(
+          "A whole pool has no place next to it. Choose a folder in it.",
+        );
+      }
       top = inside ? item.path : dirname(item.path);
-      if (!existsSync(top)) {
+      // Without its pool, everything would land on the disk of the system.
+      if (!this.options.isMounted(poolOf(top)) || !existsSync(top)) {
         throw new BackupProblem(
           `${top} isn't there. Check that its pool is open.`,
         );

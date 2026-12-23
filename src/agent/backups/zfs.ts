@@ -24,6 +24,20 @@ export class Zfs {
       .map(({ source, target }) => ({ dataset: source, folder: target }));
   }
 
+  /** The ones that should be mounted but aren't, for example because they are locked. */
+  async unmounted(): Promise<{ dataset: string; folder: string }[]> {
+    const out = await this.must([
+      ...["zfs", "list", "-H", "-t", "filesystem"],
+      ...["-o", "name,mountpoint,mounted,canmount"],
+    ]);
+    return out.split("\n").flatMap((line) => {
+      const [dataset = "", folder = "", mounted, can] = line.split("\t");
+      const isMissing =
+        folder.startsWith("/") && mounted === "no" && can === "on";
+      return isMissing ? [{ dataset, folder }] : [];
+    });
+  }
+
   /** With all datasets below it, at the same moment. */
   async snapshot(dataset: string, name: string, isDeep = false) {
     const deep = isDeep ? ["-r"] : [];
