@@ -13,6 +13,9 @@ const paths = [
   "/apps/workshop-server/octoprint",
   "/apps/home-server/jellyfin/settings",
   "/apps/home-server/nextcloud/settings",
+  "/install",
+  "/install/paperless-ngx",
+  "/install/own",
   "/storage",
   "/storage/backups",
   "/storage/backups/add?machine=home-server",
@@ -98,6 +101,12 @@ for (const theme of ["light", "dark"] as const) {
         page.getByText(/^[\d,]+ (matches|of [\d,]+)$/),
       ).toBeVisible();
       await check(page, "logs");
+
+      await page.goto("/install/immich");
+      await page.getByRole("button", { name: "Review install" }).click();
+      const file = page.getByRole("button", { name: "compose.yaml" });
+      await file.click();
+      await check(page, "review of an install");
 
       await page.goto("/apps");
       await page.getByRole("button", { name: "More for Jellyfin" }).click();

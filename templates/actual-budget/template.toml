@@ -1,0 +1,5 @@
+website = "https://actualbudget.org"
+service = "actual-budget"
+port = 5006
+first_step = "Open Actual Budget and choose a password."
+open_until_then = true

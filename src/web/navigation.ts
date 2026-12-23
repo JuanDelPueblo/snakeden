@@ -76,15 +76,17 @@ export function useCloseOnBack(open: boolean, close: () => void) {
 /**
  * Asks before anything leaves the page while `active` is set: a link, the search, the Back button, and
  * closing or reloading the tab, where the browser asks by itself. `ask` gets what really leaves. `above`
- * is the page to go to when the tab began with this one, so that Back leads nowhere.
+ * is the page to go to when the tab began with this one, so that Back leads nowhere. A page with several
+ * steps gives `stepBack` while there is one to go back to, and then Back does that.
  */
 export function useLeaveQuestion(
   active: boolean,
   above: string,
   ask: (leave: () => void) => void,
+  stepBack?: () => void,
 ) {
-  const latest = useRef({ active, ask });
-  latest.current = { active, ask };
+  const latest = useRef({ active, ask, stepBack });
+  latest.current = { active, ask, stepBack };
 
   useEffect(() => {
     const here = location.pathname;
@@ -104,6 +106,10 @@ export function useLeaveQuestion(
     // Back can't be stopped, so it finds a second entry for the same page on top of the first.
     const onBack = () => {
       if (location.pathname !== here || history.state?.guard) return;
+      if (latest.current.stepBack) {
+        addGuard();
+        return latest.current.stepBack();
+      }
       if (!needsAnswer()) return history.back();
       addGuard();
       latest.current.ask(() => {
@@ -125,9 +131,10 @@ export function useLeaveQuestion(
     };
   }, [above]);
 
+  const isGuarded = active || stepBack !== undefined;
   useEffect(() => {
-    if (active && !history.state?.guard) addGuard();
-  }, [active]);
+    if (isGuarded && !history.state?.guard) addGuard();
+  }, [isGuarded]);
 }
 
 const addGuard = () => history.pushState({ guard: true }, "", location.href);

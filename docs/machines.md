@@ -136,7 +136,7 @@ These are about apps. Each names the app by its folder in the config repo:
 | `remove-app`   | Whether to keep the data, the version that the person saw                        | Takes the app off the machine                                                                                                                                      |
 | `run-job`      | The name of an automation                                                        | Runs it, and waits for its end                                                                                                                                     |
 | `follow-logs`  | A service, how many lines                                                        | Sends the last lines and then each new one, until the den sends `stop-logs`                                                                                        |
-| `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, and sends back the encrypted file                                                                       |
+| `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, or into a new one, and sends back the encrypted file                                                    |
 
 These are about the machine itself:
 
@@ -278,7 +278,7 @@ curl -fsSL https://den.example.com/agent/install.sh | sudo sh -s -- https://den.
 2. Put the private key into the GitHub secret `AGENT_RELEASE_KEY`, and into a safe place of your own.
 3. Commit `release-key.ts`. Agents that were built before don't know the key, so run the command with `--update` on their machines once.
 
-Raise `agentVersion` in `src/agent/protocol.ts` with every change to the agent. Otherwise no machine gets it.
+The program has the number of the GitHub build that made it, as the last part of the version of the den's image. So each new image offers its machines the program in it, also when nothing in it has changed. A program that somebody builds from the sources has the number 1.
 
 ## Restarting a machine
 

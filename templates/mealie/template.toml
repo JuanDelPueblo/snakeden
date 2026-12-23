@@ -1,0 +1,5 @@
+website = "https://mealie.io"
+service = "mealie"
+port = 9000
+first_step = "Mealie starts with a login that everyone knows. Log in as changeme@example.com with the password MyPassword and change both."
+open_until_then = true

@@ -298,7 +298,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       );
     },
 
-    canResume: (appId) => appId.startsWith(`${link.id}/`),
+    isFor: (appId) => appId.startsWith(`${link.id}/`),
 
     async resumeChange(appId, job, progress, version) {
       const app = link.apps && findIn(link.apps, appId);
@@ -333,9 +333,42 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       await carryOut(app, { ...request, data, seen }, progress);
     },
 
+    async installApp(appId, contents, progress) {
+      requireSingle(link);
+      progress.step("Waiting until the machine sees the app");
+      const wanted = Object.entries(contents);
+      const end = performance.now() + pace.arrivalMs;
+      for (;;) {
+        await check();
+        const files = findIn(state(), appId)?.files ?? [];
+        const idOf = new Map(files.map(({ path, id }) => [path, id]));
+        const isHere =
+          files.length === wanted.length &&
+          wanted.every(([path, id]) => idOf.get(path) === id);
+        if (isHere) break;
+        if (performance.now() > end) {
+          throw new Problem(`${machine} doesn't see the app in Git.`, 504);
+        }
+        await Bun.sleep(pace.askMs);
+      }
+      const app = find(appId);
+      if (app.deployed) return;
+      await installChanges(app, progress);
+    },
+
+    async hasApp(appId) {
+      await check();
+      const app = findIn(state(), appId);
+      return app?.deployed !== undefined || app?.busy !== undefined;
+    },
+
     async sealSecrets(appId, values) {
       await check();
-      const app = find(appId);
+      // A new app isn't in Git yet, and the machine doesn't mind.
+      const app = findIn(state(), appId) ?? {
+        id: appId.slice(link.id.length + 1),
+        files: [],
+      };
       const { commit } = state();
       if (!commit) throw link.silent();
       const { text } = await link.ask(

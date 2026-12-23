@@ -8,29 +8,61 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { useAppChange } from "./actions.ts";
 
-/** Takes an app off its machine. Git still has it, so this is no way to forget it for good. */
+type Choices = { keepData: boolean; keepInGit: boolean };
+
+/** Takes an app off its machine and out of Git. One that is only in Git can go from there. */
 export function RemoveCard({ app, machine }: { app: App; machine: string }) {
   const { disabled } = useAppChange(app);
   const { id, name, installed, canRemove } = app;
-  if (!canRemove || !installed) return null;
+  const isInGit = app.settingsInGit !== undefined;
+  const isOnlyInGit = !installed && isInGit;
+  if (!isOnlyInGit && (!canRemove || !installed)) return null;
 
   function ask() {
-    let keepData = true;
+    const choices: Choices = { keepData: true, keepInGit: false };
     confirm({
       title: `Remove ${name}?`,
-      description: `It stops, and goes away from ${machine}. Git still has it, so you can install it again.`,
-      details: <KeepData onChange={(next) => (keepData = next)} />,
+      description: isOnlyInGit
+        ? "Its files go out of Git, so nobody can install it from there anymore."
+        : `It stops, and goes away from ${machine}.`,
+      ...(!isOnlyInGit && {
+        details: (
+          <>
+            <Choice
+              label="Keep its data"
+              isOn
+              on="It moves to another folder on the machine. Its earlier states are deleted."
+              off="Its data and its earlier states are deleted for good."
+              onChange={(next) => (choices.keepData = next)}
+            />
+            {isInGit && (
+              <Choice
+                label="Keep it in Git"
+                on="Then you can install it again with the same settings."
+                off="Its files go out of Git too. The history of Git still has them."
+                onChange={(next) => (choices.keepInGit = next)}
+              />
+            )}
+          </>
+        ),
+      }),
       action: "Remove app",
       destructive: true,
-      run: () => send("/api/apps/remove", { id, installed, keepData }),
+      run: () =>
+        send("/api/apps/remove", {
+          ...{ id, installed, keepData: choices.keepData },
+          fromGit: isInGit && !choices.keepInGit,
+        }),
     });
   }
 
   return (
-    <SectionCard title={`Remove from ${machine}`}>
+    <SectionCard title={`Remove from ${isOnlyInGit ? "Git" : machine}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="min-w-0 grow basis-60 text-muted-foreground">
-          You choose if its data stays.
+          {isOnlyInGit
+            ? "It isn't installed, but Git has its files."
+            : "You choose if its data stays."}
         </p>
         <Button
           variant="outline"
@@ -46,28 +78,39 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
   );
 }
 
-function KeepData({ onChange }: { onChange: (keepData: boolean) => void }) {
-  const [keepData, setKeepData] = useState(true);
-  const label = useId();
+function Choice({
+  label,
+  isOn = false,
+  on,
+  off,
+  onChange,
+}: {
+  label: string;
+  isOn?: boolean;
+  /** What it means. */
+  on: string;
+  off: string;
+  onChange: (isOn: boolean) => void;
+}) {
+  const [checked, setChecked] = useState(isOn);
+  const name = useId();
   const about = useId();
   return (
-    <div className="flex items-start justify-between gap-4 py-1">
+    <div className="flex items-start justify-between gap-4 py-1.5">
       <div className="min-w-0">
-        <p id={label} className="font-medium">
-          Keep its data
+        <p id={name} className="font-medium">
+          {label}
         </p>
         <p id={about} className="text-muted-foreground">
-          {keepData
-            ? "It moves to another folder on the machine. Its earlier states are deleted."
-            : "Its data and its earlier states are deleted for good."}
+          {checked ? on : off}
         </p>
       </div>
       <Switch
-        aria-labelledby={label}
+        aria-labelledby={name}
         aria-describedby={about}
-        checked={keepData}
+        checked={checked}
         onCheckedChange={(next) => {
-          setKeepData(next);
+          setChecked(next);
           onChange(next);
         }}
         className="mt-0.5"

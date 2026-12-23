@@ -13,6 +13,9 @@ export const addSharePath = (machine: string) =>
   `/storage/shares/add?${new URLSearchParams({ machine })}`;
 export const changeSharePath = (share: string) =>
   `/storage/shares/change?${new URLSearchParams({ share })}`;
+/** The apps that can be installed, or the form for one of them. */
+export const installPath = (template = "") =>
+  template ? `/install/${encode(template)}` : "/install";
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;
 export const backupsPath = "/storage/backups";

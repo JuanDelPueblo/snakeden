@@ -23,7 +23,7 @@ Everything is in `/var/lib/snakeden`, which only root can open.
 
 On btrfs, each folder in `apps` and `cache` is a subvolume, so a copy of it takes a moment and no space. On other file systems the agent copies every file. That is enough for development.
 
-You can move data to `apps/<app>` before the first deploy. The agent makes a subvolume of an ordinary folder and keeps everything in it as it is, with owners and rights. New folders belong to the `owner` in `app.toml`. The agent never changes the owner of a folder that is there.
+You can move data to `apps/<app>` before the first deploy. The agent makes a subvolume of an ordinary folder and keeps everything in it as it is, with owners and rights. A new folder gets [what the image has at that place, and the owner that its service needs](config-repo.md#composeyaml). Docker itself copies the files, through a container that never starts. The copy happens under another name next to the folder, so a kill leaves no folder with only half of the files. The agent never changes the content or the owner of a folder that is there.
 
 ## A deploy
 
@@ -73,6 +73,10 @@ Each of these steps can stop in the middle again, and then starts from the begin
 If an app should run and doesn't start, for example because another program holds its port for a moment, the report says why, and the agent tries again every 10 minutes. An app whose disk was missing starts as soon as the disk is back.
 
 The agent always removes containers and never only stops them. Otherwise, Docker could start half of a change by itself when the machine starts.
+
+### An install
+
+An [install](installing.md) in the app is a deploy of a folder that the den has added to Git a moment before. The machine encrypts its passwords before that, for a folder that Git doesn't have yet.
 
 ## Data from a backup
 
