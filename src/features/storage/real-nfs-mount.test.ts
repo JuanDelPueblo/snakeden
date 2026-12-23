@@ -3,7 +3,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
-  existsSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -23,9 +22,10 @@ function sh(command: string): string {
   throw new Error(`${command}\n${stderr}\n${journal.stdout}`);
 }
 
-describe.skipIf(
-  !process.env.MACHINE_TEST || !existsSync("/run/systemd/system"),
-)("a Linux desktop", () => {
+const hasSystemd = () => readFileSync("/proc/1/comm", "utf8") === "systemd
+";
+
+describe.skipIf(!process.env.MACHINE_TEST || !hasSystemd())("a Linux desktop", () => {
   let before: string;
   const mounts = ["opened", "new"].map((name) =>
     nfsMount({ address: "127.0.0.1", path: `${folder}/sdtest-${name}` }),
@@ -46,6 +46,7 @@ describe.skipIf(
     writeFileSync(fstab, before);
     sh(`systemctl stop mnt-sdtest\\\\x2d{opened,new}.automount || true
         umount -q /mnt/sdtest-opened /mnt/sdtest-new || true
+        rmdir /mnt/sdtest-opened /mnt/sdtest-new
         systemctl daemon-reload; rm -rf ${exportsFile} ${folder}; exportfs -ra`);
   });
 
