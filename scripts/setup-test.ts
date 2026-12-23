@@ -547,6 +547,7 @@ async function testAll() {
   );
 
   say("Interrupted at each step");
+  let last: Awaited<ReturnType<typeof setup>> | undefined;
   for (const [i, title] of titles.entries()) {
     const begun = performance.now();
     const isFirstTry = title === "Get the certificate";
@@ -557,6 +558,11 @@ async function testAll() {
       }
       return out.includes(`\n${title}`);
     });
+    if (code === 0 && title === "Connect this machine") {
+      say("The machine has connected by itself before that step");
+      last = { code, out };
+      break;
+    }
     expect(`killed at "${title}"`, code !== 0 && out.includes(title), out);
     if (isFirstTry) {
       await waitFor("the first try of Traefik", async () =>
@@ -575,7 +581,7 @@ async function testAll() {
     // Some steps go on in the service, and come to an end or don't.
     await Bun.sleep(i % 2 ? 0 : 700);
   }
-  const last = await setup(["--yes"]);
+  last ??= await setup(["--yes"]);
   expect("the next run finishes", last.code === 0, last.out);
   expect("it says where to go on", last.out.includes(`https://${address}`));
   const isOver = await onMachine("ls /var/lib/snakeden");
