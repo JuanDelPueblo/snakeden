@@ -20,6 +20,12 @@ import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { App, AppAction, LogLine, Machine } from "../../core/types.ts";
+import {
+  automationsIn,
+  describeIn,
+  failsIn,
+  sampleLog,
+} from "./automations.ts";
 import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
@@ -32,7 +38,6 @@ import {
   stubbornVm,
   withActions,
   withVmActions,
-  sampleLog,
 } from "./homelab.ts";
 import { sampleHomeDen } from "./home-den.ts";
 import { describeSampleImage, sampleInstalls } from "./installs.ts";
@@ -124,6 +129,17 @@ function appsDriver(
   const stops = new Map<string, () => void>();
   const reportAutomations = () =>
     report({ automations: homelab.automations.map((one) => ({ ...one })) });
+  /** After the files of an app have changed. */
+  function readAutomations(app: App) {
+    const { automations, files } = homelab;
+    const since = new Date().toISOString();
+    const own = automationsIn(app, files.get(app.id), automations).map((one) =>
+      automations.some(({ id }) => id === one.id) ? one : { ...one, since },
+    );
+    const isOwn = ({ appId }: { appId?: string }) => appId === app.id;
+    homelab.automations = [...automations.filter((one) => !isOwn(one)), ...own];
+    reportAutomations();
+  }
   const reportConfig = () =>
     report({ configSources: homelab.configSources.map((one) => ({ ...one })) });
 
@@ -186,6 +202,14 @@ function appsDriver(
     throw new Problem(
       `${app.name} ends again and again. The version before runs again, with its data from before.${version?.takeBack ? " Git has the version before again too." : ""}`,
     );
+  }
+
+  function commandOf(automationId: string): string {
+    const [machine, name, id = ""] = automationId.split("/");
+    const files = homelab.files.get(`${machine}/${name}`);
+    if (!files) return "";
+    const { work } = describeIn(files, id) ?? {};
+    return work?.command ?? "";
   }
 
   return {
@@ -285,6 +309,19 @@ function appsDriver(
             );
             await wait(1500);
           }
+          if (version?.leavesStopped) {
+            progress.step("Changing the automations");
+            await wait(800);
+            readAutomations(app);
+            // The app itself is another one only without its build.
+            const changed = Object.keys(version.images).some((name) =>
+              app.services.some((one) => one.name === name),
+            );
+            if (!changed) {
+              version.arrived();
+              return;
+            }
+          }
           if (!version?.settings || Object.keys(version.images).length > 0) {
             progress.step("Downloading the new version");
             await wait(3000);
@@ -327,6 +364,7 @@ function appsDriver(
             await start();
           }
           version?.arrived();
+          readAutomations(app);
           reportApps();
         },
       };
@@ -442,7 +480,14 @@ function appsDriver(
       const startedAt = new Date().toISOString();
       const stopping = Promise.withResolvers<true>();
       stops.set(automationId, () => stopping.resolve(true));
-      const fails = automation.id === "clean-up-images";
+      const command = commandOf(automationId);
+      const problem =
+        automation.id === "clean-up-images"
+          ? cleanUpProblem
+          : failsIn(command)
+            ? "Exit code 127. The log says more."
+            : undefined;
+      const fails = problem !== undefined;
       progress.step("Getting ready");
       await wait(1000);
       progress.step(automation.shortName ?? automation.name);
@@ -453,10 +498,10 @@ function appsDriver(
         ...{ at: new Date().toISOString(), startedAt },
         succeeded: !fails && !isStopped,
         ...(isStopped && { stopped: true }),
-        problem: fails ? cleanUpProblem : undefined,
+        ...{ problem },
       };
       reportAutomations();
-      if (fails) throw new Problem(cleanUpProblem);
+      if (fails) throw new Problem(problem);
       if (isStopped) {
         throw new Problem("Somebody stopped it before it was done.");
       }
@@ -472,7 +517,7 @@ function appsDriver(
         ({ id }) => id === automationId,
       );
       await wait(200);
-      const lines = sampleLog(automationId);
+      const lines = sampleLog(automationId, commandOf(automationId));
       const at = automation?.lastRun?.at;
       return (automation?.running ? lines.slice(0, 2) : lines).map((text) => ({
         ...{ service: "", stream: "stdout" as const, text },

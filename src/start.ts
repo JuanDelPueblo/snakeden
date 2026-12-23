@@ -19,6 +19,7 @@ import { installApi } from "./features/apps/install/api.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { resumeChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
+import { editAutomationsApi } from "./features/automations/edit-api.ts";
 import { commandLineApi } from "./features/command-line/api.ts";
 import { commandPrograms } from "./features/command-line/programs.ts";
 import { configApi } from "./features/config/api.ts";
@@ -171,6 +172,7 @@ export function start(
     sharesApi,
     backupsApi,
     automationsApi,
+    editAutomationsApi(describeImage),
     configApi,
     activityApi,
     profileApi(database),

@@ -1,6 +1,7 @@
 import { contentId } from "../../core/content-id.ts";
 import { gitFile } from "../../core/drivers.ts";
 import type { App } from "../../core/types.ts";
+import { sampleJobs } from "./automations.ts";
 
 /** The first file of an app in Git. */
 export const fileOf = (appId: string) => fileNamed(appId, "compose.yaml");
@@ -20,7 +21,7 @@ export function filesOf(app: App): [file: string, text: string][] {
     [fileOf(app.id), text],
     [
       fileNamed(app.id, "app.toml"),
-      `name = "${app.name}"\nupdates = "${app.updatesItself ? "auto" : "ask"}"\n${provides[app.name] ?? ""}`,
+      `name = "${app.name}"\nupdates = "${app.updatesItself ? "auto" : "ask"}"\n${provides[app.name] ?? ""}${sampleJobs[app.name] ?? ""}`,
     ],
     ...(link
       ? [

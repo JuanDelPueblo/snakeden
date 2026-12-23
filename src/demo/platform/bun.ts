@@ -7,6 +7,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { Buffer } from "./buffer.ts";
+import { parseCron } from "./cron.ts";
 
 class CryptoHasher {
   private readonly hash;
@@ -52,27 +53,6 @@ function deepEquals(one: unknown, other: unknown): boolean {
       deepEquals(value, (other as Record<string, unknown>)[key]),
     )
   );
-}
-
-/** Whether each of the five fields is in its range. The real one also finds days that never come. */
-function parseCron(text: string): Date | null {
-  const ranges = [59, 23, 31, 12, 7];
-  const fields = text.trim().toUpperCase().split(/\s+/);
-  const isRight = (field: string, most: number) =>
-    field.split(",").every((part) => {
-      const [, from, to, step] =
-        /^(\*|\d+|[A-Z]{3})(?:-(\d+|[A-Z]{3}))?(?:\/(\d+))?$/.exec(part) ?? [];
-      return (
-        from !== undefined &&
-        step !== "0" &&
-        [from, to].every((one) => !(Number(one) > most))
-      );
-    });
-  const isTime =
-    fields.length === 5 &&
-    fields.every((field, index) => isRight(field, ranges[index]!));
-  if (!isTime) throw new Error("This isn't a schedule.");
-  return new Date();
 }
 
 type Fetch = (request: Request, server: unknown) => Response;

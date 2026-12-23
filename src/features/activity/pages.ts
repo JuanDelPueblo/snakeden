@@ -34,11 +34,14 @@ export function usePages<T, Cursor>({
   }>();
   /** Counts the requests, because an answer that another request has overtaken is too late. */
   const newest = useRef(0);
+  /** How many pages somebody has asked for, although a newer request may have overtaken the last one. */
+  const wanted = useRef({ version, count: 0 });
   const pages = shown?.version === version ? shown.pages : [];
   const next = pages.at(-1)?.next;
 
   async function read(known: Page<T, Cursor>[], count: number) {
     const asked = ++newest.current;
+    wanted.current = { version, count: known.length + count };
     setLoading(true);
     setProblem(undefined);
     const loaded = [...known];
@@ -60,7 +63,11 @@ export function usePages<T, Cursor>({
   }
 
   const reload = useRef(() => {});
-  reload.current = () => void read([], pages.length);
+  reload.current = () => {
+    const { count } = wanted.current;
+    const isSame = wanted.current.version === version;
+    void read([], isSame ? Math.max(pages.length, count) : pages.length);
+  };
   useEffect(() => {
     if (enabled) reload.current();
   }, [version, revision, enabled]);

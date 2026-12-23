@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import {
+  exactly,
   flag,
   list,
   object,
@@ -13,7 +14,7 @@ import { readJson, writeSafely } from "../store.ts";
 import type { Layout } from "./layout.ts";
 import { isName } from "../../config/files.ts";
 import type { About } from "../../config/plan.ts";
-import { AppProblem, type AppResult } from "./types.ts";
+import { AppProblem, type AppResult, newestOf } from "./types.ts";
 
 const keptResults = 30;
 const keptFailures = 20;
@@ -23,6 +24,7 @@ const path = text(4096);
 const sentences = text(2000);
 const port = whole(0, 65_535);
 
+const isTrue: Shape<true> = (value) => oneOf("true")(String(value)) && true;
 const source = object({ repo: sentences, ref: word });
 const parseAbout: Shape<About> = object({
   name: word,
@@ -38,12 +40,15 @@ const parseAbout: Shape<About> = object({
       schedule: optional(word),
       source: optional(source),
       builds: optional(object({ image: word, repo: sentences, ref: word })),
+      isOff: optional(isTrue),
+      runs: optional(
+        object({ in: word, command: exactly(8000), user: optional(word) }),
+      ),
     }),
   ),
 });
 
 const owner = object({ user: whole(), group: whole() });
-const isTrue: Shape<true> = (value) => oneOf("true")(String(value)) && true;
 
 /**
  * A version of an app, with all that is needed to start it again. States and snapshots outlive updates of
@@ -102,6 +107,7 @@ export const parseVersion = object({
         ...{ dockerfile: path, context: path },
         schedule: optional(word),
         isByHand: optional(flag),
+        isOff: optional(isTrue),
         token: optional(word),
         secrets: list(word),
         registries: list(word),
@@ -203,6 +209,10 @@ const parseState = object({
   failedBuilds: optional(
     list(object({ image: word, commit: word, at: word, message: sentences })),
   ),
+  /** The run of an automation in a container of the app that hasn't ended yet, as far as anybody knows. */
+  run: optional(word),
+  /** Since when each automation is there, by its id. Missing for those from before this was written down. */
+  jobsSince: optional(list(object({ job: word, at: word }))),
   /** What the newest version of a repo was called when an automation last had a look at it. */
   seen: optional(list(object({ job: word, version: word }))),
   /** Every image that was downloaded for it and may still be there. */
@@ -251,7 +261,7 @@ export class AppStates {
     const state = {
       ...rest,
       failed: failed.slice(0, keptFailures),
-      history: history.slice(0, keptResults),
+      history: newestOf(history, keptResults),
       images: [...new Set(images)].slice(-1000),
     };
     const json = JSON.stringify(state);

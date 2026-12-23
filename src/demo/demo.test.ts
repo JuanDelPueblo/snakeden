@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
+import { parseCron } from "./platform/cron.ts";
 import * as ownCrypto from "./platform/crypto.ts";
 import { Database as OwnDatabase, loadSqlite } from "./platform/sqlite.ts";
 
@@ -54,5 +55,38 @@ test("the hashes of the demo are the real ones", () => {
     expect(
       ownCrypto.createHmac("sha256", "key").update(text).digest("hex"),
     ).toBe(createHmac("sha256", "key").update(text).digest("hex"));
+  }
+});
+
+test("a schedule of the demo comes at the same time as the real one", () => {
+  // The clocks change in between.
+  const moments = ["2026-03-28T23:30:10Z", "2026-07-31T12:00:00Z"];
+  const wrong = [
+    "* * * *",
+    "60 * * * *",
+    "0 0 0 * *",
+    "0 0 * * x",
+    "*/0 * * * *",
+  ];
+  const right = [
+    ...["* * * * *", "0 2 * * *", "30 2 * * 1-5", "*/20 1-3 * * SUN"],
+    ...["0 0 13 * 5", "0 0 31 2 *", "0 0 29 2 *", "0 0 * jan mon-fri"],
+    ...["5/15 * * * *", "0 0 */2 * 1", "0 0 * * 7", "15,45 23 1,15 */3 *"],
+  ];
+  const outcomeOf = (parse: () => Date | null) => {
+    try {
+      return parse()?.toISOString();
+    } catch {
+      return "wrong";
+    }
+  };
+  for (const schedule of [...right, ...wrong]) {
+    for (const at of moments.map((text) => new Date(text))) {
+      for (const tz of [undefined, "UTC", "Europe/Berlin", "Asia/Kolkata"]) {
+        const real = outcomeOf(() => Bun.cron.parse(schedule, at, { tz }));
+        const own = outcomeOf(() => parseCron(schedule, at, { tz }));
+        expect(`${schedule} ${tz} ${own}`).toBe(`${schedule} ${tz} ${real}`);
+      }
+    }
   }
 });

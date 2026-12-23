@@ -3,7 +3,14 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Container, Docker } from "../docker/types.ts";
 import { run, type Run } from "../run.ts";
-import { allIn, copyAll, read, TestMachine, wiki } from "./test-machine.ts";
+import {
+  allIn,
+  copyAll,
+  read,
+  settings,
+  TestMachine,
+  wiki,
+} from "./test-machine.ts";
 import type { AppEngine } from "./types.ts";
 
 /**
@@ -325,5 +332,34 @@ test("a kill while an earlier kill is being repaired", async () => {
       if (!moments) break;
     }
     rmSync(join(home.folder, "damaged"), { recursive: true });
+  }
+}, 120_000);
+
+test("a kill at any moment while only automations change", async () => {
+  const first = home.repo.save("wiki", wiki("1"));
+  const compose = wiki("1")["compose.yaml"]!;
+  const second = home.repo.save("wiki", {
+    "app.toml": `${settings().split("[[job]]")[0]}[[job]]
+name = "Scan"
+service = "web"
+command = "true"
+`,
+    "compose.yaml": compose.replace(/ {2}clean:\n( {4}.*\n)+/, ""),
+  });
+  await home.engine.deploy("wiki", first);
+  const [running] = home.docker.running.get("wiki")!;
+  const saved = new SavedMachine();
+  for (let at = 1; ; at++) {
+    saved.restore();
+    const moments = await dieAt(at, (engine) => engine.deploy("wiki", second));
+    const where = `killed at ${at}: ${moments && moments.at(-1)}`;
+    await home.start().recover();
+    expect(versionNow(), where).toBe("1");
+    // The next try finds whatever the first one has left.
+    await home.engine.deploy("wiki", second);
+    await home.engine.runJob("wiki", "run.scan");
+    expect(versionNow(), where).toBe("1");
+    expect(home.docker.running.get("wiki"), where).toEqual([running!]);
+    if (!moments) break;
   }
 }, 120_000);
