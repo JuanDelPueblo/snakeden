@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, cert-wait]
+    branches: [main]
   pull_request:
 
 permissions:
