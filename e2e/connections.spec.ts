@@ -20,7 +20,10 @@ test("the list has everything once, and what needs a hand first", async ({
   await expect(rows.filter({ hasText: "GitHub" })).toContainText(
     "New versions, and the settings of your apps",
   );
-  await expect(rows.filter({ hasText: "Google Drive" })).toContainText("Works");
+  // Other tests send backups of more machines there.
+  await expect(
+    rows.filter({ hasText: /Google Drive.*from Home server/ }),
+  ).toContainText("Works");
 
   await rows.getByRole("link", { name: "GitHub" }).click();
   await expect(title(page, "GitHub")).toBeFocused();
