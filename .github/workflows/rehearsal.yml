@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: rehearsal-${{ github.ref }}
-  cancel-in-progress: true
+  group: rehearsal-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   build:

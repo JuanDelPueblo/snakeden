@@ -318,7 +318,8 @@ system_update() {
 restart_from_den() {
   local before start=$SECONDS body; before="$(boot_id)"
   body="$(den_state | jq -c --arg update "${2:-}" '{id: "cloud", seen: .machines[0].system.bootId, apps: [.apps[] | select(.state == "running") | .id]} + if $update == "" then {} else {$update} end')"
-  den /api/machines/restart --data "$body"; echo
+  # The den refuses while something else runs, such as a look at Git, and says so. A person presses the button again.
+  for _ in $(seq 30); do den /api/machines/restart --data "$body" && break; sleep 3; done; echo
   vm_wait_new_boot "$before" 400
   for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
   den_shows '([.apps[] | select(.state == "running")] | length) == 4' 240
