@@ -113,7 +113,12 @@ test("tells how busy the machine is, and how much of that each app and VM is", a
       {
         ...{ vm: "dev", cores: 1.2, memoryBytes: megabytes(3 * GiB) },
         // What the machine sends into the cable is what the VM receives.
-        cards: [{ mac, received: 5000, sent: 1000 }],
+        cards: [
+          {
+            ...{ mac, received: 5000, sent: 1000 },
+            ...{ receivedPerSecond: 0, sentPerSecond: 0 },
+          },
+        ],
       },
     ],
   });
@@ -121,6 +126,28 @@ test("tells how busy the machine is, and how much of that each app and VM is", a
   expect(asked.toSorted()).toEqual([
     ...["/1.0/instances/dev", "/1.0/instances/dev/state", id],
   ]);
+});
+
+test("the speed of a network card is over the time between two looks", async () => {
+  const reader = start();
+  const look = async (seconds: number, received: number, sent: number) => {
+    pass(seconds, { all: 1, app: 0, vm: 0 });
+    files[`${tap}/tx_bytes`] = `${received}\n`;
+    files[`${tap}/rx_bytes`] = `${sent}\n`;
+    return (await reader.read()).vms![0]!.cards![0];
+  };
+  const [first] = (await reader.read()).vms!;
+  expect(first!.cards).toEqual([{ mac, received: 5000, sent: 1000 }]);
+  expect(await look(10, 1_005_000, 1000)).toEqual({
+    ...{ mac, received: 1_005_000, sent: 1000 },
+    ...{ receivedPerSecond: 100_000, sentPerSecond: 0 },
+  });
+  // A machine that was too busy to look for a while doesn't make it faster.
+  expect((await look(20, 3_005_000, 1000))!.receivedPerSecond).toBe(100_000);
+  // After a long break, nobody knows how fast it is now.
+  expect(await look(3600, 9_005_000, 1000)).not.toHaveProperty(
+    "receivedPerSecond",
+  );
 });
 
 test("a machine without ZFS counts all that isn't available", async () => {

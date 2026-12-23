@@ -58,9 +58,13 @@ export function poolContents(root: Dataset): Entry[] {
   type Owner = Omit<Entry, "bytes">;
   const entries = new Map<string, Entry>();
   function add(owner: Owner, bytes: number) {
-    const { label, app, volume, folder } = owner;
-    // An app or a disk can be called like one of the other entries.
-    const key = app ? `app ${app}` : volume ? `volume ${volume}` : label;
+    const { label, kind, app, volume, folder } = owner;
+    // An app, a disk or a folder can be called like one of the other entries.
+    const key = app
+      ? `app ${app}`
+      : volume
+        ? `volume ${volume}`
+        : `${kind ?? ""} ${label}`;
     const entry = entries.get(key);
     if (!entry) return void entries.set(key, { ...owner, bytes });
     entry.bytes += bytes;

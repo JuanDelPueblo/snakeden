@@ -40,7 +40,7 @@ const ticksPerSecond = 100;
 export class UsageReader {
   private readonly readText: (path: string) => Promise<string>;
   private readonly now: () => number;
-  /** The processor time that each part had used at the last look. */
+  /** The processor time that each part had used at the last look, and the bytes of each network card. */
   private before = new Map<string, number>();
   /** Where Linux counts for each container. */
   private readonly cgroups = new Map<string, string>();
@@ -108,11 +108,15 @@ export class UsageReader {
 
     const seconds = this.last ? (at - this.last.at) / 1000 : 0;
     const used = new Map<string, number>();
-    const coresOf = (key: string, cpuSeconds: number): number | undefined => {
-      used.set(key, cpuSeconds);
+    const perSecond = (key: string, sum: number): number | undefined => {
+      used.set(key, sum);
       const before = this.before.get(key);
       if (before === undefined || seconds <= 0) return undefined;
-      return round(Math.max(0, cpuSeconds - before) / seconds, 0.01);
+      return Math.max(0, sum - before) / seconds;
+    };
+    const coresOf = (key: string, cpuSeconds: number): number | undefined => {
+      const cores = perSecond(key, cpuSeconds);
+      return cores === undefined ? undefined : round(cores, 0.01);
     };
     const apps = new Map<string, UsageReport["apps"][number]>();
     for (const { key, app, found } of ofContainers) {
@@ -133,7 +137,21 @@ export class UsageReader {
       return [
         {
           ...{ vm, ...(cores !== undefined && { cores }), memoryBytes },
-          ...(cards.length > 0 && { cards }),
+          ...(cards.length > 0 && {
+            cards: cards.map(({ mac, received, sent }) => {
+              const card = `${key} card ${mac}`;
+              const receives = perSecond(`${card} received`, received);
+              const sends = perSecond(`${card} sent`, sent);
+              return {
+                ...{ mac, received, sent },
+                ...(receives !== undefined &&
+                  sends !== undefined && {
+                    receivedPerSecond: Math.round(receives),
+                    sentPerSecond: Math.round(sends),
+                  }),
+              };
+            }),
+          }),
         },
       ];
     });

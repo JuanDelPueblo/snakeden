@@ -168,3 +168,15 @@ test("a disk of a VM, an app and a folder say which one they are", () => {
     { label: "Music", bytes: 5 * mb },
   ]);
 });
+
+test("a folder called snapshots doesn't count as snapshots", () => {
+  const root = dataset("tank", {}, [
+    dataset("tank/snapshots", { own: 900 * mb }),
+    dataset("tank/photos", { own: 10 * mb, snapshots: 2 * mb }),
+  ]);
+  expect(poolContents(root)).toEqual([
+    { label: "Snapshots", bytes: 900 * mb, folder: "tank/snapshots" },
+    { label: "Photos", bytes: 10 * mb, folder: "tank/photos" },
+    { label: "Snapshots", bytes: 2 * mb, kind: "snapshots" },
+  ]);
+});

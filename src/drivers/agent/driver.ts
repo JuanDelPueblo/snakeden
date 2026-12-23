@@ -116,7 +116,7 @@ export function agentDriver(
       }),
       ...(link.apps && describeApps(place, link.apps, report.jobs, own)),
       ...(link.usage && {
-        loads: [loadOf(machineId, link.usage, link.traffic)],
+        loads: [loadOf(machineId, link.usage)],
       }),
     });
     onAnswer(true);
@@ -156,7 +156,7 @@ export function agentDriver(
         if (event === "lost") failing = failLater(pace.graceMs);
         else if (event === "usage") {
           // Nothing else has changed, and this comes every few seconds.
-          tell({ loads: [loadOf(machineId, link.usage!, link.traffic)] });
+          tell({ loads: [loadOf(machineId, link.usage!)] });
         } else show(tell);
       });
       const end = () => {

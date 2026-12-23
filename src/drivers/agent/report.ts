@@ -6,7 +6,6 @@ import type {
   Report,
   UsageReport,
 } from "../../agent/protocol.ts";
-import { Traffic } from "./traffic.ts";
 
 const earliest = Date.UTC(2000, 0);
 
@@ -265,7 +264,6 @@ export const poolsOf = (
 export function loadOf(
   machineId: string,
   { machine, apps, vms = [] }: UsageReport,
-  traffic = new Traffic(),
 ): MachineLoad {
   const idOf = (name: string) => `${machineId}/${name}`;
   return {
@@ -274,15 +272,13 @@ export function loadOf(
     apps: unique(apps, ({ app }) => app).map(({ app, ...needs }) => ({
       ...{ id: idOf(app), ...needs },
     })),
-    vms: unique(vms, ({ vm }) => vm).map(({ vm, cards = [], ...needs }) => {
-      const moved = cards.flatMap(({ mac }) => {
-        const found = traffic.of(vm, mac);
-        return found ? [{ mac, ...found }] : [];
-      });
-      return {
-        ...{ id: idOf(vm), ...needs },
-        ...(moved.length > 0 && { cards: moved }),
-      };
-    }),
+    vms: unique(vms, ({ vm }) => vm).map(({ vm, cards, ...needs }) => ({
+      ...{ id: idOf(vm), ...needs },
+      ...(cards && {
+        cards: cards.map(({ received, sent, ...card }) => ({
+          ...{ ...card, receivedBytes: received, sentBytes: sent },
+        })),
+      }),
+    })),
   };
 }

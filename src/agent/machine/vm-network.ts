@@ -113,19 +113,26 @@ const nicsOf = ({ devices, config }: Instance) =>
     })
     .slice(0, most);
 
+/**
+ * What the VM has made of a card. A bridge or a VLAN on top of it has the same MAC address, and often it is
+ * the bridge that has the IP address, as in Proxmox.
+ */
 function interfaceOf(
   found: [string, Interface][],
   device: string,
   mac: string,
 ): [string, Interface | undefined] {
-  return (
-    found.find(([, { hwaddr }]) => hwaddr?.toLowerCase() === mac) ??
+  const all = found.filter(([, one]) => one.hwaddr?.toLowerCase() === mac);
+  const best =
+    all.find(([, one]) => addressesOf(one).length > 0) ??
+    all[0] ??
     // Incus leaves out the address of the card in some versions.
-    found.find(([name, { hwaddr }]) => name === device && !hwaddr) ?? [
-      device,
-      undefined,
-    ]
-  );
+    found.find(([name, { hwaddr }]) => name === device && !hwaddr);
+  if (!best) return [device, undefined];
+  if (all.length < 2) return best;
+  const [name, one] = best;
+  const addresses = all.flatMap(([, { addresses }]) => addresses ?? []);
+  return [name, { ...one, addresses }];
 }
 
 /** Those that others can use, version 4 first, because people can remember it. */
@@ -133,13 +140,16 @@ function addressesOf(one: Interface | undefined): string[] {
   const all = (one?.addresses ?? []).filter(({ scope }) => scope === "global");
   const of = (family: string) =>
     all.flatMap((one) => (one.family === family ? one.address : []));
-  return [...new Set([...of("inet"), ...of("inet6")])]
-    .filter((address) => isIP(address) !== 0)
-    .slice(0, most);
+  return (
+    [...new Set([...of("inet"), ...of("inet6")])]
+      // One with a zone, such as "fe80::1%eth0", means something only in the VM, and can be of any length.
+      .filter((address) => isIP(address) !== 0 && !address.includes("%"))
+      .slice(0, most)
+  );
 }
 
 /** Networks between the containers in the VM. Nobody else can reach these. */
 const isInside = (name: string) =>
-  /^(lo$|docker|br-|veth|virbr|cni|flannel|podman|lxcbr|lxdbr|incusbr|cali)/.test(
+  /^(lo$|docker|hassio|br-|veth|virbr|cni|flannel|vxlan|kube|cilium|weave|nerdctl|podman|lxc|lxd|incusbr|cali|tunl)/.test(
     name,
   );

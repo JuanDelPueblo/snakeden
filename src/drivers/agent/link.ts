@@ -21,7 +21,6 @@ import type {
   UsageReport,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { Traffic } from "./traffic.ts";
 import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
@@ -98,8 +97,6 @@ export class Link {
   backups: BackupsState | undefined;
   /** How busy it was a moment ago. */
   usage: UsageReport | undefined;
-  /** What its VMs receive and send. */
-  readonly traffic = new Traffic();
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
@@ -233,7 +230,6 @@ export class Link {
     if (message.type === "usage") {
       const { type: _, ...usage } = message;
       this.usage = usage;
-      this.traffic.hear(message.vms ?? []);
       this.tell("usage");
       return;
     }

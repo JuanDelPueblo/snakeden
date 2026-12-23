@@ -192,14 +192,17 @@ test("the end of a token that only a machine has is shown and told", async () =>
   const { alerts, connections } = den.den.state.read();
   expect(alerts[0]).toMatchObject({
     ...{ level: "warning", machineId: "cloud-server" },
-    title: "REGISTRY_PASSWORD_GHCR_IO ends soon on Cloud server",
+    title: expect.stringMatching(
+      /^REGISTRY_PASSWORD_GHCR_IO of Cloud server ends on \d+ \w+ \d{4}$/,
+    ),
     text: expect.stringContaining("next to cloud-server/machine.toml"),
   });
   expect(connections.flatMap(({ tokens }) => tokens ?? [])).toEqual(tokens);
 });
 
 test("the network of a VM stays with it, and what it moves is with the loads", async () => {
-  const agent = await agentOf(den, await joinDen(den));
+  const machine = await joinDen(den);
+  const agent = await agentOf(den, machine);
   const mac = "02:00:00:12:34:56";
   const card = { name: "enp5s0", mac, network: "br0", addresses: [] };
   const network = {
@@ -209,26 +212,26 @@ test("the network of a VM stays with it, and what it moves is with the loads", a
   agent.send({
     ...{ type: "machine", machine: own({ vms: [vm({ network })] }) },
   });
-  const send = (received: number) =>
-    agent.send({
-      ...{ type: "usage", apps: [] },
-      vms: [
-        {
-          ...{ vm: vm().name, memoryBytes: 1e9 },
-          cards: [{ mac, received, sent: 0 }],
-        },
+  agent.send({
+    ...{ type: "usage", apps: [] },
+    vms: [
+      {
+        ...{ vm: vm().name, memoryBytes: 1e9 },
+        cards: [{ mac, received: 9000, sent: 10, receivedPerSecond: 70 }],
+      },
+    ],
+  });
+  await until(() => den.den.state.read().loads.length > 0, "the load");
+  const { loads, vms } = den.den.state.read();
+  expect(vms[0]?.network).toEqual(network);
+  expect(loads[0]?.vms).toEqual([
+    {
+      ...{ id: `${machine.machineId}/dev`, memoryBytes: 1e9 },
+      cards: [
+        { mac, receivedBytes: 9000, sentBytes: 10, receivedPerSecond: 70 },
       ],
-    });
-  send(1000);
-  await until(() => den.den.state.read().loads.length > 0, "the first load");
-  expect(den.den.state.read().vms[0]?.network).toEqual(network);
-  await Bun.sleep(1100);
-  send(500_000);
-  const moved = () => den.den.state.read().loads[0]?.vms[0]?.cards?.[0];
-  await until(() => moved()?.receivedPerSecond !== undefined, "a speed");
-  expect(moved()).toMatchObject({ mac, receivedBytes: 500_000 });
-  // It's the time that has really passed, whatever that was.
-  expect(moved()!.receivedPerSecond).toBeWithin(100_000, 499_000);
+    },
+  ]);
 });
 
 test("tells how busy a machine is, also with an agent that only knows its apps", () => {

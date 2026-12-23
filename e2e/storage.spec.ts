@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { Pool } from "../src/core/types.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("the shares and snapshots of a machine are below its pools", async ({
@@ -241,4 +242,32 @@ test("what takes space and each disk lead to their pages, and back", async ({
     .getByRole("link", { name: "tank" })
     .click();
   await expect(title(page, "Storage")).toBeVisible();
+});
+
+test("a broken address opens the page all the same, and two old disks with one name are both there", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/storage#100%");
+  await expect(title(page, "Storage")).toBeVisible();
+  const contents = [5e9, 3e9].map((bytes) => ({
+    ...{ label: "Disk of dev", bytes, kind: "vms" as const },
+  }));
+  const pool: Pool = {
+    ...{ id: "home-server/fast", machineId: "home-server", name: "fast" },
+    ...{ condition: "healthy", toleratesFailures: 1, disks: [], contents },
+    usage: { usedBytes: 8e9, totalBytes: 9e9 },
+  };
+  const fast = page.getByRole("region", { name: "fast" });
+  for (const order of [contents, contents.toReversed(), contents]) {
+    await say("/api/events", "state", {
+      pools: [{ ...pool, contents: order }],
+    });
+    await expect(fast.getByText("Disk of dev")).toHaveCount(2);
+  }
+
+  await page.goto("/machines/home-server#100%");
+  await expect(title(page, "Home server")).toBeVisible();
+  await page.goto("/storage/backups#100%");
+  await expect(title(page, "Backups")).toBeVisible();
 });

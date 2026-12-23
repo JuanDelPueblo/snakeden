@@ -4,6 +4,7 @@ import { type ReactNode, useId, useState } from "react";
 
 /** One thing in a `List` that opens to show more about it. */
 export function ExpandableRow({
+  anchor,
   icon,
   title,
   detail,
@@ -11,10 +12,11 @@ export function ExpandableRow({
   trailing,
   className,
   startsOpen = false,
-  anchor,
   onOpen,
   children,
 }: {
+  /** What an address ends with to lead here. */
+  anchor?: string;
   icon?: ReactNode;
   title: ReactNode;
   /** A quieter second line. */
@@ -25,8 +27,6 @@ export function ExpandableRow({
   trailing?: ReactNode;
   className?: string;
   startsOpen?: boolean;
-  /** What an address ends with to lead here. */
-  anchor?: string;
   onOpen?: () => void;
   children: ReactNode;
 }) {

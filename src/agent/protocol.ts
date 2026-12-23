@@ -423,7 +423,7 @@ const disk = object({
   sizeBytes: bytes,
   kind: oneOf("hdd", "ssd", "unknown"),
   condition: oneOf("healthy", "failing", "unknown"),
-  /** What is wrong with it, set when it's failing, for example "It has 12 damaged sectors." */
+  /** What is wrong with it, set when it's failing, for example "12 damaged sectors." */
   problem: optional(words),
   temperatureC: optional(number(-50, 200)),
   /** The disk says itself that more is bad for it. */
@@ -928,7 +928,17 @@ const usageReport = {
         ...{ vm: vmName, ...needs },
         /** What its network cards have moved since the VM has started, seen from the VM. */
         cards: optional(
-          list(object({ mac: macAddress, received: bytes, sent: bytes }), 20),
+          list(
+            object({
+              ...{ mac: macAddress, received: bytes, sent: bytes },
+              /** Now, in bytes. Missing at the first look. */
+              ...{
+                receivedPerSecond: optional(bytes),
+                sentPerSecond: optional(bytes),
+              },
+            }),
+            20,
+          ),
         ),
       }),
       100,

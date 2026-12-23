@@ -415,7 +415,7 @@ Every event has a key. News with the same key changes the entry in the inbox and
 - A problem that comes and goes for 15 minutes, and is never away for three minutes in a row, counts too. Otherwise a machine that keeps restarting would stay unmentioned, and hide every alert on it.
 - A problem that comes back within half an hour of its end is over only after it has been away for ten minutes. So something that goes back and forth gives two notifications and then stays open. The drivers give a problem the same id each time for this.
 - While a machine is offline, and for three minutes after it returns, nothing else on it counts: no alert, no connection, and no end of an alert.
-- An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new text alone is not.
+- An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new title alone is not.
 - A system that does not answer cannot end its alerts.
 - When the home den and all of its machines are gone together, "Home is offline" stands for all of them.
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.

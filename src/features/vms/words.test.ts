@@ -35,6 +35,14 @@ test("a missing address has a reason, but not while the VM is off", () => {
   expect(networkNote(running, network({ hasTools: true }))).toBe(
     "The VM has no address yet.",
   );
+  // Next to the last address, "no address yet" would be wrong.
+  const before = { lastAddress: "192.0.2.77" };
+  expect(networkNote(running, network({ ...before, hasTools: true }))).toBe(
+    "The VM has no address now.",
+  );
+  expect(
+    networkNote(running, network({ ...before, hasTools: false })),
+  ).not.toContain("yet");
   expect(
     networkNote(running, network({ ...known, hasTools: true })),
   ).toBeUndefined();

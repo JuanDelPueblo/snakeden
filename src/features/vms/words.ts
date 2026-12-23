@@ -22,16 +22,19 @@ export function otherName(name: string): string {
 /** Says why something is missing, and how to get it. */
 export function networkNote(
   { state }: Pick<Vm, "state">,
-  { cards, others, hasTools }: VmNetwork,
+  { cards, others, hasTools, lastAddress }: VmNetwork,
 ): string | undefined {
   if (state !== "running" || hasTools === undefined) return undefined;
   const hasAddress = [...cards, ...others].some(
     ({ addresses }) => addresses.length > 0,
   );
   if (hasTools) {
-    return hasAddress ? undefined : "The VM has no address yet.";
+    if (hasAddress) return undefined;
+    return lastAddress
+      ? "The VM has no address now."
+      : "The VM has no address yet.";
   }
-  return hasAddress
+  return hasAddress || lastAddress
     ? "Install the Incus agent in the VM to see all of its addresses."
     : "No address known yet. Install the Incus agent in the VM to see its addresses.";
 }

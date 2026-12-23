@@ -124,6 +124,49 @@ test("a VM that is off still says how it's connected, and strange names do no ha
   ]);
 });
 
+test("a bridge or a VLAN on a card counts to the card, as in Proxmox", () => {
+  const inVm = (network: LiveState["network"]) =>
+    networkOfVm(vm, instance, { processes: 90, network }, "br0");
+  const bridged = inVm({
+    ens18: { hwaddr: mac, state: "up", addresses: [] },
+    vmbr0: { hwaddr: mac, addresses: [address("inet", "192.0.2.45")] },
+  });
+  expect(bridged.cards[0]).toMatchObject({
+    ...{ name: "vmbr0", addresses: ["192.0.2.45"] },
+  });
+  expect(bridged.others).toEqual([]);
+  const tagged = inVm({
+    ens18: { hwaddr: mac, addresses: [address("inet", "192.0.2.45")] },
+    "ens18.20": { hwaddr: mac, addresses: [address("inet", "198.51.100.45")] },
+  });
+  expect(tagged.cards[0]).toMatchObject({
+    ...{ name: "ens18", addresses: ["192.0.2.45", "198.51.100.45"] },
+  });
+});
+
+test("networks between containers are never the way to a VM", () => {
+  const inside = [
+    ...["hassio", "vxlan.calico", "kube-ipvs0", "cilium_host", "docker0"],
+    ...["br-1234", "lxc_health", "nerdctl0", "tunl0", "weave"],
+  ];
+  const network = Object.fromEntries(
+    inside.map((name) => [
+      name,
+      { addresses: [address("inet", "172.30.32.1")] },
+    ]),
+  );
+  const found = networkOfVm(vm, instance, { processes: 9, network }, "br0");
+  expect(found.others).toEqual([]);
+  expect(mainAddress(found)).toBeUndefined();
+});
+
+test("an address that only means something in the VM is left out", () => {
+  const zone = address("inet6", `2001:db8::1%${"x".repeat(400)}`);
+  const network = { enp5s0: { hwaddr: mac, addresses: [zone] } };
+  const found = networkOfVm(vm, instance, { processes: 9, network }, "br0");
+  expect(found.cards[0]!.addresses).toEqual([]);
+});
+
 test("only names that Linux gives to network cards lead to its counters", () => {
   expect(cardsOnHost(instance)).toEqual([
     { mac: "00:16:3e:aa:bb:cc", host: "tap12ab34cd" },

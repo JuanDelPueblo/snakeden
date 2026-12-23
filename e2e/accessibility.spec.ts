@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import type { NotificationSource } from "../src/features/notifications/shared.ts";
-import { expect, logIn, test } from "./app.ts";
+import { expect, finger, logIn, test, tileOf } from "./app.ts";
 
 const paths = [
   "/",
@@ -128,6 +128,17 @@ for (const theme of ["light", "dark"] as const) {
       await check(page, "search");
       await page.keyboard.press("Escape");
 
+      await page.goto("/");
+      const actions = page.getByRole("button", {
+        name: "Actions for Paperless-ngx",
+      });
+      await actions.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("menu")).toBeVisible();
+      // Axe allows the guards of the focus around an open menu only when it notices that one is open.
+      await check(page, "menu of a tile", ["region", "aria-hidden-focus"]);
+      await page.keyboard.press("Escape");
+
       await page.goto("/apps/home-server/jellyfin/settings");
       await page.getByRole("button", { name: "Add setting" }).click();
       await page.getByRole("textbox", { name: "Name" }).fill("TZ");
@@ -168,6 +179,13 @@ for (const theme of ["light", "dark"] as const) {
         await page.getByRole("button", { name: "More", exact: true }).click();
         await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
         await check(page, "more pages");
+
+        await page.goto("/");
+        const { up } = await finger(page, tileOf(page, "Paperless-ngx"));
+        const menu = page.getByRole("dialog", { name: "Paperless-ngx" });
+        await expect(menu).toBeVisible();
+        await up();
+        await check(page, "menu of a tile for a finger");
       }
 
       await page.goto("/activity/history");
@@ -198,6 +216,8 @@ test("a finger hits everything that can be tapped", async ({
       )) {
         // A finger can't do anything with a button that is turned off.
         if (one.ariaDisabled === "true") continue;
+        // Some wait for a mouse or the keyboard, and let a finger through.
+        if (getComputedStyle(one).pointerEvents === "none") continue;
         const box = one.getBoundingClientRect();
         if (one.closest("[aria-hidden=true]") || box.width < 2) continue;
         if (one.textContent === "Skip to content") continue;

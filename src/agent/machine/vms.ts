@@ -926,7 +926,12 @@ function rememberAddresses(
     if (address) return { vm: name, mac, address };
     return before.find((one) => one.vm === name && one.mac === mac) ?? [];
   });
-  if (!Bun.deepEquals(before, now)) memory.update({ vmAddresses: now });
+  try {
+    if (!Bun.deepEquals(before, now)) memory.update({ vmAddresses: now });
+  } catch (error) {
+    // Nobody misses it, and the VM can say what it wants. The rest of the machine still has to be told.
+    console.error("Couldn't remember the addresses of the VMs:", error);
+  }
   return new Map(now.map(({ vm, address }) => [vm, address]));
 }
 

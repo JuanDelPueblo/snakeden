@@ -112,6 +112,14 @@ test("the network of a VM is known, and its last address while it's off", async 
   });
   expect((await settings().state()).vms[0]?.address).toBe("192.0.2.77");
 
+  // Whatever the VM says, the machine goes on telling about everything else.
+  machine.hasTools = false;
+  machine.addresses.set("dev", `2001:db8::1%${"x".repeat(400)}`);
+  expect((await settings().state()).vms[0]).toMatchObject({
+    ...{ name: "dev", state: "running" },
+    network: { cards: [{ addresses: [] }], lastAddress: "192.0.2.77" },
+  });
+
   await settings().controlVm("dev", "stop");
   // The agent has begun anew in between, too.
   const off = (await settings().state()).vms[0]!;

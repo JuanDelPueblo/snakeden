@@ -150,9 +150,10 @@ function Contents({ pool }: { pool: Pool }) {
       <ShowMore items={contents} limit={8} what="entries">
         {(shown) => (
           <ul>
-            {shown.map((content) => (
+            {shown.map((content, i) => (
               <ContentRow
-                key={content.appId ?? content.vmId ?? content.label}
+                // Two disks that belong to no VM can have the same name.
+                key={content.appId ?? content.vmId ?? `${content.label} ${i}`}
                 content={content}
                 part={content.bytes / largest}
               />
@@ -269,17 +270,16 @@ function Disks({
       <ShowMore items={sorted} limit={8} what="disks">
         {(shown) => (
           <ul>
-            {shown.map((disk) => (
-              <DiskRow
-                key={disk.name}
-                disk={disk}
-                href={
-                  machine && known.some(({ name }) => name === disk.name)
-                    ? diskPath(machine.id, disk.name)
-                    : undefined
-                }
-              />
-            ))}
+            {shown.map((disk) => {
+              const id = known.find(({ name }) => name === disk.name)?.id;
+              return (
+                <DiskRow
+                  key={disk.name}
+                  disk={disk}
+                  href={machine && id && diskPath(machine.id, id)}
+                />
+              );
+            })}
           </ul>
         )}
       </ShowMore>

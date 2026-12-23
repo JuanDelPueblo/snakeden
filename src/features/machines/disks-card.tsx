@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { HardDriveIcon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import type { Alert, Machine, Pool, SystemDisk } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
 import { ExpandableRow } from "@/web/components/expandable-row.tsx";
@@ -15,7 +15,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
-import { poolPath } from "@/web/paths.ts";
+import { diskAnchor, poolPath } from "@/web/paths.ts";
 import { useMachineChange } from "./changes.ts";
 import { describeTest, formatHoursOn, testNames } from "./words.ts";
 
@@ -35,10 +35,13 @@ export function DisksCard({
   machine,
   disks,
   seen,
+  place,
 }: {
   machine: Machine;
   disks: SystemDisk[];
   seen: ReactNode;
+  /** The place on the page that the address names. A disk there is open. */
+  place: { id: string; visit: number };
 }) {
   const alerts = useDen("alerts") ?? [];
   const pools = useDen("pools") ?? [];
@@ -51,48 +54,53 @@ export function DisksCard({
   const isBad = (disk: SystemDisk) =>
     disk.condition === "failing" || poolWithout(disk) !== undefined;
   const { outdated } = useMachineChange(machine);
-  /** It says that a disk is too hot. Nobody knows how hot one is in a machine that is silent. */
-  const heatOf = (disk: SystemDisk) =>
+  /** What else is wrong with a disk. Nobody knows how hot one is in a machine that is silent. */
+  const alertsAbout = (disk: SystemDisk) =>
     isBad(disk) || outdated
-      ? undefined
-      : alerts.find(
+      ? []
+      : alerts.filter(
           (one) => one.machineId === machine.id && one.diskId === disk.id,
         );
   const urgency = (disk: SystemDisk) =>
-    isBad(disk) ? 2 : heatOf(disk) ? 1 : 0;
+    isBad(disk) ? 2 : alertsAbout(disk).length > 0 ? 1 : 0;
   // The ones that need a hand must not hide behind "Show all".
   const sorted = disks.toSorted((a, b) => urgency(b) - urgency(a));
-  // The browser looks for the disk in the address before it is on the page.
-  const [meant] = useState(() => decodeURIComponent(location.hash.slice(1)));
-  useEffect(() => {
-    if (meant.startsWith("disk ")) {
-      document.getElementById(meant)?.scrollIntoView();
-    }
-  }, [meant]);
-  const meantAt = sorted.findIndex((disk) => anchorOf(disk) === meant);
+  const meantAt = sorted.findIndex((disk) => diskAnchor(disk.id) === place.id);
   return (
     <SectionCard title="Disks" description={seen} padded={false}>
       {disks.length === 0 && (
         <EmptyState icon={<HardDriveIcon />} title="No disks found" />
       )}
-      <ShowMore items={sorted} limit={8} what="disks" startsOpen={meantAt >= 8}>
+      <ShowMore
+        key={meantAt >= 8 ? place.visit : ""}
+        items={sorted}
+        limit={8}
+        what="disks"
+        startsOpen={meantAt >= 8}
+      >
         {(shown) => (
           <List>
-            {shown.map((disk) => (
-              <DiskRow
-                key={disk.id}
-                machine={machine}
-                disk={disk}
-                heat={heatOf(disk)}
-                pool={pools.find(
-                  (one) =>
-                    one.machineId === machine.id &&
-                    one.disks.some(({ name }) => name === disk.name),
-                )}
-                isMeant={anchorOf(disk) === meant}
-                lostBy={poolWithout(disk)}
-              />
-            ))}
+            {shown.map((disk) => {
+              const anchor = diskAnchor(disk.id);
+              const isMeant = place.id === anchor;
+              return (
+                <DiskRow
+                  // Whoever follows a link to it again finds it open again.
+                  key={`${disk.id} ${isMeant ? place.visit : ""}`}
+                  anchor={anchor}
+                  startsOpen={isMeant}
+                  machine={machine}
+                  disk={disk}
+                  alerts={alertsAbout(disk)}
+                  lostBy={poolWithout(disk)}
+                  pool={pools.find(
+                    (one) =>
+                      one.machineId === machine.id &&
+                      one.disks.some(({ name }) => name === disk.name),
+                  )}
+                />
+              );
+            })}
           </List>
         )}
       </ShowMore>
@@ -100,22 +108,20 @@ export function DisksCard({
   );
 }
 
-const anchorOf = ({ name }: SystemDisk) => `disk ${name}`;
-
 function DiskRow({
   machine,
   disk,
-  heat,
+  alerts,
   pool,
-  isMeant,
   lostBy,
+  ...place
 }: {
+  anchor: string;
+  startsOpen: boolean;
   machine: Machine;
   disk: SystemDisk;
-  heat?: Alert;
+  alerts: Alert[];
   pool?: Pool;
-  /** The address leads to this one. */
-  isMeant: boolean;
   /** The pool that has stopped using it. */
   lostBy?: string;
 }) {
@@ -123,14 +129,24 @@ function DiskRow({
   const { temperatureC, hoursOn, serial, selfTest } = disk;
   const isBad = condition === "failing" || lostBy !== undefined;
   const progress = selfTest?.progress;
-  const level = isBad ? "critical" : heat?.level;
+  const isCritical = isBad || alerts.some(({ level }) => level === "critical");
+  const level = isCritical ? "critical" : alerts[0]?.level;
+  // The word and the temperature in the row say enough about it.
+  const others = alerts.filter(({ id }) => !id.includes("/hot/"));
+  const about = [problem, lostBy && `Pool ${lostBy} has stopped using it.`];
+  const word = lostBy
+    ? "Failed"
+    : isBad
+      ? "Failing"
+      : others.length > 0
+        ? "Needs attention"
+        : "Too hot";
   // The number stays with its unit.
   const size = sizeBytes > 0 && formatBytes(sizeBytes).replace(" ", "\u00a0");
   const facts = [model, kinds[kind], size];
   return (
     <ExpandableRow
-      anchor={anchorOf(disk)}
-      startsOpen={isMeant}
+      {...place}
       icon={
         level ? (
           <LevelIcon level={level} className="size-5" />
@@ -153,7 +169,7 @@ function DiskRow({
                 level === "critical" ? "text-destructive" : "text-warning",
               )}
             >
-              {lostBy ? "Failed" : isBad ? "Failing" : "Too hot"}
+              {word}
             </span>
           )}
           {temperatureC !== undefined && <span>{temperatureC} °C</span>}
@@ -163,12 +179,14 @@ function DiskRow({
       <div className="flex flex-col gap-4 pt-1 pr-4 pb-4 pl-12">
         {isBad && (
           <ProblemNote level="critical">
-            {[problem, lostBy && `Pool ${lostBy} has stopped using it.`]
-              .filter(Boolean)
-              .join(" ")}
+            {about.filter(Boolean).join(" ")}
           </ProblemNote>
         )}
-        {heat && <ProblemNote level={heat.level}>{heat.text}</ProblemNote>}
+        {others.map(({ id, level, title, text }) => (
+          <ProblemNote key={id} level={level} title={title}>
+            {text}
+          </ProblemNote>
+        ))}
         <Facts>
           {/* The row says that already. */}
           {!isBad && <Fact name="Condition">{conditions[condition]}</Fact>}
