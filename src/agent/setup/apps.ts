@@ -50,6 +50,8 @@ export function appStep(
 ): Step {
   return {
     title: `Start ${name}`,
+    // A container runs before the program in it has read what is new for it.
+    settlesWithinMs: 2 * 60_000,
     async needed() {
       const report = await readApp(client, app);
       const isUp =
