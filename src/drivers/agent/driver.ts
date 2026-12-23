@@ -8,7 +8,7 @@ import {
   type VmsDriver,
 } from "../../core/drivers.ts";
 import { alertsOf, copiedProblem, withLevels } from "./alerts.ts";
-import { agentApps } from "./apps-driver.ts";
+import { agentApps, agentDns } from "./apps-driver.ts";
 import { describeApps, type Place } from "./apps.ts";
 import { agentBackups, describeBackups } from "./backups.ts";
 import type { Link } from "./link.ts";
@@ -85,7 +85,7 @@ export function agentDriver(
           : []),
       ],
       ...(canChange && { canChange }),
-      ...(own && describeSelf(own)),
+      ...(own && describeSelf(machineId, own)),
       system: {
         ...systemOf(report, {
           agentUpdate: findRelease(report) && true,
@@ -120,6 +120,7 @@ export function agentDriver(
   return {
     ...agentApps(link, place, pace),
     ...agentVms(link, pace),
+    ...agentDns(link, pace),
     ...agentBackups(link, place, pace),
     ...agentMachine(link, place, pace),
     id,

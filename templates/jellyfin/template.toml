@@ -1,6 +1,7 @@
 website = "https://jellyfin.org"
 service = "jellyfin"
 port = 8096
+login_hint = "The Jellyfin apps on phones and TVs can't get past another login."
 first_step = "Open Jellyfin, create your account and add a library from the folder /media."
 open_until_then = true
 

@@ -167,6 +167,8 @@ export class BrowserLine {
     const close = () => socket.close();
     this.close = close;
     openLines.add(this);
+    // It can have ended while the line was being opened.
+    if (this.access?.aborted) return close();
     this.access?.addEventListener("abort", close, { once: true });
     const leftMs = Math.min(longestStreamMs, this.endsAt - Date.now());
     this.timer = setTimeout(close, leftMs);

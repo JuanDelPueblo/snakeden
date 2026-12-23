@@ -32,6 +32,22 @@ const verbs = { add: "Adding", change: "Changing", remove: "Removing" };
 type Changes = NonNullable<ReportedApp["changes"]>;
 type Actions = Omit<AppsDriver, "id" | "name" | "run">;
 
+export const agentDns = (
+  link: Link,
+  pace: Pace,
+): Required<Pick<AppsDriver, "pauseBlocking">> => ({
+  async pauseBlocking(_, isPaused) {
+    requireSingle(link);
+    await link.request(
+      { kind: "pause-blocking", pause: isPaused },
+      {
+        ...{ limitMs: 30_000, awayMs: pace.awayMs },
+        late: `${link.name} takes too long to answer. Try again.`,
+      },
+    ).done;
+  },
+});
+
 /** What the den does with the apps of one machine, through its agent. */
 export function agentApps(link: Link, place: Place, pace: Pace): Actions {
   const { name: machine } = link;

@@ -207,6 +207,25 @@ test("a client that keeps guessing has to wait, and others don't", async () => {
   expect((await guess(password, "203.0.113.10")).status).toBe(200);
 });
 
+/** The console of a VM, once it has said something. */
+async function openConsole(cookie: string): Promise<WebSocket> {
+  const { vms = [] } = await until((state) =>
+    Boolean(state.vms?.some(({ state }) => state === "running")),
+  );
+  const { id } = vms.find(({ state }) => state === "running")!;
+  const url = new URL("/api/vms/console", den.server.url);
+  url.protocol = "ws:";
+  url.search = String(new URLSearchParams({ id, columns: "80", rows: "24" }));
+  const socket = new WebSocket(url, {
+    headers: { origin, cookie },
+  } as unknown as string[]);
+  await new Promise((resolve, reject) => {
+    socket.onmessage = resolve;
+    socket.onclose = reject;
+  });
+  return socket;
+}
+
 /** An answer as the app sends it. */
 const inText = (answer: Record<string, string | Buffer>) =>
   Object.fromEntries(
@@ -289,12 +308,19 @@ test("a passkey needs the password once, and then opens the den without it", asy
       );
   };
   const [ofPasskey, ofPassword] = [await watch(own), await watch(cookie)];
+  const [console1, console2] = [
+    await openConsole(own),
+    await openConsole(cookie),
+  ];
   // The browser that asks for it can be the one that has used it.
   const removed = await post("/api/passkeys/remove", { id }, { cookie: own });
   expect(removed.status).toBe(204);
   expect(await list()).toEqual([]);
   expect(await ofPasskey()).toBeTrue();
   expect(await ofPassword()).toBeFalse();
+  expect(console1.readyState).toBe(WebSocket.CLOSED);
+  expect(console2.readyState).toBe(WebSocket.OPEN);
+  console2.close();
   expect(await isIn(own)).toBeFalse();
   expect(await isIn(cookie)).toBeTrue();
   expect(

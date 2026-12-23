@@ -44,6 +44,7 @@ import {
 import { thrownOut } from "./changes.ts";
 import { ChangedFilesCard } from "./changed-files-card.tsx";
 import { DisksCard } from "./disks-card.tsx";
+import { DnsCard } from "./dns-card.tsx";
 import { HomeDenCard } from "./home-den-card.tsx";
 import { KeyNote } from "./key-note.tsx";
 import { RemoveCard } from "./remove-card.tsx";
@@ -169,6 +170,9 @@ export default function MachineScreen() {
             </div>
             <div className="flex min-w-0 flex-col gap-4">
               <InUse machine={machine} isRestarting={isRestarting} />
+              {machine.dns && (
+                <DnsCard machine={machine} dns={machine.dns} seen={seen} />
+              )}
               {machine.ups && <UpsCard ups={machine.ups} seen={seen} />}
               <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
               <ChangedFilesCard

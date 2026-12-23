@@ -45,6 +45,7 @@ beforeEach(() => {
     resume: async () => void done.push("resume"),
   };
   machine = {
+    dns: { pause: async (isPaused) => void done.push(`pause ${isPaused}`) },
     bootId,
     updater,
     report: async (findUpdates) => void done.push(`report ${findUpdates}`),

@@ -167,6 +167,7 @@ These are about the machine itself:
 | `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it. |
 | `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                  |
 | `find-places`     | None                                            | Sends the pools with their free space, and folders and ISO files on them                                                                 |
+| `pause-blocking`  | Whether to pause                                | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that                              |
 
 These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
 
@@ -209,7 +210,7 @@ The agent runs the automations of `app.toml` itself, by the clock of the machine
 
 ### Reports about the machine itself
 
-One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
+One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. If Pi-hole runs here, it says whether that answers and which names it lacks. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
 
 ### Reports about backups
 
@@ -237,7 +238,7 @@ The systems to choose from are in `src/config/vm-images.ts`. All are the officia
 
 The page of a VM shows its address once the VM has spoken with the machine, or when the Incus agent runs in it.
 
-The console is the text console of the VM. Systems from the list have one. An installer that only shows a picture can't be used in the app, because that needs a viewer for SPICE in the browser, which is a large program of its own. Each VM has one console at a time, and the newest takes the place of the one before. It ends when you log out.
+The console is the text console of the VM. Systems from the list have one. An installer that only shows a picture can't be used in the app, because that needs a viewer for SPICE in the browser, which is a large program of its own. Each VM has one console at a time, and the newest takes the place of the one before. It ends when you log out, when the password changes, or when the passkey that you logged in with is removed.
 
 ### Earlier states of a VM
 

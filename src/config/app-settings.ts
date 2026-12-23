@@ -56,11 +56,19 @@ export type AppSettings = {
   builds: Build[];
   /** Whether its data is in the backups of the machine. */
   backup: boolean;
+  /** What it does for the other apps of its machine. */
+  provides?: Service;
   /** Who owns the folders for data and cache when the agent makes them. Missing for root. */
   owner?: Owner;
   /** Who owns a file from secrets/ on the machine, by the name of the file. */
   secretFiles: Record<string, Owner>;
 };
+
+/**
+ * "login" stands in front of other apps, as a middleware of Traefik. "dns" is Pi-hole, which answers for
+ * the names of the apps at home.
+ */
+export type Service = { kind: "login"; middleware: string } | { kind: "dns" };
 
 export type Owner = { user: number; group: number };
 
@@ -125,6 +133,14 @@ export function readAppSettings(text: string, report: Report): AppSettings {
   if (/^ports\s*=\s*\[\s*\]/m.test(text)) settings.isClosed = true;
   settings.needs = file.texts("needs", pathRule);
   settings.backup = file.boolean("backup") ?? true;
+  const provides = file.text("provides", {
+    is: (value) => value === "login" || value === "dns",
+    hint: 'Write "login" or "dns".',
+  });
+  if (provides === "login") {
+    const middleware = file.need("middleware", file.text("middleware"));
+    if (middleware) settings.provides = { kind: "login", middleware };
+  } else if (provides === "dns") settings.provides = { kind: "dns" };
   const owner = file.text("owner", ownerRule);
   if (owner) settings.owner = readOwner(owner);
 

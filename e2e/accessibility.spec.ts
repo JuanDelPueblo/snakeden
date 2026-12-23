@@ -108,6 +108,9 @@ for (const theme of ["light", "dark"] as const) {
       await check(page, "logs");
 
       await page.goto("/install/immich");
+      await page
+        .getByRole("combobox", { name: "Who can open it" })
+        .selectOption("Everyone");
       await page.getByRole("button", { name: "Review install" }).click();
       const file = page.getByRole("button", { name: "compose.yaml" });
       await file.click();
