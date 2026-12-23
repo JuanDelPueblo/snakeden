@@ -125,7 +125,7 @@ The code is in `src/agent/command` and `src/agent/local.ts`.
 
 ### Set it up
 
-1. In the app, open Settings, Command line. It shows a command that puts the program on a computer with Linux. Run it there. It needs no root.
+1. In the app, open Settings, Command line. It shows a command that puts the program on a computer with Linux. Run it there as yourself.
 2. Run the second command, for example:
 
    ```bash
@@ -230,7 +230,7 @@ When a command fails before it has an answer, it is `{ problem }`, a sentence fo
 | Exit code | Meaning                                                                                                  |
 | --------- | -------------------------------------------------------------------------------------------------------- |
 | 0         | It worked                                                                                                |
-| 1         | It failed                                                                                                |
+| 1         | It failed, or somebody has said no to its question                                                       |
 | 2         | The command was wrong, or it asks something and nobody can answer. Add `--yes` if that is what you want. |
 | 3         | The den doesn't answer. If this happens in the middle of a change, the change may still go on.           |
 | 4         | This computer isn't logged in, or its key doesn't allow this                                             |

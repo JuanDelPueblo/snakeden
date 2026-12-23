@@ -59,6 +59,7 @@ export class DenClient {
     try {
       heard(timing.answerMs);
       const response = await this.fetch(path, { signal: either });
+      yield { event: "open", data: "" };
       const decoder = new TextDecoder();
       let rest = "";
       for await (const part of response.body!) {

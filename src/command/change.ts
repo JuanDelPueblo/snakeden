@@ -1,8 +1,21 @@
 import { describeChange } from "../core/change-words.ts";
+import { toJson } from "./json.ts";
 import { alsoInstalled } from "../core/drivers.ts";
-import type { AppAction, Operation, VmAction } from "../core/types.ts";
+import type {
+  AppAction,
+  Operation,
+  OtherChanges,
+  VmAction,
+} from "../core/types.ts";
 import { CommandProblem, exits } from "./den-client.ts";
-import { agree, findApp, findOne, type Options, readState } from "./options.ts";
+import {
+  agree,
+  findApp,
+  findOne,
+  type Options,
+  readState,
+  readToChange,
+} from "./options.ts";
 import { changeShape } from "./shapes.ts";
 import { describeConfig, findConfig, readBackups } from "./show.ts";
 import { timeWords } from "../agent/command/table.ts";
@@ -15,12 +28,15 @@ async function carryOut(
   options: Options,
   path: string,
   body: unknown,
+  /** Whether a failure is no end, because something else follows. */
+  goesOn: (operation: Operation) => boolean = () => false,
 ): Promise<{ code: number; operation: Operation }> {
   const { client, terminal, json } = options;
   const begun = await client.post<Operation>(path, body);
   const operation = await follow(options, begun);
   const isDone = operation.status === "succeeded";
-  if (json) terminal.out(JSON.stringify(changeShape(operation)));
+  if (!isDone && goesOn(operation)) return { code: exits.failed, operation };
+  if (json) terminal.out(toJson(changeShape(operation)));
   else if (isDone) terminal.out(`${describeChange(operation)}.`);
   else {
     const reason = operation.problem ?? operation.asks;
@@ -63,7 +79,8 @@ async function follow(
       }
     } catch (error) {
       if (!(error instanceof CommandProblem)) throw error;
-      if (error.exitCode !== exits.noAnswer) throw error;
+      // The den has taken the change, so anything else than a no to this computer comes from before it.
+      if (error.exitCode === exits.notAllowed) throw error;
       const now = performance.now();
       if (lostAt === undefined) {
         lostAt = now;
@@ -89,15 +106,27 @@ async function follow(
   }
 }
 
+/** What gets installed besides what somebody has asked for. */
+function sayOthers(
+  { terminal, json }: Options,
+  others: OtherChanges | undefined,
+): void {
+  if (json) return;
+  for (const { path } of others?.files ?? []) {
+    terminal.error(`This also installs what Git has in ${path}`);
+  }
+}
+
 export async function changeApp(
   options: Options,
   action: Exclude<AppAction, "update">,
   name: string,
 ): Promise<number> {
-  const app = findApp(await readState(options), name);
+  const app = findApp(await readToChange(options, name), name);
+  const others = alsoInstalled(app, action);
+  sayOthers(options, others);
   // The den refuses when Git has something else by now.
-  const otherChanges = alsoInstalled(app, action)?.id;
-  const body = { id: app.id, action, otherChanges };
+  const body = { id: app.id, action, otherChanges: others?.id };
   return (await carryOut(options, "/api/apps/action", body)).code;
 }
 
@@ -106,7 +135,7 @@ export async function updateApp(
   name: string,
 ): Promise<number> {
   const { terminal, json } = options;
-  const app = findApp(await readState(options), name);
+  const app = findApp(await readToChange(options, name), name);
   const next = app.updates?.find(({ problem }) => problem === undefined);
   if (!next && !app.updateAvailable) {
     const held = app.updates?.find(({ problem }) => problem);
@@ -116,7 +145,7 @@ export async function updateApp(
       );
     }
     const says = `${app.name} is up to date.`;
-    if (json) terminal.out(JSON.stringify({ status: "succeeded", note: says }));
+    if (json) terminal.out(toJson({ status: "succeeded", note: says }));
     else terminal.out(says);
     return 0;
   }
@@ -124,9 +153,12 @@ export async function updateApp(
     for (const { service, from, to } of next?.changes ?? []) {
       terminal.error(`${service}: ${from} -> ${to}`);
     }
-    for (const { path } of app.otherChanges?.files ?? []) {
-      terminal.error(`Also changed in Git: ${path}`);
+    if (next?.major) {
+      terminal.error(
+        "This is a major version, so it can change how the app works.",
+      );
     }
+    sayOthers(options, app.otherChanges);
   }
   const body = {
     ...{ id: app.id, action: "update" },
@@ -141,7 +173,7 @@ export async function undoApp(
   name: string,
   earlier: string,
 ): Promise<number> {
-  const app = findApp(await readState(options), name);
+  const app = findApp(await readToChange(options, name), name);
   const found = app.earlier?.find(({ id }) => id === earlier);
   if (!found) {
     throw new CommandProblem(
@@ -150,7 +182,7 @@ export async function undoApp(
   }
   await agree(
     options,
-    `Take ${app.name} back to how it was ${timeWords(found.at)}? What it has saved since then is taken back too.`,
+    `Take ${app.id} back to how it was ${timeWords(found.at)}? What it has saved since then is taken back too.`,
   );
   const body = { id: app.id, earlier, installed: app.installed };
   return (await carryOut(options, "/api/apps/undo", body)).code;
@@ -161,13 +193,13 @@ export async function changeVm(
   action: VmAction,
   name: string,
 ): Promise<number> {
-  const { vms } = await readState(options);
+  const { vms } = await readToChange(options, name);
   const { id } = findOne(vms, name, { what: "VM", list: "vms" });
   return (await carryOut(options, "/api/vms/action", { id, action })).code;
 }
 
 export async function runJob(options: Options, name: string): Promise<number> {
-  const { automations } = await readState(options);
+  const { automations } = await readToChange(options, name);
   const { id } = findOne(automations, name, {
     ...{ what: "automation", list: "jobs" },
   });
@@ -212,14 +244,17 @@ export async function restoreApp(
   }
   await agree(
     options,
-    `Give ${app} its data from ${timeWords(backup.at)}? It takes the place of what is there now.`,
+    `Give ${machine}/${app} its data from ${timeWords(backup.at)}? It takes the place of what is there now.`,
   );
   const body = {
     ...{ target: backup.target, backup: backup.id, item: `app:${app}` },
     version: then ? "then" : "now",
   };
   const path = "/api/backups/restore-app";
-  const { code, operation } = await carryOut(options, path, body);
+  const { code, operation } = await carryOut(
+    ...([options, path, body] as const),
+    ({ asks }) => anyway && asks !== undefined,
+  );
   if (!operation.asks) return code;
   if (!anyway) {
     options.terminal.error("To restore it anyway, add --anyway.");
@@ -239,7 +274,7 @@ export async function applyConfig(
   if (changes.length === 0) {
     if (source.problem) throw new CommandProblem(source.problem);
     const says = `Everything runs as Git has it. (${source.name})`;
-    if (json) terminal.out(JSON.stringify({ status: "succeeded", note: says }));
+    if (json) terminal.out(toJson({ status: "succeeded", note: says }));
     else terminal.out(says);
     return 0;
   }
@@ -247,8 +282,8 @@ export async function applyConfig(
   await agree(
     options,
     changes.length === 1
-      ? "Make this change?"
-      : `Make these ${changes.length} changes?`,
+      ? `${source.name}: make this change?`
+      : `${source.name}: make these ${changes.length} changes?`,
   );
   const seen = changes.map(({ id, kind }) => ({ id, kind }));
   const body = { id, commit: commit?.id, seen };

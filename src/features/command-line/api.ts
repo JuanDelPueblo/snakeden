@@ -2,7 +2,7 @@ import type { Den } from "../../core/den.ts";
 import { Problem } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
 import { keyRights } from "../../core/key-text.ts";
-import type { Keys } from "../../core/keys.ts";
+import { keyIn, type Keys } from "../../core/keys.ts";
 import { clientOf } from "../../core/login-limit.ts";
 import type { CommandLine } from "./shared.ts";
 
@@ -49,12 +49,12 @@ export function commandLineApi(keys: Keys, { origin }: URL): (den: Den) => Api {
     // The rest is for the computer itself.
     "/api/keys/ask": {
       async POST(request, server) {
-        const { name, hash } = await readBody(request);
+        const { name } = await readBody(request);
         const client = clientOf(
           server.requestIP(request)?.address,
           request.headers.get("x-forwarded-for"),
         );
-        return Response.json(keys.ask({ name, hash }, client));
+        return Response.json(keys.ask({ name, key: keyIn(request) }, client));
       },
     },
     "/api/keys/own": {

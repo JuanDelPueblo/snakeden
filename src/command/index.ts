@@ -1,4 +1,5 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
+import { toJson } from "./json.ts";
 import {
   applyConfig,
   backUp,
@@ -280,7 +281,7 @@ export async function runCommand(
     return await run(args, terminal, logins);
   } catch (error) {
     if (!(error instanceof CommandProblem)) throw error;
-    if (isJson) terminal.out(JSON.stringify({ problem: error.message }));
+    if (isJson) terminal.out(toJson({ problem: error.message }));
     else terminal.error(error.message);
     return error.exitCode;
   }
@@ -349,7 +350,7 @@ function chooseDen(all: Login[], given: string | boolean | undefined): Login {
 
 function showDens(logins: Logins, terminal: Terminal, json: boolean): number {
   const all = logins.list().map(({ address }) => address);
-  if (json) terminal.out(JSON.stringify(all));
+  if (json) terminal.out(toJson(all));
   else terminal.out(all.join("\n") || "This computer isn't logged in.");
   return 0;
 }

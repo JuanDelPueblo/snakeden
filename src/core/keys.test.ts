@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { migrate } from "./database.ts";
-import { hashOf, newKey } from "./key-text.ts";
+import { newKey } from "./key-text.ts";
 import { isOpenTo, keyIn, Keys } from "./keys.ts";
 import { loginSecret } from "./login-secret.ts";
 
@@ -26,7 +26,7 @@ const withKey = (key: string) =>
   });
 function ask(keys: Keys, name = "Ed's laptop", client = "192.0.2.1") {
   const key = newKey();
-  const { code } = keys.ask({ name, hash: hashOf(key) }, client);
+  const { code } = keys.ask({ name, key }, client);
   return { key, code, request: withKey(key) };
 }
 
@@ -104,11 +104,13 @@ test("the name of a computer has nothing in it that nobody sees", () => {
   const { name } = keys.find(code);
   expect(name).toStartWith("Ed's laptopxx");
   expect(name).toHaveLength(40);
-  const hash = hashOf(newKey());
-  for (const wrong of ["", "\u200b", 7, undefined]) {
-    expect(() => keys.ask({ name: wrong, hash }, "x")).toThrow("isn't valid");
+  const key = newKey();
+  const blank = ["", "\u200b", "\u3164", "\u2800", "\ufe0f\ufe0f", " \u034f"];
+  for (const wrong of [...blank, 7, undefined]) {
+    expect(() => keys.ask({ name: wrong, key }, "x")).toThrow("needs a name");
   }
-  expect(() => keys.ask({ name: "x", hash: "short" }, "x")).toThrow();
+  expect(keys.find(ask(keys, "lap\u034f\u3164top").code).name).toBe("laptop");
+  expect(() => keys.ask({ name: "x", key: undefined }, "x")).toThrow("no key");
 });
 
 test("a new password ends every key", () => {

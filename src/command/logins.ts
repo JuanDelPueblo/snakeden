@@ -46,6 +46,13 @@ export class Logins {
     }
   }
 
+  /** Throws when a key couldn't be kept here, before anybody has allowed one. */
+  prepare(): void {
+    const all = this.list();
+    this.write(all);
+    if (all.length === 0) rmSync(this.path, { force: true });
+  }
+
   /** Puts it first. */
   add(login: Login): void {
     this.write([login, ...this.without(login.address)]);
@@ -62,10 +69,9 @@ export class Logins {
   }
 
   private write(dens: Login[]): void {
-    const folder = dirname(this.path);
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
     const next = `${this.path}.${process.pid}.tmp`;
     try {
+      mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
       writeFileSync(next, `${JSON.stringify({ dens }, null, 2)}\n`, {
         mode: 0o600,
         flag: "wx",

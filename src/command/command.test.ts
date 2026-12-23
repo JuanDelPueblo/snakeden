@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectSystems } from "../drivers/index.ts";
 import { readSettings } from "../core/settings.ts";
-import { hashOf, type KeyRights, newKey } from "../core/key-text.ts";
+import { type KeyRights, newKey } from "../core/key-text.ts";
 import { start } from "../start.ts";
 import { DenClient } from "./den-client.ts";
 import { runCommand } from "./index.ts";
 import { logIn } from "./login.ts";
+import { toJson } from "./json.ts";
 import { Logins } from "./logins.ts";
 import type { Terminal } from "./options.ts";
 import { harmless } from "./terminal.ts";
@@ -148,6 +149,52 @@ test("makes changes, and the history says from where", async () => {
   expect(other).not.toHaveProperty("from");
 }, 20_000);
 
+test("a request that waits for its body is worth nothing once the key is gone", async () => {
+  const { key } = await computer("change", "Slow laptop");
+  let send!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start: (it) => (send = it) });
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ id: "home-server/forgejo", action: "stop" }),
+  );
+  const answer = fetch(`${origin}/api/apps/action`, {
+    ...{ method: "POST", body, duplex: "half" },
+    headers: { origin, authorization: `Bearer ${key}` },
+  } as RequestInit);
+  send.enqueue(bytes.slice(0, 5));
+  await Bun.sleep(100);
+  const list = await fetch(`${origin}/api/keys`, { headers: { cookie } });
+  const { keys } = (await list.json()) as {
+    keys: { id: string; name: string }[];
+  };
+  const { id } = keys.find(({ name }) => name === "Slow laptop")!;
+  await ask("/api/keys/remove", { id });
+  send.enqueue(bytes.slice(5));
+  send.close();
+  expect((await answer).status).toBe(401);
+});
+
+test("a key can only back up, and one restore gives one answer", async () => {
+  const { run, key } = await computer("change");
+  const check = await fetch(`${origin}/api/backups/run`, {
+    method: "POST",
+    headers: { origin, authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      ...{ id: "home-server/Google Drive", action: "repair-backups" },
+    }),
+  });
+  expect(check.status).toBe(403);
+
+  const all = json(
+    (await run(["backups", "Home-Server/Immich", "--json"])).out,
+  );
+  const { id } = all.find((one: { incomplete: boolean }) => one.incomplete);
+  const { code, out } = await run([
+    ...["restore", "immich", id, "--anyway", "--yes", "--json"],
+  ]);
+  expect(code).toBe(0);
+  expect(json(out)).toMatchObject({ status: "succeeded" });
+}, 60_000);
+
 test("the logs end, although the app goes on writing", async () => {
   const { run } = await computer("look");
   const { code, out } = await run(["logs", "jellyfin", "-n", "2", "--json"]);
@@ -165,7 +212,9 @@ test("asks before something gets lost", async () => {
   expect(script.error).toContain("Add --yes");
   const no = await run(command, false);
   expect(no).toMatchObject({ code: 1, error: "Nothing has changed." });
-  expect(no.questions[0]).toStartWith("Take Navidrome back to how it was");
+  expect(no.questions[0]).toStartWith(
+    "Take home-server/navidrome back to how it was",
+  );
   const yes = await run([...command, "--yes", "--json"]);
   expect(yes.questions).toEqual([]);
   expect(json(yes.out)).toMatchObject({ action: "undo", status: "succeeded" });
@@ -227,8 +276,11 @@ test("logging out takes the key out of the den", async () => {
 });
 
 test("nobody gets a key with a code alone", async () => {
-  const hash = hashOf(newKey());
-  const asked = await ask("/api/keys/ask", { name: "x", hash });
+  const asked = await fetch(`${origin}/api/keys/ask`, {
+    method: "POST",
+    headers: { origin, authorization: `Bearer ${newKey()}` },
+    body: JSON.stringify({ name: "x" }),
+  });
   const { code } = (await asked.json()) as { code: string };
   // Without a login, a code opens nothing.
   for (const path of ["find", "allow", "refuse", "remove"]) {
@@ -247,6 +299,152 @@ test("a den that doesn't answer has an exit code of its own", async () => {
   const { real, out } = terminal();
   expect(await runCommand(["apps", "--json"], real, logins)).toBe(3);
   expect(json(out[0]!).problem).toContain("doesn't answer");
+});
+
+/** Something that answers as a den would. `answer` gives the next answer for a path. */
+async function pretend(
+  answer: (path: string, body: unknown) => Response | undefined,
+  work: (
+    run: (...args: string[]) => ReturnType<typeof runWith>,
+  ) => Promise<void>,
+) {
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    fetch: async (request) =>
+      answer(
+        new URL(request.url).pathname,
+        await request.json().catch(() => undefined),
+      ) ?? new Response("404 page not found", { status: 404 }),
+  });
+  const logins = new Logins(join(folder, crypto.randomUUID(), "logins.json"));
+  logins.add({ address: server.url.origin, key: newKey() });
+  try {
+    await work((...args) => runWith(logins, args));
+  } finally {
+    await server.stop(true);
+  }
+}
+async function runWith(logins: Logins, args: string[]) {
+  const { real, out, error } = terminal();
+  const code = await runCommand(args, real, logins);
+  return { code, out: out.join("\n"), error: error.join("\n") };
+}
+const stateOf = (state: object) =>
+  new Response(`event: state\ndata: ${JSON.stringify(state)}\n\n`, {
+    headers: { "content-type": "text/event-stream" },
+  });
+const photos = {
+  ...{ id: "home/photos", name: "Photos", machineId: "home" },
+  ...{ state: "running", services: [], actions: ["restart"], links: [] },
+};
+const homeOnly = {
+  connections: [{ id: "agent:home", name: "Home", answeredAt: "now" }],
+  machines: [{ id: "home", name: "Home", online: true }],
+  apps: [photos],
+  operations: [] as object[],
+};
+
+test("nothing changes by a short name while a machine isn't known", async () => {
+  const cloud = { id: "agent:cloud", name: "Cloud", state: "failed" };
+  let asked = 0;
+  await pretend(
+    (path) => {
+      if (path === "/api/events") {
+        const connections = [...homeOnly.connections, cloud];
+        return stateOf({ ...homeOnly, connections });
+      }
+      asked += 1;
+      return Response.json({ problem: "Not today." }, { status: 409 });
+    },
+    async (run) => {
+      const short = await run("restart", "photos");
+      expect(short.code).toBe(1);
+      expect(short.error).toContain("Cloud: not known yet");
+      expect(short.error).toContain("Write the machine in front");
+      expect(asked).toBe(0);
+      expect((await run("restart", "home/photos")).error).toContain(
+        "Not today.",
+      );
+    },
+  );
+});
+
+test("a change is followed to its end, whatever a proxy says meanwhile", async () => {
+  const change = {
+    ...{ id: "1", title: "Restart Photos", action: "restart" },
+    target: { kind: "app", id: "home/photos", name: "Photos" },
+    ...{ status: "running", steps: [], startedAt: "2026-12-23T08:00:00Z" },
+  };
+  let looks = 0;
+  await pretend(
+    (path) => {
+      if (path === "/api/apps/action") return Response.json(change);
+      if (path !== "/api/events") return undefined;
+      looks += 1;
+      if (looks === 2) return undefined;
+      const status = looks > 2 ? "succeeded" : "running";
+      return stateOf({ ...homeOnly, operations: [{ ...change, status }] });
+    },
+    async (run) => {
+      expect(await run("restart", "photos")).toMatchObject({
+        ...{ code: 0, out: "Photos restarted." },
+      });
+      expect(looks).toBe(3);
+    },
+  );
+});
+
+test("logs that don't come are no success", async () => {
+  await pretend(
+    (path) =>
+      path === "/api/events"
+        ? stateOf(homeOnly)
+        : new Response("event: end\ndata: {}\n\n"),
+    async (run) => {
+      const { code, error } = await run("logs", "photos");
+      expect(code).toBe(1);
+      expect(error).toContain("No lines have come");
+    },
+  );
+});
+
+test("starting an app says what else it installs", async () => {
+  const files = [{ path: "compose.yaml", url: "" }];
+  const app = {
+    ...{ ...photos, state: "stopped", actions: ["start"] },
+    ...{
+      startInstalls: true,
+      settingsInGit: { otherChanges: { id: "x", files } },
+    },
+  };
+  await pretend(
+    (path) =>
+      path === "/api/events"
+        ? stateOf({ ...homeOnly, apps: [app] })
+        : Response.json({ problem: "Not today." }, { status: 409 }),
+    async (run) =>
+      expect((await run("start", "photos")).error).toContain(
+        "This also installs what Git has in compose.yaml",
+      ),
+  );
+});
+
+test("a computer that can't keep a key asks for none", async () => {
+  await Bun.write(join(folder, "file"), "");
+  const logins = new Logins(join(folder, "file", "logins.json"));
+  const { real, error } = terminal();
+  expect(await runCommand(["login", origin], real, logins)).toBe(1);
+  expect(error.join()).toStartWith("Couldn't");
+});
+
+test("an answer that nobody got is no success", async () => {
+  const program = join(import.meta.dir, "main.ts");
+  const full = Bun.spawn(
+    ["sh", "-c", `"$0" "$1" --help > /dev/full`, process.execPath, program],
+    { stderr: "ignore" },
+  );
+  expect(await full.exited).toBe(1);
 });
 
 test("the key goes to no other address", async () => {
@@ -304,6 +502,8 @@ test("the den hands out the script with its own address", async () => {
 });
 
 test("an app can't do anything to the terminal", () => {
+  const odd = { text: "a\x9b31mb\x7f\x1b[0m\x9d" };
+  expect(json(harmless(toJson(odd)))).toEqual(odd);
   expect(
     harmless("\x1b[31mred\x1b[0m \x1b]52;c;aGk=\x07a\x9b2Jb\r\tc\nd\x07"),
   ).toBe("red ab\tc\nd");

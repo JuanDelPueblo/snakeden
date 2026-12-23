@@ -1,11 +1,14 @@
 import { hostname } from "node:os";
+import { toJson } from "./json.ts";
 import { denAddress } from "../agent/address.ts";
-import { hashOf, type KeyAnswer, newKey } from "../core/key-text.ts";
+import { type KeyAnswer, newKey } from "../core/key-text.ts";
 import { CommandProblem, DenClient, exits } from "./den-client.ts";
 import type { Logins } from "./logins.ts";
-import type { Options, Terminal } from "./options.ts";
+import type { Options } from "./options.ts";
 
 const pollMs = 2000;
+/** A code works for ten minutes. The clock of this computer can be wrong, so only the time that passes counts. */
+const longestMs = 11 * 60_000;
 
 /** Takes "den.example.com" too. */
 export function readAddress(given: string): string {
@@ -19,10 +22,7 @@ export function readAddress(given: string): string {
   );
 }
 
-/**
- * Makes a key, and waits until somebody has allowed it in the app. The key itself first leaves this
- * computer when it is used, and only goes to this one den.
- */
+/** Makes a key, and waits until somebody has allowed it in the app. The key only ever goes to this den. */
 export async function logIn(
   {
     logins,
@@ -36,12 +36,13 @@ export async function logIn(
   waitMs = pollMs,
 ): Promise<number> {
   const address = readAddress(given);
+  logins.prepare();
   const key = newKey();
   const client = new DenClient(address, key);
-  const { code, expiresAt } = await client.post<{
-    code: string;
-    expiresAt: string;
-  }>("/api/keys/ask", { name, hash: hashOf(key) });
+  const { code } = await client.post<{ code: string }>("/api/keys/ask", {
+    name,
+  });
+  const end = performance.now() + longestMs;
   const page = `${address}/settings/command-line?code=${code}`;
   terminal.error(`Open this page in a browser:
 
@@ -50,16 +51,18 @@ export async function logIn(
 Allow it only if the page shows this code: ${code}
 Waiting until you do. The code ends in 10 minutes.`);
 
+  let isAway = false;
   let before: Extract<KeyAnswer, { state: "ready" }> | undefined;
   while (!before) {
-    const answer = await askForKey(client, terminal);
+    const answer = await askForKey(client);
+    if (!answer && !isAway) {
+      terminal.error("The den doesn't answer. Waiting for it.");
+    }
+    isAway = !answer;
     if (answer?.state === "ready") before = answer;
     else if (answer?.state === "refused") {
       throw new CommandProblem("Somebody has refused it.", exits.notAllowed);
-    } else if (
-      answer?.state === "unknown" ||
-      Date.now() > Date.parse(expiresAt) + 60_000
-    ) {
+    } else if (answer?.state === "unknown" || performance.now() > end) {
       throw new CommandProblem("The code has ended. Run the command again.");
     } else await Bun.sleep(waitMs);
   }
@@ -69,7 +72,7 @@ Waiting until you do. The code ends in 10 minutes.`);
   // The new key takes its place, and nobody should have to clean up.
   if (last) await endKey(last.address, last.key).catch(() => {});
   const { rights } = before;
-  if (json) terminal.out(JSON.stringify({ den: address, ...before }));
+  if (json) terminal.out(toJson({ den: address, ...before }));
   else {
     terminal.out(
       rights === "look"
@@ -81,14 +84,13 @@ Waiting until you do. The code ends in 10 minutes.`);
 }
 
 /** The den can be away for a moment while somebody reads its page. */
-async function askForKey(client: DenClient, terminal: Terminal) {
+async function askForKey(client: DenClient) {
   try {
     return await client.get<KeyAnswer>("/api/keys/own");
   } catch (error) {
     const isAway =
       error instanceof CommandProblem && error.exitCode === exits.noAnswer;
     if (!isAway) throw error;
-    terminal.error("The den doesn't answer. Waiting for it.");
     return undefined;
   }
 }
@@ -112,7 +114,7 @@ export async function logOut(
     () => false,
   );
   logins.remove(address);
-  if (json) terminal.out(JSON.stringify({ den: address, ended: isEnded }));
+  if (json) terminal.out(toJson({ den: address, ended: isEnded }));
   else {
     terminal.out(
       isEnded

@@ -82,7 +82,7 @@ type Row = {
 
 /**
  * The keys with which computers use the den from the command line. A computer makes its key itself, and
- * only the hash of it ever arrives here before somebody has agreed.
+ * the den keeps only the hash of it.
  */
 export class Keys {
   private readonly waiting = new Map<string, Asking>();
@@ -102,15 +102,19 @@ export class Keys {
 
   /** Any computer can ask, so nothing that it says is shown before somebody types its code. */
   ask(
-    given: { name: unknown; hash: unknown },
+    given: { name: unknown; key: string | undefined },
     client: string,
   ): { code: string; expiresAt: string } {
     this.forgetOld();
-    const { hash } = given;
     const name = cleanName(given.name);
-    if (!name || typeof hash !== "string" || !/^[\w-]{43}$/.test(hash)) {
-      throw new Problem("The request isn't valid.", 400);
+    if (!name) {
+      throw new Problem(
+        "This computer needs a name that can be read. Give it one with --name.",
+        400,
+      );
     }
+    if (!given.key) throw new Problem("The request has no key.", 400);
+    const hash = hashOf(given.key);
     const own = [...this.waiting.values()].filter(
       (one) => one.client === client,
     );
@@ -295,11 +299,14 @@ function cleanCode(text: string): string {
   return `${only.slice(0, 4)}-${only.slice(4)}`;
 }
 
-/** A stranger could have chosen it, so it has nothing in it that isn't seen. */
+/** A stranger could have chosen it, so it has nothing in it that nobody sees. */
 function cleanName(name: unknown): string {
   if (typeof name !== "string") return "";
-  const seen = name.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/gu, "");
-  return [...seen.replace(/\s+/g, " ").trim()].slice(0, longestName).join("");
+  const seen = name
+    .replace(/\s+/g, " ")
+    // The last one is a sign for the blind without any dots.
+    .replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]/gu, "");
+  return [...seen.replace(/ +/g, " ").trim()].slice(0, longestName).join("");
 }
 
 const iso = (at: number) => new Date(at).toISOString();
