@@ -631,7 +631,8 @@ test("every stream ends with the session that opened it", async () => {
 
 test("notifications have a live count, pages and switches", async () => {
   const before = await until(({ notifications }) => notifications!.unread > 0);
-  const page = await get("/api/notifications?unread&source=topic:doorbell");
+  const unread = "/api/notifications?unread&source=topic:doorbell";
+  const page = await get(unread);
   const { notifications } = (await page.json()) as NotificationPage;
   expect(notifications).toMatchObject([
     { title: "Someone is at the front door", read: false },
@@ -644,13 +645,17 @@ test("notifications have a live count, pages and switches", async () => {
   expect((await post("/api/notifications/read", { ids: [id] })).status).toBe(
     204,
   );
-  const after = await until(
-    (state) =>
-      state.notifications!.revision > before.notifications.revision &&
-      state.notifications!.unread < before.notifications.unread,
+  // The den can find something new at any moment, so the number alone doesn't say what has been read.
+  await until(
+    ({ notifications }) =>
+      notifications!.revision > before.notifications.revision,
   );
-  expect(after.notifications.unread).toBe(before.notifications.unread - 1);
-  expect((await post("/api/notifications/read-all", {})).status).toBe(204);
+  expect(await (await get(unread)).json()).toEqual({ notifications: [] });
+  let count: number;
+  do {
+    expect((await post("/api/notifications/read-all", {})).status).toBe(204);
+    count = (await until(() => true)).notifications.unread;
+  } while (count > 0);
 
   const change = { id: "topic:doorbell", push: false };
   const sources = await post("/api/notifications/sources", change);
