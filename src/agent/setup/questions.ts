@@ -10,6 +10,7 @@ import { denOn, keysOf, machinesIn } from "./files.ts";
 import {
   type Hosts,
   isPublic,
+  isVisible,
   problemWithReadToken,
   problemWithWriteToken,
   readImagesToken,
@@ -48,33 +49,48 @@ Under "Repository access", choose "Only select repositories" and your config rep
 The permissions are filled in already. Press "Generate token" and copy it.`;
 
 async function askRepo(
-  { run, answers, hosts }: Asking,
+  asking: Asking,
   tokenName: "SNAKEDEN_REPO_TOKEN" | "SNAKEDEN_READ_TOKEN",
 ): Promise<{ repo: Repo; files: Files }> {
-  const name = await answers.need("SNAKEDEN_REPO", {
-    ...(tokenName === "SNAKEDEN_REPO_TOKEN" && { before: createRepoText }),
-  });
-  const repoWith = (token: string): Repo => ({ name, token, run, hosts });
+  const { run, answers, hosts, say } = asking;
   const isWriter = tokenName === "SNAKEDEN_REPO_TOKEN";
-  let files: Files | undefined;
-  const token = await answers.need(tokenName, {
-    before: isWriter ? writeTokenText(name) : readTokenText(name),
-    async check(token) {
-      const repo = repoWith(token);
-      const problem = await (
-        isWriter ? problemWithWriteToken : problemWithReadToken
-      )(repo);
-      if (problem) return problem;
-      files = await readRepo(repo);
-      return undefined;
-    },
-  });
-  const problem = problemWithFiles(name, files!);
-  if (problem) {
+  /** What was wrong with the last name or token. Nobody can tell which of them it was. */
+  let suggestion: string | undefined;
+  for (;;) {
+    const name = await answers.need("SNAKEDEN_REPO", {
+      ...(isWriter && !suggestion && { before: createRepoText }),
+      suggestion,
+    });
+    const repoWith = (token: string): Repo => ({ name, token, run, hosts });
+    let hidden: string | undefined;
+    const token = await answers.need(tokenName, {
+      before: isWriter ? writeTokenText(name) : readTokenText(name),
+      async check(token) {
+        const problem = await (
+          isWriter ? problemWithWriteToken : problemWithReadToken
+        )(repoWith(token));
+        hidden = undefined;
+        if (!problem || !answers.canAsk) return problem;
+        if (await isVisible(repoWith(token))) return problem;
+        // The name may be the mistake, so the next question is about that again.
+        hidden = problem;
+        return undefined;
+      },
+    });
+    if (hidden) {
+      say(hidden);
+      answers.drop("SNAKEDEN_REPO");
+      answers.drop(tokenName);
+      suggestion = name;
+      continue;
+    }
+    const repo = repoWith(token);
+    const files = await readRepo(repo);
+    const problem = problemWithFiles(name, files);
+    if (!problem) return { repo, files };
     answers.drop("SNAKEDEN_REPO");
     throw new AgentProblem(problem);
   }
-  return { repo: repoWith(token), files: files! };
 }
 
 export const writeTokenText = (repo: string) =>

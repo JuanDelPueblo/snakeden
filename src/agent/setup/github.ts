@@ -74,6 +74,12 @@ export async function hasEnded(
   );
 }
 
+/** False when a good token doesn't see the repo. */
+export async function isVisible(repo: Repo): Promise<boolean> {
+  const { status } = await askGithub(repo, `/repos/${repo.name}`);
+  return status !== 404;
+}
+
 /** What is wrong with the token that the den uses, or nothing. */
 export async function problemWithWriteToken(
   repo: Repo,

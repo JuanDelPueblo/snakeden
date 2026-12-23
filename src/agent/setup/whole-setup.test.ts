@@ -625,7 +625,9 @@ test.skipIf(!hasSops)(
     const write = process.stdout.write.bind(process.stdout);
     const typed: [string, string | (() => string)][] = [
       ["before?", ""],
-      ["The config repo", repo],
+      ["The config repo", "someone/confgi"],
+      ["The token that can write", tokens.write],
+      ["The config repo [someone/confgi]", repo],
       ["The token that can write", tokens.read],
       ["The token that can write", tokens.write],
       ["The token that can only read", tokens.write],

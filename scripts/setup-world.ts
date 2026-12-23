@@ -10,6 +10,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   allRights,
+  emptyRepository,
   type PretendRecord,
   pretendCloudflare,
   pretendGithub,
@@ -28,6 +29,7 @@ export const world = {
     cloudflare: "pretend-cloudflare-token",
   },
   login: "Someone",
+  repo: "someone/config",
 };
 const hosts = [
   ...["github.com", "api.github.com", "api.cloudflare.com"],
@@ -167,6 +169,7 @@ async function makeCertificate(folder: string) {
 async function serve(folder: string, domain: string) {
   const records: PretendRecord[] = [];
   await mkdir(join(folder, "git"), { recursive: true });
+  await emptyRepository(join(folder, `git/${world.repo}.git`));
   await makeCertificate(folder);
   await serveNames(domain, records);
   await Bun.write(

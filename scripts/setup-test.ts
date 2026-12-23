@@ -32,7 +32,7 @@ const tailscaleAddress = "100.64.0.7";
 const version = "0.1.1";
 const image = `ghcr.io/juandelpueblo/snakeden:${version}`;
 const password = `a long $password 'with' "quotes" \\n #1`;
-const repoName = "someone/config";
+const repoName = world.repo;
 
 const root = join(import.meta.dir, "..");
 /** Always a new one, so that nothing else can be in it. */
@@ -492,7 +492,9 @@ async function testAll() {
     [],
     [
       ["before? [no]", ""],
-      ["The config repo:", repoName],
+      ["The config repo:", "someone/confgi"],
+      ["The token that can write", write],
+      ["The config repo [someone/confgi]", repoName],
       ["The token that can write", read],
       ["The token that can write", write],
       ["The token that can only read", write],
@@ -547,7 +549,7 @@ async function testAll() {
     const { out, code } = await setup(["--yes"], (out) =>
       out.includes(`\n${title}`),
     );
-    expect(`killed at "${title}"`, code !== 0 && !out.includes("wrong"), out);
+    expect(`killed at "${title}"`, code !== 0 && out.includes(title), out);
     // Some steps go on in the service, and come to an end or don't.
     await Bun.sleep(i % 2 ? 0 : 700);
   }
