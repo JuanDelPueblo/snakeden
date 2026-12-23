@@ -217,7 +217,7 @@ Every ten seconds, the agent sends how many threads of the processor are busy an
 | App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                        |
 | VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once             |
 
-A part of that cache, such as what ZFS knows about files, is in lists of Linux, and `MemAvailable` may count it as free already. Linux doesn't say how much of these lists belongs to ZFS. So the agent takes off only what surely isn't counted yet, and says too much rather than too little.
+A part of that cache, such as what ZFS knows about files, is in lists of Linux, and `MemAvailable` may count it as free already. Linux doesn't say how much of these lists belongs to ZFS. So the agent takes off only what surely isn't counted yet, and says too much rather than too little. With 400,000 small files on a pool, that was 1 GB of 9 GB, at most as much as Linux says itself.
 
 Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
 
