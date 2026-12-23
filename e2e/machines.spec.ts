@@ -43,7 +43,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await expect(title(page, name)).toBeFocused();
 
   const updates = card(page, "System updates");
-  await expect(updates).toContainText(/New version of \d+ \w+ 20\d\d/);
+  await expect(updates).toContainText(/New version of \w+ \d+, 20\d\d/);
   await expect(updates).toContainText("It downloads by itself at night.");
   await updates.getByRole("button", { name: "Download update" }).click();
   await expect(updates).toContainText("Downloading the new version");
