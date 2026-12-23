@@ -139,9 +139,13 @@ A disk with exFAT, ext4 or XFS works as it is. Most disks for USB are sold with 
 
 Plug the disk in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again, and the backup starts again.
 
-An exFAT disk that was taken away too early has a note about that on it. The machine then checks the file system before it writes to the disk, which can take minutes on a large one. If the check finds errors, SnakeDen writes nothing to the disk, and asks you to [repair it](#repairing-a-disk). It never repairs a disk itself, because a repair can shorten or delete files. Until then you can still look into the backups and restore from them.
+A disk that has only backups on it and ext4 as its format is the safest choice. exFAT has no journal, which is a list of the changes that a disk is in the middle of. When you take such a disk away too early, or the power fails, files on it can be lost, and not only those that were being written. SnakeDen writes next to your other files there. So keep another copy of every file on it that exists nowhere else.
 
-Another format, such as NTFS, needs a change first. There are three ways:
+Before SnakeDen writes to an exFAT disk for the first time after you have plugged it in, it checks the disk. It copies what the disk knows about its files, tries a repair on the copy, and compares the two. On a disk with very many files, this takes minutes. If a repair would change anything, SnakeDen writes nothing to the disk, and asks you to [repair it](#repairing-a-disk). It never repairs a disk itself, because a repair can shorten or delete files. It also doesn't write to a disk that is mounted anywhere else on the machine.
+
+To look into the backups or to restore from them, SnakeDen opens the disk in a way that changes nothing on it. That also works with a disk that has errors.
+
+Another format, such as NTFS, FAT32 or ext2, needs a change first. You can still restore from FAT32 and ext2, if there are backups on it already. There are three ways:
 
 - Use another disk.
 - Keep the files on the disk, and add a partition with exFAT next to them. On Windows, open Disk Management, choose "Shrink Volume" for the partition that is there, and then "New Simple Volume" with exFAT in the space that this frees.
@@ -155,7 +159,7 @@ A disk with exFAT can have errors after it was taken away too early.
 2. Let another computer repair it:
    - On Windows, right-click the disk in File Explorer, choose "Properties", then "Tools" and "Check". Or run `chkdsk X: /f`, with the letter of the disk for `X`.
    - On a Mac, open Disk Utility, choose the disk, and then "First Aid".
-   - On Linux, run `lsblk --fs` to find the disk, and then `sudo fsck.exfat -p /dev/sdX1` with its name.
+   - On Linux, run `lsblk --fs` to find the disk. Run `sudo umount /dev/sdX1` and then `sudo fsck.exfat -p /dev/sdX1`, with its name.
 3. Plug the disk into the machine again. The backup starts by itself.
 4. If SnakeDen then says that some backups are damaged, choose "Repair backups" there. This only concerns the backups, and brings back what is still on the machine.
 

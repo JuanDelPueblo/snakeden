@@ -105,7 +105,7 @@ export function sampleBackups(
         })),
       disks: [
         {
-          uuid: "0b2a7a52-5d0c-4a5e-9f0e-0e6d3a3c1b7a",
+          uuid: "6A3F-91C2",
           ...{ name: "Backup (USB)", sizeBytes: 4 * TB },
         },
       ],

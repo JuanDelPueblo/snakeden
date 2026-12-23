@@ -135,6 +135,9 @@ test("the first place for backups needs a password and a sign-in that are saved"
   // A disk that somebody plugs in needs only the password.
   await page.getByText("USB disk", { exact: true }).click();
   await expect(page.getByText("Save this password")).toBeVisible();
+  await expect(
+    page.getByText("Keep another copy of your own files on this disk"),
+  ).toBeVisible();
 
   await page.getByText("Google Drive", { exact: true }).click();
   await expect(start).toBeDisabled();

@@ -23,6 +23,9 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { backupsPath } from "@/web/paths.ts";
 import { type Kept, missingIn, newPassword, noteOf } from "./words.ts";
 
+/** No other format that is offered has such a short one. */
+const isExfat = (uuid: string) => /^[\dA-F]{4}-[\dA-F]{4}$/i.test(uuid);
+
 type Kind = "cloud" | "folder" | "disk";
 
 /** Sets up a place for backups. The first one also gets the password that opens all of them. */
@@ -264,7 +267,13 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
               </ProblemNote>
             ) : (
               <>
-                <Field label="Disk">
+                <Field
+                  label="Disk"
+                  hint={
+                    isExfat(uuid) &&
+                    "Keep another copy of your own files on this disk, because exFAT can lose files when the disk is unplugged too early."
+                  }
+                >
                   {(props) => (
                     <Select {...props} value={uuid} onChange={setUuid}>
                       {!disks.some((one) => one.uuid === uuid) && (

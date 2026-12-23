@@ -164,7 +164,10 @@ jobs:
             tests: real.test.ts docker.test.ts
           - part: disks
             tests: real-targets.test.ts real-oddities.test.ts
-            only: a disk|full target|one at a time|very first moment|while a long|a small target
+            only: a disk with ext4|a disk with exfat|a disk without|full target|one at a time|very first moment|while a long|a small target
+          - part: disks of people
+            tests: real-targets.test.ts
+            only: files of others|4 TB
           - part: other targets
             tests: real-targets.test.ts
             only: ^(?!.*(a disk|full target|one at a time|very first moment|while a long))

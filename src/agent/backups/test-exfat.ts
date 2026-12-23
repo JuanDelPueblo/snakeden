@@ -47,14 +47,24 @@ export class Exfat {
     this.write(at + 2, Buffer.from([first ^ 0xff]));
   }
 
+  /** Says that everything after the first part of the top folder is free. */
+  giveAwayTop(): void {
+    const next = this.next(this.root);
+    if (next >= 0xffff_fff7) throw new Error("The top folder has one part.");
+    this.free([next]);
+  }
+
   /** Says that the space of a file is free, as when the list of free space wasn't written in time. */
   giveAway(path: string): void {
-    const file = this.find(path);
+    this.free(this.clustersOf(this.find(path)));
+  }
+
+  private free(clusters: number[]): void {
     const bitmap = this.recordsIn(this.root, false).find(
       ({ record }) => record[0] === 0x81,
     )!;
     const top = this.placeOf(bitmap.record.readUInt32LE(20));
-    for (const cluster of this.clustersOf(file)) {
+    for (const cluster of clusters) {
       const at = top + Math.floor((cluster - 2) / 8);
       const [bits = 0] = this.read(at, 1);
       this.write(at, Buffer.from([bits & ~(1 << ((cluster - 2) % 8))]));

@@ -22,11 +22,13 @@ export type Way = {
 
 /** What somebody wants there. */
 export type Purpose = {
-  /** Then a disk with errors is good enough. */
+  /** Then a disk is opened in a way that nobody can write to it. */
   onlyReads?: boolean;
   signal?: AbortSignal;
   /** Called when a disk has to be checked first. */
   onCheck?: () => void;
+  /** Called when something else has to end first. */
+  onWait?: () => void;
 };
 
 /** Google allows about this many requests per second before it slows a program down. */
@@ -81,11 +83,12 @@ export async function openWay(
   }
 
   if (target.kind === "disk") {
-    const { onlyReads = false, signal, onCheck } = options;
+    const { onlyReads = false, signal, onCheck, onWait } = options;
     const disk = await disks.open(target.uuid, {
       ...{ name, mayWrite: !onlyReads },
       ...(signal && { signal }),
       ...(onCheck && { onCheck }),
+      ...(onWait && { onWait }),
     });
     // Another machine can use the same disk.
     const folder = join(disk.folder, target.path ?? `snakeden/${machine}`);

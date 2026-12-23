@@ -124,7 +124,7 @@ class Service implements Backups {
     this.disks = new Disks({
       run,
       places: options.disks ?? "/run/snakeden/disk",
-      notes: this.layout.disks,
+      temporary: this.layout.temporary,
       ...(options.diskLinks && { links: options.diskLinks }),
     });
     this.freezer = new Freezer({

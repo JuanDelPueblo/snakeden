@@ -33,7 +33,7 @@ export class Repositories {
   async open(
     target: BackupTarget,
     secrets: BackupSecrets,
-    options: Purpose & { mayCreate?: boolean; onWait?: () => void } = {},
+    options: Purpose & { mayCreate?: boolean } = {},
   ): Promise<OpenRepository> {
     const { run, machine } = this.options;
     const { mayCreate = false, signal, onWait, onCheck } = options;
@@ -43,6 +43,7 @@ export class Repositories {
       ...{ ...this.options, onlyReads },
       ...(signal && { signal }),
       ...(onCheck && { onCheck }),
+      ...(onWait && { onWait }),
     });
     const { access, folder, close } = way;
     try {

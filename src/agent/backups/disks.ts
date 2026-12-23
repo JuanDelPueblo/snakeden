@@ -1,61 +1,65 @@
 import {
+  constants,
   existsSync,
   lstatSync,
-  mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
-  rmSync,
-  writeFileSync,
 } from "node:fs";
-import { mkdir, rmdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, open, rmdir } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isMountPoint } from "../apps/machine.ts";
 import { Queue } from "../apps/queue.ts";
+import { usable } from "../free-disks.ts";
 import type { Run } from "../run.ts";
-import { findErrors, readExfat } from "./exfat.ts";
+import { checkExfat } from "./exfat.ts";
 import { stoppedProblem, TargetProblem } from "./restic.ts";
 
 type Opening = {
   /** That of the target, for people. */
   name: string;
-  /** Without it, a disk with errors can still be read. */
+  /** Without it, nothing at all changes on the disk, so it can have errors. */
   mayWrite: boolean;
   signal?: AbortSignal;
   /** Called when the disk has to be checked first. */
   onCheck?: () => void;
+  /** Called when something else has to end first. */
+  onWait?: () => void;
 };
-type OpenDisk = {
-  folder: string;
-  isReadOnly: boolean;
+type OpenDisk = { folder: string; isReadOnly: boolean };
+/** The state of a disk, which differs after somebody else has used it. */
+type Moment = {
   /** When it was plugged in. */
-  since?: number;
+  since: number;
+  /** How often Linux has written to it since then. */
+  writes: number;
 };
-type Health = "good" | "errors" | "unknown";
 
 /** Disks that somebody plugs in for a backup. They are only mounted while something uses them. */
 export class Disks {
   private readonly run: Run;
   private readonly places: string;
-  private readonly notes: string;
+  private readonly temporary: string;
   private readonly links: string;
   private readonly users = new Map<string, OpenDisk & { count: number }>();
-  /** So that nobody unmounts what somebody else has just mounted. A check of one disk stops no other. */
+  /** So that nobody unmounts what somebody else has just mounted. */
   private readonly queues = new Map<string, Queue>();
-  /** What a check has found since a disk was plugged in. */
-  private readonly known = new Map<string, { since: number; health: Health }>();
+  /** What a check has found, for as long as nobody else can have changed the disk. */
+  private readonly checked = new Map<string, Moment & { isGood: boolean }>();
 
   constructor(options: {
     run: Run;
     /** Where they get mounted, each in a folder of its own. */
     places: string;
-    /** Has a file for each disk that isn't closed. It outlives a restart. */
-    notes: string;
+    /** For what a check needs. */
+    temporary: string;
     /** Where Linux has a link to each file system, by its UUID. */
     links?: string;
   }) {
     this.run = options.run;
     this.places = options.places;
-    this.notes = options.notes;
+    this.temporary = options.temporary;
     this.links = options.links ?? "/dev/disk/by-uuid";
   }
 
@@ -68,32 +72,40 @@ export class Disks {
     uuid: string,
     opening: Opening,
   ): Promise<OpenDisk & { close: () => Promise<void> }> {
+    const { mayWrite, signal, onWait } = opening;
     const id = uuid.toLowerCase();
     const queue = this.queues.get(id) ?? new Queue();
     this.queues.set(id, queue);
-    const disk = await queue.run(async () => {
-      const known = this.users.get(id);
-      if (known?.isReadOnly && opening.mayWrite) throw errorsOn(opening.name);
-      const disk = known ?? {
-        ...(await this.mount(uuid, opening)),
-        count: 0,
-      };
-      disk.count++;
-      this.users.set(id, disk);
-      return disk;
-    });
-    let isOpen = true;
-    const close = async () => {
-      if (!isOpen) return;
-      isOpen = false;
-      await queue.run(async () => {
-        if (--disk.count > 0) return;
-        this.users.delete(id);
-        await this.unmount(uuid, disk, opening.name);
-      });
-    };
-    const { folder, isReadOnly } = disk;
-    return { folder, isReadOnly, close };
+    const close = () => queue.run(() => this.leave(uuid, opening.name));
+    for (;;) {
+      if (signal?.aborted) throw stoppedProblem();
+      // It takes long, and meanwhile others can still read the disk.
+      if (mayWrite) await this.requireGood(uuid, opening);
+      const entering = queue.run(() => this.enter(uuid, opening));
+      let disk;
+      try {
+        disk = await untilStopped(entering, signal);
+      } catch (error) {
+        if (signal?.aborted) {
+          void entering.then((one) => one && close()).catch(() => {});
+        }
+        throw error;
+      }
+      if (disk) {
+        let isOpen = true;
+        const { folder, isReadOnly } = disk;
+        return {
+          ...{ folder, isReadOnly },
+          async close() {
+            if (!isOpen) return;
+            isOpen = false;
+            await close();
+          },
+        };
+      }
+      onWait?.();
+      await sleep(1_000, undefined, signal && { signal }).catch(() => {});
+    }
   }
 
   /** Lets go of everything that an interruption has left. */
@@ -104,109 +116,152 @@ export class Disks {
     }
   }
 
-  private async mount(uuid: string, opening: Opening): Promise<OpenDisk> {
-    const { name, mayWrite } = opening;
-    const link = this.linkOf(uuid);
-    if (!link) {
-      throw new TargetProblem(
-        "unreachable",
-        `The disk "${name}" isn't plugged in.`,
-      );
+  /** Undefined when it has to wait until those have ended who only read, or when the disk is another one. */
+  private async enter(
+    uuid: string,
+    { name, mayWrite, signal }: Opening,
+  ): Promise<OpenDisk | undefined> {
+    if (signal?.aborted) throw stoppedProblem();
+    const id = uuid.toLowerCase();
+    let disk = this.users.get(id);
+    if (disk?.isReadOnly && mayWrite) return undefined;
+    if (!disk) {
+      const folder = join(this.places, id);
+      // It may still be there from before it was pulled out.
+      await this.letGo(folder);
+      const device = this.deviceOf(uuid, name);
+      if (mayWrite) {
+        if (await isInUse(device)) throw inUse(name);
+        if (!this.isStillGood(uuid)) return undefined;
+      }
+      await this.mount(device, folder, { name, isReadOnly: !mayWrite });
+      disk = { folder, isReadOnly: !mayWrite, count: 0 };
+      this.users.set(id, disk);
     }
-    const folder = join(this.places, uuid.toLowerCase());
-    // It may still be there from before it was pulled out.
-    await this.letGo(folder);
-    const device = realpathSync(link);
-    const exfat = await readExfat(device);
-    const health = exfat
-      ? await this.look(uuid, device, exfat.isLeftOpen, opening)
-      : "good";
-    if (mayWrite && health === "errors") throw errorsOn(name);
-    if (mayWrite && health === "unknown") {
+    disk.count++;
+    return disk;
+  }
+
+  private async leave(uuid: string, name: string): Promise<void> {
+    const id = uuid.toLowerCase();
+    const disk = this.users.get(id);
+    if (!disk || --disk.count > 0) return;
+    this.users.delete(id);
+    const { folder, isReadOnly } = disk;
+    const checked = this.checked.get(id);
+    const before = this.momentOf(uuid);
+    if (!isReadOnly) this.checked.delete(id);
+    // Only then is everything really on the disk.
+    const { code } = await this.run(["umount", folder], {
+      timeoutMs: 60 * 60_000,
+    });
+    if (code !== 0) {
+      await this.letGo(folder);
       throw new TargetProblem(
         "other",
-        `The disk "${name}" was unplugged too early, and can't be checked here. Update the system of this machine, then start the backup again.`,
+        `The disk "${name}" couldn't be closed properly, so the last backup on it may be incomplete. Leave it plugged in, and start the backup again.`,
       );
     }
-    const isReadOnly = health !== "good";
-    // Whatever happens from here on, the next one has to look at the disk first.
-    if (!isReadOnly) this.note(uuid);
+    await rmdir(folder).catch(() => {});
+    if (isReadOnly || !checked) return;
+    // To unmount also works when the disk is gone. Then not everything is on it.
+    const now = this.momentOf(uuid);
+    if (now && now.since === before?.since && now.since === checked.since) {
+      this.checked.set(id, { ...now, isGood: true });
+    }
+  }
+
+  private async mount(
+    device: string,
+    folder: string,
+    { name, isReadOnly }: { name: string; isReadOnly: boolean },
+  ): Promise<void> {
     await mkdir(folder, { recursive: true, mode: 0o700 });
     const options = [
       ...["nosuid", "nodev", "noexec", "noatime"],
       ...(isReadOnly ? ["ro"] : []),
       // Without it, the driver for exFAT leaves new names half written for a while. Each of eight disks
       // that were pulled out in the middle of a backup had errors then, and with it none of them.
-      ...(exfat ? ["dirsync"] : []),
+      ...((await this.formatOf(device)) === "exfat" ? ["dirsync"] : []),
     ];
     const { code, error } = await this.run(
       ["mount", "-o", options.join(","), device, folder],
       { timeoutMs: 10 * 60_000 },
     );
-    if (code === 0) {
-      const since = this.pluggedInAt(uuid);
-      return { folder, isReadOnly, ...(since !== undefined && { since }) };
-    }
+    if (code === 0) return;
     await rmdir(folder).catch(() => {});
-    throw new TargetProblem(
-      "other",
-      /unknown filesystem/i.test(error)
-        ? `The disk "${name}" has a file system that this machine can't use. Use a disk with exFAT, ext4 or XFS, or add a partition with one of these to this disk. Its other files can stay.`
-        : `The disk "${name}" can't be opened. It may be damaged. Linux says: ${error.trim().split("\n")[0]}`,
-    );
+    if (/already mounted|busy/i.test(error)) throw inUse(name);
+    throw /unknown filesystem/i.test(error)
+      ? unusable(name)
+      : new TargetProblem(
+          "other",
+          `The disk "${name}" can't be opened. It may be damaged. Linux says: ${error.trim().split("\n")[0]}`,
+        );
   }
 
-  /** Only a disk that somebody has pulled out needs a check. A large one takes minutes. */
-  private async look(
-    uuid: string,
-    device: string,
-    isLeftOpen: boolean,
-    { mayWrite, signal, onCheck }: Opening,
-  ): Promise<Health> {
-    // Another computer can have taken the note on the disk away.
-    if (!isLeftOpen && !existsSync(this.noteOf(uuid))) return "good";
-    const since = this.pluggedInAt(uuid);
-    const known = this.known.get(uuid);
-    // Somebody may have repaired it in the meantime.
-    const isStill = known?.health === "good" || !mayWrite;
-    if (known && known.since === since && isStill) return known.health;
+  /** Throws when somebody could lose something because of a new file there. */
+  private async requireGood(uuid: string, opening: Opening): Promise<void> {
+    const { name, signal, onCheck } = opening;
+    const id = uuid.toLowerCase();
+    const user = this.users.get(id);
+    // Others write to it already.
+    if (user && !user.isReadOnly) return;
+    const device = this.deviceOf(uuid, name);
+    if (!user && (await isInUse(device))) throw inUse(name);
+    const checked = this.checked.get(id);
+    const now = this.momentOf(uuid);
+    if (now && checked && isSameMoment(checked, now)) {
+      if (checked.isGood) return;
+      throw errorsOn(name);
+    }
+    const format = await this.formatOf(device);
+    if (format && !usable.includes(format)) throw unusable(name);
+    if (format !== "exfat") {
+      // With a journal, a disk is as good after it was pulled out as before.
+      if (now) this.checked.set(id, { ...now, isGood: true });
+      return;
+    }
     onCheck?.();
     let found;
     try {
-      found = await findErrors(device, {
-        ...{ run: this.run, ...(signal && { signal }) },
+      found = await checkExfat(device, {
+        ...{ run: this.run, folder: this.temporary },
+        ...(signal && { signal }),
       });
     } catch (error) {
       if (signal?.aborted) throw stoppedProblem();
       throw error;
     }
-    const health = found === "none" ? "good" : found;
-    if (since !== undefined) this.known.set(uuid, { since, health });
-    return health;
+    if (found === "no room") {
+      throw new TargetProblem(
+        "other",
+        `This machine has too little space to check the disk "${name}". Free some space on it, then start the backup again.`,
+      );
+    }
+    if (found === "no programs") {
+      throw new TargetProblem(
+        "other",
+        `This machine can't check the disk "${name}" yet. Update its system, then start the backup again.`,
+      );
+    }
+    const isGood = found === "good";
+    if (now) this.checked.set(id, { ...now, isGood });
+    if (!isGood) throw errorsOn(name);
   }
 
-  private async unmount(
-    uuid: string,
-    { folder, isReadOnly, since }: OpenDisk,
-    name: string,
-  ): Promise<void> {
-    // Only then is everything really on the disk.
-    const { code } = await this.run(["umount", folder], {
-      timeoutMs: 60 * 60_000,
-    });
-    if (code === 0) {
-      await rmdir(folder).catch(() => {});
-      // It also works when the disk is gone, and then not everything is on it.
-      const isSame = since !== undefined && since === this.pluggedInAt(uuid);
-      if (isSame && !isReadOnly) rmSync(this.noteOf(uuid), { force: true });
-      return;
-    }
-    this.known.delete(uuid);
-    await this.letGo(folder);
-    throw new TargetProblem(
-      "other",
-      `The disk "${name}" couldn't be closed properly, so the last backup on it may be incomplete. Leave it plugged in, and start the backup again.`,
-    );
+  private isStillGood(uuid: string): boolean {
+    const checked = this.checked.get(uuid.toLowerCase());
+    const now = this.momentOf(uuid);
+    return Boolean(checked?.isGood && now && isSameMoment(checked, now));
+  }
+
+  /** Such as "exfat". Undefined when nobody can tell. */
+  private async formatOf(device: string): Promise<string | undefined> {
+    const { out } = await this.run([
+      ...["blkid", "--probe", "--output", "value"],
+      ...["--match-tag", "TYPE", device],
+    ]);
+    return out.trim() || undefined;
   }
 
   /** Also works when the disk is gone. */
@@ -218,18 +273,28 @@ export class Disks {
     await rmdir(folder).catch(() => {});
   }
 
-  private noteOf = (uuid: string) => join(this.notes, uuid.toLowerCase());
-
-  private note(uuid: string): void {
-    mkdirSync(this.notes, { recursive: true, mode: 0o700 });
-    writeFileSync(this.noteOf(uuid), "");
-  }
-
-  /** Linux makes the link anew each time. */
-  private pluggedInAt(uuid: string): number | undefined {
+  private momentOf(uuid: string): Moment | undefined {
     const link = this.linkOf(uuid);
     if (!link) return undefined;
-    return lstatSync(link, { throwIfNoEntry: false })?.ctimeMs;
+    try {
+      // Linux makes the link anew each time.
+      const { ctimeMs: since } = lstatSync(link);
+      const name = basename(realpathSync(link));
+      const counts = readFileSync(`/sys/class/block/${name}/stat`, "utf8");
+      return { since, writes: Number(counts.trim().split(/\s+/)[4]) };
+    } catch {
+      // It's gone in this moment.
+      return undefined;
+    }
+  }
+
+  private deviceOf(uuid: string, name: string): string {
+    const link = this.linkOf(uuid);
+    if (link) return realpathSync(link);
+    throw new TargetProblem(
+      "unreachable",
+      `The disk "${name}" isn't plugged in.`,
+    );
   }
 
   private linkOf(uuid: string): string | undefined {
@@ -240,8 +305,45 @@ export class Disks {
   }
 }
 
+const isSameMoment = (a: Moment, b: Moment) =>
+  a.since === b.since && a.writes === b.writes;
+
+/** Whether it's mounted, or something else has it for itself. */
+async function isInUse(device: string): Promise<boolean> {
+  try {
+    await (await open(device, constants.O_RDONLY | constants.O_EXCL)).close();
+    return false;
+  } catch (error) {
+    // When there is something else wrong, to mount it fails as well, and says why.
+    return (error as NodeJS.ErrnoException).code === "EBUSY";
+  }
+}
+
+/** Ends early when somebody doesn't want to wait any more. The work itself goes on. */
+async function untilStopped<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (!signal) return await work;
+  const stopped = Promise.withResolvers<never>();
+  const stop = () => stopped.reject(stoppedProblem());
+  if (signal.aborted) stop();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([work, stopped.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+const problem = (text: string) => new TargetProblem("other", text);
+const inUse = (name: string) =>
+  problem(`The disk "${name}" is in use. Eject it, then try again.`);
 const errorsOn = (name: string) =>
-  new TargetProblem(
-    "other",
-    `The disk "${name}" has errors. Repair it on a Windows PC or Mac, then start the backup again.`,
+  problem(
+    `The disk "${name}" has errors. Copy your own files from it, then repair it on a Windows PC or Mac.`,
+  );
+const unusable = (name: string) =>
+  problem(
+    `The disk "${name}" has a format that backups can't be written to. Use a disk with exFAT, ext4 or XFS, or add a partition with one of these to this disk. Its other files can stay.`,
   );

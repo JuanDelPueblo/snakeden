@@ -8,8 +8,11 @@ import {
 } from "bun:test";
 import { randomBytes } from "node:crypto";
 import {
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -17,10 +20,11 @@ import {
   statfsSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { run } from "../run.ts";
+import { run, type Run } from "../run.ts";
 import { Exfat, hashOf } from "./test-exfat.ts";
 import {
   hasExfat,
@@ -429,7 +433,7 @@ every = "30d"
           ]);
           lab.plugIn(usb);
           await expect(lab.backups.backUp("USB disk")).rejects.toThrow(
-            /can't be opened|that this machine can't use/,
+            /can't be opened|that backups can't be written to/,
           );
           const { disk } = await targetOf();
           expect(disk).toMatchObject({ isThere: true, mayBeRemoved: false });
@@ -458,10 +462,12 @@ every = "30d"
       },
     );
 
-  describe.skipIf(!hasExfat)("a disk with errors in its exfat", () => {
+  describe.skipIf(!hasExfat)("a disk with files of others in its exfat", () => {
     let usb: TestDisk;
     let exfat: Exfat;
+    let checks = 0;
     const look = () => join(lab.folder, "look");
+    /** As on another computer. */
     const change = (work: (folder: string) => void) => {
       usb.mount(look());
       try {
@@ -471,27 +477,29 @@ every = "30d"
       }
     };
     const backUp = () => lab.backups.backUp("USB disk");
+    const errors =
+      'The disk "USB disk" has errors. Copy your own files from it, then repair it on a Windows PC or Mac.';
     /** Nothing at all changes on the disk, whatever somebody tries. */
-    const expectRefused = async () => {
+    const expectRefused = async (words = errors) => {
       const before = hashOf(usb.device);
       for (let i = 0; i < 2; i++) {
-        await expect(backUp()).rejects.toThrow(
-          'The disk "USB disk" has errors. Repair it on a Windows PC or Mac, then start the backup again.',
+        await expect(backUp()).rejects.toThrow(words);
+        await expect(lab.backups.check("USB disk")).rejects.toThrow(words);
+        await expect(lab.backups.repair("USB disk")).rejects.toThrow(words);
+        await expect(lab.backups.testRestore("USB disk")).rejects.toThrow(
+          words,
         );
+        lab.start();
       }
-      await expect(lab.backups.check("USB disk")).rejects.toThrow("has errors");
-      await expect(lab.backups.testRestore("USB disk")).rejects.toThrow(
-        "has errors",
-      );
-      await expect(lab.backups.repair("USB disk")).rejects.toThrow(
-        "has errors",
-      );
       expect(hashOf(usb.device)).toBe(before);
       expect(lab.leftovers()).toEqual([]);
     };
-
-    beforeEach(async () => {
-      usb = lab.addDisk("usb", "exfat", "500M");
+    const counting: Run = async (command, options) => {
+      if (command[0] === "fsck.exfat") checks++;
+      return await run(command, options);
+    };
+    const add = (...options: string[]) => {
+      usb = lab.addDisk("usb", "exfat", "500M", ...options);
       lab.configure(`
 [[backup.target]]
 name = "USB disk"
@@ -499,19 +507,20 @@ kind = "disk"
 uuid = "${usb.uuid}"
 every = "30d"
 `);
-      change((folder) => {
-        mkdirSync(join(folder, "Photos/2026/Rome"), { recursive: true });
-        writeFileSync(join(folder, "Notes.txt"), "Not mine");
-      });
       exfat = new Exfat(usb.device);
-      lab.plugIn(usb);
+    };
+    beforeEach(() => {
+      checks = 0;
       fill(30);
-      await backUp();
-      // A second one, so that old backups could go away.
-      aWeekLater();
     });
 
     test("isn't used when a file shares its space with one of the backups", async () => {
+      add();
+      change((folder) =>
+        mkdirSync(join(folder, "Photos/2026/Rome"), { recursive: true }),
+      );
+      lab.plugIn(usb);
+      await backUp();
       let pack = "";
       change((folder) => {
         const data = join(folder, "snakeden/home/data");
@@ -529,17 +538,41 @@ every = "30d"
         sh(["sync", "--file-system", photos]);
         rmSync(join(photos, "first.mp4"));
       });
-      exfat.leaveOpen();
+      await expectRefused();
+    });
+
+    test("isn't used when a part of its top folder counts as free", async () => {
+      add();
+      change((folder) => {
+        for (let i = 0; i < 600; i++) {
+          writeFileSync(join(folder, `IMG_${i}.jpg`), `photo ${i}`);
+        }
+      });
+      exfat.giveAwayTop();
+      exfat.leaveOpen(false);
+      // The program for checks sees nothing.
+      expect(sh(["fsck.exfat", "-n", usb.device])).toContain("clean.");
+      lab.plugIn(usb);
       await expectRefused();
     });
 
     test("isn't used when a folder of the backups is damaged", async () => {
-      exfat.breakRecord("snakeden/home/snapshots");
-      exfat.leaveOpen();
-      await expectRefused();
+      add();
+      lab.plugIn(usb);
+      await backUp();
+      for (const path of ["snapshots", ""]) {
+        exfat.breakRecord(join("snakeden/home", path));
+        await expectRefused();
+        exfat.breakRecord(join("snakeden/home", path));
+      }
+      await backUp();
     });
 
-    test("still gives back what is on it, and changes nothing", async () => {
+    test("with errors still gives back what is on it, and changes nothing", async () => {
+      add();
+      change((folder) => writeFileSync(join(folder, "Notes.txt"), "Not mine"));
+      lab.plugIn(usb);
+      await backUp();
       exfat.breakRecord("Notes.txt");
       exfat.leaveOpen();
       await expectRefused();
@@ -564,47 +597,49 @@ every = "30d"
       expect((await backUp()).succeeded).toBe(true);
     });
 
-    test("is checked after an interruption, even when another computer has closed it", async () => {
-      const checks: string[] = [];
-      const start = () =>
-        lab.start({
-          run: async (command, options) => {
-            if (command[0] === "fsck.exfat") checks.push(command.join(" "));
-            return await run(command, options);
-          },
-        });
-      start();
-      expect(exfat.isLeftOpen).toBe(false);
-      await backUp();
-      expect(checks).toEqual([]);
-      exfat.leaveOpen();
-      await backUp();
-      await backUp();
-      // Once is enough, as long as it stays there.
-      expect(checks).toEqual([`fsck.exfat -n ${usb.device}`]);
-      lab.pullOut(usb);
-      exfat.leaveOpen();
+    test("isn't written to while somebody else has it open", async () => {
+      add();
       lab.plugIn(usb);
       await backUp();
-      expect(checks).toHaveLength(2);
-
-      exfat.leaveOpen(false);
-      lab.pullOut(usb);
-      lab.plugIn(usb);
-      fill(150, "more");
-      const { going } = await beginBackup("USB disk");
-      lab.pullOut(usb);
-      expect(await going.catch(String)).toContain("was pulled out before");
-      exfat.leaveOpen(false);
-      lab.plugIn(usb);
-      start();
-      await backUp();
-      expect(checks).toHaveLength(3);
-      await backUp();
-      expect(checks).toHaveLength(3);
+      const words = 'The disk "USB disk" is in use. Eject it, then try again.';
+      change(() => {});
+      usb.mount(look());
+      const before = hashOf(usb.device);
+      await expect(backUp()).rejects.toThrow(words);
+      lab.start();
+      await expect(backUp()).rejects.toThrow(words);
+      expect(hashOf(usb.device)).toBe(before);
+      sh(["umount", look()]);
+      expect((await backUp()).succeeded).toBe(true);
     });
 
-    test("a long check can be stopped, and holds up no other disk", async () => {
+    test("is checked once each time that somebody could have changed it", async () => {
+      add();
+      lab.plugIn(usb);
+      lab.start({ run: counting });
+      await backUp();
+      await backUp();
+      await lab.backups.list();
+      expect(checks).toBe(1);
+      change((folder) => writeFileSync(join(folder, "new"), "new"));
+      await backUp();
+      await backUp();
+      expect(checks).toBe(2);
+      lab.pullOut(usb);
+      lab.plugIn(usb);
+      await lab.backups.list();
+      expect(checks).toBe(2);
+      await backUp();
+      expect(checks).toBe(3);
+      lab.start({ run: counting });
+      await backUp();
+      expect(checks).toBe(4);
+    });
+
+    test("can be read during a long check, which can be stopped", async () => {
+      add();
+      lab.plugIn(usb);
+      await backUp();
       const other = lab.addDisk("other", "exfat", "300M");
       lab.plugIn(other);
       lab.configure(`
@@ -621,23 +656,122 @@ uuid = "${other.uuid}"
       lab.start({
         run: (command, options) =>
           run(
-            command[0] === "fsck.exfat" ? ["sleep", "100"] : command,
+            command[0] === "exfat2img" && command.at(-1) === usb.device
+              ? ["sleep", "100"]
+              : command,
             options,
           ),
       });
-      exfat.leaveOpen();
       const steps: string[] = [];
       const going = lab.backups
         .backUp("USB disk", (step) => steps.push(step))
         .catch(String);
       await until("the check", () => steps.includes("Checking the disk"));
       expect((await lab.backups.backUp("Other")).succeeded).toBe(true);
+      const lists = await lab.backups.list();
+      expect(lists.map(({ backups }) => backups.length)).toEqual([2, 2]);
       const start = performance.now();
       await lab.backups.stop("USB disk");
       expect(await going).toContain("Somebody stopped it.");
       expect(performance.now() - start).toBeLessThan(5_000);
       expect(lab.leftovers()).toEqual([]);
+      expect(readdirSync(join(lab.root, "backup/tmp"))).toEqual([]);
     });
+
+    test.each([
+      ["4K", 3000],
+      ["32K", 3000],
+      ["128K", 3000],
+      ["1M", 200],
+    ])(
+      "is used with parts of %s and odd files, which stay as they are",
+      async (size, count) => {
+        add("-c", size, "-L", "Müller 夏");
+        change((folder) => {
+          mkdirSync(join(folder, "Straße/deep/er"), { recursive: true });
+          for (let i = 0; i < count; i++) {
+            const place = i % 3 === 0 ? "Straße/deep" : "";
+            writeFileSync(
+              join(folder, place, `IMG ${i} – ${"ü".repeat(i % 90)}`),
+              i % 5 === 0 ? "" : `photo ${i}`,
+            );
+          }
+          for (let i = 0; i < count; i += 4) {
+            const place = i % 3 === 0 ? "Straße/deep" : "";
+            rmSync(join(folder, place, `IMG ${i} – ${"ü".repeat(i % 90)}`));
+          }
+          const file = openSync(join(folder, "in pieces"), "w");
+          const others = openSync(join(folder, "other pieces"), "w");
+          for (let i = 0; i < 8; i++) {
+            writeSync(file, randomBytes(1_200_000));
+            fsyncSync(file);
+            writeSync(others, randomBytes(1_200_000));
+            fsyncSync(others);
+          }
+          closeSync(file);
+          closeSync(others);
+          // Little more stays free than a backup takes.
+          const { bavail, bsize } = statfsSync(folder);
+          const film = randomBytes(1_000_000);
+          const large = openSync(join(folder, "film"), "w");
+          const room = size === "1M" ? 380e6 : 120e6;
+          for (let i = 0; i < (bavail * bsize - room) / 1e6; i++) {
+            writeSync(large, film);
+          }
+          closeSync(large);
+        });
+        const files = () => {
+          let all = "";
+          change((folder) => {
+            rmSync(join(folder, "snakeden"), { recursive: true, force: true });
+            all = sh([
+              ...["sh", "-c"],
+              'cd "$1" && find . -type f -exec sha256sum {} + | sort',
+              ...["sh", folder],
+            ]);
+          });
+          return all;
+        };
+        const before = files();
+        expect(before.split("\n").length).toBeGreaterThan(count / 2);
+        exfat.leaveOpen();
+        lab.plugIn(usb);
+        expect((await backUp()).succeeded).toBe(true);
+        expect((await backUp()).succeeded).toBe(true);
+        expect(files()).toBe(before);
+      },
+    );
+  });
+
+  test.skipIf(!hasExfat)("a disk with exFAT and 4 TB is used", async () => {
+    // The file of it only takes what is written to it.
+    const usb = lab.addDisk("large", "exfat", "4T");
+    lab.plugIn(usb);
+    lab.configure(`
+[[backup.target]]
+name = "Large disk"
+kind = "disk"
+uuid = "${usb.uuid}"
+`);
+    expect((await lab.backups.backUp("Large disk")).succeeded).toBe(true);
+    expect((await lab.backups.backUp("Large disk")).succeeded).toBe(true);
+  });
+
+  test("a disk without a journal that nobody checks is only read", async () => {
+    const usb = lab.addDisk("old", "ext2", "100M");
+    lab.plugIn(usb);
+    lab.configure(`
+[[backup.target]]
+name = "Old disk"
+kind = "disk"
+uuid = "${usb.uuid}"
+`);
+    const before = hashOf(usb.device);
+    await expect(lab.backups.backUp("Old disk")).rejects.toThrow(
+      'The disk "Old disk" has a format that backups can\'t be written to.',
+    );
+    await lab.backups.list();
+    expect(hashOf(usb.device)).toBe(before);
   });
 
   test("a full target says so, and goes on when there is space again", async () => {

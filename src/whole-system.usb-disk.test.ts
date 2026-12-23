@@ -44,7 +44,7 @@ const compose = `services:
     volumes: ["\${APP_DATA}/db:/data"]
 `;
 const hasErrors =
-  'The disk "Films" has errors. Repair it on a Windows PC or Mac, then start the backup again.';
+  'The disk "Films" has errors. Copy your own files from it, then repair it on a Windows PC or Mac.';
 const minutes = 60_000;
 
 describe.skipIf(!monitor)("a disk with exFAT", () => {
@@ -384,7 +384,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       expect(last).toMatchObject({
         succeeded: false,
         message:
-          'The disk "Windows" has a file system that this machine can\'t use. Use a disk with exFAT, ext4 or XFS, or add a partition with one of these to this disk. Its other files can stay.',
+          'The disk "Windows" has a format that backups can\'t be written to. Use a disk with exFAT, ext4 or XFS, or add a partition with one of these to this disk. Its other files can stay.',
       });
       const { disks } = own(await system.read());
       expect(disks.map(({ name }) => name)).toEqual(["My Films"]);
