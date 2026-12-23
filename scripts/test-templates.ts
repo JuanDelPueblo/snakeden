@@ -315,6 +315,7 @@ async function keepNames(data: string) {
     docker: connectDocker({
       ...{ run, socket, home: join(folder, "home") },
       ...{ emptyFolder: layoutOf(root).empty, mark: markOf(root) },
+      builderFolder: join(layoutOf(root).builds, "builder"),
     }),
   });
   const expectSoon = async (name: string, wanted: string) => {

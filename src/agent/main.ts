@@ -253,6 +253,7 @@ async function runService(): Promise<number> {
         docker: connectDocker({
           ...{ run, socket: "/var/run/docker.sock", home: "/root" },
           emptyFolder: layoutOf(dataFolder).empty,
+          builderFolder: join(layoutOf(dataFolder).builds, "builder"),
           mark: markOf(dataFolder),
         }),
         reporter: createReporter(updater),
