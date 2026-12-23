@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
-import type { Disk, Pool } from "@/core/types.ts";
-import { completeContents, describeSafety } from "./words.ts";
+import type { Disk, MachineBackups, Pool } from "@/core/types.ts";
+import {
+  completeContents,
+  describeSafety,
+  lastBackup,
+  shareName,
+  whoCanOpen,
+} from "./words.ts";
 
 const disk = (condition: Disk["condition"]): Disk => ({
   name: "sda",
@@ -33,4 +39,24 @@ test("space that nothing explains is shown, but not a rounding error", () => {
     { label: "Everything else", bytes: 300 },
   ]);
   expect(completeContents(pool(995))).toHaveLength(1);
+});
+
+test("a share says what it's called and who can open it", () => {
+  expect(shareName({ path: "/mnt/tank/projects" })).toBe("projects");
+  expect(whoCanOpen({ clients: ["sam", "ada"], isWritable: true })).toBe(
+    "For sam and ada",
+  );
+  expect(whoCanOpen({ clients: ["sam"], isWritable: false })).toBe(
+    "For sam, read only",
+  );
+});
+
+test("the last backup is that of the machine that is the furthest behind", () => {
+  const machine = (...times: (string | undefined)[]) =>
+    ({
+      targets: times.map((goodAt) => ({ goodAt })),
+    }) as MachineBackups;
+  expect(lastBackup([machine("3", "2"), machine("1"), machine()])).toBe("1");
+  expect(lastBackup([machine("3"), machine(undefined)])).toBeUndefined();
+  expect(lastBackup([])).toBeUndefined();
 });

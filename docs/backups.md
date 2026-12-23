@@ -16,6 +16,22 @@ A backup never has the caches of apps (`APP_CACHE`), decrypted secrets, images, 
 - The age key of the machine. It opens the secrets in the config repo.
 - `BACKUP_PASSWORD`. It opens the backups. Nobody can replace it.
 
+## Setting it up in the app
+
+Open "Backups" under Storage and choose "Set up backups". The app asks where the copies should go:
+
+- **Google Drive**, or another online storage. Paste what [rclone](#google-drive) shows after you have signed in.
+- **Another pool** in the same machine. It helps when a disk fails, but not when the whole machine is gone.
+- **A USB disk** that you plug in from time to time. SnakeDen reminds you of it.
+
+SnakeDen makes a password for the backups and shows it once. Save it in your password manager, and paste it from there into the last field. Without it, nobody can open the backups when the machine is gone.
+
+The den then sends the password and the sign-in to the machine, which encrypts them, and commits the encrypted files and the new part of `machine.toml` to Git. It doesn't keep them itself. The first backup begins at once.
+
+Several targets can be in different accounts, although rclone calls each of them `drive` at first. The machine then adds a number to the name of the new one, such as `drive-2`. It never replaces a sign-in that is there. To renew one, [replace the file in Git](#google-drive).
+
+Everything else, such as folders of pools, disks of VMs, and how long backups stay, is only in `machine.toml`.
+
 ## Settings
 
 ```toml
@@ -112,7 +128,7 @@ A backup of a target takes one thing after the other:
 
 Once a week, it also removes backups that are too old and reads a part of the data again. After about two months, it has read everything. The first good backup and then one each month is followed by a test: something chosen at random is restored to a place where nobody uses it, compared, and thrown away. When it's too large for the disk of the machine, only 20 files of it are.
 
-If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals, when a test or a check finds something wrong, and when a disk stays away for too long.
+If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals for another reason, when a test or a check finds something wrong, and when a disk stays away for too long.
 
 An interruption is harmless at any moment. The next backup goes on with what has already arrived.
 
@@ -136,6 +152,8 @@ zfs send vault/vms/dev@snakeden-copy-20260105T033000Z | zfs receive tank/vms/dev
 Then write the new name into `disk` of the VM in `machine.toml`.
 
 ## Restoring
+
+In the app, open an app and choose "Restore data", or open a line under "What is backed up". You see the backups of all targets with their date. Choose "Restore" next to one of them, or open it to find a single file. On the machine itself, [the command line](command-line.md#backups) does the same.
 
 Nothing that you restore replaces something without a way back:
 

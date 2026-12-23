@@ -192,9 +192,7 @@ The list of pools that ZFS keeps is in `/etc`, which goes back together with the
 
 SSH waits until the pools are open. That order comes from OpenZFS and is the same on Debian. A pool that takes minutes to open keeps the machine away for that long.
 
-### Not in the image yet
-
-Nothing starts a scrub, which finds silent damage on the disks. OpenZFS has a timer for each pool, `zfs-scrub-monthly@tank.timer`, and the helper should switch it on. smartd and the event daemon of ZFS run, but they have nobody to tell. The helper has to read what they know.
+The image itself doesn't start a scrub, which finds silent damage on the disks. The agent does, once a month for each pool in `machine.toml`. It also reads what smartd and the event daemon of ZFS write to the journal, and tells the den about it. What they said in the last 24 hours stays known when the agent restarts.
 
 ### An update that doesn't work
 

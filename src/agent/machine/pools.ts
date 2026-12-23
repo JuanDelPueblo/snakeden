@@ -66,17 +66,17 @@ export async function lookAtPools(
   for (const { name } of lockedRoots(datasets, pools)) {
     const problem = keyProblem(keyPath(name, paths));
     if (problem)
-      found.problems.push(`The dataset ${name} is locked. ${problem}`);
+      found.problems.push(`The folder ${name} is locked. ${problem}`);
     else {
       found.changes.push({
-        title: `Unlock the dataset ${name}`,
+        title: `Unlock the folder ${name}`,
         make: () => unlock(name, datasets, run, paths),
       });
     }
   }
   for (const { name } of unmounted(datasets, pools)) {
     found.changes.push({
-      title: `Mount the dataset ${name}`,
+      title: `Open the folder ${name}`,
       make: () => mount(name, run),
     });
   }
@@ -103,11 +103,7 @@ function unmounted(datasets: Dataset[], pools: string[]): Dataset[] {
 }
 
 async function mount(name: string, run: Run): Promise<void> {
-  await must(
-    run,
-    ["zfs", "mount", name],
-    `Couldn't mount the dataset ${name}.`,
-  );
+  await must(run, ["zfs", "mount", name], `Couldn't open the folder ${name}.`);
 }
 
 /** Each pool that is open, with its properties. */
@@ -199,7 +195,7 @@ async function unlock(
   await must(
     run,
     ["zfs", "load-key", "-L", place, root],
-    `Couldn't unlock the dataset ${root}.`,
+    `Couldn't unlock the folder ${root}.`,
   );
   const open = datasets
     .filter(({ keyOf }) => keyOf === root)

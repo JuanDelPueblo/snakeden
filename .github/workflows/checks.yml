@@ -83,6 +83,9 @@ jobs:
       - name: Run apps from a den
         if: matrix.part == 'den'
         run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.docker.test.ts
+      - name: Encrypt with SOPS, and restore a backup from a den
+        if: matrix.part == 'den'
+        run: bun test src/whole-system.backups.test.ts src/agent/seal src/agent/machine-files.test.ts
 
   backups:
     name: Backups on real disks (${{ matrix.part }})

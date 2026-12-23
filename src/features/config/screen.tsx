@@ -6,6 +6,7 @@ import {
   PencilLineIcon,
   PlusIcon,
   RefreshCwIcon,
+  ServerCogIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useId } from "react";
@@ -30,10 +31,11 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import { parseDiff } from "@/web/diff.ts";
+import { formatSchedule } from "@/web/format.ts";
 import { DiffView } from "@/web/components/diff-view.tsx";
 
 /** What gets removed comes first, because nobody should have to look for it. */
-const kinds = ["remove", "add", "change"] as const;
+const kinds = ["remove", "machine", "add", "change"] as const;
 
 const looks = {
   remove: {
@@ -42,6 +44,13 @@ const looks = {
     fate: "Will be removed",
     heading: "Removes",
     result: "removed",
+  },
+  machine: {
+    icon: ServerCogIcon,
+    tone: "text-muted-foreground",
+    fate: undefined,
+    heading: "On the machine itself",
+    result: "on the machine itself",
   },
   add: {
     icon: PlusIcon,
@@ -62,8 +71,8 @@ const looks = {
 export default function ConfigScreen() {
   const sources = useDen("configSources");
   // The ones with something to do come first. Otherwise they keep the order of the den.
-  const urgency = ({ problem, changes }: ConfigSource) =>
-    problem ? 0 : changes.length > 0 ? 1 : 2;
+  const urgency = ({ problem, changes, open }: ConfigSource) =>
+    problem ? 0 : changes.length > 0 || open ? 1 : 2;
   return (
     <>
       <PageHeader title="Config changes" />
@@ -91,7 +100,7 @@ export default function ConfigScreen() {
 }
 
 function Source({ source }: { source: ConfigSource }) {
-  const { id, name, commit, changes, problem, checkedAt } = source;
+  const { id, name, commit, changes, problem, open, checkedAt } = source;
   const operation = useRunningOperation(id);
   const lastOne = useDen("operations")?.find(
     ({ target }) => target.kind === "config" && target.id === id,
@@ -126,6 +135,19 @@ function Source({ source }: { source: ConfigSource }) {
         {!operation && lastOne?.problem && changes.length > 0 && (
           <ProblemNote title={describeChange(lastOne)}>
             {lastOne.problem}
+          </ProblemNote>
+        )}
+        {open && (
+          <ProblemNote title="Needs you">
+            {open.length === 1 ? (
+              open[0]
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {open.map((text) => (
+                  <li key={text}>{text}</li>
+                ))}
+              </ul>
+            )}
           </ProblemNote>
         )}
         {operation && <OperationProgress operation={operation} />}
@@ -193,7 +215,7 @@ function Source({ source }: { source: ConfigSource }) {
 }
 
 function Change({
-  change: { kind, title, diff, problem },
+  change: { kind, title, diff, problem, details, warning },
   startsOpen,
 }: {
   change: ConfigChange;
@@ -208,6 +230,12 @@ function Change({
   const detail = (
     <span className={cn(removes && "font-medium text-destructive")}>
       {fate}
+      {details?.map((line, index) => (
+        <span key={index} className="block">
+          {/^(Every|On) /.test(line) ? formatSchedule(line) : line}
+        </span>
+      ))}
+      {warning && <span className="block text-foreground">{warning}</span>}
       {problem && (
         <span className="block font-medium text-warning">{problem}</span>
       )}
@@ -289,16 +317,14 @@ function Agreement({ changes }: { changes: ConfigChange[] }) {
   return (
     <div className="flex flex-col gap-3">
       {kinds.map((kind) => {
-        const titles = changes
-          .filter((change) => change.kind === kind)
-          .map(({ title }) => title);
+        const own = changes.filter((change) => change.kind === kind);
         return (
-          titles.length > 0 && (
-            <AgreementGroup key={kind} kind={kind} titles={titles} />
+          own.length > 0 && (
+            <AgreementGroup key={kind} kind={kind} changes={own} />
           )
         );
       })}
-      <p className="text-muted-foreground">
+      <p className="text-muted-foreground empty:hidden">
         {[
           changes.some(({ kind }) => kind === "change") &&
             "Apps that change restart.",
@@ -314,10 +340,10 @@ function Agreement({ changes }: { changes: ConfigChange[] }) {
 
 function AgreementGroup({
   kind,
-  titles,
+  changes,
 }: {
   kind: ConfigChange["kind"];
-  titles: string[];
+  changes: Pick<ConfigChange, "title" | "warning">[];
 }) {
   const { icon: Icon, tone, heading } = looks[kind];
   const id = useId();
@@ -341,9 +367,14 @@ function AgreementGroup({
           {heading}
         </p>
         <ul aria-labelledby={id} className="font-medium">
-          {titles.map((title, index) => (
+          {changes.map(({ title, warning }, index) => (
             <li key={index} className="[overflow-wrap:anywhere]">
               {title}
+              {warning && (
+                <span className="block font-normal text-muted-foreground">
+                  {warning}
+                </span>
+              )}
             </li>
           ))}
         </ul>

@@ -146,12 +146,13 @@ const parseStoredJob = object({
   step: optional(text(100)),
   problem: optional(text(1500)),
   note: optional(text(500)),
+  asks: optional(text(500)),
   /** Missing in one from an older version. */
   startedAt: optional(date),
 });
 type StoredJob = ReturnType<typeof parseStoredJob>;
 type JobChange = Partial<
-  Pick<StoredJob, "begun" | "status" | "problem" | "note">
+  Pick<StoredJob, "begun" | "status" | "problem" | "note" | "asks">
 > & {
   step?: string;
 };
@@ -262,7 +263,7 @@ export class JobStore {
 
 function toJob(
   id: string,
-  { request, status, step, problem, note }: StoredJob,
+  { request, status, step, problem, note, asks }: StoredJob,
 ): Job {
   return {
     id,
@@ -271,6 +272,7 @@ function toJob(
     ...(step && { step }),
     ...(problem && { problem }),
     ...(note && { note }),
+    ...(asks && { asks }),
     ...("app" in request && { app: request.app }),
     ...(request.kind === "run-job" && { job: request.job }),
   };

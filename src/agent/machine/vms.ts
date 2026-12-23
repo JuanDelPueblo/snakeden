@@ -599,8 +599,8 @@ export async function readVms(vms: Vm[], paths: Paths): Promise<VmState[]> {
     }
     problem = "Incus, which runs the VMs, doesn't answer.";
   }
-  return vms.map(({ name, cpus, memory }) => {
-    const base = { name, cpus, memory };
+  return vms.map(({ name, cpus, memory, autostart }) => {
+    const base = { name, cpus, memory, autostart };
     if (!instances) {
       return { ...base, state: "unknown", ...(problem && { problem }) };
     }

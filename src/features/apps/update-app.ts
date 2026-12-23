@@ -1,5 +1,5 @@
 import type { Den } from "../../core/den.ts";
-import type { NewVersion, Progress } from "../../core/drivers.ts";
+import { type NewVersion, Problem, type Progress } from "../../core/drivers.ts";
 import type { App, Operation } from "../../core/types.ts";
 import { settingsWords } from "./settings-api.ts";
 
@@ -92,16 +92,18 @@ const endingOf = (
     ),
 });
 
-/** Goes on with the changes of apps that began under the den before this one. */
-export function resumeAppChanges({ state, operations }: Den): void {
-  for (const { id, action, target, job, context } of [
+const isOfApp = ["app", "automation", "config"];
+const isOfMachine = ["backup", "vm"];
+
+/** Goes on with the changes that began on the machines under the den before this one. */
+export function resumeChanges({ state, operations }: Den): void {
+  for (const { id, action, target, job, isPart, context } of [
     ...operations.listUnfinished(),
   ]) {
-    // For a config, this was the change of SnakeDen itself, which comes last.
-    const isOfApp = ["app", "automation", "config"].includes(target.kind);
-    if (!isOfApp) continue;
-    const [machine, app = ""] = target.id.replace(/^agent:/, "").split("/");
-    const appId = `${machine}/${app}`;
+    if (![...isOfApp, ...isOfMachine].includes(target.kind)) continue;
+    const [machine, name = ""] = target.id.replace(/^agent:/, "").split("/");
+    // A VM or a place for backups can be called the same as an app.
+    const appId = `${machine}/${isOfApp.includes(target.kind) ? name : ""}`;
     const updates = state.updatesDriver();
     const { update } = context;
     const version =
@@ -114,14 +116,26 @@ export function resumeAppChanges({ state, operations }: Den): void {
       action === "settings" ? { ...version, takeBack: undefined } : version;
     operations.resume(
       id,
-      (progress) =>
-        owner.resumeChange!(
+      async (progress) => {
+        await owner.resumeChange!(
           appId,
           job,
-          progress,
+          target.kind === "vm" ? withoutName(target.name, progress) : progress,
           ending as Pick<NewVersion, "arrived" | "takeBack"> | undefined,
-        ),
+        );
+        if (!isPart) return;
+        throw new Problem(
+          "SnakeDen restarted in the middle of this. Look at the changes that are left, and apply them again.",
+        );
+      },
       updateTimeoutMs,
     );
   }
 }
+
+/** The page of a VM names it already. */
+const withoutName = (name: string, progress: Progress): Progress => ({
+  ...progress,
+  step: (title, options) =>
+    progress.step(title.replace(` ${name}`, ""), options),
+});

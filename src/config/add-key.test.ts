@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { addKey } from "./add-key.ts";
 import { cloudKey, homeKey } from "./test-repo.ts";
 
-const homeRule = `- path_regex: ^home/([^/]+/)?secrets(\\.env|/[^/]+)$
+const homeRule = `- path_regex: ^home/(backup(\\.env|/[^/]+)|([^/]+/)?secrets(\\.env|/[^/]+))$
     age: ${homeKey}`;
 
 test("a machine gets a rule in a new file, and next to others", () => {

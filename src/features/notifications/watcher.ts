@@ -266,13 +266,15 @@ export class Watcher {
     const age = now - (finishedAt ? ended : started);
     const tookMs = ended - started;
     if (status === "succeeded" && tookMs < longOperationMs) return;
+    // Whoever has stopped it knows.
+    if (status === "stopped" && !this.inbox.find(operationKey(id))) return;
     const key = operationKey(id);
     const told = this.inbox.find(key);
     // Whoever heard that it is stuck also hears how it ended, however old it is.
     if (told ? !told.isOngoing : age > newsMs) return;
 
     const entry = { key, source: "operations", at: ended };
-    if (status === "succeeded") {
+    if (status === "succeeded" || status === "stopped") {
       this.inbox.save(
         {
           ...entry,

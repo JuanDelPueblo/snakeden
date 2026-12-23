@@ -42,6 +42,19 @@ const parseMemory = object({
   ),
   /** The last line of the journal that was read. */
   cursor: optional(text(1000)),
+  /** What it had to say in the last day, newest first. */
+  news: optional(
+    list(
+      object({
+        at: word,
+        about: oneOf("pool", "disk"),
+        name: word,
+        text: sentences,
+        isUrgent: flag,
+        isGood: optional(flag),
+      }),
+    ),
+  ),
 });
 export type Remembered = ReturnType<typeof parseMemory>;
 
