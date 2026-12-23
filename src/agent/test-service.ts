@@ -11,7 +11,9 @@ import { bootcUpdater } from "./bootc.ts";
 import { ChangedFiles } from "./changed-files.ts";
 import { FakeBootc } from "./fake-bootc.ts";
 import { LastLook } from "./last-look.ts";
+import { createBackups } from "./backups/backups.ts";
 import { fakeBackups } from "./backups/fake-backups.ts";
+import { CopiedFolders } from "./backups/test-lab.ts";
 import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
 import { FakeDocker } from "./docker/fake-docker.ts";
 import type { Project } from "./docker/types.ts";
@@ -244,11 +246,20 @@ await runAgent(
           }),
         }),
       }),
-    makeBackups: (_, files, engine) =>
-      fakeBackups({
-        ...{ root: folder, store: inFolder("copies"), files, engine },
-        isWaiting: () => existsSync(inFolder("backup-waits")),
-      }),
+    makeBackups: (machine, files, engine) =>
+      process.env.REAL_BACKUPS === undefined
+        ? fakeBackups({
+            ...{ root: folder, store: inFolder("copies"), files, engine },
+            isWaiting: () => existsSync(inFolder("backup-waits")),
+          })
+        : createBackups({
+            ...{ machine, files, engine, root: folder },
+            ...{ keyFile: keyFileIn(folder), machineFiles: ["state.json"] },
+            // Not every computer has ZFS.
+            ...(process.env.REAL_BACKUPS === "copies" && {
+              ...{ folders: new CopiedFolders(), isMounted: () => true },
+            }),
+          }),
     makeSettings: (readConfig) => {
       const settings = home.settings({
         ...{ readConfig, roundMs: 200, now: () => new Date() },

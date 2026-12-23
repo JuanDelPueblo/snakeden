@@ -258,8 +258,9 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
           {kind === "disk" &&
             (disks.length === 0 ? (
               <ProblemNote level="info" title={`Plug the disk into ${machine}`}>
-                It appears here in a moment. It needs a file system that Linux
-                can write to, such as ext4.
+                It appears here in a moment. Disks with exFAT, ext4 or XFS work
+                as they are, and other files on them stay. A disk with NTFS
+                needs a partition with one of these first.
               </ProblemNote>
             ) : (
               <>

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { BackupTarget } from "../../config/backup.ts";
 import type { Disks } from "./disks.ts";
 import type { BackupLayout } from "./layout.ts";
-import { type Access, TargetProblem } from "./restic.ts";
+import { type Access, fullWords, TargetProblem } from "./restic.ts";
 import {
   type BackupSecrets,
   hider,
@@ -72,17 +72,21 @@ export async function openWay(
   }
 
   if (target.kind === "disk") {
-    const disk = await disks.open(target.uuid, name);
     // Another machine can use the same disk.
-    const folder = join(disk.folder, target.path ?? `snakeden/${machine}`);
+    const { path = `snakeden/${machine}` } = target;
+    const disk = await disks.open(target.uuid, name, path);
+    const folder = join(disk.folder, path);
     try {
       mkdirSync(folder, { recursive: true, mode: 0o700 });
     } catch (error) {
       await disk.close();
-      throw new TargetProblem(
-        "other",
-        `Nothing can be written to the disk "${name}". Linux says: ${error instanceof Error ? error.message : error}`,
-      );
+      const { code, message } = error as NodeJS.ErrnoException;
+      throw code === "ENOSPC"
+        ? new TargetProblem("full", fullWords(name))
+        : new TargetProblem(
+            "other",
+            `Nothing can be written to the disk "${name}". Linux says: ${message}`,
+          );
     }
     const { close } = disk;
     return { access: { ...access, repository: folder }, folder, close };

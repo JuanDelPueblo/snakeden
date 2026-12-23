@@ -545,6 +545,9 @@ const isFull = (text: string) =>
     text,
   );
 
+export const fullWords = (name: string) =>
+  `"${name}" is full. Free some space there, or keep fewer backups.`;
+
 export const ownDiskFull =
   "The disk of this machine is full. Free some space, and try again.";
 
@@ -583,7 +586,7 @@ export function explain(
   if (isFull(text)) {
     return {
       kind: "full",
-      words: `"${name}" is full. Free some space there, or keep fewer backups.`,
+      words: fullWords(name),
     };
   }
   if (/invalid_grant|token.{0,30}expired|couldn't fetch token/i.test(text)) {

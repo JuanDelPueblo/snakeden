@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isMountPoint } from "../apps/machine.ts";
 import { Queue } from "../apps/queue.ts";
 import type { Run } from "../run.ts";
+import { tidyExfat } from "./exfat.ts";
 import { TargetProblem } from "./restic.ts";
 
 /** Disks that somebody plugs in for a backup. They are only mounted while something uses them. */
@@ -35,11 +36,15 @@ export class Disks {
   async open(
     uuid: string,
     name: string,
+    /** Where the backups are on it. */
+    ownFolder: string,
   ): Promise<{ folder: string; close: () => Promise<void> }> {
     const folder = join(this.places, uuid.toLowerCase());
     await this.queue.run(async () => {
       const users = this.users.get(uuid) ?? 0;
-      if (users === 0) await this.mount(uuid, folder, name);
+      if (users === 0) {
+        await this.mount(uuid, folder, { name, ownFolder });
+      }
       this.users.set(uuid, users + 1);
     });
     let isOpen = true;
@@ -63,7 +68,11 @@ export class Disks {
     }
   }
 
-  private async mount(uuid: string, folder: string, name: string) {
+  private async mount(
+    uuid: string,
+    folder: string,
+    { name, ownFolder }: { name: string; ownFolder: string },
+  ) {
     const link = this.linkOf(uuid);
     if (!link) {
       throw new TargetProblem(
@@ -73,10 +82,12 @@ export class Disks {
     }
     // It may still be there from before it was pulled out.
     await this.letGo(folder);
+    const device = realpathSync(link);
+    await tidyExfat(device, { run: this.run, name, ownFolder });
     await mkdir(folder, { recursive: true, mode: 0o700 });
     const options = ["-o", "nosuid,nodev,noexec,noatime"];
     const { code, error } = await this.run(
-      ["mount", ...options, realpathSync(link), folder],
+      ["mount", ...options, device, folder],
       { timeoutMs: 10 * 60_000 },
     );
     if (code === 0) return;
@@ -84,7 +95,7 @@ export class Disks {
     throw new TargetProblem(
       "other",
       /unknown filesystem/i.test(error)
-        ? `This machine can't read the file system on the disk "${name}". Format it with ext4, for example. This deletes what is on it.`
+        ? `This machine can't use the file system on the disk "${name}". It needs exFAT, ext4 or XFS. Use another disk, or add a partition with one of these to this one. What is on it can stay then.`
         : `The disk "${name}" can't be opened. It may be damaged. Linux says: ${error.trim().split("\n")[0]}`,
     );
   }
