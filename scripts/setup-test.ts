@@ -215,6 +215,7 @@ async function startEverything() {
   const found = new Bun.CryptoHasher("sha256").update(packed).digest("hex");
   if (found !== checksum) throw new Error("Pebble has another checksum.");
   await $`tar -xzf ${place("pebble.tar.gz")} -C ${folder} --strip-components 3 pebble-linux-amd64/linux/amd64/pebble`;
+  chmodSync(place("pebble"), 0o755);
 
   say("Starting the pretend internet");
   serveWayOut();
