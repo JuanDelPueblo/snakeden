@@ -30,4 +30,8 @@ test("a token is worth a word two weeks before its end", () => {
   expect(at("2027-01-20T12:00:00Z")).toMatchObject({
     ...{ level: "critical", title: "GITHUB_TOKEN ended on 20 January 2027" },
   });
+  const day = new Date("2027-01-10T12:00:00Z");
+  expect(aboutTokenEnd(token, "Save it.", day, { service: "ntfy" })?.text).toBe(
+    "Create a new token in ntfy. Save it.",
+  );
 });

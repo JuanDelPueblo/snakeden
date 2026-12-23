@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,6 +10,8 @@ import { type AppChanges, AppProblem } from "./types.ts";
 
 /** An app is a few text files. More than this is a mistake. */
 const most = { files: 500, bytes: 20 * 1024 * 1024 };
+/** What one Git answers at once. More would be cut off. */
+const batchBytes = 2 * 1024 * 1024;
 const longestDiff = 100_000;
 const main = "refs/heads/main";
 /** Git's name for a folder without anything. */
@@ -167,6 +170,67 @@ export class ConfigRepo {
     return texts;
   }
 
+  /** The same for the folder of a machine. An app that is too large doesn't hide the others. */
+  async textsBelow(
+    folder: string,
+  ): Promise<{ texts: Map<string, string>; unreadable: Map<string, string> }> {
+    const unreadable = new Map<string, string>();
+    const parts = Map.groupBy(
+      await this.entries(folder),
+      ({ path }) => path.split("/").slice(0, -1)[0] ?? "",
+    );
+    const wanted = [...parts].flatMap(([app, entries]) => {
+      try {
+        requireSmall(entries);
+        return entries;
+      } catch (error) {
+        if (!(error instanceof AppProblem)) throw error;
+        // Next to the folders is only what belongs to the machine.
+        if (app === "") return entries.filter(({ type }) => type === "blob");
+        unreadable.set(app, error.message);
+        // The others need to know what it's called and where it answers.
+        const own = [composeFile, settingsFile, traefikFile];
+        return entries.filter(
+          ({ path, size }) =>
+            own.includes(path.slice(app.length + 1)) && size < batchBytes,
+        );
+      }
+    });
+    return { texts: await this.readAll(wanted), unreadable };
+  }
+
+  /** Reads many files with one Git, or with a few when they are large. */
+  private async readAll(entries: Entry[]): Promise<Map<string, string>> {
+    const texts = new Map<string, string>();
+    // What ends a file. Nobody can write it into one, because it's another one each time.
+    const mark = randomUUID();
+    let batch: Entry[] = [];
+    const read = async () => {
+      if (batch.length === 0) return;
+      const out = await this.git(["cat-file", `--batch=${mark}`], {
+        input: batch.map(({ id }) => `${id}\n`).join(""),
+      });
+      const found = out.split(`${mark}\n`).slice(1);
+      for (const [index, { path }] of batch.entries()) {
+        texts.set(path, found[index]!.replace(/\n$/, ""));
+      }
+      batch = [];
+    };
+    let bytes = 0;
+    for (const entry of entries) {
+      if (bytes + entry.size > batchBytes) {
+        await read();
+        bytes = 0;
+      }
+      bytes += entry.size;
+      if (entry.size <= batchBytes) batch.push(entry);
+      // Something that large is no text that anybody checks.
+      else texts.set(entry.path, "");
+    }
+    await read();
+    return texts;
+  }
+
   /** Writes the files of a folder to a place where nothing is. */
   async export(folder: string, target: string): Promise<void> {
     const entries = await this.safeEntries(folder);
@@ -259,18 +323,7 @@ export class ConfigRepo {
 
   private async safeEntries(folder: string): Promise<Entry[]> {
     const entries = await this.entries(folder);
-    const bytes = entries.reduce((sum, { size }) => sum + size, 0);
-    if (entries.length > most.files || bytes > most.bytes) {
-      throw new AppProblem(
-        `The folder of this app is too large. ${most.files} files and ${most.bytes / 1024 / 1024} MB are the most.`,
-      );
-    }
-    const other = entries.find(({ type }) => type !== "blob");
-    if (other) {
-      throw new AppProblem(
-        `${other.path} leads to another repo. Put the files themselves into the folder of the app.`,
-      );
-    }
+    requireSmall(entries);
     return entries;
   }
 
@@ -297,7 +350,7 @@ export class ConfigRepo {
 
   private async git(
     command: string[],
-    options: { environment?: Record<string, string> } = {},
+    options: { environment?: Record<string, string>; input?: string } = {},
   ): Promise<string> {
     const { code, out, error } = await this.start(command, options);
     if (code !== 0) throw new Error(`git ${command[0]}: ${error.trim()}`);
@@ -306,7 +359,11 @@ export class ConfigRepo {
 
   private start(
     command: string[],
-    options: { environment?: Record<string, string>; timeoutMs?: number } = {},
+    options: {
+      environment?: Record<string, string>;
+      timeoutMs?: number;
+      input?: string;
+    } = {},
   ) {
     const { run, folder, url, tokenFile } = this.options;
     return run(["git", `--git-dir=${folder}`, ...command], {
@@ -374,4 +431,19 @@ const isEncrypted = (path: string) =>
 function splitOnce(text: string, sign: string): string[] {
   const at = text.indexOf(sign);
   return at < 0 ? [text] : [text.slice(0, at), text.slice(at + sign.length)];
+}
+
+function requireSmall(entries: Entry[]): void {
+  const bytes = entries.reduce((sum, { size }) => sum + size, 0);
+  if (entries.length > most.files || bytes > most.bytes) {
+    throw new AppProblem(
+      `The folder of this app is too large. ${most.files} files and ${most.bytes / 1024 / 1024} MB are the most.`,
+    );
+  }
+  const other = entries.find(({ type }) => type !== "blob");
+  if (other) {
+    throw new AppProblem(
+      `${other.path} leads to another repo. Put the files themselves into the folder of the app.`,
+    );
+  }
 }

@@ -43,6 +43,7 @@ export const restorePath = (
   `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
 /** One card on the page of a machine, or one of its disks. */
+export const configPath = "/config";
 export const machinePartPath = (id: string, part: MachinePart) =>
   `${machinePath(id)}#${part}`;
 export const diskPath = (id: string, disk: string) =>
@@ -66,7 +67,7 @@ export function targetPath({ kind, id }: Operation["target"]): string {
     case "automation":
       return automationsPath;
     case "config":
-      return "/config";
+      return configPath;
     case "machine":
       return machinePath(id);
     case "backup":
