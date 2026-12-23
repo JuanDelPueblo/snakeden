@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isName } from "../../config/files.ts";
 import { readImage } from "../../config/image.ts";
+import type { Build } from "../../config/app-settings.ts";
 import {
   buildIdOf,
   commitIn,
@@ -17,7 +18,7 @@ import type { Docker } from "../docker/types.ts";
 import { run as runProgram, type Run } from "../run.ts";
 import { shorten } from "../store.ts";
 import type { Step } from "../system.ts";
-import { Builds } from "./builds.ts";
+import { Builds, type SourceVersion } from "./builds.ts";
 import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
 import { createFirewall, type Firewall } from "./firewall.ts";
@@ -40,6 +41,7 @@ import {
   projectOf,
   requireSpace,
   signIn,
+  signInsFor,
 } from "./prepare.ts";
 import { changeIdOf, Reports } from "./reports.ts";
 import { Registries } from "./registries.ts";
@@ -94,6 +96,8 @@ type Begun = Pick<AppResult, "id" | "startedAt" | "commit" | "job">;
 const jobLimitMs = 6 * 3_600_000;
 const keptBuilds = 2;
 const retryMs = 10 * 60_000;
+/** After that, code that no image could be made from gets another chance, because its images move on too. */
+const failedBuildMs = 24 * 60 * 60_000;
 
 class Engine implements AppEngine {
   private readonly layout: Layout;
@@ -159,7 +163,9 @@ class Engine implements AppEngine {
       ...{ layout: this.layout, docker: this.docker, run, leastFreeBytes },
       saveLog: (app, job, lines, secrets) =>
         this.saveJobLog(app, job, lines, secrets),
-      built: (...built) => this.remember(...built),
+      ended: (...ended) => this.buildEnded(...ended),
+      problemOf: (...of) => this.buildProblemOf(...of),
+      signIns: (hosts) => signInsFor(this.preparing, hosts),
     });
     this.preparing = {
       ...{ layout: this.layout, docker: this.docker, repo: this.repo },
@@ -222,7 +228,19 @@ class Engine implements AppEngine {
     );
     // From now on, `lookAfter` starts what still needs its image.
     this.builds.mayBuild = true;
+    void this.tidyBuilder();
     return results.filter((one) => one !== undefined);
+  }
+
+  /** Ends the builder, or removes it when no app has a build anymore. */
+  private async tidyBuilder(): Promise<void> {
+    await this.builds.tidyBuilder(() =>
+      this.states
+        .names()
+        .some(
+          (app) => (this.states.read(app).deployed?.builds?.length ?? 0) > 0,
+        ),
+    );
   }
 
   list(): Promise<AppReport[]> {
@@ -459,7 +477,12 @@ class Engine implements AppEngine {
     });
   }
 
-  async runJob(app: string, id: string, step?: Step): Promise<AppResult> {
+  async runJob(
+    app: string,
+    id: string,
+    { byItself = false }: { byItself?: boolean } = {},
+    step?: Step,
+  ): Promise<AppResult> {
     const extra = { job: id };
     return await this.change(app, "job", extra, step, async (step) => {
       const version = this.requireDeployed(app);
@@ -476,7 +499,7 @@ class Engine implements AppEngine {
       }
       const lines = new LastLines(id);
       const stopping = new AbortController();
-      const job: RunningJob = { id, lines, stopping };
+      const job: RunningJob = { id, lines, stopping, byItself };
       this.jobs.set(app, job);
       try {
         return isBuildId(id)
@@ -493,7 +516,10 @@ class Engine implements AppEngine {
         return { problem, stopped: true };
       } finally {
         this.jobs.delete(app);
-        this.saveJobLog(app, id, lines, this.layout.app(app).secrets);
+        // A look that finds nothing to build says nothing, and the log of the last build stays.
+        if (!isBuildId(id) || lines.kept.length > 0) {
+          this.saveJobLog(app, id, lines, this.layout.app(app).secrets);
+        }
       }
     });
   }
@@ -518,66 +544,111 @@ class Engine implements AppEngine {
   private async build(
     app: string,
     version: Version,
-    { id, lines, stopping }: RunningJob,
+    { id, lines, stopping, byItself }: RunningJob,
     step: Step,
   ): Promise<Outcome> {
     const build = version.builds!.find(({ image }) => buildIdOf(image) === id)!;
     const { image } = build;
     const { secrets } = this.layout.app(app);
+    const { signal } = stopping;
     step("Looking for a new version");
-    const newest = await this.builds.newest(
-      ...([app, build, secrets, stopping.signal] as const),
-    );
+    const newest = await this.builds.newest(app, build, secrets, signal);
     const { tag } = newest;
-    // One that doesn't work isn't built again and again by itself.
-    this.markSeen(app, id, seenName(build.source, newest));
-    const { built = [] } = this.states.read(app);
-    if (await this.docker.image(`${image}:${tag}`)) {
-      if (!built.some((one) => one.image === image && one.tag === tag)) {
-        this.remember(app, id, image, newest);
-      }
+    // Only once it's clear how it ended. After a kill in between, the next look begins again.
+    const seen = () => this.markSeen(app, id, seenName(build.source, newest));
+    const [higher] = await this.higherThan(app, build, version, newest);
+    if (higher) {
+      this.remember(app, id, image);
+      seen();
       return {
-        message: `${tag} is the newest version, and it's here already.`,
+        message: `The app has ${higher}, and the project only has ${tag} now. There is nothing to build.`,
       };
     }
-    const work = { secrets, step, onLine: lines.add, signal: stopping.signal };
-    await this.builds.make(app, build, newest, work);
-    await this.pruneBuilds(app, image);
+    if (await this.docker.image(`${image}:${tag}`)) {
+      this.remember(app, id, image, newest);
+      seen();
+      return {
+        message: `${tag} is the newest version, and its image is here already.`,
+      };
+    }
+    try {
+      await this.builds.make(app, build, newest, {
+        ...{ secrets, step, onLine: lines.add, signal, byItself },
+      });
+    } catch (error) {
+      if (!signal.aborted) seen();
+      throw error;
+    }
+    this.remember(app, id, image, newest);
+    seen();
+    await this.changes.pruneBuilds(app);
     return { message: `Built ${tag}.` };
   }
 
+  /** The versions of an image that the app runs and that are newer than another one. */
+  private async higherThan(
+    app: string,
+    build: Build,
+    { services }: Version,
+    newest: SourceVersion,
+  ): Promise<string[]> {
+    const higher: string[] = [];
+    for (const { name, tag = "" } of services.map((one) =>
+      readImage(one.image),
+    )) {
+      if (name !== build.image || tag === newest.tag) continue;
+      if (await this.builds.isOlder(app, build, newest, tag)) higher.push(tag);
+    }
+    return higher;
+  }
+
+  /** Remembers the newest version of a project, or that there is none to offer. */
   private remember(
     app: string,
     id: string,
     image: string,
-    version: { tag: string; commit: string },
+    version?: SourceVersion,
   ): void {
     const { built = [] } = this.states.read(app);
     const at = new Date().toISOString();
-    const isOther = (one: (typeof built)[number]) => one.id !== id;
-    const own = built
-      .filter((one) => !isOther(one) && one.tag !== version.tag)
-      .slice(0, keptBuilds - 1);
+    const others = built.filter((one) => one.id !== id);
+    const own = built.filter((one) => one.id === id);
+    const known = own.find((one) => one.tag === version?.tag);
+    const kept = own.filter((one) => one !== known).slice(0, keptBuilds - 1);
     this.states.update(app, {
-      built: [{ id, image, ...version, at }, ...own, ...built.filter(isOther)],
+      built: version
+        ? [known ?? { id, image, ...version, at }, ...kept, ...others]
+        : others,
     });
   }
 
-  /** Keeps the last two, and what the app runs or can go back to. */
-  private async pruneBuilds(app: string, image: string): Promise<void> {
-    try {
-      const { built = [], images } = this.states.read(app);
-      const needed = [
-        ...built.map((one) => `${one.image}:${one.tag}`),
-        ...images,
-      ];
-      for (const tag of await this.docker.versionsOf(image)) {
-        const one = `${image}:${tag}`;
-        if (!needed.includes(one)) await this.docker.removeImage(one);
-      }
-    } catch (error) {
-      console.error(`Couldn't remove old builds of ${app}:`, error);
-    }
+  private buildEnded(
+    app: string,
+    image: string,
+    commit: string,
+    problem?: string,
+  ): void {
+    const { failedBuilds = [] } = this.states.read(app);
+    const others = failedBuilds.filter(
+      (one) => one.image !== image || one.commit !== commit,
+    );
+    const at = new Date().toISOString();
+    const message = shorten(problem ?? "", 1500);
+    this.states.update(app, {
+      failedBuilds: problem
+        ? [{ image, commit, at, message }, ...others].slice(0, 20)
+        : others,
+    });
+  }
+
+  private buildProblemOf(app: string, image: string, commit: string) {
+    const found = this.states
+      .read(app)
+      .failedBuilds?.find(
+        (one) => one.image === image && one.commit === commit,
+      );
+    const age = Date.now() - Date.parse(found?.at ?? "");
+    return age >= 0 && age < failedBuildMs ? found?.message : undefined;
   }
 
   private markSeen(app: string, job: string, version?: string): void {
@@ -606,7 +677,7 @@ class Engine implements AppEngine {
     /** Several apps can wait for the same project. */
     const answers = new Map<string, Promise<string>>();
     for (const app of this.states.names()) {
-      const { deployed, stopped, seen = [] } = this.states.read(app);
+      const { deployed, stopped } = this.states.read(app);
       if (!deployed || stopped) continue;
       for (const { service: job, source } of deployed.about.jobs) {
         if (!source) continue;
@@ -614,6 +685,9 @@ class Engine implements AppEngine {
         try {
           const now = await this.lookAt(app, deployed, job, source, answers);
           this.lookProblems.delete(key);
+          // It says at its end what it has seen.
+          if (this.jobs.get(app)?.id === job) continue;
+          const { seen = [] } = this.states.read(app);
           const before = seen.find((one) => one.job === job)?.version;
           if (now === before) continue;
           const isFirst = before === undefined;
@@ -743,6 +817,7 @@ class Engine implements AppEngine {
     requireName(app);
     if (this.isHeld) throw new AppProblem(busyMachine);
     const begun = { ...newBegun(), ...extra };
+    const hadBuilds = this.states.read(app).deployed?.builds !== undefined;
     const result = await this.carryOut(
       app,
       action,
@@ -757,6 +832,9 @@ class Engine implements AppEngine {
         return await work(step, begun);
       },
     );
+    if (hadBuilds && !this.states.read(app).deployed?.builds) {
+      void this.tidyBuilder();
+    }
     if (!result.succeeded) throw new AppProblem(result.message);
     return result;
   }
@@ -820,7 +898,7 @@ class Engine implements AppEngine {
     if (this.busy.has(app)) {
       throw new AppProblem(
         this.jobs.has(app)
-          ? "An automation of this app is running. Wait for its end, or stop the app."
+          ? "An automation of this app is running. Wait for its end, or stop it."
           : "This app is still busy with another change. Try again when it's done.",
       );
     }
@@ -899,7 +977,7 @@ class Engine implements AppEngine {
     return await this.carryOut(
       ...([app, "start", begun, undefined] as const),
       async (step) => {
-        await this.startAnew(app, version, step, begun.id);
+        await this.startAnew(app, version, step, begun.id, true);
         return {};
       },
     );
@@ -953,6 +1031,7 @@ class Engine implements AppEngine {
     version: Version,
     step: Step,
     id: string,
+    byItself = false,
   ): Promise<void> {
     this.states.update(app, {
       ...{ stopped: undefined, down: undefined, restarts: true },
@@ -961,7 +1040,7 @@ class Engine implements AppEngine {
     await this.runner.takeDown(app);
     await this.atPoint("restart: down");
     try {
-      await this.runner.bringUp(app, version, step);
+      await this.runner.bringUp(app, version, step, byItself);
       this.states.update(app, { restarts: undefined });
     } catch (error) {
       const why = this.runner.explain(app, error);
@@ -1006,6 +1085,8 @@ type RunningJob = {
   id: string;
   lines: LastLines;
   stopping: AbortController;
+  /** Nobody has asked for it now. */
+  byItself: boolean;
   stoppedBy?: "app" | "itself";
 };
 

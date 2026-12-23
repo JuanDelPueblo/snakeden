@@ -104,6 +104,7 @@ export const parseVersion = object({
         isByHand: optional(flag),
         token: optional(word),
         secrets: list(word),
+        registries: list(word),
       }),
     ),
   ),
@@ -187,13 +188,20 @@ const parseState = object({
   failed: list(object({ folder: word, at: word, message: sentences })),
   /** Newest first. */
   history: list(parseResult),
-  /** The images that were built here, by the id of the build, newest first. */
+  /**
+   * What an automation has found as the newest version and built, by the id of the build, newest first. An
+   * older version that was built again, for example for an undo, isn't here.
+   */
   built: optional(
     list(
       object({
         ...{ id: word, image: word, tag: word, commit: word, at: word },
       }),
     ),
+  ),
+  /** Code that no image could be made from, newest first. Not built again by itself for a day. */
+  failedBuilds: optional(
+    list(object({ image: word, commit: word, at: word, message: sentences })),
   ),
   /** What the newest version of a repo was called when an automation last had a look at it. */
   seen: optional(list(object({ job: word, version: word }))),

@@ -191,7 +191,11 @@ const requests = {
     data: oneOf("keep", "delete"),
     seen: id,
   }),
-  "run-job": object({ kind: oneOf("run-job"), app: appName, job: service }),
+  "run-job": object({
+    ...{ kind: oneOf("run-job"), app: appName, job: service },
+    /** The machine itself wants it, because of its clock or a new version. */
+    byItself: optional(flag),
+  }),
   /** Ends it early. It succeeds when it's over. */
   "stop-job": object({ kind: oneOf("stop-job"), app: appName, job: service }),
   /** What the run of now has said, or else the last one. Answered with `job-log`. */
@@ -592,9 +596,15 @@ const appReport = object({
   ),
   data: optional(object({ bytes, measuredAt: date })),
   history: list(appResult),
-  /** The newest version of each image that was built there. */
+  /** The newest version of each project that is built there. */
   built: optional(
-    list(object({ image: localImage, tag: imageTag, commit, at: date }), 100),
+    list(
+      object({
+        ...{ image: localImage, tag: imageTag, commit, at: date },
+        isOld: optional(flag),
+      }),
+      100,
+    ),
   ),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
 });

@@ -8,19 +8,19 @@ The agent has only fixed operations: deploy, start, stop, restart, remove, undo,
 
 Everything is in `/var/lib/snakeden`, which only root can open.
 
-| Folder                 | What it holds                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------------- |
-| `repo.git`             | A bare copy of the config repo. It's only a copy, so the agent makes a new one when it's damaged. |
-| `deployed/<app>`       | The files of the app as they are in Git. Paths with `./` in the Compose file begin here.          |
-| `apps/<app>`           | The data, `APP_DATA`                                                                              |
-| `cache/<app>`          | What the app can make again, `APP_CACHE`                                                          |
-| `secrets/<app>`        | The decrypted files from `secrets/`, and `.env` with the values from `secrets.env`                |
-| `snapshots/<app>/<id>` | The app at one moment: its data, its files and its secrets                                        |
-| `traefik/<app>.yaml`   | The addresses of the app. Traefik watches this folder.                                            |
-| `state/<app>.json`     | What is deployed, a change that isn't over, versions that failed, and the last 30 results         |
-| `logs/<app>`           | What containers said before they were removed                                                     |
-| `builds`               | The code of projects whose images are built here, and the settings of the builder                 |
-| `removed/<app>-<id>`   | The data of a removed app                                                                         |
+| Folder                 | What it holds                                                                                                           |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `repo.git`             | A bare copy of the config repo. It's only a copy, so the agent makes a new one when it's damaged.                       |
+| `deployed/<app>`       | The files of the app as they are in Git. Paths with `./` in the Compose file begin here.                                |
+| `apps/<app>`           | The data, `APP_DATA`                                                                                                    |
+| `cache/<app>`          | What the app can make again, `APP_CACHE`                                                                                |
+| `secrets/<app>`        | The decrypted files from `secrets/`, and `.env` with the values from `secrets.env`                                      |
+| `snapshots/<app>/<id>` | The app at one moment: its data, its files and its secrets                                                              |
+| `traefik/<app>.yaml`   | The addresses of the app. Traefik watches this folder.                                                                  |
+| `state/<app>.json`     | What is deployed, a change that isn't over, versions and builds that failed, the newest builds, and the last 30 results |
+| `logs/<app>`           | What containers said before they were removed                                                                           |
+| `builds`               | The code of projects whose images are built here, and the home folder of the builder                                    |
+| `removed/<app>-<id>`   | The data of a removed app                                                                                               |
 
 On btrfs, each folder in `apps` and `cache` is a subvolume, so a copy of it takes a moment and no space. On other file systems the agent copies every file. That is enough for development.
 
@@ -92,10 +92,20 @@ A job runs in a container of its own. Other changes to the app wait until somebo
 
 A [build](automations.md#build-an-image-on-the-machine) is a job too. `src/agent/apps/builds.ts` gets the code, and `src/agent/docker/builder.ts` runs BuildKit in a container with limits:
 
-1. `git ls-remote` tells the newest commit of the branch, or the highest tag. That is all that a look every 15 minutes costs. The result is written down when a build begins, so one that fails isn't repeated until there is something newer.
+1. `git ls-remote` tells the newest commit of the branch, or the highest tag. That is all that a look every 15 minutes costs. The result is written down when a build has ended, so one that fails isn't repeated until there is something newer, and one that a kill has interrupted begins again.
 2. The agent fetches only that branch or the tags into `builds/<app>.<build>.git`, and writes the files of the commit into an empty folder. A context or a Dockerfile that is a link to somewhere else is refused, because the file would end up in the image.
-3. BuildKit builds the image and gives it to Docker. Its container stops after that.
-4. The report names the newest version of each build. The den compares it with the images in `compose.yaml` and shows a newer one as an update.
+3. BuildKit builds the image and gives it to Docker. Its container stops after that, and after a kill as soon as the agent runs again.
+4. The report names the newest version of each project, and says when Git has a newer one all the same, for example a beta. The den compares it with the images in `compose.yaml` and shows it as an update.
+
+Files of a project never start a program on the machine:
+
+- Git works on the agent's own copy and never inside the files of the project. A folder can look like a repo whose settings name a program, and Git would start it as root.
+- `docker buildx` runs on the machine too, and usually asks Git about the code. The agent turns that off. In case a new version of buildx asks all the same, its home folder has a setting with which Git refuses such a folder. Variables aren't enough, because buildx removes them.
+- Rules next to the Dockerfile, such as `Dockerfile.rego`, are turned off as well. buildx would read them on the machine.
+
+`docker buildx` has a home folder of its own, so it doesn't see root's sign-ins to registries. For each build, the agent writes only those there that `registries` names.
+
+An image that is missing is built again before the app starts. If that fails, the agent tries it once a day, or when a person starts the app.
 
 The tag of the image is the tag in Git. For a branch, it's the date and the first twelve characters of the commit, such as `20261223-0a1b2c3d4e5f`. A deploy, an undo and a start build an image again when it's missing, from the commit that its tag names. This commit has to be on the branch: GitHub also shows the commits of forks under the address of a project.
 

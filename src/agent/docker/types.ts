@@ -17,6 +17,11 @@ export interface Docker {
    * limits, so that the apps go on. Throws when `signal` ends it.
    */
   build(options: BuildOptions): Promise<void>;
+  /**
+   * Ends a builder that a kill has left running. Without `isNeeded`, everything that belongs to builds goes
+   * away, such as the image of the builder and what it has kept. Not while a build runs.
+   */
+  tidyBuilder(isNeeded: boolean): Promise<void>;
   /** The versions of an image that are on this machine. */
   versionsOf(image: string): Promise<string[]>;
   /** Does nothing when a container uses it, or it isn't there. */
@@ -74,6 +79,8 @@ export type BuildOptions = {
   labels: Record<string, string>;
   /** Files that hold a secret, by the name that the Dockerfile asks for. */
   secrets: Record<string, string>;
+  /** The sign-ins to registries that it may use, in the form of Docker's own file. */
+  auths: Record<string, { auth: string }>;
   onLine: (line: string) => void;
   signal: AbortSignal;
   timeoutMs: number;

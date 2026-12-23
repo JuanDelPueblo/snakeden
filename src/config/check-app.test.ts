@@ -574,6 +574,15 @@ test("an image can come from the machine itself, when app.toml says how", () => 
   ]);
 });
 
+test("a build names only registries that the machine has", () => {
+  const files = new Map(Object.entries(building('registries = ["ghcr.io"]')));
+  const [known, unknown] = [["ghcr.io"], []].map((registries) =>
+    checkApp("home/app", files, { registries }).map(({ text }) => text),
+  );
+  expect(known).toEqual([]);
+  expect(unknown![0]).toContain("no [[registry]] for it");
+});
+
 test("a build only has its own image, a repo on the internet and paths in it", () => {
   const change = (from: string, to: string) => {
     const files = building();

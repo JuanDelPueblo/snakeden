@@ -653,7 +653,7 @@ test("a path that leads somewhere else never becomes a request", async () => {
 
 const notes = "notes/compose.yaml";
 const built = (tag: string, before = "v1.0.0"): BuiltVersion => ({
-  ...{ name: "Notes", file: gitFile(repo, "main", notes), major: false },
+  ...{ app: "notes", file: gitFile(repo, "main", notes), major: false },
   url: `https://github.com/sam/notes/releases/tag/${tag}`,
   commit: tag.replace(/\D/g, "").padEnd(40, "0"),
   images: [
@@ -681,7 +681,7 @@ test("what a machine has built waits like a proposal, and gets into Git when som
   expect(await github.file(notes)).toBe(
     `# Mine\n${compose("local/notes:v1.1.0")}`,
   );
-  expect((await github.log())[0]).toBe("Update Notes to v1.1.0");
+  expect((await github.log())[0]).toBe("Update notes to v1.1.0");
   // Until the app runs it, it isn't over, also for the next den.
   expect(den.state.updates).toMatchObject([{ accepted: true }]);
   await den.end();

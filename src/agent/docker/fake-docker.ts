@@ -37,6 +37,8 @@ export class FakeDocker implements Docker {
   readonly others: ContainerName[] = [];
   /** By image. */
   readonly facts = new Map<string, Image>();
+  /** The sign-ins that the last build got. */
+  auths: BuildOptions["auths"] = {};
   /** Images that were built from code that doesn't work. */
   readonly crashing = new Set<string>();
   /** Files that an image has, by its name and the folder. */
@@ -82,10 +84,12 @@ export class FakeDocker implements Docker {
     context,
     dockerfile,
     secrets,
+    auths,
     onLine,
     signal,
   }: BuildOptions) {
     this.calls.push(`build ${image}`);
+    this.auths = auths;
     onLine(`#1 building ${readFileSync(dockerfile, "utf8").trim()}`);
     for (const file of Object.values(secrets)) {
       onLine(`with ${readFileSync(file, "utf8")}`);
@@ -99,6 +103,10 @@ export class FakeDocker implements Docker {
     }
     if (existsSync(join(context, "crashes"))) this.crashing.add(image);
     this.images.add(image);
+  }
+
+  async tidyBuilder(isNeeded: boolean) {
+    this.calls.push(isNeeded ? "stop builder" : "remove builder");
   }
 
   async versionsOf(image: string) {

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   commitIn,
+  isDateTag,
+  isHigherTag,
   newestOf,
   newestTag,
   refRule,
@@ -14,6 +16,49 @@ test("the newest tag is the highest version, and tries don't count", () => {
   );
   expect(newestOf(["1.0", "v3", "2.9.9.9", "nightly"])).toBe("v3");
   expect(newestOf(["main", "latest"])).toBeUndefined();
+});
+
+test("a date is a version only when a project has no others", () => {
+  expect(newestOf(["20261130", "v1.2.0", "2026-12-01", "v1.3.0"])).toBe(
+    "v1.3.0",
+  );
+  expect(newestOf(["20251231", "20260102", "20260101"])).toBe("20260102");
+  expect(newestOf(["2026-01-31", "2026-02-01"])).toBe("2026-02-01");
+  // The year and the month of a release are a version like any other.
+  expect(newestOf(["0.118.5", "2026.2", "2026.12.1"])).toBe("2026.12.1");
+  expect(["20260102", "2026-01-02", "v20260102.1"].every(isDateTag)).toBe(true);
+  expect(["v1.2.0", "2026.1", "12345678"].some(isDateTag)).toBe(false);
+});
+
+test("only a higher version is newer than another tag", () => {
+  for (const [newest, other] of [
+    ...[
+      ["v1.10.0", "v1.9.0"],
+      ["v2", "1.9"],
+      ["2026-02-01", "2026-01-31"],
+    ],
+    // The version is out now.
+    ...[
+      ["v2.0.0", "v2.0.0-beta.3"],
+      ["v2.0.0", "2.0.0rc1"],
+    ],
+  ]) {
+    expect(isHigherTag(newest!, other!)).toBeTrue();
+  }
+  for (const [newest, other] of [
+    ...[
+      ["v1.9.0", "v2.0.0-beta.1"],
+      ["v1.1.0", "v1.2.0"],
+      ["v1.0", "v1.0.0"],
+    ],
+    ...[
+      ["v1.0.0", "v1.0.0+build"],
+      ["v1.0.0", "stable"],
+      ["20260101", "20260102"],
+    ],
+  ]) {
+    expect(isHigherTag(newest!, other!)).toBeFalse();
+  }
 });
 
 test("the version of a branch leads back to its commit", () => {

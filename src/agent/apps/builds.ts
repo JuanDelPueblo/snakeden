@@ -12,6 +12,7 @@ import { readImage } from "../../config/image.ts";
 import {
   buildIdOf,
   commitIn,
+  isHigherTag,
   isLocalImage,
   newestOf,
   newestTag,
@@ -19,7 +20,11 @@ import {
   tagOf,
 } from "../../config/source.ts";
 import { readEnv } from "../docker/env-file.ts";
-import type { Docker } from "../docker/types.ts";
+import {
+  type BuildOptions,
+  type Docker,
+  DockerError,
+} from "../docker/types.ts";
 import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
 import { envFile, isIn, type Layout } from "./layout.ts";
@@ -44,8 +49,12 @@ type BuildsOptions = {
   leastFreeBytes: number;
   /** Keeps what a build has said. */
   saveLog(app: string, job: string, lines: LastLines, secrets: string): void;
-  /** Hears of each image that is there now. */
-  built(app: string, job: string, image: string, version: SourceVersion): void;
+  /** Hears how each build has ended, unless somebody has stopped it. */
+  ended(app: string, image: string, commit: string, problem?: string): void;
+  /** Why the code of a commit didn't work a short time ago. */
+  problemOf(app: string, image: string, commit: string): string | undefined;
+  /** The sign-ins to some registries of the machine. */
+  signIns(hosts: string[]): Promise<BuildOptions["auths"]>;
 };
 
 type Work = {
@@ -54,6 +63,8 @@ type Work = {
   step: Step;
   onLine?: (line: string) => void;
   signal?: AbortSignal;
+  /** Nobody has asked for it now, so what didn't work a short time ago isn't tried again. */
+  byItself?: boolean;
 };
 
 /** Builds the images that the config repo names from the code of their projects. */
@@ -126,10 +137,8 @@ export class Builds {
       `refs/heads/${ref}^{commit}`,
     ]);
     if (!commit) throw new AppProblem(`${repo} has no branch called ${ref}.`);
-    const at = await this.inCode(folder, [
-      ...["show", "--no-patch", "--format=%ct", commit],
-    ]);
-    return { tag: tagOf(commit, new Date(Number(at) * 1000)), commit };
+    const at = await this.timeOf(folder, commit);
+    return { tag: tagOf(commit, new Date(at * 1000)), commit };
   }
 
   /** Builds the images that a version of an app needs and that aren't here, for example on a new machine. */
@@ -172,9 +181,14 @@ export class Builds {
     app: string,
     build: Build,
     { tag, commit }: SourceVersion,
-    { secrets, step, onLine = () => {}, signal }: Work,
+    { secrets, step, onLine = () => {}, signal, byItself }: Work,
   ): Promise<void> {
-    const { layout, docker, leastFreeBytes } = this.options;
+    const { layout, docker, leastFreeBytes, ended, signIns } = this.options;
+    const known = byItself
+      ? this.options.problemOf(app, build.image, commit)
+      : undefined;
+    // In the words of Docker, as the first time.
+    if (known) throw new DockerError(known);
     if (this.isBuilding) step("Waiting until another build is done");
     const { promise: stopped, reject } = Promise.withResolvers<never>();
     const stop = () => reject(new Error("Somebody has stopped the build."));
@@ -196,7 +210,7 @@ export class Builds {
         await mkdir(place, { recursive: true, mode: 0o700 });
         const code = join(place, "code");
         await this.export(this.folderOf(app, build), commit, code);
-        await docker.build({
+        const options = {
           image: `${image}:${tag}`,
           context: await inside(code, build.context),
           dockerfile: await inside(code, build.dockerfile),
@@ -206,16 +220,78 @@ export class Builds {
             "org.opencontainers.image.source": build.source.repo,
           },
           secrets: this.writeSecrets(build, secrets, place),
+          auths: await signIns(build.registries),
           ...{ onLine, timeoutMs: limitMs },
           signal: signal ?? new AbortController().signal,
-        });
-        this.options.built(app, buildIdOf(image), image, { tag, commit });
+        };
+        try {
+          await docker.build(options);
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          const problem =
+            error instanceof DockerError
+              ? error
+              : new AppProblem(
+                  `The build has no result. It may have taken longer than ${limitMs / minute} minutes.`,
+                );
+          if (problem !== error) console.error(`${app}:`, error);
+          ended(app, image, commit, problem.message);
+          throw problem;
+        }
+        ended(app, image, commit);
       } finally {
         this.isBuilding = false;
         await rm(place, { recursive: true, force: true });
       }
     });
     await Promise.race([turn, stopped]);
+  }
+
+  /** Ends or removes the builder, as soon as no build runs. */
+  async tidyBuilder(isNeeded: () => boolean): Promise<void> {
+    try {
+      await this.queue.run(() => this.options.docker.tidyBuilder(isNeeded()));
+    } catch (error) {
+      console.error("Couldn't tidy up the builder:", error);
+    }
+  }
+
+  /**
+   * Whether a version is older than the one that a tag of the image names. Tags can go away and branches
+   * can go back, and nobody wants an older version as an update.
+   */
+  async isOlder(
+    app: string,
+    build: Build,
+    { tag, commit }: SourceVersion,
+    other: string,
+  ): Promise<boolean> {
+    if (build.source.ref === newestTag) return !isHigherTag(tag, other);
+    const folder = this.folderOf(app, build);
+    const id = commitIn(other);
+    const before =
+      id &&
+      (await this.inCode(folder, [
+        ...["rev-parse", "--quiet", "--verify", "--end-of-options"],
+        `${id}^{commit}`,
+      ]));
+    // The branch hasn't had this one for so long that even the copy of the code has forgotten it.
+    if (!before) return false;
+    const isIn = async (one: string, later: string) =>
+      (await this.inCode(folder, [
+        ...["merge-base", "--is-ancestor", one, later],
+      ])) !== undefined;
+    if (await isIn(before, commit)) return false;
+    if (await isIn(commit, before)) return true;
+    // Somebody has written the branch anew.
+    return (
+      (await this.timeOf(folder, commit)) < (await this.timeOf(folder, before))
+    );
+  }
+
+  private async timeOf(folder: string, commit: string): Promise<number> {
+    const show = ["show", "--no-patch", "--format=%ct", commit];
+    return Number(await this.inCode(folder, show));
   }
 
   /** The app is gone, and nobody builds it again. */
@@ -311,7 +387,8 @@ export class Builds {
       GIT_WORK_TREE: target,
     };
     const options = { environment, timeoutMs: 10 * minute };
-    const own = [`--git-dir=${folder}`, "-C", target];
+    // Git never works inside of the project, whose files could tell it to start a program.
+    const own = [`--git-dir=${folder}`];
     await this.git("", [...own, "read-tree", commit], options);
     await this.git(
       "",

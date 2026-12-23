@@ -244,8 +244,10 @@ export class MachineApps {
         const keepData = request.data === "keep";
         return (await engine.remove(app, { keepData }, step)).message;
       }
-      case "run-job":
-        return (await engine.runJob(app, request.job, step)).message;
+      case "run-job": {
+        const { job, byItself } = request;
+        return (await engine.runJob(app, job, { byItself }, step)).message;
+      }
       case "restore-app":
         return await this.options.restoreApp(request, step);
     }

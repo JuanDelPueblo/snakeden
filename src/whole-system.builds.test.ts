@@ -144,7 +144,6 @@ for (const isReal of [false, true]) {
           {
             ...{ id: jobId, shortName: "Build it", canStop: true },
             waitsFor: { ref: "newest tag" },
-            builds: { newest: "v1.0.0" },
           },
         ]);
       }, 120_000);
@@ -157,6 +156,8 @@ for (const isReal of [false, true]) {
         );
         const text = log.lines.map((line) => line.text).join("\n");
         expect(text).toContain("building 1.1.0");
+        const { automations } = await system.read();
+        expect(automations[0]!.builds).toMatchObject({ newest: "v1.1.0" });
         const { updates } = await appNow();
         expect(updates).toMatchObject([
           {
@@ -172,7 +173,7 @@ for (const isReal of [false, true]) {
           compose("v1.1.0"),
         );
         const log2 = await system.github.log();
-        expect(log2[0]).toBe("Update Buildtest to v1.1.0");
+        expect(log2[0]).toBe("Update buildtest to v1.1.0");
         expect(log2.slice(1)).toEqual(before);
         const app = await appNow();
         expect(app).toMatchObject({ state: "running" });
@@ -205,7 +206,9 @@ for (const isReal of [false, true]) {
           ...{ id: appId, earlier: earlier![0]!.id, installed },
         });
         expect(done).toMatchObject({ status: "succeeded" });
-        expect((await appNow()).services[0]!.image).toBe(`local/${id}:v1.0.0`);
+        const before = await appNow();
+        expect(before.services[0]!.image).toBe(`local/${id}:v1.0.0`);
+        expect(before.updates ?? []).toEqual([]);
         // Git still has the newer one.
         const again = await system.applyAll();
         await system.change("/api/config/apply", again);
@@ -217,6 +220,13 @@ for (const isReal of [false, true]) {
           [`${appId}/app.toml`]: toml("auto"),
         });
         await system.change("/api/config/apply", await system.applyAll());
+        // The project takes a version back. Nobody wants an older one because of that.
+        project.git("tag", "--delete", "v1.1.0");
+        await system.change("/api/automations/run", { id: jobId });
+        await Bun.sleep(600);
+        expect(imageIn(await system.read())).toBe(`local/${id}:v1.1.0`);
+        expect((await appNow()).updates ?? []).toEqual([]);
+
         release("1.2.0");
         await system.until(
           (state) =>

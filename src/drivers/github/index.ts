@@ -195,7 +195,7 @@ export function githubDriver(
   }
 
   function describeBuilt(version: BuiltVersion): Proposal {
-    const { name, file, url, commit, major, images } = version;
+    const { app, file, url, commit, major, images } = version;
     const files = [file];
     const wanted = Object.fromEntries(
       images.map(({ service, image }) => [service, image]),
@@ -204,7 +204,7 @@ export function githubDriver(
       .update(JSON.stringify([files, wanted]))
       .digest("hex");
     return {
-      ...{ images, app: name },
+      ...{ images, app },
       update: {
         id: `${repo}#built-${hash.slice(0, 16)}`,
         ...{ commit, url, major, files, images: wanted },

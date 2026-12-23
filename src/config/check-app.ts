@@ -38,6 +38,8 @@ export type Surroundings = {
   mayUseDocker?: boolean;
   /** Whether machine.toml lists it under `system_access`, or lets it control Docker. */
   mayUseSystem?: boolean;
+  /** The registries with a sign-in. Without them, nobody checks which ones a build names. */
+  registries?: string[];
   /** The public keys that its secrets must be encrypted for. Without them, that isn't checked. */
   recipients?: string[];
   /** A secret that nobody has encrypted yet is only a warning. For a repo that is still being filled. */
@@ -88,7 +90,7 @@ export function checkReadApp(app: App, surroundings: Surroundings): Problem[] {
   checkVariables(app, compose, report);
   checkOpenPorts(app, compose, reportIn);
   checkJobs(app, compose, reportIn);
-  checkBuilds(app, compose, reportIn);
+  checkBuilds(app, compose, reportIn, surroundings);
   checkNeeds(app, compose, reportIn(settingsFile));
   checkRouters(app, compose, reportIn(traefikFile));
   return problems;
@@ -550,11 +552,17 @@ function checkJobs(
 }
 
 /** An image from the machine itself needs a build, and nobody but its app may use it. */
-function checkBuilds(app: App, { services }: Compose, reportIn: ReportIn) {
+function checkBuilds(
+  app: App,
+  { services }: Compose,
+  reportIn: ReportIn,
+  { registries: known }: Surroundings,
+) {
   const { id, settings, secrets, files } = app;
   const report = reportIn(settingsFile);
   const names = secrets?.names ?? [];
-  for (const { name, image, token, secrets: wanted } of settings.builds) {
+  for (const build of settings.builds) {
+    const { name, image, token, registries, secrets: wanted } = build;
     if (image.split("/")[1] !== id) {
       report(
         `The image of the build "${name}" has to begin with local/${id}, so that no other app gets it.`,
@@ -567,6 +575,12 @@ function checkBuilds(app: App, { services }: Compose, reportIn: ReportIn) {
     if (!isUsed) {
       report(
         `No service uses the image ${image} of the build "${name}". Write it into ${composeFile}, with the version to begin with.`,
+      );
+    }
+    for (const host of registries) {
+      if (!known || known.includes(host)) continue;
+      report(
+        `The build "${name}" names the registry ${host}, but machine.toml has no [[registry]] for it.`,
       );
     }
     // One that isn't encrypted has a problem of its own already.

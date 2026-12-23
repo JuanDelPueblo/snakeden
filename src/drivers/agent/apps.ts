@@ -20,7 +20,7 @@ import type {
   ReportedApp,
 } from "../../agent/protocol.ts";
 import { isImageOf, readImage } from "../../config/image.ts";
-import { newestTag } from "../../config/source.ts";
+import { isDateTag, newestTag } from "../../config/source.ts";
 import { ownChanges } from "./own.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
 
@@ -186,7 +186,7 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
   };
 }
 
-/** The versions that were built and that Git doesn't name yet. */
+/** The newest versions that were built and that Git doesn't name yet. */
 function builtOf(place: Place, app: ReportedApp): BuiltVersion[] {
   const { about, built = [], changes, services } = app;
   // What Git has now, which can be more than what is installed.
@@ -195,7 +195,8 @@ function builtOf(place: Place, app: ReportedApp): BuiltVersion[] {
     if (to) inGit.set(service, to);
     else inGit.delete(service);
   }
-  return built.flatMap(({ image: name, tag, commit }) => {
+  return built.flatMap(({ image: name, tag, commit, isOld }) => {
+    if (isOld) return [];
     const image = `${name}:${tag}`;
     const images = [...inGit].flatMap(([service, before]) =>
       readImage(before).name === name && before !== image
@@ -209,10 +210,11 @@ function builtOf(place: Place, app: ReportedApp): BuiltVersion[] {
     const first = (text: string) => /\d+/.exec(readImage(text).tag ?? "")?.[0];
     return [
       {
-        ...{ name: about.name, file: fileOf(place, app, "compose.yaml") },
+        ...{ app: app.id, file: fileOf(place, app, "compose.yaml") },
         ...{ commit, images },
         url: pageOf(builds, isTag ? { tag } : { commit }),
-        major: isTag && first(images[0]!.before) !== first(image),
+        major:
+          isTag && !isDateTag(tag) && first(images[0]!.before) !== first(image),
       },
     ];
   });

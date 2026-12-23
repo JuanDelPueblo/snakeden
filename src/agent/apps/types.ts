@@ -83,9 +83,15 @@ export interface AppEngine {
   ): Promise<AppResult>;
   /**
    * Runs an automation of the app, by the name of its Compose service or the id of its build, and waits
-   * for its end. A build only does something when there is a new version.
+   * for its end. A build only does something when there is a new version. With `byItself`, it doesn't try
+   * one again that went wrong a short time ago.
    */
-  runJob(app: string, job: string, step?: Step): Promise<AppResult>;
+  runJob(
+    app: string,
+    job: string,
+    options?: { byItself?: boolean },
+    step?: Step,
+  ): Promise<AppResult>;
   /** Ends an automation early. Resolves when it's over, also when none runs. */
   stopJob(app: string, job: string): Promise<void>;
   /** Asks the repos that automations wait for, and answers with those that have something new for one. */
@@ -183,8 +189,14 @@ export type AppReport = {
   data?: { bytes: number; measuredAt: string };
   /** Newest first. */
   history: AppResult[];
-  /** The newest version of each image that was built here. */
-  built?: { image: string; tag: string; commit: string; at: string }[];
+  /** The newest version of each project that is built here. `isOld` when Git names a newer one all the same. */
+  built?: {
+    image: string;
+    tag: string;
+    commit: string;
+    at: string;
+    isOld?: boolean;
+  }[];
   /** Why the repo that an automation waits for couldn't be asked. */
   jobProblems?: { job: string; text: string }[];
 };

@@ -130,7 +130,7 @@ export async function runAgent(
     runByItself: (app, job) =>
       requests.receive(
         randomUUID(),
-        { kind: "run-job", app, job },
+        { kind: "run-job", app, job, byItself: true },
         { fresh: true },
       ),
     timing: options.timing?.apps,

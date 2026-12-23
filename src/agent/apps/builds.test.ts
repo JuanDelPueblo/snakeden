@@ -113,9 +113,10 @@ test("a new tag is built, and Git decides whether it's installed", async () => {
   await home.engine.undo("notes", snapshot!.id);
   expect((await reportOf()).services[0]!.image).toBe("local/notes:v1.0.0");
   expect(calls("build")).toHaveLength(2);
-  // A second look finds nothing new.
+  // A second look finds nothing new, and the log is still that of the build.
   const again = await home.engine.runJob("notes", "build");
   expect(again.message).toContain("v1.1.0 is the newest version");
+  expect(await logOf()).toContain("LABEL v=2");
 });
 
 test("a branch gives each commit a version of its own", async () => {
@@ -143,18 +144,106 @@ test("a branch gives each commit a version of its own", async () => {
   );
 });
 
-test("only the last two builds stay, and what the app can go back to", async () => {
+const versions = async () =>
+  (await home.docker.versionsOf("local/notes")).sort();
+
+test("only the last two builds stay, and all that the app can go back to", async () => {
   await deploy(notes("v1.0.0"));
   for (const tag of ["v1.1.0", "v1.2.0", "v1.3.0"]) {
     project.save({ news: tag }, tag);
     await home.engine.runJob("notes", "build");
   }
-  expect((await home.docker.versionsOf("local/notes")).sort()).toEqual([
-    ...["v1.0.0", "v1.2.0", "v1.3.0"],
-  ]);
+  expect(await versions()).toEqual(["v1.0.0", "v1.2.0", "v1.3.0"]);
+
+  for (const tag of ["v1.3.0", "v1.4.0", "v1.5.0"]) {
+    project.save({ news: `${tag}!` });
+    if (tag !== "v1.3.0") project.git("tag", tag);
+    await home.engine.runJob("notes", "build");
+    await deploy(notes(tag));
+  }
+  expect(await versions()).toEqual(["v1.0.0", "v1.3.0", "v1.4.0", "v1.5.0"]);
+  // Even when nobody has the code anymore.
+  project.folder = "/nowhere";
+  const oldest = (await reportOf()).snapshots.at(-1)!;
+  await home.engine.undo("notes", oldest.id);
+  expect((await reportOf()).services[0]!.image).toBe("local/notes:v1.0.0");
   await home.engine.remove("notes", { keepData: false });
-  expect(await home.docker.versionsOf("local/notes")).toEqual([]);
+  expect(await versions()).toEqual([]);
   expect(readdirSync(home.layout.builds)).toEqual([]);
+  // Nothing else needs the builder.
+  await until(() => calls("remove builder").length === 1);
+});
+
+test("an old version that is built again isn't the newest one", async () => {
+  await deploy(notes("v1.0.0"));
+  project.save({ news: "1" }, "v1.1.0");
+  await home.engine.runJob("notes", "build");
+  await deploy(notes("v1.1.0"));
+  // Somebody has tidied up Docker.
+  home.docker.images.delete("local/notes:v1.0.0");
+  const [before] = (await reportOf()).snapshots;
+  await home.engine.undo("notes", before!.id);
+  expect(calls("build").at(-1)).toBe("build local/notes:v1.0.0");
+  const { built, changes } = await reportOf();
+  expect(built).toMatchObject([{ tag: "v1.1.0" }]);
+  expect(changes!.images).toMatchObject([{ to: "local/notes:v1.1.0" }]);
+});
+
+test("a tag that is gone brings no older version", async () => {
+  await deploy(notes("v1.0.0"));
+  project.save({ news: "1" }, "v1.1.0");
+  project.save({ news: "2" }, "v1.2.0");
+  await home.engine.runJob("notes", "build");
+  await deploy(notes("v1.2.0"));
+  project.git("tag", "--delete", "v1.2.0");
+  expect(await home.engine.findDue()).toHaveLength(1);
+  const count = calls("build").length;
+  const { message } = await home.engine.runJob("notes", "build");
+  expect(message).toBe(
+    "The app has v1.2.0, and the project only has v1.1.0 now. There is nothing to build.",
+  );
+  expect(calls("build")).toHaveLength(count);
+  expect((await reportOf()).built).toEqual([]);
+  expect(await home.engine.findDue()).toEqual([]);
+});
+
+test("a try of the next version isn't replaced by an older release", async () => {
+  project.save({ news: "1" }, "v2.0.0-beta.1");
+  await deploy(notes("v2.0.0-beta.1"));
+  await home.engine.findDue();
+  const { message } = await home.engine.runJob("notes", "build");
+  expect(message).toContain("The app has v2.0.0-beta.1");
+  project.save({ news: "2" }, "v2.0.0");
+  await home.engine.runJob("notes", "build");
+  expect((await reportOf()).built).toMatchObject([{ tag: "v2.0.0" }]);
+  // Somebody writes a later one into Git by hand.
+  project.save({ news: "3" }, "v2.1.0-beta.1");
+  home.repo.save("notes", notes("v2.1.0-beta.1"));
+  await home.engine.check();
+  expect((await reportOf()).built).toMatchObject([
+    { tag: "v2.0.0", isOld: true },
+  ]);
+});
+
+test("a branch that goes back brings no older version, and one that was written anew does", async () => {
+  const toml = notes("x")["app.toml"]!.replace("newest tag", "main");
+  project.save({ news: "1" });
+  const first = project.head();
+  project.save({ news: "2" });
+  const second = project.head().slice(0, 12);
+  await deploy({ ...notes(second), "app.toml": toml });
+  project.git("reset", "--quiet", "--hard", first);
+  const back = await home.engine.runJob("notes", "build");
+  expect(back.message).toContain(`The app has ${second}`);
+
+  process.env.GIT_COMMITTER_DATE = "2099-01-01T00:00:00Z";
+  try {
+    project.save({ news: "another way" });
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+  const { message } = await home.engine.runJob("notes", "build");
+  expect(message).toContain("Built 20990101-");
 });
 
 test("a build that fails says why once, and changes nothing", async () => {
@@ -163,10 +252,7 @@ test("a build that fails says why once, and changes nothing", async () => {
   await expect(home.engine.runJob("notes", "build")).rejects.toThrow(
     "failed to solve: exit code: 1",
   );
-  expect(await reportOf()).toMatchObject({
-    state: "running",
-    built: [{ tag: "v1.0.0" }],
-  });
+  expect(await reportOf()).toMatchObject({ state: "running", built: [] });
   // Only a newer version is another reason.
   expect(await home.engine.findDue()).toEqual([]);
   project.save({ broken: undefined }, "v2.0.1");
@@ -174,6 +260,62 @@ test("a build that fails says why once, and changes nothing", async () => {
   // Git can ask for it all the same.
   await expect(deploy(notes("v2.0.0"))).rejects.toThrow("failed to solve");
   expect((await reportOf()).services[0]!.image).toBe("local/notes:v1.0.0");
+});
+
+test("what the clock starts doesn't build the same failure again and again", async () => {
+  await deploy(notes("v1.0.0"));
+  project.save({ broken: "" }, "v1.1.0");
+  const attempt = async (byItself: boolean) => {
+    const before = calls("build").length;
+    await expect(
+      home.engine.runJob("notes", "build", { byItself }),
+    ).rejects.toThrow("failed to solve");
+    return calls("build").length - before;
+  };
+  expect(await attempt(true)).toBe(1);
+  expect(await attempt(true)).toBe(0);
+  // Somebody can have repaired what the build downloads.
+  expect(await attempt(false)).toBe(1);
+  const later = spyOn(Date, "now").mockReturnValue(Date.now() + 25 * 3_600_000);
+  expect(await attempt(true)).toBe(1);
+  later.mockRestore();
+  project.save({ broken: undefined }, "v1.1.1");
+  await home.engine.runJob("notes", "build", { byItself: true });
+  expect((await reportOf()).built).toMatchObject([{ tag: "v1.1.1" }]);
+});
+
+test("a missing image that can't be built anymore isn't tried every ten minutes", async () => {
+  await deploy(notes("v1.0.0"));
+  home.docker.images.clear();
+  home.docker.running.clear();
+  project.save({ broken: "" });
+  project.git("tag", "--force", "v1.0.0");
+  home.start({ run: withProject });
+  await home.engine.recover();
+  const start = Date.now();
+  /** Lets the engine look after its apps once, so many minutes later. */
+  const buildsAfter = async (minutes: number) => {
+    const now = spyOn(Date, "now").mockReturnValue(start + minutes * 60_000);
+    const before = asked.length;
+    const stopping = new AbortController();
+    const watching = home.engine.watch(() => {}, stopping.signal);
+    await until(() => asked.length > before);
+    // A build would begin right after the look.
+    await Bun.sleep(100);
+    stopping.abort();
+    await watching;
+    now.mockRestore();
+    return calls("build").length;
+  };
+  expect(await buildsAfter(11)).toBe(2);
+  expect(await buildsAfter(22)).toBe(2);
+  expect(await buildsAfter(33)).toBe(2);
+  expect(await buildsAfter(26 * 60)).toBe(3);
+  // Somebody has repaired the project.
+  project.save({ broken: undefined });
+  project.git("tag", "--force", "v1.0.0");
+  await home.engine.start("notes");
+  expect((await reportOf()).state).toBe("running");
 });
 
 test("a build can be stopped, also while it waits for another one", async () => {
@@ -187,8 +329,10 @@ test("a build can be stopped, also while it waits for another one", async () => 
   const steps: string[] = [];
   const first = home.engine.runJob("notes", "build").catch(String);
   await until(() => calls("build").length === 3);
+  // Nobody has to look at that again before it's over.
+  expect(await home.engine.findDue()).toEqual([{ app: "other", job: "build" }]);
   const second = home.engine
-    .runJob("other", "build", (step) => steps.push(step))
+    .runJob("other", "build", {}, (step) => steps.push(step))
     .catch(String);
   await until(() => steps.includes("Waiting until another build is done"));
   await home.engine.stopJob("other", "build");
@@ -200,18 +344,30 @@ test("a build can be stopped, also while it waits for another one", async () => 
   expect(existsSync(join(home.layout.builds, "notes.build.tmp"))).toBeFalse();
 });
 
-test("a build that a kill has interrupted leaves nothing behind", async () => {
+test("a build that a kill has interrupted leaves nothing behind, and begins again", async () => {
   await deploy(notes("v1.0.0"));
-  project.save({ endless: "" }, "v1.1.0");
+  project.save({ news: "1" }, "v1.1.0");
+  const { docker } = home;
+  // It never hears that it's over.
+  docker.build = async ({ image }) => {
+    docker.calls.push(`build ${image}`);
+    await new Promise(() => {});
+  };
   void home.engine.runJob("notes", "build").catch(() => {});
   await until(() => calls("build").length === 2);
   const tmp = () =>
     readdirSync(home.layout.builds).filter((one) => one.endsWith(".tmp"));
   expect(tmp()).toEqual(["notes.build.tmp"]);
+  Reflect.deleteProperty(docker, "build");
   home.start({ run: withProject });
   await home.engine.recover();
   expect(tmp()).toEqual([]);
   expect((await reportOf()).state).toBe("running");
+  // The container of the builder can still run.
+  await until(() => calls("stop builder").length === 1);
+  expect(await home.engine.findDue()).toEqual([{ app: "notes", job: "build" }]);
+  await home.engine.runJob("notes", "build");
+  expect((await reportOf()).built).toMatchObject([{ tag: "v1.1.0" }]);
 });
 
 test("a machine that starts without the image is there at once, and builds it then", async () => {
@@ -245,6 +401,32 @@ test("a token opens a private repo and shows up nowhere", async () => {
   const log = read(join(home.layout.app("notes").logs, "job-build.jsonl"));
   expect(log).not.toContain("key-22");
   expect(readdirSync(home.layout.builds)).toEqual(["notes.build.git"]);
+});
+
+test("a build gets the sign-ins of the registries that it names, and no others", async () => {
+  home.repo.write(
+    "home/machine.toml",
+    ["ghcr.io", "quay.io"]
+      .map((host) => `[[registry]]\nhost = "${host}"\nuser = "sam"\n`)
+      .join(""),
+  );
+  home.repo.write(
+    "home/secrets.env",
+    fakeValues({
+      REGISTRY_PASSWORD_GHCR_IO: "pass-1",
+      REGISTRY_PASSWORD_QUAY_IO: "pass-2",
+    }),
+  );
+  await deploy(notes("v1.0.0"));
+  expect(home.docker.auths).toEqual({});
+  project.save({ news: "1" }, "v1.1.0");
+  await deploy(notes("v1.1.0", 'registries = ["ghcr.io"]\n'));
+  expect(home.docker.auths).toEqual({
+    "ghcr.io": { auth: Buffer.from("sam:pass-1").toString("base64") },
+  });
+  await expect(
+    deploy(notes("v1.1.0", 'registries = ["example.com"]\n')),
+  ).rejects.toThrow("no [[registry]] for it");
 });
 
 test("a link in the code can't bring a file of the machine into an image", async () => {
@@ -300,9 +482,10 @@ test("a repo that can't be asked is a problem that people see", async () => {
 });
 
 async function until(isTrue: () => boolean): Promise<void> {
-  const end = Date.now() + 5_000;
+  // Some tests turn the clock.
+  const end = performance.now() + 5_000;
   while (!isTrue()) {
-    if (Date.now() > end) throw new Error("It never happened.");
+    if (performance.now() > end) throw new Error("It never happened.");
     await Bun.sleep(5);
   }
 }

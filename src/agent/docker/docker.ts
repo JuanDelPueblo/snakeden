@@ -1,5 +1,5 @@
 import type { Run } from "../run.ts";
-import { Builder } from "./builder.ts";
+import { Builder, buildkitDigest } from "./builder.ts";
 import { Compose } from "./compose.ts";
 import { EngineApi } from "./engine-api.ts";
 import { LogReader } from "./log-stream.ts";
@@ -139,8 +139,28 @@ class RealDocker implements Docker {
     }
   }
 
-  build(options: BuildOptions): Promise<void> {
-    return this.builder.build(options);
+  async build(options: BuildOptions): Promise<void> {
+    await this.builder.build(options);
+    await this.removeBuildkits({ besides: buildkitDigest });
+  }
+
+  async tidyBuilder(isNeeded: boolean): Promise<void> {
+    if (!(await this.builder.stop()) || isNeeded) return;
+    await this.builder.remove();
+    await this.removeBuildkits();
+  }
+
+  /** The images of the builder. After an update of the agent, there can be an older one. */
+  private async removeBuildkits({ besides = "" } = {}): Promise<void> {
+    const [name] = buildkitDigest.split("@");
+    const filters = JSON.stringify({ reference: [name] });
+    const found = (await this.api.get("/images/json", { filters })) as {
+      Id: string;
+      RepoDigests?: string[] | null;
+    }[];
+    for (const { Id, RepoDigests } of found) {
+      if (!RepoDigests?.includes(besides)) await this.removeImage(Id);
+    }
   }
 
   async versionsOf(image: string): Promise<string[]> {

@@ -37,6 +37,8 @@ export type Build = {
   token?: string;
   /** The names of values in secrets.env that the Dockerfile may ask for. */
   secrets: string[];
+  /** Those of machine.toml whose sign-in it may use for the images that it begins with. */
+  registries: string[];
 };
 
 /** What app.toml says. */
@@ -165,13 +167,15 @@ export function readAppSettings(text: string, report: Report): AppSettings {
     const watches = table.boolean("watch") ?? true;
     const token = table.text("token", secretRule);
     const secrets = table.texts("secrets", secretRule);
+    const registries = table.texts("registries");
     table.finish();
     if (!watches && schedule) {
       table.report('With "watch = false", the schedule does nothing.');
     }
     if (!name || !image || !repo || !ref) continue;
     settings.builds.push({
-      ...{ name, image, source: { repo, ref }, dockerfile, context, secrets },
+      ...{ name, image, source: { repo, ref }, dockerfile, context },
+      ...{ secrets, registries },
       ...(schedule && isSchedule(schedule) && { schedule }),
       ...(!watches && { isByHand: true }),
       ...(token && { token }),

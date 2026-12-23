@@ -62,8 +62,8 @@ export type AppFiles = {
 
 /** A version whose image is on the machine of the app already. */
 export type BuiltVersion = {
-  /** The name of the app, for the history of Git. */
-  name: string;
+  /** The folder of the app, for the history of Git. */
+  app: string;
   /** The Compose file, as `gitFile` writes it. */
   file: string;
   /** Where to look at its code. */

@@ -82,7 +82,7 @@ jobs:
           bun test src/agent/apps/docker.test.ts
       - name: Run apps from a den
         if: matrix.part == 'den'
-        run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.docker.test.ts src/whole-system.builds.test.ts
+        run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.docker.test.ts src/whole-system.builds.test.ts src/agent/docker/builder.test.ts
       - name: Set up a first machine, with Docker pretended
         if: matrix.part == 'setup'
         run: sudo env "PATH=$PATH" bun test src/agent/setup/whole-setup.test.ts

@@ -85,7 +85,7 @@ The example builds an app named Notes.
 
 The page of the app shows "Building v1.4.0", and then the app starts. The first build of a large project can take an hour.
 
-From then on, the machine looks for a new version every 15 minutes and builds it. SnakeDen then shows it as an update of the app, like any other. If you accept it, SnakeDen writes the new version into `compose.yaml`, and the machine installs it. With `updates = "auto"`, SnakeDen does that by itself. A version that doesn't work goes back, in Git too, and "Undo" works as well.
+From then on, the machine looks for a new version every 15 minutes and builds it. Only a higher version counts, or a later commit of the branch. So nothing happens when a project takes a version back. SnakeDen then shows it as an update of the app, like any other. If you accept it, SnakeDen writes the new version into `compose.yaml`, and the machine installs it. With `updates = "auto"`, SnakeDen does that by itself. A version that doesn't work goes back, in Git too, and "Undo" works as well.
 
 If `renovate.json` wasn't written by SnakeDen, add this rule to `packageRules`. Renovate would look for these images on Docker Hub otherwise:
 
@@ -95,18 +95,19 @@ If `renovate.json` wasn't written by SnakeDen, add this rule to `packageRules`. 
 
 ### Settings of a build
 
-| Key          | Meaning                                                                                                                                                                    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`       | What the page Automations calls it                                                                                                                                         |
-| `image`      | `local/` and the name of the app. For a second image, add a name of your own, such as `local/notes/worker`.                                                                |
-| `repo`       | The address of the project, with `https://` and without a password. Any Git server works.                                                                                  |
-| `ref`        | The name of a branch, or `"newest tag"`. Only tags that are versions count, such as `v1.4.0` or `2.1`, and the highest one is the newest. `v2.0.0-beta` isn't one of them. |
-| `dockerfile` | Optional. Its path in the repo. Default `Dockerfile`.                                                                                                                      |
-| `context`    | Optional. The folder in the repo to build from. Default the whole repo.                                                                                                    |
-| `schedule`   | Optional. When to look for a new version, in place of every 15 minutes                                                                                                     |
-| `watch`      | Optional. With `false`, the machine only looks when you choose "Run now".                                                                                                  |
-| `token`      | Optional. The name of a value in `secrets.env` that opens a private repo                                                                                                   |
-| `secrets`    | Optional. Names of values in `secrets.env` that the Dockerfile asks for with `RUN --mount=type=secret,id=NAME`                                                             |
+| Key          | Meaning                                                                                                                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | What the page Automations calls it                                                                                                                                                                                                                                  |
+| `image`      | `local/` and the name of the app. For a second image, add a name of your own, such as `local/notes/worker`.                                                                                                                                                         |
+| `repo`       | The address of the project, with `https://` and without a password. Any Git server works.                                                                                                                                                                           |
+| `ref`        | The name of a branch, or `"newest tag"`. Only tags that are versions count, such as `v1.4.0` or `2.1`, and the highest one is the newest. `v2.0.0-beta` isn't one of them. A date such as `20260131` or `2026-01-31` counts when the project has no other versions. |
+| `dockerfile` | Optional. Its path in the repo. Default `Dockerfile`.                                                                                                                                                                                                               |
+| `context`    | Optional. The folder in the repo to build from. Default the whole repo.                                                                                                                                                                                             |
+| `schedule`   | Optional. When to look for a new version, in place of every 15 minutes                                                                                                                                                                                              |
+| `watch`      | Optional. With `false`, the machine only looks when you choose "Run now".                                                                                                                                                                                           |
+| `token`      | Optional. The name of a value in `secrets.env` that opens a private repo                                                                                                                                                                                            |
+| `secrets`    | Optional. Names of values in `secrets.env` that the Dockerfile asks for with `RUN --mount=type=secret,id=NAME`                                                                                                                                                      |
+| `registries` | Optional. Registries whose sign-in the build may use for the images that the Dockerfile begins with, such as `["ghcr.io"]`. Each one needs a `[[registry]]` in [`machine.toml`](config-repo.md#machinetoml).                                                        |
 
 Submodules and Git LFS don't work.
 
@@ -123,10 +124,11 @@ The app itself doesn't see the token, as long as its `compose.yaml` doesn't name
 A build runs code of the project on your machine. Only name projects that you trust as much as an app.
 
 - It runs in a container of its own, without the images, the files and the socket of the machine's Docker. It can't reach the folders of other apps.
+- It doesn't get the sign-ins of the machine to registries, except for those that `registries` names. The steps of a Dockerfile don't see these either.
 - The builder itself needs more rights on the machine than an app does. The steps of a Dockerfile don't get them.
 - It has network, because nearly every build downloads something. Like any app, it can also reach what listens in your home network.
 - It gets half of the memory of the machine, and at most 4 GB. Apps get eight times as much of a busy processor. It ends after 90 minutes, and one build runs at a time.
-- It needs 4 GB of free space. The two newest images of a build stay, and also those that the app runs or can go back to. What helps the next build, such as downloads, takes 3 GB at most.
+- It needs 4 GB of free space. The two newest images of a build stay, and also those that the app runs or can go back to. What helps the next build, such as downloads, takes 3 GB at most. When no app has a build anymore, the builder goes away with all of that.
 - A build only starts for a repo that the config repo names, and only for its branch or its tags. A fork or a pull request can't start one.
 - Docker never looks for a `local/` image in a registry. If one is missing, for example on a new machine, the machine builds the same version again.
 
@@ -138,15 +140,19 @@ Check the address in `repo`. For a private repo, create a new token and replace 
 
 **The build fails**
 
-Open "Show log" on the page Automations. The last lines say which step of the Dockerfile went wrong. The machine doesn't build this version again by itself. When the project has a new version, it tries that one. To try the same one again, choose "Run now".
+Open "Show log" on the page Automations. The last lines say which step of the Dockerfile went wrong. When the project has a new version, the machine tries that one. It tries the same one again only with a `schedule`, and once a day at most. To try it now, choose "Run now".
 
 **A build is stopped without an error in its log**
 
 It may have needed more memory than it got, or more than 90 minutes. Build the image with GitHub Actions instead.
 
-**"… is the newest version, and it's here already"**
+**"… is the newest version, and its image is here already"**
 
 There is nothing to build. A version that has the same name as before isn't built again, also when somebody has moved its tag.
+
+**"The app has …, and the project only has … now"**
+
+The project has removed the version that the app runs, or its branch has gone back. The app stays as it is. To go back too, write the older version into `compose.yaml`.
 
 ## Why it is built this way
 

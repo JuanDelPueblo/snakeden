@@ -51,21 +51,44 @@ export async function readPlan(
   });
 }
 
+type SignInOptions = Pick<PrepareOptions, "repo" | "machine" | "registries">;
+
 /** Signs in to the registries of some images, with the passwords that Git has at a commit. */
 export async function signIn(
-  {
-    repo,
-    machine,
-    registries,
-  }: Pick<PrepareOptions, "repo" | "machine" | "registries">,
+  options: SignInOptions,
   images: string[],
   commit: string,
 ): Promise<void> {
+  const { registries, secrets } = await registriesAt(options, commit);
+  await options.registries.signIn(images, registries, secrets);
+}
+
+/** The sign-ins that a build may use, and no others. */
+export async function signInsFor(
+  options: SignInOptions,
+  hosts: string[],
+): Promise<Record<string, { auth: string }>> {
+  if (hosts.length === 0) return {};
+  const commit = await options.repo.head();
+  const { registries, secrets } = commit
+    ? await registriesAt(options, commit)
+    : { registries: [], secrets: undefined };
+  const wanted = hosts.map((host) => {
+    const found = registries.find((one) => one.host === host);
+    if (found) return found;
+    throw new AppProblem(
+      `The build needs the registry ${host}, but machine.toml has no [[registry]] for it.`,
+    );
+  });
+  return await options.registries.authsOf(wanted, secrets);
+}
+
+async function registriesAt({ repo, machine }: SignInOptions, commit: string) {
   const text = await repo.text(commit, `${machine}/${machineFile}`);
   // Mistakes in other parts of the file don't matter here.
-  const settings = readMachine(text ?? "", () => {});
+  const { registries } = readMachine(text ?? "", () => {});
   const secrets = await repo.text(commit, `${machine}/${secretsFile}`);
-  await registries.signIn(images, settings.registries, secrets);
+  return { registries, secrets };
 }
 
 /**
