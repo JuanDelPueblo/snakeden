@@ -799,6 +799,18 @@ const ownState = object({
       pausedUntil: optional(date),
     }),
   ),
+  /** What came back after the last outage. It's there for a day. */
+  comeback: optional(
+    object({
+      at: date,
+      /** "battery": the UPS was almost empty. "cut": the machine went off without shutting down. */
+      cause: oneOf("battery", "cut"),
+      apps: whole(),
+      vms: whole(),
+      missingApps: list(text(300), 20),
+      missingVms: list(text(300), 20),
+    }),
+  ),
   /** Disks that should have tested themselves long ago, and why they didn't. */
   untestedDisks: optional(
     list(object({ id, name: text(100), problem: optional(words) }), 200),

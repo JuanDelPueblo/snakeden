@@ -429,12 +429,7 @@ describe.skipIf(!process.env.MACHINE_TEST)("a real NUT", () => {
       chownSync(path, 0, Number(nut[3]));
       chmodSync(path, 0o640);
     }
-    // Newer versions of Debian and Ubuntu have the drivers elsewhere.
-    const driver = ["/lib/nut", "/usr/libexec/nut", "/usr/libexec/nut/driver"]
-      .map((one) => `${one}/dummy-ups`)
-      .find((one) => existsSync(one));
-    expect(driver).toBeDefined();
-    start(driver!, "-F", "-a", "ups");
+    start("/lib/nut/dummy-ups", "-F", "-a", "ups");
     await until("the driver", () => existsSync("/run/nut/dummy-ups-ups"));
     start("/lib/nut/upsd", "-F");
     await until("the server", async () => (await read()).power === "outlet");

@@ -103,6 +103,42 @@ test("a disk that never manages its tests is named", () => {
   ]);
 });
 
+test("after an outage, one alert says what came back", () => {
+  const find = alertsOf("agent:home-server", machine);
+  const at = new Date().toISOString();
+  const own = {
+    ...{ now: at, missingPools: [], shares: [], exports: [], snapshots: [] },
+    ...{ vms: [], news: [] },
+  };
+  const back = {
+    ...{ at, cause: "cut" as const, apps: 12, vms: 1 },
+    ...{ missingApps: [] as string[], missingVms: [] as string[] },
+  };
+  const look = (change: Partial<typeof back>) =>
+    find(reportOf(), [], false, [], {
+      ...own,
+      comeback: { ...back, ...change },
+    });
+  expect(look({})).toMatchObject([
+    {
+      ...{ level: "info", title: "Home server is back after an outage" },
+      text: "It had gone off without shutting down, for example because of a power cut. Everything runs again: 12 apps and 1 VM.",
+    },
+  ]);
+  expect(
+    look({ missingApps: ["Wiki", "Photos"], missingVms: ["dev"] }),
+  ).toMatchObject([
+    {
+      level: "warning",
+      title: "Not everything on Home server came back after an outage",
+      text: expect.stringContaining(" Wiki, Photos and the VM dev don't run."),
+    },
+  ]);
+  expect(look({ missingVms: ["dev"] })[0]?.text).toEndWith(
+    " The VM dev doesn't run.",
+  );
+});
+
 test("space runs out by share and by size, and doesn't flap", () => {
   const find = finder();
   const level = (freeGb: number, totalGb: number, path = "/") =>

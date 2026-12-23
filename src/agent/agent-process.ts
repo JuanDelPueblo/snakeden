@@ -11,6 +11,7 @@ import {
   type ChangedFilesOptions,
   knownAccounts,
 } from "./changed-files.ts";
+import { Comeback, type ComebackOptions } from "./comeback.ts";
 import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
 import { DiskTests, type DiskTestsOptions } from "./disk-tests.ts";
 import { HomeDns, type HomeDnsOptions } from "./home-dns.ts";
@@ -278,6 +279,7 @@ export async function runAgent(
       return {
         ...(dns && { dns }),
         ...(untestedDisks.length > 0 && { untestedDisks }),
+        comeback: comeback.current(),
       };
     },
     tell: (state) => tell({ type: "machine", machine: state }),
@@ -297,6 +299,17 @@ export async function runAgent(
       }),
     tell: (state) => tell({ type: "backups", backups: state }),
     disksMs: options.timing?.disksMs,
+  });
+  const comeback = new Comeback({
+    ...{ folder: join(folder, "machine"), bootId: machine.bootId },
+    async read() {
+      // Nobody knows the VMs before the first look at them.
+      if (!own.vms()) await own.tellNow();
+      if (!apps.isKnown || !own.vms()) return undefined;
+      return { apps: await apps.list(), vms: own.vms()! };
+    },
+    changed: () => own.hasMore(),
+    ...options.timing?.comeback,
   });
   const diskTests = new DiskTests({
     folder: join(folder, "machine"),
@@ -401,6 +414,9 @@ export async function runAgent(
     void own.watch(signal).catch(report("look after the machine"));
     void homeDns.watch(signal);
     void diskTests.watch(signal);
+    void comeback
+      .watch(signal)
+      .catch(report("see what came back after an outage"));
     void careForSystem(
       {
         updater: machine.updater,
@@ -437,6 +453,7 @@ export async function runAgent(
     await main.connection.keep(signal);
     await watching;
   } finally {
+    comeback.end(own.isOnBattery());
     clearInterval(clock);
     clearInterval(reports);
     endHome();
@@ -523,6 +540,7 @@ export type AgentOptions = {
     disksMs?: number;
     holdMs?: number;
     dns?: Partial<HomeDnsOptions>;
+    comeback?: Pick<ComebackOptions, "everyMs" | "patienceMs">;
     diskTests?: Pick<DiskTestsOptions, "now" | "everyMs">;
   };
 };

@@ -99,7 +99,8 @@ jobs:
 
   settings:
     name: Settings of a real machine
-    runs-on: ubuntu-latest
+    # The programs of NUT are elsewhere in newer versions.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,7 +115,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends samba samba-vfs-modules smbclient nut-server nut-client nftables network-manager dbus iproute2 iputils-ping ethtool
           sudo systemctl stop smbd nmbd nut-server nut-monitor || true
-          dpkg -L nut-server nut-client | grep "/dummy-ups$\|/upsmon$\|/upsd$\|/upssched$"
       - name: Share folders, change the network and run out of battery
         run: sudo env "PATH=$PATH" MACHINE_TEST=1 bun test --timeout 60000 src/agent/machine/real.test.ts
 

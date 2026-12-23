@@ -264,6 +264,12 @@ If the den runs on the same machine, it always answers. The agent then also asks
 
 The service begins with the machine: it takes a change of the network back that was interrupted, unlocks folders and mounts them, and starts the VMs that were waiting for them. Then it finishes the changes of apps that were interrupted, and clears away what an interrupted backup has left. Only after that does it accept new ones.
 
+### After an outage
+
+When a machine starts again after a power cut, or because its UPS had been almost empty, the agent waits until every app and VM that should run does, for ten minutes at most. Then one alert says that everything is back, or names what isn't. Apps that somebody has stopped and VMs without `autostart` don't count. The alert goes away by itself after a day. A restart that somebody has asked for gives none.
+
+The agent writes down when it is told to end. If that is missing at the next start of the machine, the machine went off without shutting down. `src/agent/comeback.ts` does this.
+
 ## Alerts compared with TrueNAS
 
 TrueNAS 25.10 has almost 150 kinds of alerts. They are in `src/middlewared/middlewared/alert/source` of its source. This is what becomes of those that matter at home:
