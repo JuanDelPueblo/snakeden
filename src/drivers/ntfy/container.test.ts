@@ -1,4 +1,4 @@
-// Runs against a real ntfy in Docker: NTFY_TEST=1 bun test src/drivers/ntfy
+// Runs against a real ntfy in Docker, also for each pull request: NTFY_TEST=1 bun test src/drivers/ntfy
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { $ } from "bun";
 import { openTestDatabase } from "../../core/test-database.ts";
@@ -9,7 +9,8 @@ import type {
 } from "../../core/drivers.ts";
 import { ntfyDriver } from "./index.ts";
 
-const image = "binwiederhier/ntfy:v2.38.3";
+const image =
+  "binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51";
 const container = `snakeden-ntfy-test-${process.pid}`;
 const readToken = `tk_${"reader".padEnd(29, "0")}`;
 const writeToken = `tk_${"writer".padEnd(29, "0")}`;
