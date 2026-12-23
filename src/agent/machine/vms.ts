@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Machine } from "../../config/machine.ts";
@@ -26,6 +26,10 @@ const pool = "default";
 const ownDisk = "16MiB";
 /** Tells the VMs of machine.toml from those that a person has made. */
 const mark = "user.snakeden";
+/** The devices that come from machine.toml. */
+const ownDevices = ["disk", "lan"];
+/** How long a VM may take to do what it was asked to. Until then, it can still shut down by itself. */
+const patience = 30 * 60_000;
 
 /** The folder of a disk that is a file on a pool. */
 export const diskFolders = (vms: Vm[]) =>
@@ -78,8 +82,6 @@ const differences = (now: Instance, { config, devices }: Wanted) => [
 
 export async function lookAtVms(
   machine: Pick<Machine, "vms" | "network">,
-  /** VMs that somebody has agreed to before. Without any, Incus isn't woken up. */
-  agreed: Vm[],
   datasets: Dataset[],
   /** Folders that can't be used now. */
   broken: ReadonlyMap<string, string>,
@@ -89,11 +91,21 @@ export async function lookAtVms(
 ): Promise<Findings> {
   const found: Findings = { changes: [], problems: [] };
   const { vms, network } = machine;
-  if (vms.length === 0 && agreed.length === 0) return found;
+  if (vms.length === 0 && !memory.read().hasVms) return found;
   const incus = new Incus(paths.incus);
   const instances =
     (await incus.find<Instance[]>("/1.0/instances?recursion=1")) ?? [];
 
+  /** Stopped or not, Incus doesn't let two have the same address. */
+  const twinOf = ({ name, mac }: Vm) =>
+    instances.find(
+      (one) =>
+        one.name !== name &&
+        one.config[mark] !== "yes" &&
+        macsOf(one).includes(mac),
+    );
+  const added: Planned[] = [];
+  const changed: Changed[] = [];
   for (const vm of vms) {
     const wanted = wantedInstance(vm, network?.bridge ?? "br0");
     const now = instances.find(({ name }) => name === vm.name);
@@ -103,49 +115,122 @@ export async function lookAtVms(
       );
       continue;
     }
+    const twin = twinOf(vm);
+    if (twin) {
+      found.problems.push(
+        `The VM ${vm.name} has the MAC address ${vm.mac}, which ${twin.name} has too. SnakeDen hasn't made that one. Delete it in Incus, or give one of them another address.`,
+      );
+      if (!now) continue;
+    }
+    const sharer = instances.find(
+      (one) =>
+        one.config[mark] !== "yes" &&
+        disksOf(one).some((disk) => disksOf(wanted).includes(disk)),
+    );
+    if (sharer) {
+      found.problems.push(
+        `The VM ${sharer.name}, which SnakeDen hasn't made, has the same disk as ${vm.name}. Delete it in Incus, or never run both.`,
+      );
+    }
     const { clone, problem } = await lookAtDisk(vm, datasets, broken, run);
     if (problem) {
       found.problems.push(`The VM ${vm.name} can't start. ${problem}`);
       continue;
     }
     if (!now) {
-      found.changes.push(addVm(vm, wanted, clone, incus, run, memory, paths));
+      added.push(addVm(vm, wanted, clone, incus, run, memory, paths));
       continue;
     }
     const different = differences(now, wanted);
     if (different.length === 0) continue;
-    // Whether it starts by itself matters only at the next start.
-    const isLive = different.every((key) => key.startsWith("boot."));
-    const isInterrupted = !isLive && now.status !== "Stopped";
-    found.changes.push({
-      title: `Change the VM ${vm.name}`,
-      details: describe(vm),
-      ...(isInterrupted && {
-        warning: `${vm.name} shuts down and starts again.`,
-        needsPerson: true as const,
-      }),
-      exact: wanted,
-      make: () =>
-        changeVm(vm, wanted, isLive, clone, incus, run, memory, paths),
+    changed.push({
+      vm,
+      wanted,
+      clone,
+      // Whether it starts by itself matters only at the next start.
+      isInterrupted:
+        now.status !== "Stopped" &&
+        !different.every((key) => key.startsWith("boot.")),
+      wasDisk: now.devices.disk?.source,
     });
   }
 
-  for (const { name, config, status } of instances) {
-    if (config[mark] !== "yes" || vms.some((vm) => vm.name === name)) continue;
-    if (status === "Stopped" && config["boot.autostart"] !== "true") continue;
-    found.changes.push({
+  const gone = instances.filter(
+    ({ name, config, status, devices }) =>
+      config[mark] === "yes" &&
+      !vms.some((vm) => vm.name === name) &&
+      (status !== "Stopped" ||
+        config["boot.autostart"] === "true" ||
+        ownDevices.some((device) => devices[device])),
+  );
+  found.changes.push(
+    // These come first, because another VM may take over the disk and the address.
+    ...gone.map(({ name }): Planned => ({
       title: `Turn off the VM ${name}`,
       details: ["machine.toml doesn't have it any more. Its disk stays."],
       warning: `${name} shuts down.`,
       needsPerson: true,
-      make: async () => {
-        await stop(name, incus);
-        await update(name, { config: { "boot.autostart": "false" } }, incus);
-      },
-    });
-  }
+      make: () => turnOff(name, incus, memory),
+    })),
+    ...inGroups(changed).map((group): Planned => ({
+      title: `Change the ${group.length > 1 ? "VMs" : "VM"} ${group
+        .map(({ vm }) => vm.name)
+        .join(" and ")}`,
+      details: group.flatMap(({ vm }) =>
+        group.length > 1 ? [`${vm.name}:`, ...describe(vm)] : describe(vm),
+      ),
+      ...(group.some(({ isInterrupted }) => isInterrupted) && {
+        warning: `${group
+          .map(({ vm }) => vm.name)
+          .join(
+            " and ",
+          )} ${group.length > 1 ? "shut down and start" : "shuts down and starts"} again.`,
+        needsPerson: true as const,
+      }),
+      exact: group.map(({ wanted, clone }) => ({ wanted, clone })),
+      make: () => changeVms(group, incus, run, memory, paths),
+    })),
+    ...added,
+  );
   return found;
 }
+
+type Changed = {
+  vm: Vm;
+  wanted: Wanted;
+  clone?: Clone;
+  /** It runs, and has to shut down for the change. */
+  isInterrupted: boolean;
+  /** The disk that it has until then. */
+  wasDisk?: string;
+};
+
+/** One for each VM, except that those who exchange disks have to be off at the same time. */
+function inGroups(changed: Changed[]): Changed[][] {
+  const isTakingOver = ({ vm }: Changed) =>
+    changed.some(
+      (other) => other.vm.name !== vm.name && other.wasDisk === pathOf(vm),
+    );
+  const isGiving = ({ vm, wasDisk }: Changed) =>
+    changed.some(
+      (other) => other.vm.name !== vm.name && pathOf(other.vm) === wasDisk,
+    );
+  const [together, alone] = [true, false].map((wanted) =>
+    changed.filter((one) => (isTakingOver(one) || isGiving(one)) === wanted),
+  );
+  return [
+    ...(together!.length > 0 ? [together!] : []),
+    ...alone!.map((one) => [one]),
+  ];
+}
+
+const macsOf = ({ config, devices }: Instance) => [
+  ...Object.values(devices).map(({ hwaddr }) => hwaddr?.toLowerCase()),
+  // What Incus has made up for a card without one.
+  ...Object.entries(config)
+    .filter(([key]) => /^volatile\..*\.hwaddr$/.test(key))
+    .map(([, value]) => value.toLowerCase()),
+];
 
 const describe = ({ cpus, memory, disk, autostart }: Vm) => [
   `${cpus} ${cpus === 1 ? "processor" : "processors"} and ${
@@ -234,6 +319,7 @@ function addVm(
     needsPerson: true,
     make: async (step) => {
       if (clone) await makeDisk(vm, clone, run, paths);
+      memory.update({ hasVms: true });
       const sentence = `Couldn't add the VM ${name}.`;
       if (!(await incus.find(`/1.0/storage-pools/${pool}`))) {
         const body = { name: pool, driver: "dir" };
@@ -253,7 +339,7 @@ function addVm(
           }),
         );
       if (!vm.autostart) return await add();
-      await andStart(name, incus, memory, async () => {
+      await andStart([name], incus, memory, async () => {
         await add();
         step(`Starting ${name}`);
       });
@@ -261,44 +347,79 @@ function addVm(
   };
 }
 
-/** Starts a VM after some work on it, also when the work failed or the agent was killed in between. */
+/**
+ * Starts VMs after some work on them. They are remembered until they run, so that they also start after
+ * a kill, or when one has shut down too late.
+ */
 async function andStart(
-  name: string,
+  names: string[],
   incus: Incus,
   memory: Memory,
   work: () => Promise<void>,
 ): Promise<void> {
-  const others = () =>
-    memory.read().vmsToStart.filter((waiting) => waiting !== name);
-  memory.update({ vmsToStart: [...others(), name] });
+  const at = new Date().toISOString();
+  remember(names, at, memory);
+  let isDone = false;
   try {
     await work();
+    isDone = true;
   } finally {
-    // It isn't there when it couldn't be added, and it still runs when it didn't shut down.
-    if (await incus.find(instancePath(name))) await start(name, incus);
-    memory.update({ vmsToStart: others() });
+    for (const name of names) {
+      // It isn't there when it couldn't be added.
+      const isThere = await incus.find(instancePath(name));
+      if (isThere) await start(name, incus);
+      // One that still runs after a failure can be about to shut down.
+      if (isDone || !isThere) forget(name, memory);
+    }
   }
 }
 
-async function changeVm(
-  vm: Vm,
-  wanted: Wanted,
-  isLive: boolean,
-  clone: Clone | undefined,
+function remember(names: string[], at: string, memory: Memory): void {
+  const others = memory
+    .read()
+    .vmsToStart.filter(({ name }) => !names.includes(name));
+  memory.update({
+    vmsToStart: [...others, ...names.map((name) => ({ name, at }))],
+  });
+}
+function forget(name: string, memory: Memory): void {
+  const { vmsToStart } = memory.read();
+  if (!vmsToStart.some((one) => one.name === name)) return;
+  memory.update({ vmsToStart: vmsToStart.filter((one) => one.name !== name) });
+}
+
+/** The VM gives its disk and its address away, and stays there without them. */
+async function turnOff(
+  name: string,
+  incus: Incus,
+  memory: Memory,
+): Promise<void> {
+  forget(name, memory);
+  await stop(name, incus);
+  const config = { "boot.autostart": "false" };
+  await update(name, { config }, incus, ownDevices);
+}
+
+async function changeVms(
+  group: Changed[],
   incus: Incus,
   run: Run,
   memory: Memory,
   paths: Paths,
 ): Promise<void> {
-  const { name } = vm;
-  if (clone) await makeDisk(vm, clone, run, paths);
-  const now = await incus.find<Instance>(instancePath(name));
-  if (isLive || now?.status === "Stopped") {
-    return await update(name, wanted, incus);
+  for (const { vm, clone } of group) {
+    if (clone) await makeDisk(vm, clone, run, paths);
   }
-  await andStart(name, incus, memory, async () => {
-    await stop(name, incus);
-    await update(name, wanted, incus);
+  const changeAll = async () => {
+    for (const { vm, wanted } of group) await update(vm.name, wanted, incus);
+  };
+  const names = group
+    .filter(({ isInterrupted }) => isInterrupted)
+    .map(({ vm }) => vm.name);
+  if (names.length === 0) return await changeAll();
+  await andStart(names, incus, memory, async () => {
+    for (const name of names) await stop(name, incus);
+    await changeAll();
   });
 }
 
@@ -307,15 +428,20 @@ async function update(
   name: string,
   { config = {}, devices = {} }: Partial<Wanted>,
   incus: Incus,
+  /** Devices that go away. */
+  without: string[] = [],
 ): Promise<void> {
   const now = await incus.find<Instance>(instancePath(name));
   if (!now) throw new MachineProblem(`The VM ${name} is gone.`);
   const { architecture, description, ephemeral, stateful, profiles } = now;
+  const others = Object.fromEntries(
+    Object.entries(now.devices).filter(([device]) => !without.includes(device)),
+  );
   await attempt(`Couldn't change the VM ${name}.`, () =>
     incus.change("PUT", instancePath(name), {
       ...{ architecture, description, ephemeral, stateful, profiles },
       config: { ...now.config, ...config },
-      devices: { ...now.devices, ...devices },
+      devices: { ...others, ...devices },
     }),
   );
 }
@@ -329,6 +455,7 @@ async function setState(
   const now = await incus.find<Instance>(instancePath(name));
   if (!now) throw new MachineProblem(`The VM ${name} doesn't exist here.`);
   if ((now.status === "Stopped") === (action === "stop")) return;
+  if (action === "start") await checkDisks(now, incus);
   const timeout = Math.ceil(timeoutMs / 1000);
   await attempt(
     action === "start"
@@ -343,6 +470,39 @@ async function setState(
       ),
   );
 }
+/** Two systems that write to one disk destroy everything on it, and nothing in Incus prevents that. */
+async function checkDisks(vm: Instance, incus: Incus): Promise<void> {
+  const own = disksOf(vm);
+  const others =
+    (await incus.find<Instance[]>("/1.0/instances?recursion=1")) ?? [];
+  const other = others.find(
+    (one) =>
+      one.name !== vm.name &&
+      one.status !== "Stopped" &&
+      disksOf(one).some((disk) => own.includes(disk)),
+  );
+  if (!other) return;
+  throw new MachineProblem(
+    `${vm.name} can't start while ${other.name} runs, because they have the same disk. Shut down ${other.name} first.`,
+  );
+}
+
+/** Where the disks of a VM are, with those from its profiles. */
+const disksOf = ({
+  devices,
+  expanded_devices: all = devices,
+}: Pick<Instance, "devices" | "expanded_devices">) =>
+  Object.values(all).flatMap(({ type, source }) => {
+    if (type !== "disk" || !source?.startsWith("/")) return [];
+    // A volume has several names in /dev. Other files can be on a pool that doesn't answer.
+    if (!source.startsWith("/dev/")) return [source];
+    try {
+      return [realpathSync(source)];
+    } catch {
+      return [source];
+    }
+  });
+
 const start = (name: string, incus: Incus) =>
   setState(name, "start", startMs, incus);
 const stop = (name: string, incus: Incus) =>
@@ -359,32 +519,45 @@ async function attempt(sentence: string, work: () => Promise<void>) {
   }
 }
 
-/** Starts VMs that a kill has left stopped, and those whose disk was locked when the machine started. */
-export async function recoverVms(
-  vms: Vm[],
-  opened: string[],
+/** Remembers the VMs that couldn't start with the machine, because their disk was locked. */
+export function startLater(vms: Vm[], opened: string[], memory: Memory): void {
+  const names = vms
+    .filter(
+      ({ disk, autostart }) =>
+        autostart &&
+        opened.some((root) => disk === root || disk.startsWith(`${root}/`)),
+    )
+    .map(({ name }) => name);
+  if (names.length > 0) remember(names, new Date().toISOString(), memory);
+}
+
+/** Starts the VMs that have to run and don't, for example after a kill. */
+export async function startWaiting(
   memory: Memory,
   paths: Paths,
 ): Promise<{ name: string; problem: string }[]> {
-  const wasLocked = ({ disk, autostart }: Vm) =>
-    autostart &&
-    opened.some((root) => disk === root || disk.startsWith(`${root}/`));
-  const { vmsToStart } = memory.read();
-  const names = new Set([
-    ...vmsToStart,
-    ...vms.filter(wasLocked).map(({ name }) => name),
-  ]);
   const failed: { name: string; problem: string }[] = [];
   const incus = new Incus(paths.incus);
-  for (const name of names) {
+  for (const { name, at } of memory.read().vmsToStart) {
     try {
-      if (await incus.find(instancePath(name))) await start(name, incus);
+      const now = await incus.find<Instance>(instancePath(name));
+      if (now?.status === "Stopped") {
+        await start(name, incus);
+        forget(name, memory);
+        continue;
+      }
+      const passed = Date.now() - Date.parse(at);
+      const isOver = passed < 0 || passed > patience;
+      if (!now || isOver) forget(name, memory);
     } catch (error) {
-      if (!(error instanceof MachineProblem)) throw error;
-      failed.push({ name, problem: error.message });
+      if (!(error instanceof MachineProblem)) {
+        console.error(`Couldn't start the VM ${name}:`, error);
+      }
+      const problem =
+        error instanceof MachineProblem ? error.message : "Incus refused it.";
+      failed.push({ name, problem });
     }
   }
-  if (vmsToStart.length > 0) memory.update({ vmsToStart: [] });
   return failed;
 }
 
@@ -401,8 +574,12 @@ export async function controlVm(
     throw new MachineProblem(`SnakeDen hasn't made a VM named ${name} here.`);
   }
   if (action === "start") return await start(name, incus);
-  if (action === "stop") return await stop(name, incus);
-  await andStart(name, incus, memory, async () => {
+  if (action === "stop") {
+    // A person wants it off now, whatever was planned.
+    forget(name, memory);
+    return await stop(name, incus);
+  }
+  await andStart([name], incus, memory, async () => {
     step(`Shutting down ${name}`);
     await stop(name, incus);
     step(`Starting ${name}`);

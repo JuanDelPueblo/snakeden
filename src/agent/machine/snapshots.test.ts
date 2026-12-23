@@ -55,7 +55,7 @@ test("they are taken on time, and the oldest go", async () => {
 });
 
 test("nothing is deleted that isn't from this schedule, or that something needs", async () => {
-  const schedule = "0 * * * *";
+  const schedule = "tank/photos 0 * * * *";
   const old = (hour: string) =>
     `tank/photos@snakeden-2025-01-01T${hour}-00-00Z`;
   const kept: Record<string, object> = {
@@ -63,7 +63,7 @@ test("nothing is deleted that isn't from this schedule, or that something needs"
     "tank/photos@auto-2025-01-01": { schedule },
     "tank/photos/raw@snakeden-2025-01-01T00-00-00Z": { schedule },
     [old("01")]: {},
-    [old("02")]: { schedule: "0 0 * * *" },
+    [old("02")]: { schedule: "tank/photos 0 0 * * *" },
     [old("03")]: { schedule, source: "received" },
     [old("04")]: { schedule, clones: "tank/vms/dev" },
     [old("05")]: { schedule, holds: "1" },
@@ -118,4 +118,44 @@ test("one that fails says why", async () => {
   expect(state?.problem).toBe(
     "Couldn't take a snapshot of tank/photos. zfs says: cannot create snapshot: out of space",
   );
+});
+
+test("an entry with everything below it leaves the snapshots of the others", async () => {
+  machine.toml = `pools = ["tank"]
+[[snapshots]]
+dataset = "tank"
+schedule = "0 3 * * *"
+keep = 3
+children = true
+[[snapshots]]
+dataset = "tank/photos"
+schedule = "0 3 * * *"
+keep = 10
+`;
+  const settings = await agree();
+  for (let day = 2; day < 22; day++) {
+    machine.time = new Date(Date.UTC(2026, 2, day, 3, 0, 5));
+    await settings.tend();
+  }
+  const count = (start: string) =>
+    names().filter((name) => name.startsWith(start)).length;
+  expect(count("tank@")).toBe(3);
+  expect(count("tank/photos@")).toBe(3 + 10);
+  expect(count("tank/photos/raw@")).toBe(3);
+});
+
+test("a clock that was wrong stops nothing", async () => {
+  const settings = await agree();
+  await settings.tend();
+  machine.time = new Date("2036-01-01T00:00:00Z");
+  await settings.tend();
+  for (let hour = 13; hour < 20; hour++) {
+    goTo(`${hour}:00:00`);
+    await settings.tend();
+  }
+  expect(names().sort()).toEqual([
+    "tank/photos@snakeden-2026-03-01T18-00-00Z",
+    "tank/photos@snakeden-2026-03-01T19-00-00Z",
+    "tank/photos@snakeden-2036-01-01T00-00-00Z",
+  ]);
 });

@@ -142,3 +142,57 @@ test.each([
   if (starts) await startScrubs({ pools: ["tank"] }, run, memory, nextNight);
   expect(machine.scrubbed).toEqual(starts ? ["tank"] : []);
 });
+
+test("a check in the future doesn't count", async () => {
+  machine.addPool("tank");
+  const pools = { tank: { state: "ONLINE", scan_stats: scrub(-3650) } };
+  const run = answering("zpool status", JSON.stringify({ pools }));
+  const memory = new Memory(machine.paths.data);
+  memory.finishTask("scrub tank", new Date("2036-01-01T00:00:00Z"));
+  await startScrubs({ pools: ["tank"] }, run, memory, at("02:00:00"));
+  expect(machine.scrubbed).toEqual(["tank"]);
+});
+
+const locked = { isLocked: true, isMounted: false };
+
+test.each(["fails", "is interrupted"])(
+  "a dataset is mounted later when that %s",
+  async (what) => {
+    machine.addPool("tank", {
+      "tank/private": { ...locked, keyOf: "tank/private" },
+      "tank/private/a": { ...locked, keyOf: "tank/private" },
+    });
+    const path = keyPath("tank/private", machine.paths);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "0".repeat(64), { mode: 0o600 });
+    const settings = machine.settings();
+    const { id } = await settings.look();
+    if (what === "fails") {
+      machine.broken.set("zfs mount", "cannot mount: busy");
+      expect((await settings.apply(id)).failed).toHaveLength(1);
+      machine.broken.clear();
+    } else {
+      const death = machine.killAtChange(0, "after");
+      void settings.apply(id);
+      await death;
+      expect(machine.calls[0]).toContain("zfs load-key");
+      machine.reviveAfterKill();
+    }
+    expect((await machine.settings().recover()).done).toEqual([
+      "Mount the dataset tank/private",
+      "Mount the dataset tank/private/a",
+    ]);
+    expect(await look()).toEqual([]);
+  },
+);
+
+test("what waits for a person or is below a locked dataset isn't mounted", async () => {
+  machine.addPool("tank", {
+    "tank/old": { isMounted: false, canMount: "noauto" },
+    "tank/private": { ...locked, keyOf: "tank/private" },
+    "tank/private/open": { isMounted: false },
+  });
+  const found = await look();
+  expect(found).toHaveLength(1);
+  expect(found[0]).toContain("The dataset tank/private is locked.");
+});

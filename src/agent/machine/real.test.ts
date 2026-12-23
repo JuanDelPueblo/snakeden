@@ -145,6 +145,8 @@ describe.skipIf(!process.env.MACHINE_TEST)("a real Samba", () => {
 
   beforeAll(async () => {
     machine = new TestMachine();
+    // The network is only pretended here.
+    machine.answering = () => true;
     conf = join(machine.paths.etc, "samba/smb.conf");
     place = join(machine.paths.mnt, pool);
     machine.pools.set(pool, new Map([["altroot", "/mnt"]]));
@@ -526,7 +528,7 @@ exec sleep 600`;
 
   const realRun: Run = async (command, options) => {
     const [program = ""] = command;
-    if (!/^(ip|nmcli|busctl)$/.test(program)) {
+    if (!/^(ip|nmcli|busctl|ping)$/.test(program)) {
       return await machine.run(command, options);
     }
     const base = `${machine.paths.run}/`;
@@ -780,6 +782,65 @@ gateway=192.0.2.1
     expect((await agent().look()).changes.map(({ title }) => title)).toEqual([
       "Change the network",
     ]);
+  });
+
+  const isOnBridge = async (port: string) =>
+    (await ask("ip", "link", "show", "master", "br0")).includes(port);
+  const change = async (settings = agent()) =>
+    await settings.apply((await settings.look()).id);
+
+  test("a VM stays connected through every change", async () => {
+    // As Incus does it for a VM.
+    await ask("ip", "tuntap", "add", "tap9", "mode", "tap");
+    await ask("ip", "link", "set", "tap9", "master", "br0", "up");
+    expect(await isOnBridge("tap9")).toBe(true);
+    wants("192.0.2.12");
+    expect((await change()).failed).toEqual([]);
+    expect(await isOnBridge("tap9")).toBe(true);
+    wants("198.51.100.10");
+    expect((await change()).failed).toHaveLength(1);
+    await Bun.sleep(3_000);
+    expect(await isOnBridge("tap9")).toBe(true);
+    await leaveInTrial("198.51.100.10", 'bridge = "br0"');
+    await until("the old settings", reachDen);
+    await agent().recover();
+    await Bun.sleep(3_000);
+    expect(await isOnBridge("tap9")).toBe(true);
+  });
+
+  test("a den on this machine doesn't make wrong settings right", async () => {
+    machine.toml = `[network]
+address = "198.51.100.10/24"
+gateway = "198.51.100.1"
+dns = []
+bridge = "br0"
+`;
+    const { failed } = await change(agent({ reachDen: async () => true }));
+    expect(failed[0]?.problem).toContain("The router 198.51.100.1");
+    await until("the router", reachDen);
+    expect(await addressOf("br0")).toBe("192.0.2.12/24");
+  });
+
+  test("a kill after the way back is gone leaves the old settings", async () => {
+    wants("192.0.2.13");
+    const dead = Promise.withResolvers<void>();
+    const dying: Run = async (command, options) => {
+      const reply = await realRun(command, options);
+      if (!command.includes("CheckpointDestroy")) return reply;
+      dead.resolve();
+      return await new Promise<never>(() => {});
+    };
+    void change(agent({ run: dying }));
+    await dead.promise;
+    expect(await addressOf("br0")).toBe("192.0.2.13/24");
+    expect((await agent().recover()).failed).toEqual([]);
+    await until("the router", reachDen);
+    expect(await addressOf("br0")).toBe("192.0.2.12/24");
+    await Bun.sleep(2_000);
+    expect(await isOnBridge("tap9")).toBe(true);
+    // Ubuntu's NetworkManager writes one of its own for the VM.
+    const ours = files("run").filter((file) => file.startsWith("snakeden"));
+    expect(ours).toEqual([]);
   });
 
   test("a bridge can go away again", async () => {

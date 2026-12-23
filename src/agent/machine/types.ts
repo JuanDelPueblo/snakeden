@@ -38,7 +38,8 @@ export interface MachineSettings {
   recover(step?: Step): Promise<MachineResult>;
   /**
    * Makes the machine again what somebody has agreed to before, for example when a pool is back or the
-   * system went back to an older version. It leaves out what could cut off somebody.
+   * system went back to an older version. It leaves out what could cut off somebody, and what Git doesn't
+   * want any more. When the machine is exactly as Git wants it, that counts as agreed.
    */
   repair(step?: Step): Promise<MachineResult>;
   /** Takes the snapshots and starts the checks of pools that are due, and reads the news. */

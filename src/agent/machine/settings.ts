@@ -45,7 +45,8 @@ import {
   diskFolders,
   lookAtVms,
   readVms,
-  recoverVms,
+  startLater,
+  startWaiting,
 } from "./vms.ts";
 
 const mostNews = 100;
@@ -53,6 +54,7 @@ const roundMs = 60_000;
 /** How many rounds lie between two looks at everything. */
 const roundsToRepair = 5;
 const scrubPauseMs = 60 * 60_000;
+const givenUpMs = 60 * 60_000;
 
 export type MachineSettingsOptions = NetworkOptions & {
   /** machine.toml as it is in Git now, and what secrets.env next to it holds. */
@@ -79,8 +81,8 @@ export function createMachineSettings(
   const changes = new Queue();
   let news: News[] = [];
   let onBatterySince: string | undefined;
-  /** What `repair` couldn't do. It isn't tried again until something else differs. */
-  let given: string | undefined;
+  /** What `repair` couldn't do. It's tried again when something else differs, or after a while. */
+  let given: { what: string; at: number } | undefined;
   let scrubsLookedAt = -Infinity;
 
   /** Undefined when nobody has agreed to anything yet. */
@@ -145,7 +147,7 @@ export function createMachineSettings(
       vms: async () => {
         const { datasets, broken } = await storage;
         const where = [datasets, broken, run, memory, paths] as const;
-        return await lookAtVms(machine, agreed?.vms ?? [], ...where);
+        return await lookAtVms(machine, ...where);
       },
     };
     const found = await Promise.all(
@@ -167,12 +169,8 @@ export function createMachineSettings(
     const steps = found.flatMap(({ topic, changes }) =>
       changes.map((planned) => ({ topic, planned })),
     );
-    const exact = steps.map(({ topic, planned: { make: _, ...rest } }) => ({
-      topic,
-      ...rest,
-    }));
     return {
-      id: createHash("sha256").update(JSON.stringify(exact)).digest("hex"),
+      id: createHash("sha256").update(steps.map(exactly).join()).digest("hex"),
       toml,
       steps,
       problems: found
@@ -211,25 +209,71 @@ export function createMachineSettings(
     return result;
   }
 
+  /**
+   * What differs from the agreement and can be made without a person. Git may have something else by now,
+   * for example because somebody has taken a change back that went wrong. So only what both want counts.
+   */
+  async function findRepairs(): Promise<Plan["steps"]> {
+    const agreed = memory.agreed();
+    const git = await readConfig().catch((error: unknown) => {
+      console.error("Couldn't read machine.toml:", error);
+      return undefined;
+    });
+    let inGit: Set<string> | undefined;
+    if (git && git.toml !== agreed) {
+      const wanted = await plan(git.toml, git.secrets, false).catch(
+        (error: unknown) => {
+          // A mistake in Git takes nothing away from the agreement.
+          if (error instanceof MachineProblem) return undefined;
+          throw error;
+        },
+      );
+      if (wanted?.steps.length === 0 && wanted.problems.length === 0) {
+        // The machine is like that already, so there is nothing that somebody could agree to.
+        memory.agree(git.toml);
+        return [];
+      }
+      inGit = wanted && new Set(wanted.steps.map(exactly));
+    }
+    if (agreed === undefined) return [];
+    // What needs a secret also needs a person, so none is given here.
+    const { steps } = await plan(agreed, {}, false);
+    return steps.filter(
+      (one) => !one.planned.needsPerson && (!inGit || inGit.has(exactly(one))),
+    );
+  }
+
   async function repair(step: Step): Promise<MachineResult> {
-    const nothing: MachineResult = { done: [], failed: [] };
-    const toml = memory.agreed();
-    if (toml === undefined) return nothing;
-    // What needs a secret also needs a person, so none is asked for here.
-    const { id, steps } = await plan(toml, {}, false);
-    const own = steps.filter(({ planned }) => !planned.needsPerson);
-    if (own.length === 0 || id === given) return nothing;
-    const result = await make(own, step);
-    given = result.failed.length > 0 ? id : undefined;
+    const result: MachineResult = { done: [], failed: [] };
+    for (const { name, problem } of await startWaiting(memory, paths)) {
+      const title = `Start the VM ${name}`;
+      result.failed.push({ topic: "vms", title, problem });
+    }
+    // One repair can make room for another, such as a mounted dataset for the share on it.
+    for (let pass = 0; pass < 3; pass++) {
+      const steps = await findRepairs();
+      const what = steps.map(exactly).join();
+      const time = now().getTime();
+      if (steps.length === 0) break;
+      if (given?.what === what && Math.abs(time - given.at) < givenUpMs) break;
+      const { done, failed } = await make(steps, step);
+      result.done.push(...done);
+      result.failed.push(...failed);
+      given = failed.length > 0 ? { what, at: time } : undefined;
+      if (failed.length > 0) break;
+    }
     return result;
   }
 
   async function tend(): Promise<void> {
+    // One that shut down too late waits for this.
+    await startWaiting(memory, paths);
     const machine = agreedMachine();
     if (machine) {
       await takeSnapshots(machine.snapshots, run, memory, now);
       const time = now().getTime();
-      if (machine.pools.length > 0 && time - scrubsLookedAt >= scrubPauseMs) {
+      const passed = Math.abs(time - scrubsLookedAt);
+      if (machine.pools.length > 0 && passed >= scrubPauseMs) {
         scrubsLookedAt = time;
         await startScrubs(machine, run, memory, now());
       }
@@ -305,12 +349,16 @@ export function createMachineSettings(
         // First, so that a kill in between leaves something that can go on.
         memory.agree(toml);
         given = undefined;
-        return await make(steps, step);
+        const result = await make(steps, step);
+        if (result.failed.length > 0) return result;
+        // For example the share on a dataset that was just unlocked.
+        const { done, failed } = await repair(step);
+        return { done: [...result.done, ...done], failed };
       }),
 
     recover: (step = quiet) =>
       changes.run(async () => {
-        await recoverNetwork(run, memory, paths);
+        await recoverNetwork(run, memory, paths, options);
         const machine = agreedMachine();
         const failed: MachineResult["failed"] = [];
         let opened: string[] = [];
@@ -329,10 +377,7 @@ export function createMachineSettings(
             failed.push({ topic: "pools", title: "Unlock datasets", problem });
           }
         }
-        const vms = await recoverVms(machine?.vms ?? [], opened, memory, paths);
-        for (const { name, problem } of vms) {
-          failed.push({ topic: "vms", title: `Start the VM ${name}`, problem });
-        }
+        startLater(machine?.vms ?? [], opened, memory);
         const result = await repair(step);
         return {
           done: [
@@ -351,10 +396,10 @@ export function createMachineSettings(
       let told = "";
       for (let round = 0; !signal.aborted; round++) {
         try {
-          await changes.run(tend);
           if (round % roundsToRepair === 0) {
             await changes.run(() => repair(quiet));
           }
+          await changes.run(tend);
           const found = await state();
           const text = JSON.stringify(found);
           if (text !== told && !signal.aborted) tell(found);
@@ -373,6 +418,12 @@ export function createMachineSettings(
 
 const emptyState: MachineState = {
   ...{ shares: [], exports: [], snapshots: [], vms: [], news: [] },
+};
+
+/** Everything that somebody agrees to with a change. */
+const exactly = ({ topic, planned }: Plan["steps"][number]) => {
+  const { make: _, ...rest } = planned;
+  return JSON.stringify({ topic, ...rest });
 };
 
 const toChange = ({ topic, planned }: Plan["steps"][number]): Change => {

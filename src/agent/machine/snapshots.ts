@@ -12,8 +12,12 @@ export const snapshotPrefix = "snakeden-";
 export const snapshotTime = "%Y-%m-%dT%H-%M-%SZ";
 const nameAt = (at: Date) =>
   snapshotPrefix + at.toISOString().slice(0, 19).replaceAll(":", "-") + "Z";
-/** Says which schedule a snapshot belongs to. Only the ones that have it are ever deleted. */
+/** Says which entry a snapshot belongs to. Only the ones that have it are ever deleted. */
 const property = "snakeden:schedule";
+/** With the dataset, because an entry with the ones below it can have the same schedule as theirs. */
+const ownerOf = ({ dataset, schedule }: Entry) => `${dataset} ${schedule}`;
+/** Whatever is dated later was made while the clock was wrong. */
+const tolerance = 10 * 60_000;
 
 const keyOf = ({ dataset, schedule }: Entry) =>
   `snapshot ${dataset} ${schedule}`;
@@ -86,13 +90,17 @@ export async function takeSnapshots(
   now: () => Date,
 ): Promise<void> {
   for (const entry of entries) {
-    const last = memory.task(keyOf(entry));
-    const next = last && nextAfter(entry, new Date(last.at));
-    if (last && (!next || next > now())) continue;
     const at = now();
+    const last = memory.task(keyOf(entry));
+    const lastAt = last && new Date(last.at);
+    // A clock that was ahead must not stop the snapshots until that time comes.
+    if (lastAt && lastAt.getTime() <= at.getTime() + tolerance) {
+      const next = nextAfter(entry, lastAt);
+      if (!next || next > at) continue;
+    }
     try {
       await take(entry, run, at);
-      await deleteOld(entry, run);
+      await deleteOld(entry, run, at);
       memory.finishTask(keyOf(entry), at);
     } catch (error) {
       if (!(error instanceof MachineProblem)) throw error;
@@ -101,17 +109,14 @@ export async function takeSnapshots(
   }
 }
 
-async function take(
-  { dataset, schedule, withChildren }: Entry,
-  run: Run,
-  at: Date,
-): Promise<void> {
+async function take(entry: Entry, run: Run, at: Date): Promise<void> {
+  const { dataset, withChildren } = entry;
   // Two schedules of one dataset can be due at once, and a name exists only once.
   for (let second = 0; ; second++) {
     const name = nameAt(new Date(at.getTime() + second * 1000));
     const command = [
       ...["zfs", "snapshot", ...(withChildren ? ["-r"] : [])],
-      ...["-o", `${property}=${schedule}`, `${dataset}@${name}`],
+      ...["-o", `${property}=${ownerOf(entry)}`, `${dataset}@${name}`],
     ];
     try {
       await must(run, command, `Couldn't take a snapshot of ${dataset}.`);
@@ -123,10 +128,8 @@ async function take(
 }
 
 /** Only what this schedule has made here, what nothing else needs, and never anything but a snapshot. */
-async function deleteOld(
-  { dataset, schedule, keep, withChildren }: Entry,
-  run: Run,
-): Promise<void> {
+async function deleteOld(entry: Entry, run: Run, at: Date): Promise<void> {
+  const { dataset, keep, withChildren } = entry;
   const sentence = `Couldn't look for old snapshots of ${dataset}.`;
   const depth = withChildren ? ["-r"] : ["-d", "1"];
   const properties = `${property},clones,userrefs`;
@@ -144,15 +147,19 @@ async function deleteOld(
     const one = found.get(name) ?? { isOurs: false, isFree: true };
     found.set(name, one);
     if (what === property) {
-      one.isOurs = value === schedule && source === "local";
+      one.isOurs = value === ownerOf(entry) && source === "local";
     } else if (what === "clones") {
       one.isFree &&= value === "" || value === "-";
     } else if (what === "userrefs") {
       one.isFree &&= value === "0";
     }
   }
+  const latest = nameAt(new Date(at.getTime() + tolerance));
   const ours = [...found]
-    .filter(([name, { isOurs }]) => isOurs && placeOf(name))
+    .filter(
+      ([name, { isOurs }]) =>
+        isOurs && placeOf(name) && name.split("@")[1]! <= latest,
+    )
     // The names have the time in them.
     .toSorted(([a], [b]) => (a < b ? 1 : -1));
   for (const snapshots of Map.groupBy(ours, ([name]) =>

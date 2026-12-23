@@ -147,3 +147,32 @@ user = "sam"
     "192.0.2.20",
   );
 });
+
+test("a dataset that waits for a person isn't shared as an empty folder", async () => {
+  machine.addPool("tank", {
+    "tank/photos": { isMounted: false, canMount: "noauto" },
+  });
+  expect(await problems(`${base}${share()}`)).toEqual([
+    "The share Photos is off. The dataset tank/photos isn't mounted.",
+  ]);
+  // One that only holds others has no files of its own.
+  machine.addPool("tank", {
+    "tank/photos": { isMounted: false, canMount: "off" },
+  });
+  expect(await problems(`${base}${share()}`)).toEqual([]);
+});
+
+test("a share says so when a dataset in it is missing", async () => {
+  machine.addPool("tank", {
+    "tank/photos": {},
+    "tank/photos/all/raw": {
+      ...{ isLocked: true, isMounted: false, keyOf: "tank/photos/all/raw" },
+    },
+  });
+  const found = await problems(`${base}${share()}`);
+  expect(found.at(-1)).toBe(
+    "The share Photos isn't complete. The dataset tank/photos/all/raw in it is locked, so its folder /mnt/tank/photos/all/raw is empty. Save nothing there.",
+  );
+  await apply(`${base}${share()}`);
+  expect(machine.file("etc/samba/shares.conf")).toContain("[Photos]");
+});

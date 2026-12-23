@@ -27,6 +27,7 @@ export type FakeDataset = {
   /** The key of a locked one is not known to the machine. */
   isLocked?: boolean;
   keyOf?: string;
+  canMount?: "noauto" | "off";
 };
 type FakeSnapshot = {
   schedule?: string;
@@ -37,7 +38,7 @@ type FakeSnapshot = {
 
 /** The programs that change nothing. A kill in one of them leaves nothing behind. */
 const readers =
-  /^(realpath|getent|upsc|journalctl|testparm|ip|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
+  /^(realpath|getent|upsc|journalctl|testparm|ip -json|ping|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
 
 /** A machine whose programs exist only in memory. Its files are in a folder. */
 export class TestMachine {
@@ -67,12 +68,18 @@ export class TestMachine {
   broken = new Map<string, string>();
 
   activeProfiles = ["installed"];
+  /** Whether a router or somebody else at this address answers. */
+  answering = (address: string): boolean => address === "192.0.2.1";
+  /** What is on a bridge without NetworkManager, such as VMs. */
+  ports = new Map<string, { bridge?: string }>();
   checkpoint: { profiles: string[] } | undefined;
   instances = new Map<string, Instance>();
   storagePools = new Set<string>();
   /** What was asked of Incus, except for questions. */
   incusChanges: string[] = [];
   refusesToStop = false;
+  /** Two VMs ran on one disk at the same time, which destroys it. */
+  sharedDisk = false;
 
   /** Every call that changes something. */
   calls: string[] = [];
@@ -118,6 +125,7 @@ export class TestMachine {
   }
 
   async remove() {
+    if (this.sharedDisk) throw new Error("Two VMs ran on the same disk.");
     // An agent that was killed must not hear anything any more, not even that Incus is gone.
     if (this.wasKilled) this.server.unref();
     else await this.server.stop(true);
@@ -307,24 +315,20 @@ export class TestMachine {
       case "zfs":
         return this.zfs(rest);
       case "ip":
-        return rest.includes("link")
-          ? good(
-              JSON.stringify([
-                { ifname: "lo", link_type: "loopback" },
-                {
-                  ifname: "enp1s0",
-                  link_type: "ether",
-                  address: "02:00:00:00:00:01",
-                },
-                {
-                  ifname: "docker0",
-                  link_type: "ether",
-                  address: "02:00:00:00:00:02",
-                  linkinfo: { info_kind: "bridge" },
-                },
-              ]),
-            )
-          : good(JSON.stringify([{ dev: "enp1s0", gateway: "192.0.2.1" }]));
+        if (rest[1] === "set") {
+          const port = this.ports.get(after("dev"));
+          if (port) port.bridge = after("master");
+          return good();
+        }
+        return good(
+          JSON.stringify(
+            rest.includes("link")
+              ? this.links()
+              : [{ dev: "enp1s0", gateway: "192.0.2.1" }],
+          ),
+        );
+      case "ping":
+        return this.answering(last) ? good() : bad("");
       case "nmcli":
         return this.nmcli(rest);
       case "busctl":
@@ -433,13 +437,13 @@ export class TestMachine {
         }
         return good(
           [...this.datasets]
-            .map(([name, { type, isMounted, isLocked, keyOf }]) =>
+            .map(([name, { type, isMounted, isLocked, keyOf, canMount }]) =>
               [
                 name,
                 type ?? "filesystem",
                 type ? "-" : `/mnt/${name}`,
                 type ? "-" : isMounted ? "yes" : "no",
-                type ? "-" : "on",
+                type ? "-" : (canMount ?? "on"),
                 keyOf ? (isLocked ? "unavailable" : "available") : "-",
                 keyOf ?? "-",
               ].join("\t"),
@@ -516,6 +520,49 @@ export class TestMachine {
     }));
   }
 
+  /** The bridge of the profiles that are used now. */
+  private bridge(): string | undefined {
+    const files = [this.paths.run, this.paths.etc].flatMap((base) =>
+      this.profilesIn(base),
+    );
+    for (const { uuid, file } of files) {
+      if (!this.activeProfiles.includes(uuid)) continue;
+      const name = /^interface-name=(.*)$/m.exec(readFileSync(file, "utf8"));
+      if (name) return name[1];
+    }
+    return undefined;
+  }
+
+  private links() {
+    const bridge = this.bridge();
+    const kind = (info_kind: string) => ({ linkinfo: { info_kind } });
+    const address = "02:00:00:00:00:01";
+    const link_type = "ether";
+    return [
+      { ifname: "lo", link_type: "loopback" },
+      { ifname: "enp1s0", link_type, address, master: bridge },
+      {
+        ifname: "docker0",
+        link_type,
+        address: "02:00:00:00:00:02",
+        ...kind("bridge"),
+      },
+      ...(bridge
+        ? [{ ifname: bridge, link_type, address, ...kind("bridge") }]
+        : []),
+      ...[...this.ports].map(([ifname, port]) => ({
+        ...{ ifname, link_type, address: "fe:00:00:00:00:01" },
+        ...{ master: port.bridge, ...kind("tun") },
+      })),
+    ];
+  }
+
+  /** NetworkManager sets the bridge up, and takes off whatever isn't its own. */
+  private setUp(profiles: string[]) {
+    this.activeProfiles = profiles;
+    for (const port of this.ports.values()) port.bridge = undefined;
+  }
+
   private nmcli(rest: string[]): Answer {
     if (rest.includes("--active"))
       return good(`${this.activeProfiles.join("\n")}\n`);
@@ -530,7 +577,7 @@ export class TestMachine {
     const controller = /^controller=(.*)$/m.exec(
       readFileSync(wanted.file, "utf8"),
     )?.[1];
-    this.activeProfiles = [uuid, ...(controller ? [controller] : [])];
+    this.setUp([uuid, ...(controller ? [controller] : [])]);
     return good();
   }
 
@@ -551,7 +598,7 @@ export class TestMachine {
   /** What NetworkManager does by itself when the time of a trial is over. */
   goBackAlone() {
     if (!this.checkpoint) return;
-    this.activeProfiles = this.checkpoint.profiles;
+    this.setUp(this.checkpoint.profiles);
     this.checkpoint = undefined;
     for (const { file } of this.profilesIn(this.paths.run)) rmSync(file);
   }
@@ -620,6 +667,16 @@ export class TestMachine {
     });
   }
 
+  /** Also a stopped one counts, as in nic_bridged.go of Incus. */
+  private hasTwin(name: string, devices: Instance["devices"]): boolean {
+    return [...this.instances.values()].some(
+      (one) =>
+        one.name !== name &&
+        one.devices.lan &&
+        one.devices.lan.hwaddr === devices.lan?.hwaddr,
+    );
+  }
+
   private changeIncus(
     path: string,
     body: Record<string, unknown>,
@@ -632,6 +689,7 @@ export class TestMachine {
       const { name, config, devices } = body as unknown as Instance;
       if (!this.storagePools.has("default")) return "Storage pool not found";
       if (this.instances.has(name)) return "Instance already exists";
+      if (this.hasTwin(name, devices)) return "MAC address already defined";
       this.instances.set(name, {
         name,
         type: "virtual-machine",
@@ -649,8 +707,15 @@ export class TestMachine {
         return "context deadline exceeded";
       if (body.force) throw new Error("A VM was cut off.");
       instance.status = body.action === "start" ? "Running" : "Stopped";
+      const disks = [...this.instances.values()]
+        .filter(({ status }) => status === "Running")
+        .map(({ devices }) => devices.disk?.source);
+      if (new Set(disks).size < disks.length) this.sharedDisk = true;
     } else {
       const { config, devices } = body as unknown as Instance;
+      if (this.hasTwin(instance.name, devices)) {
+        return "MAC address already defined";
+      }
       const isLimit =
         instance.config["limits.memory"] !== config["limits.memory"];
       if (instance.status === "Running" && isLimit)

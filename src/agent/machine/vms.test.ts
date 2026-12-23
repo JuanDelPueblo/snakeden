@@ -203,3 +203,121 @@ test("says so when Incus doesn't answer", async () => {
   ]);
   expect(log).toHaveBeenCalled();
 });
+
+const second = vm
+  .replace("dev", "web")
+  .replace("vms/dev", "vms/web")
+  .replace("56", "57");
+
+test("a VM with a new name takes over the disk when the old one is off", async () => {
+  await apply();
+  machine.toml = machine.toml.replace('name = "dev"', 'name = "devbox"');
+  const settings = machine.settings();
+  const { changes } = await settings.look();
+  expect(changes.map(({ title }) => title)).toEqual([
+    "Turn off the VM dev",
+    "Add the VM devbox",
+  ]);
+  expect((await apply(settings)).failed).toEqual([]);
+  expect(machine.instances.get("devbox")?.status).toBe("Running");
+  expect(dev().status).toBe("Stopped");
+  expect(Object.keys(dev().devices)).toEqual(["root"]);
+  expect((await settings.look()).changes).toEqual([]);
+});
+
+test("the new name waits while the old one still runs", async () => {
+  await apply();
+  machine.refusesToStop = true;
+  machine.toml = machine.toml.replace('name = "dev"', 'name = "devbox"');
+  expect((await apply()).failed).toHaveLength(2);
+  expect(dev().status).toBe("Running");
+  expect(machine.instances.get("devbox")?.status).not.toBe("Running");
+});
+
+test("a VM that is gone from the file is still looked for when it didn't stop", async () => {
+  await apply();
+  machine.refusesToStop = true;
+  machine.toml = 'pools = ["tank"]\n';
+  expect((await apply()).failed).toHaveLength(1);
+  machine.refusesToStop = false;
+  expect((await apply()).done).toContain("Turn off the VM dev");
+  expect(dev().status).toBe("Stopped");
+});
+
+test("two VMs exchange their disks while both are off", async () => {
+  machine.addPool("tank", {
+    "tank/vms/dev": { type: "volume" },
+    "tank/vms/web": { type: "volume" },
+  });
+  machine.toml += second;
+  expect((await apply()).failed).toEqual([]);
+  machine.toml = machine.toml
+    .replace("vms/dev", "vms/x")
+    .replace("vms/web", "vms/dev")
+    .replace("vms/x", "vms/web");
+  const settings = machine.settings();
+  const { changes } = await settings.look();
+  expect(changes).toHaveLength(1);
+  expect(changes[0]).toMatchObject({
+    title: "Change the VMs dev and web",
+    warning: "dev and web shut down and start again.",
+  });
+  expect((await apply(settings)).failed).toEqual([]);
+  expect(dev().devices.disk?.source).toBe("/dev/zvol/tank/vms/web");
+  expect([...machine.instances.values()].map(({ status }) => status)).toEqual([
+    "Running",
+    "Running",
+  ]);
+});
+
+const foreign = (devices: Record<string, Record<string, string>>) =>
+  machine.instances.set("mine", {
+    ...{ name: "mine", type: "virtual-machine", status: "Running" },
+    ...{ profiles: [], config: {}, devices },
+  });
+
+test("a VM never starts while one of a person has its disk", async () => {
+  foreign({ root: { type: "disk", source: "/dev/zvol/tank/vms/dev" } });
+  const settings = machine.settings();
+  expect((await settings.look()).problems[0]?.text).toContain(
+    "The VM mine, which SnakeDen hasn't made, has the same disk as dev.",
+  );
+  const { failed } = await apply(settings);
+  expect(failed[0]?.problem).toBe(
+    "dev can't start while mine runs, because they have the same disk. Shut down mine first.",
+  );
+  expect(dev().status).toBe("Stopped");
+  await expect(settings.controlVm("dev", "start")).rejects.toThrow("same disk");
+  machine.instances.get("mine")!.status = "Stopped";
+  await settings.tend();
+  expect(dev().status).toBe("Running");
+});
+
+test("a VM of a person with the same address is named", async () => {
+  foreign({ lan: { type: "nic", hwaddr: "02:00:00:12:34:56" } });
+  const { changes, problems } = await machine.settings().look();
+  expect(changes.map(({ topic }) => topic)).not.toContain("vms");
+  expect(problems[0]?.text).toBe(
+    "The VM dev has the MAC address 02:00:00:12:34:56, which mine has too. SnakeDen hasn't made that one. Delete it in Incus, or give one of them another address.",
+  );
+});
+
+test("a VM that shuts down too late for a restart still starts again", async () => {
+  const settings = machine.settings();
+  await apply(settings);
+  machine.refusesToStop = true;
+  await expect(settings.controlVm("dev", "restart")).rejects.toThrow(
+    "didn't shut down",
+  );
+  await settings.tend();
+  dev().status = "Stopped";
+  await settings.tend();
+  expect(dev().status).toBe("Running");
+
+  // But not when somebody has stopped it since.
+  await settings.controlVm("dev", "restart").catch(() => {});
+  machine.refusesToStop = false;
+  await settings.controlVm("dev", "stop");
+  await settings.tend();
+  expect(dev().status).toBe("Stopped");
+});

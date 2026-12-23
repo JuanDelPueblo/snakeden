@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { list, object, oneOf, optional, text } from "../shape.ts";
+import { flag, list, object, oneOf, optional, text } from "../shape.ts";
 import { readJson, writeSafely } from "../store.ts";
 import { readOptional } from "./files.ts";
 import { MachineProblem } from "./types.ts";
@@ -25,10 +25,14 @@ const parseMemory = object({
       card: word,
       /** The names of the new files. */
       files: list(word),
+      /** What VMs and others had connected to the bridge before. */
+      ports: list(object({ name: word, bridge: word }), 1000),
     }),
   ),
-  /** VMs that are being changed, and have to run afterwards. */
-  vmsToStart: list(word),
+  /** The agent has made VMs here. Incus isn't woken up without a reason. */
+  hasVms: optional(flag),
+  /** VMs that are being changed, and have to run afterwards. `at` is when that began. */
+  vmsToStart: list(object({ name: word, at: word })),
   /** Parts whose files were written, while the program that reads them may not know it yet. */
   unfinished: list(word),
   /** What the agent has done by itself, and how it went. */

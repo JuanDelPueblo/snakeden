@@ -137,7 +137,10 @@ const addresses = { is: isIp, hint: "Write an address such as 192.0.2.1." };
 const withSize = (text: string) => {
   const [address = "", size = ""] = text.split("/");
   const isRight =
-    /^\d+$/.test(size) && Number(size) <= (address.includes(":") ? 128 : 32);
+    /^\d+$/.test(size) &&
+    // A smaller number would mean half of the internet or more.
+    Number(size) >= 8 &&
+    Number(size) <= (address.includes(":") ? 128 : 32);
   return isIp(address) && isRight;
 };
 const networkAddress = {
@@ -267,8 +270,11 @@ function readNetwork(table: Table): Machine["network"] {
   const gateway = table.need("gateway", table.text("gateway", addresses));
   const dns = table.need("dns", table.texts("dns", addresses))!;
   const bridge = table.text("bridge", {
-    is: (value) => /^[a-z][a-z0-9-]{0,14}$/.test(value),
-    hint: "Use lower case letters and digits, 15 at most, such as br0.",
+    is: (value) =>
+      /^[a-z][a-z0-9-]{0,14}$/.test(value) &&
+      // The firewall lets in everything from networks with the first names, and the others are taken.
+      !/^(br-|docker|tailscale|veth|tap|lo$)/.test(value),
+    hint: "Use lower case letters and digits, 15 at most, such as br0. Names of Docker and Tailscale, such as br-1 and docker0, are taken.",
   });
   const nicOffload = table.boolean("nic_offload") ?? true;
   table.finish();
@@ -374,6 +380,12 @@ function checkTogether(machine: Machine, report: Report) {
     vms,
     ({ disk }) => disk,
     (disk) => `Two VMs use the disk ${disk}.`,
+  );
+  repeated(
+    snapshots,
+    ({ dataset, schedule }) =>
+      `${dataset} at "${schedule.trim().split(/\s+/).join(" ")}"`,
+    (entry) => `There are two [[snapshots]] of ${entry}.`,
   );
   repeated(
     registries,
