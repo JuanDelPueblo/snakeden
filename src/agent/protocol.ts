@@ -11,12 +11,11 @@ import {
   text,
   whole,
 } from "./shape.ts";
-import { plainVersion } from "./versions.ts";
 
-/** Goes up when a den and a helper of different versions can't understand each other anymore. */
+/** Goes up when a den and an agent of different versions can't understand each other anymore. */
 export const protocolVersion = 1;
-/** Raise it with every change to the helper. Otherwise no machine gets the change. */
-export const helperVersion = 2;
+/** Raise it with every change to the agent. Otherwise no machine gets the change. */
+export const agentVersion = 1;
 
 export const longestDelayMs = 60_000;
 
@@ -50,11 +49,6 @@ const join = object({
   protocol: whole(1),
   key: bytes32,
   publicKey: bytes32,
-  /**
-   * The public half of the key that the machine made for Periphery: X25519, SPKI, base64. Missing when the
-   * machine can't run apps.
-   */
-  peripheryKey: optional(text(100, /^[A-Za-z0-9+/]+=*$/)),
   nonce: bytes32,
   signature,
 });
@@ -63,7 +57,7 @@ const connect = object({
   protocol: whole(1),
   machineId,
   nonce: bytes32,
-  /** Made anew by each process of the helper, so one that returns belongs to a copy of the machine. */
+  /** Made anew by each process of the agent, so one that returns belongs to a copy of the machine. */
   run: bytes32,
   signature,
 });
@@ -77,7 +71,6 @@ const welcome = object({
 });
 const refused = object({ type: oneOf("refused"), problem: words });
 
-export type Hello = ReturnType<typeof hello>;
 export type Join = ReturnType<typeof join>;
 export type Connect = ReturnType<typeof connect>;
 export type Welcome = ReturnType<typeof welcome>;
@@ -96,16 +89,16 @@ const release = object({
   architecture: oneOf(...architectures),
   sha256: text(64, /^[0-9a-f]{64}$/),
 });
-/** Describes a program of the helper. The signature is that of the release key. */
+/** Describes a program of the agent. The signature is that of the release key. */
 export type Release = ReturnType<typeof release>;
 export const signedRelease = object({ release, signature });
 export type SignedRelease = ReturnType<typeof signedRelease>;
 
 const requests = {
   report: object({ kind: oneOf("report"), findUpdates: flag }),
-  "install-updates": object({
-    kind: oneOf("install-updates"),
-    /** The `id` of the updates that the person saw. */
+  "install-update": object({
+    kind: oneOf("install-update"),
+    /** The `id` of the version that the person saw. */
     seen: id,
   }),
   restart: object({ kind: oneOf("restart"), bootId }),
@@ -116,14 +109,11 @@ const requests = {
     length: oneOf("short", "long"),
   }),
   "go-back": object({ kind: oneOf("go-back"), seen: id }),
-  "update-helper": object({
-    kind: oneOf("update-helper"),
+  "update-agent": object({
+    kind: oneOf("update-agent"),
     program: signedRelease,
   }),
-  /** It names no version, so that the den can't choose one. The machine asks Komodo itself. */
-  "update-periphery": object({ kind: oneOf("update-periphery") }),
   leave: object({ kind: oneOf("leave") }),
-  // The request that updates Traefik and Komodo on a machine gets its place here.
 };
 export type RequestKind = keyof typeof requests;
 export type Request = ReturnType<(typeof requests)[RequestKind]>;
@@ -135,15 +125,15 @@ export function parseRequest(value: unknown): Request {
   return requests[kind](value);
 }
 
-// What the helper says.
+// What the agent says.
 
-/** One request that is being carried out. The helper keeps the last few on its disk. */
+/** One request that is being carried out. The agent keeps the last few on its disk. */
 const job = object({
   /** The den's id of the request. */
   id,
   kind: oneOf(...(Object.keys(requests) as RequestKind[])),
   status: oneOf("running", "succeeded", "failed"),
-  /** What it does now, for example "Installing 12 updates". */
+  /** What it does now, for example "Downloading the new version". */
   step: optional(text(100)),
   /** Why it failed and what to do, in a sentence for people. */
   problem: optional(words),
@@ -218,23 +208,12 @@ const pool = object({
 export type PoolReport = ReturnType<typeof pool>;
 
 const updates = object({
-  /** Names exactly this list, so that nobody agrees to another one. */
-  id,
+  /** When the last look succeeded. */
   checkedAt: optional(date),
   /** Why the last look failed, in a sentence for people. */
   problem: optional(words),
-  count: whole(0, 100_000),
-  securityCount: whole(0, 100_000),
-  /** The first of them, those for security first. For an image, the one entry is the image. */
-  items: list(
-    object({
-      name: text(200),
-      from: optional(text(100)),
-      to: optional(text(100)),
-      security: optional(flag),
-    }),
-    200,
-  ),
+  /** The version of the system that waits. The `id` names exactly this one. */
+  available: optional(object({ id, from: optional(text(100)), to: text(100) })),
 });
 export type UpdatesReport = ReturnType<typeof updates>;
 
@@ -243,18 +222,14 @@ export const parseReport = object({
   now: date,
   bootId,
   startedAt: date,
-  helperVersion: whole(1),
+  agentVersion: whole(1),
   architecture: oneOf(...architectures),
-  /** For example "Debian GNU/Linux 13 (trixie)". */
+  /** For example "AlmaLinux 10.3". */
   system: text(100),
-  /** Whether the system is made of packages, or is one image. */
-  systemKind: oneOf("packages", "image"),
   disks: list(disk, 200),
   fileSystems: list(fileSystem, 200),
   pools: list(pool, 50),
   updates: optional(updates),
-  /** The version of the Periphery that the helper has started. Missing when there is none. */
-  periphery: optional(text(20, plainVersion)),
   /** Set when the machine needs a restart, with the moment since when. */
   restartNeededSince: optional(date),
   /** The system before the last update, when the machine can go back to it. */
@@ -264,46 +239,26 @@ export const parseReport = object({
 });
 export type Report = ReturnType<typeof parseReport>;
 
-const helperMessages = {
+const agentMessages = {
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),
   /** Every 20 seconds, so that a request can be told from one that was held back on the way. */
   alive: object({ type: oneOf("alive") }),
 };
-export type HelperMessage = ReturnType<
-  (typeof helperMessages)[keyof typeof helperMessages]
+export type AgentMessage = ReturnType<
+  (typeof agentMessages)[keyof typeof agentMessages]
 >;
-export function parseHelperMessage(value: unknown): HelperMessage {
+export function parseAgentMessage(value: unknown): AgentMessage {
   const type = oneOf("report", "job", "alive")(typeOf(value));
-  return helperMessages[type](value);
+  return agentMessages[type](value);
 }
-
-/**
- * What Periphery needs to connect to Komodo. The den sends it once, right after a machine has joined.
- */
-export const parseKomodoAccess: Shape<KomodoAccess> = object({
-  /** Where Core can be reached from the machine. */
-  coreUrl: text(300, /^https?:\/\/[^/\s]+(\/[\w./-]*)?$/),
-  /** The version of Periphery, which is that of Core. */
-  version: text(40, /^\d+\.\d+\.\d+(-[\w.]+)?$/),
-  /** The name of the server in Komodo. */
-  server: machineId,
-  /** Core's public key, so that Periphery accepts no other Core. */
-  corePublicKey: text(100, /^[A-Za-z0-9+/]+=*$/),
-});
-export type KomodoAccess = {
-  coreUrl: string;
-  version: string;
-  server: string;
-  corePublicKey: string;
-};
 
 const denMessages = {
   request: object({
     type: oneOf("request"),
     id,
     /**
-     * The number of the last sealed message that the den had received. The helper refuses the request when
+     * The number of the last sealed message that the den had received. The agent refuses the request when
      * it sent the one after that more than `longestDelayMs` ago.
      */
     after: whole(),
@@ -311,19 +266,12 @@ const denMessages = {
   }),
   /** The den has read everything until here, so the line works. */
   heard: object({ type: oneOf("heard") }),
-  /** Only while a machine joins. Without `access`, `problem` says why apps can't run there. */
-  joined: object({
-    type: oneOf("joined"),
-    name: text(100),
-    access: optional(parseKomodoAccess),
-    problem: optional(words),
-  }),
 };
 export type DenMessage = ReturnType<
   (typeof denMessages)[keyof typeof denMessages]
 >;
 export function parseDenMessage(value: unknown): DenMessage {
-  const type = oneOf("request", "heard", "joined")(typeOf(value));
+  const type = oneOf("request", "heard")(typeOf(value));
   return denMessages[type](value);
 }
 

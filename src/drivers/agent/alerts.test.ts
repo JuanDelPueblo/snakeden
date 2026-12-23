@@ -5,12 +5,12 @@ import { Inbox } from "../../features/notifications/inbox.ts";
 import { Watcher } from "../../features/notifications/watcher.ts";
 import type { DiskReport } from "../../agent/protocol.ts";
 import { alertsOf, withLevels } from "./alerts.ts";
-import { reportOf } from "./fake-helper.ts";
+import { reportOf } from "./fake-agent.ts";
 import { poolsOf } from "./report.ts";
 
 const machine = { id: "home-server", name: "Home server" };
 const finder = () => {
-  const find = alertsOf("helper:home-server", machine);
+  const find = alertsOf("agent:home-server", machine);
   return (change: Parameters<typeof reportOf>[0]) => {
     const report = reportOf(change);
     return find(report, poolsOf(machine.id, report), false);
@@ -32,8 +32,8 @@ test("a failing disk is critical, and stays the same alert", () => {
   };
   const [first] = find(report);
   expect(first).toMatchObject({
-    id: "helper:home-server/failing/disk-1",
-    source: "helper:home-server",
+    id: "agent:home-server/failing/disk-1",
+    source: "agent:home-server",
     machineId: "home-server",
     level: "critical",
     isAboutStorage: true,
@@ -173,7 +173,7 @@ test("one machine has 20 alerts at most, the worst first", () => {
 });
 
 test("a machine that makes up new alerts all the time rings only so often", () => {
-  const source = "helper:home-server";
+  const source = "agent:home-server";
   let now = Date.now();
   const find = alertsOf(source, machine, () => now);
   let rings = 0;

@@ -1,13 +1,13 @@
 /**
  * The words that SnakeDen uses for everything it shows. Drivers translate vendor replies into these
- * types, and nothing outside a driver knows about Komodo, TrueNAS or ntfy.
+ * types, and nothing outside a driver knows about ntfy or GitHub.
  */
 
 /** What a machine can do. Screens check for these, never for a vendor or operating system. */
 export type Capability = "apps" | "storage" | "vms";
 
 export type Machine = {
-  /** Made from the name in the machine list, for example "home-server". */
+  /** Made from its first name, for example "home-server". */
   id: string;
   name: string;
   /** Null until the first answer arrives. */
@@ -17,23 +17,19 @@ export type Machine = {
   /** From 0 to 1. */
   cpuUse?: number;
   memory?: Usage;
-  /** The disks that Komodo can see, the one with the apps first. */
-  disks?: { name: string; usage: Usage }[];
   /** When the machine started, as an ISO date. */
   startedAt?: string;
-  /** It was added here and not in the machine list, so it can also be removed here. */
-  joined?: true;
-  /** What the helper on it says. Missing on a machine without one. */
+  /** Set while it's offline and somebody knows, as an ISO date. */
+  offlineSince?: string;
+  /** What the agent on it says. Missing until the first report. */
   system?: MachineSystem;
-  /** It has no helper but can get one. */
-  canGetHelper?: true;
-  /** It was added here and runs without a place for apps, but another command can give it one. */
-  canGetApps?: true;
+  /** Its agent doesn't answer or lost its key, so another command can set it up again. */
+  canSetUpAgain?: true;
 };
 
 /** What only a program on the machine itself can know. It stays as it was while that is silent. */
 export type MachineSystem = {
-  /** For example "Debian GNU/Linux 13 (trixie)". */
+  /** For example "AlmaLinux 10.3". */
   name: string;
   /** Names one run of the machine, from its start to its end. */
   bootId: string;
@@ -45,31 +41,28 @@ export type MachineSystem = {
     /** Set while there is an alert that it's almost full. */
     level?: Level;
   }[];
-  /** Missing until the helper has looked for the first time. */
+  /** Missing until the agent has looked for the first time. */
   updates?: SystemUpdates;
   /** Since when a restart is needed, as an ISO date. */
   restartNeededSince?: string;
-  /** The whole system is one image, so an update is a new version of it and starts with a restart. */
-  isImage?: true;
   /** The system before the last update, when the machine can go back to it. */
   previous?: { id: string; name: string };
-  /** The den has a newer helper for it. */
-  helperUpdate?: true;
+  /** The den has a newer agent for it. */
+  agentUpdate?: true;
   /** Set while it can't be changed here, for example because two machines use its key. */
   problem?: string;
 };
 
 export type SystemUpdates = {
-  /** Names exactly these updates, so that nobody agrees to others. */
-  id: string;
-  /** ISO date */
+  /** When the last look succeeded, as an ISO date. */
   checkedAt?: string;
   /** Why the last look for updates failed. */
   problem?: string;
-  count: number;
-  securityCount: number;
-  /** The first of them, those for security first. */
-  items: { name: string; from?: string; to?: string; security?: boolean }[];
+  /**
+   * The new version of the system that waits. It gets ready while the machine runs, and starts with a
+   * restart. The `id` names exactly this one, so that nobody agrees to another.
+   */
+  available?: { id: string; from?: string; to: string };
 };
 
 /** A disk as the machine sees it, whether or not it is part of a pool. */
@@ -111,7 +104,7 @@ export type RunState =
   | "unhealthy"
   | "unknown";
 
-/** One Compose project on one machine, whether Komodo calls it a stack, a deployment or a swarm. */
+/** One Compose project on one machine. */
 export type App = {
   /** "<machine id>/<app name>" */
   id: string;
@@ -276,13 +269,6 @@ export type Alert = {
   poolId?: string;
   /** The disk that it is about, one of `MachineSystem.disks`. */
   diskId?: string;
-  /**
-   * Set when a system can't reach the whole machine. While the machine is offline, its own entry takes
-   * the place of this alert, so the words are for when another system still reaches it.
-   */
-  offline?: true;
-  /** Set when other alerts of its source may be missing because nobody could read them yet. */
-  hidesOthers?: true;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
   source: ConnectionId;
@@ -293,7 +279,7 @@ export type Alert = {
   since: string;
 };
 
-/** Something that can be run on demand or on a schedule. Komodo splits these into procedures and actions. */
+/** Something that can be run on demand or on a schedule. */
 export type Automation = {
   id: string;
   name: string;
@@ -335,7 +321,7 @@ export type ConfigSource = {
   problem?: string;
 };
 
-/** "komodo", "ntfy", "truenas:<machine id>" or "helper:<machine id>" */
+/** For example "ntfy" or "agent:<machine id>". */
 export type ConnectionId = string;
 
 /** The state of one system that SnakeDen reads from. */
@@ -397,8 +383,6 @@ export type Operation = {
    * this takes too long.
    */
   problem?: string;
-  /** The den began it itself. An alert says when it fails, so its end is no news. */
-  automatic?: true;
   /** Takes the place of the usual words when it failed only in part. */
   outcome?: string;
 };

@@ -249,11 +249,11 @@ test("an open form survives whatever the den says or doesn't say", async ({
   const zone = field(page, "TZ").first();
   await zone.fill("Etc/UTC");
   const down: Connection = {
-    id: "komodo",
+    id: "sample-apps",
     name: "Apps",
     state: "failed",
     answeredAt: "2026-01-01T00:00:00Z",
-    problem: "Komodo doesn't answer. Check that it's running.",
+    problem: "SnakeDen's program doesn't answer. Check that it's running.",
   };
   await say("/api/events", "state", { connections: [down] });
   await expect(changes(page)).toContainText(

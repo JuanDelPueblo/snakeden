@@ -6,7 +6,7 @@ const app = { id: "home-server/jellyfin" } as App;
 const connection = (
   state: Connection["state"],
   answeredAt?: string,
-): Connection => ({ id: "komodo", name: "Apps", state, answeredAt });
+): Connection => ({ id: "apps", name: "Apps", state, answeredAt });
 const now = new Date().toISOString();
 
 test("a den that has just started doesn't empty the screen", () => {
@@ -31,7 +31,7 @@ test("a system that never answered doesn't leave the screen loading", () => {
 
 test("an alert goes away when its system says so, whatever the others do", () => {
   const alert = (source: string) => ({ id: source, source }) as Alert;
-  const before = { alerts: [alert("komodo"), alert("ntfy")] };
+  const before = { alerts: [alert("apps"), alert("ntfy")] };
   const answered = connection("connected", now);
   for (const state of ["failed", "connecting"] as const) {
     const other = { ...connection(state), id: "ntfy" };

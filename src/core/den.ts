@@ -53,10 +53,7 @@ export function startDen(
   for (const driver of options.drivers) {
     void keepRunning(driver, state, onReport, signal);
   }
-  options.machines.onChange(() => {
-    state.machinesChanged();
-    for (const driver of options.drivers) driver.machinesChanged?.();
-  });
+  options.machines.onChange(() => state.machinesChanged());
   return {
     state,
     operations,

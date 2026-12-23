@@ -342,7 +342,7 @@ test("other changes in Git are shown next to a version, but not the version itse
   state.report("two", { updates: [{ ...update, accepted: true }, other] });
   expect(shown()).toBeUndefined();
   expect(state.findUpdate(films("1.0"), "other")?.undeployed).toBe("c");
-  // It runs, although Komodo didn't note the start.
+  // It runs, although nobody noted the start.
   report("c", { films: "films:1.1" }, "1.1");
   expect(state.read().apps[0]?.updates).toHaveLength(1);
   expect(shown()).toBeUndefined();
@@ -410,14 +410,11 @@ test("settings can be changed only where Git and the app allow it", () => {
   const appFiles = [
     { appId: "home-server/films", files: ["films", "shared"] },
     { appId: "home-server/photos", files: ["shared"] },
-    { appId: "home-server/komodo", files: ["komodo"], locked: true as const },
     // On a machine that isn't in the list, so nobody sees it here.
     { appId: "6b2a0979", files: ["by-hand"] },
     { appId: "home-server/by-hand", files: ["by-hand"] },
   ];
-  const apps = ["films", "photos", "komodo", "by-hand"].map((name) =>
-    app(name),
-  );
+  const apps = ["films", "photos", "by-hand", "new"].map((name) => app(name));
   const open = (state: LiveState) => {
     state.report("one", { connection: connected, apps, appFiles });
     return state
@@ -432,8 +429,8 @@ test("settings can be changed only where Git and the app allow it", () => {
     { file: "films", others: [] },
     { file: "shared", others: ["photos"] },
   ]);
-  expect(state.findFiles(apps[2]!)).toBeUndefined();
-  expect(state.findFiles(apps[3]!)?.files).toEqual([
+  expect(state.findFiles(apps[3]!)).toBeUndefined();
+  expect(state.findFiles(apps[2]!)?.files).toEqual([
     { file: "by-hand", others: ["Another app"] },
   ]);
 });

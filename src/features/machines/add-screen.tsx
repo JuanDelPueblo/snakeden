@@ -28,7 +28,7 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { machinePath } from "@/web/paths.ts";
 
 /**
- * Adds a machine, or gives one from the list what it can't do yet. The address keeps who it is about, so
+ * Adds a machine, or sets one up again. The address keeps who it is about, so
  * that a reload finds the way back. Only the command itself is gone then, because it holds a secret.
  */
 export default function AddMachineScreen() {
@@ -46,7 +46,7 @@ function AddMachine() {
   const problemId = useId();
   const machines = useDen("machines");
   const joined = machines?.find(
-    (one) => one.joined && asked !== "" && one.id === machineIdOf(asked),
+    (one) => asked !== "" && one.id === machineIdOf(asked),
   );
 
   async function submit(event: SubmitEvent) {
@@ -59,15 +59,11 @@ function AddMachine() {
   return (
     <Page
       title="Add machine"
-      description="It has to run Debian."
+      description="It has to run SnakeDen's system."
       back={{ href: "/machines", label: "Machines" }}
     >
       {joined ? (
-        <Done
-          machine={joined}
-          title={`${joined.name} has joined`}
-          appsProblem={invitation?.appsProblem}
-        />
+        <Done machine={joined} title={`${joined.name} has joined`} />
       ) : invitation ? (
         <Command
           invitation={invitation}
@@ -137,10 +133,6 @@ function SetUpMachine({ id }: { id: string }) {
   const machines = useDen("machines");
   const machine = machines?.find((one) => one.id === id);
   const { invitation, problem, pending, invite } = useInvitation();
-  const isForApps = machine?.canGetApps && !machine.canGetHelper;
-  // Once the apps are there, the reason for this page is gone.
-  const [wasForApps, setWasForApps] = useState(false);
-  if (isForApps && !wasForApps) setWasForApps(true);
   if (machines && !machine) {
     return (
       <NotFoundScreen
@@ -152,16 +144,12 @@ function SetUpMachine({ id }: { id: string }) {
   return (
     <Page
       title={machine ? `Set up ${machine.name}` : "Set up machine"}
-      description={
-        wasForApps
-          ? "You can then run apps on it."
-          : "You can then see its disks, install updates and restart it."
-      }
+      description="Its apps and their data stay as they are."
       back={{ href: machinePath(id), label: machine?.name ?? "Machine" }}
     >
       {!machine ? (
         <CardSkeleton cards={1} />
-      ) : machine.system && !machine.canGetHelper && !isForApps ? (
+      ) : !machine.canSetUpAgain ? (
         <Done machine={machine} title={`${machine.name} is set up`} />
       ) : invitation ? (
         <Command
@@ -172,21 +160,15 @@ function SetUpMachine({ id }: { id: string }) {
         />
       ) : (
         <Card className="flex flex-col items-start gap-3 p-4">
-          {machine.canGetHelper || isForApps ? (
-            <>
-              <p>It takes one command on the machine.</p>
-              <Button
-                disabled={pending}
-                focusableWhenDisabled
-                onClick={() => invite({ id })}
-              >
-                {pending && <Spinner />}
-                Get command
-              </Button>
-            </>
-          ) : (
-            <p>{machine.name} can't be set up here.</p>
-          )}
+          <p>It takes one command on the machine.</p>
+          <Button
+            disabled={pending}
+            focusableWhenDisabled
+            onClick={() => invite({ id })}
+          >
+            {pending && <Spinner />}
+            Get command
+          </Button>
           {problem && (
             <div role="alert">
               <ProblemNote>{problem}</ProblemNote>
@@ -244,7 +226,7 @@ function useInvitation() {
 
 /** What to paste on the machine, until it has done so or the time is over. */
 function Command({
-  invitation: { name, command, expiresAt, appsProblem },
+  invitation: { name, command, expiresAt },
   renew,
   problem,
   pending,
@@ -314,11 +296,6 @@ function Command({
               </p>
             </div>
           </div>
-          {appsProblem && (
-            <ProblemNote title={`${name} won't be able to run apps`}>
-              {appsProblem}
-            </ProblemNote>
-          )}
           <p
             role="status"
             className="flex items-center gap-2 border-t pt-4 text-muted-foreground"
@@ -335,11 +312,9 @@ function Command({
 function Done({
   machine: { id, name },
   title,
-  appsProblem,
 }: {
   machine: Machine;
   title: string;
-  appsProblem?: string;
 }) {
   const link = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
@@ -355,11 +330,6 @@ function Done({
         />
         <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
       </p>
-      {appsProblem && (
-        <ProblemNote title={`${name} can't run apps yet`}>
-          {appsProblem}
-        </ProblemNote>
-      )}
       <Link ref={link} href={machinePath(id)} className={buttonVariants()}>
         <span className="truncate">Open {name}</span>
       </Link>

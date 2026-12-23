@@ -15,7 +15,7 @@ import { join } from "node:path";
 const script = readFileSync(join(import.meta.dir, "install.sh"), "utf8");
 let folder: string;
 beforeEach(() => {
-  folder = mkdtempSync(join(tmpdir(), "helper-install-"));
+  folder = mkdtempSync(join(tmpdir(), "agent-install-"));
 });
 afterEach(() => rmSync(folder, { recursive: true }));
 
@@ -63,4 +63,16 @@ test("an interrupted download leaves nothing behind", async () => {
   child.kill("SIGINT");
   expect(await child.exited).toBe(1);
   expect(readdirSync(join(data, "bin"))).toEqual([]);
+});
+
+test("another system is refused in one sentence", async () => {
+  const run = Bun.spawn(
+    ["sh", join(import.meta.dir, "install.sh"), "https://den.example.com", "k"],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  expect(await run.exited).toBe(1);
+  expect(await new Response(run.stdout).text()).toBe("");
+  expect(await new Response(run.stderr).text()).toBe(
+    "This machine doesn't run SnakeDen's system. Install that first.\n",
+  );
 });

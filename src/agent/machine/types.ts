@@ -1,7 +1,7 @@
-import { HelperProblem, type Step } from "../system.ts";
+import { AgentProblem, type Step } from "../system.ts";
 
 /** An error whose message is written for the person who uses SnakeDen. It never holds a secret. */
-export class MachineProblem extends HelperProblem {
+export class MachineProblem extends AgentProblem {
   override name = "MachineProblem";
 }
 

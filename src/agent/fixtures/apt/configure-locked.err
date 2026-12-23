@@ -1,3 +1,0 @@
-dpkg: error: dpkg frontend lock was locked by /usr/bin/python3.13 process with pid 3048
-Note: removing the lock file is always wrong, can damage the locked area
-and the entire system. See <https://wiki.debian.org/Teams/Dpkg/FAQ#db-lock>.

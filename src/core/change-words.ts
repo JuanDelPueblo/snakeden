@@ -23,11 +23,11 @@ const parts: Record<
     what: "the settings",
     at: "of",
   },
-  "install-updates": {
+  "install-update": {
     plain: "install",
     doing: "Installing",
     done: "Installed",
-    what: "updates",
+    what: "the update",
     at: "on",
   },
   "go-back": {
@@ -45,14 +45,7 @@ const parts: Record<
     what: "the apps",
     at: "on",
   },
-  "update-periphery": {
-    plain: "update",
-    doing: "Updating",
-    done: "Updated",
-    what: "Komodo",
-    at: "on",
-  },
-  "update-helper": {
+  "update-agent": {
     plain: "update",
     doing: "Updating",
     done: "Updated",

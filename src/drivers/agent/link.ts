@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Problem } from "../../core/drivers.ts";
 import type {
   DenMessage,
-  HelperMessage,
+  AgentMessage,
   Job,
   Report,
   Request,
@@ -10,10 +10,10 @@ import type {
 import type { Pace } from "./pace.ts";
 import { tidy } from "./report.ts";
 
-/** One open connection to a helper that has proved who it is. */
+/** One open connection to an agent that has proved who it is. */
 export type Line = {
   send: (message: DenMessage) => void;
-  /** How many messages of the helper have arrived. */
+  /** How many messages of the agent have arrived. */
   received: () => number;
   close: () => void;
 };
@@ -35,7 +35,7 @@ type Waiting = {
   /** The line that the request was sent on. Missing when another den sent it. */
   line?: Line;
   sentAt: number;
-  /** Whether the helper has ever named it. */
+  /** Whether the agent has ever named it. */
   known: boolean;
   options: Follow;
   limit: Timer;
@@ -43,13 +43,13 @@ type Waiting = {
   settle: (problem?: Problem) => void;
 };
 
-/** A helper that fails over and over makes a new number each time. */
+/** An agent that fails over and over makes a new number each time. */
 const mostRuns = 100;
 /** As many as a report can have. */
 const mostJobs = 20;
 
 /**
- * What the den has with the helper of one machine. It stays while connections come and go, so that a
+ * What the den has with the agent of one machine. It stays while connections come and go, so that a
  * change survives a lost line.
  */
 export class Link {
@@ -57,12 +57,6 @@ export class Link {
   report: Report | undefined;
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
-  /** The version of Komodo's program that the last update of it couldn't replace. */
-  private stuckOn: string | undefined;
-  /** Komodo's program is being updated, so its version in the report can be either. */
-  isUpdating = false;
-  /** The machine has confirmed that nothing of SnakeDen is left on it. */
-  hasLeft = false;
   /** Aborted when the machine was removed. */
   readonly gone: AbortSignal;
   private readonly ending = new AbortController();
@@ -73,7 +67,7 @@ export class Link {
   private pause: Timer | undefined;
   private readonly waiting = new Map<string, Waiting>();
   private readonly listeners = new Set<(event: "report" | "lost") => void>();
-  /** The processes of the helper that have connected, the last one at the end. */
+  /** The processes of the agent that have connected, the last one at the end. */
   private runs: string[] = [];
   /** When the machine was last heard from another process than before, while it counts as copied. */
   private mixedAt: number | undefined;
@@ -113,7 +107,6 @@ export class Link {
     if (before) this.detach(before);
     before?.close();
     this.line = line;
-    this.hasLeft = false;
     if (run) this.hearRun(run);
   }
 
@@ -128,8 +121,8 @@ export class Link {
     this.tell("lost");
   }
 
-  /** Throws when the helper contradicts itself. */
-  hear(line: Line, message: HelperMessage): void {
+  /** Throws when the agent contradicts itself. */
+  hear(line: Line, message: AgentMessage): void {
     // It may have been on its way when another line took over.
     if (line !== this.line || message.type === "alive") return;
     if (message.type === "job") {
@@ -210,21 +203,6 @@ export class Link {
     line?.close();
     const gone = new Problem(`${this.name} was removed.`, 404);
     for (const one of [...this.waiting.values()]) one.settle(gone);
-  }
-
-  /** Whether Komodo's program on the machine is old and the last try to update it has failed. */
-  get isStuck(): boolean {
-    const { stuckOn } = this;
-    return (
-      stuckOn !== undefined &&
-      (this.isUpdating || this.report?.periphery === stuckOn)
-    );
-  }
-
-  setStuck(version: string | undefined): void {
-    if (version === this.stuckOn) return;
-    this.stuckOn = version;
-    if (this.isReady) this.tell("report");
   }
 
   private stop(): void {

@@ -5,10 +5,7 @@ import { logError } from "./log.ts";
 import type { LiveState } from "./state.ts";
 import type { Operation, TargetKind } from "./types.ts";
 
-export type NewOperation = Pick<
-  Operation,
-  "title" | "action" | "target" | "automatic"
-> & {
+export type NewOperation = Pick<Operation, "title" | "action" | "target"> & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
 };
@@ -46,11 +43,11 @@ export class Operations {
 
   /** Returns at once. The operation goes on by itself and never rejects. */
   start(
-    { title, action, target, automatic, timeoutMs }: NewOperation,
+    { title, action, target, timeoutMs }: NewOperation,
     run: (progress: Progress) => Promise<void>,
   ): Operation {
     const lock = `${target.kind} ${target.id}`;
-    const other = this.running.get(lock) ?? this.updateBelow(target);
+    const other = this.running.get(lock);
     if (other) {
       throw new Problem(
         `"${other.title}" is still running. Try again when it's done.`,
@@ -66,7 +63,6 @@ export class Operations {
       target,
       status: "running",
       steps: [],
-      ...(automatic && { automatic }),
       startedAt: new Date().toISOString(),
     };
     this.save(operation);
@@ -93,18 +89,6 @@ export class Operations {
       this.publish();
     });
     return structuredClone(operation);
-  }
-
-  /** While the program that starts apps on a machine is being replaced, nothing can use it. */
-  private updateBelow({ kind, id }: Operation["target"]) {
-    if (kind === "machine" || kind === "vm") return undefined;
-    return this.running
-      .values()
-      .find(
-        ({ action, target }) =>
-          action === "update-periphery" &&
-          (kind !== "app" || id.startsWith(`${target.id}/`)),
-      );
   }
 
   /** Newest first. `before` is the id of the last operation that the reader already has. */
