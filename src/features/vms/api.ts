@@ -394,7 +394,7 @@ function memoryIn(body: Record<string, unknown>): number {
   const { memory } = body;
   const mebibytes = typeof memory === "number" ? memory * 1024 : Number.NaN;
   if (!Number.isInteger(mebibytes) || mebibytes < 256) {
-    throw new Problem("Give it at least 0.25 GiB of memory.", 400);
+    throw new Problem("Give it at least 0.25 GB of memory.", 400);
   }
   return mebibytes;
 }

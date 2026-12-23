@@ -166,13 +166,13 @@ function appsDriver(
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
       const stop = async () => {
-        progress.step("Stopping");
+        progress.step("Stopping the app");
         await wait(1500);
         setAppState(app, "stopped");
         reportApps();
       };
       const start = async () => {
-        progress.step("Starting");
+        progress.step("Starting the app");
         setAppState(app, "starting");
         reportApps();
         await wait(1500);
@@ -236,6 +236,16 @@ function appsDriver(
             }
           }
           app.updateAvailable = false;
+          const at = new Date().toISOString();
+          app.earlier = [
+            {
+              ...{ id: `earlier-${at}`, at, before: "update" as const },
+              images: app.services.map(({ name, image }) => ({
+                ...{ service: name, image },
+              })),
+            },
+            ...(app.earlier ?? []),
+          ].slice(0, 5);
           homelab.undeployed.delete(app.id);
           homelab.starts.set(app.id, (homelab.starts.get(app.id) ?? 0) + 1);
           for (const service of app.services) {

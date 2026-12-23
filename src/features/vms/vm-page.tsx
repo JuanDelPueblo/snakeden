@@ -99,11 +99,17 @@ export function VmPage({ id }: { id: string }) {
                 disabled={running !== undefined}
               />
             )}
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            <RecentChanges kind="vm" id={id} />
             {canChange && !outdated && (
-              <RemoveCard vm={vm} disabled={running !== undefined} />
+              <RemoveCard
+                vm={vm}
+                machine={machine.name}
+                disabled={running !== undefined}
+              />
             )}
           </div>
-          <RecentChanges kind="vm" id={id} />
         </div>
       )}
     </>

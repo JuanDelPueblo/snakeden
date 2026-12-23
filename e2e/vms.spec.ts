@@ -80,7 +80,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   await expect(page.getByText("192.0.2.77")).toBeVisible({ timeout: 10_000 });
 
   await page.getByRole("link", { name: "Change settings" }).click();
-  await page.getByLabel("Memory in GiB").fill("8");
+  await page.getByLabel("Memory in GB").fill("8");
   await expect(page.getByLabel("Disk in GiB")).toHaveValue("20");
   await page.getByRole("button", { name: "Save settings" }).click();
   await page
@@ -102,9 +102,9 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
 test("the console of a VM takes what somebody types", async ({ page }) => {
   await logIn(page, "/vms/home-server/home-assistant");
   await page.getByRole("link", { name: "Open console" }).click();
-  await expect(title(page, "Console of Home Assistant")).toBeVisible();
+  await expect(title(page, "Home Assistant console")).toBeVisible();
   // The lines are drawn, and a screen reader has them as a list next to that.
-  const screen = page.getByRole("group", { name: "Console of Home Assistant" });
+  const screen = page.getByRole("group", { name: "Home Assistant console" });
   await expect(screen).toContainText("home-assistant login:");
   await page.getByLabel("Type into Home Assistant").press("s");
   await page.keyboard.type("am");
@@ -130,7 +130,7 @@ test("the console says why it's closed, and opens again", async ({ page }) => {
   ).toBeVisible();
   await page.getByRole("button", { name: "Open again" }).click();
   await expect(
-    page.getByRole("group", { name: "Console of Home Assistant" }),
+    page.getByRole("group", { name: "Home Assistant console" }),
   ).toContainText("home-assistant login:");
   await expect(page.getByText("The console is closed")).toBeHidden();
 });

@@ -2,12 +2,43 @@
 # The life of a machine: installed, started, updated, broken, and installed again.
 cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh
 answers="$WORK/answers"; mkdir -p "$answers"
+say "What the installer refuses"
+sudo podman pull --quiet --tls-verify=false "$REGISTRY/$NAME:first"
+truncate -s 1G "$WORK/used.raw"; mkfs.ext4 -q "$WORK/used.raw"
+used="$(sudo losetup --find --show "$WORK/used.raw")"
+# refused NAME TEXT [PODMAN OPTIONS...] -- [OPTIONS...]
+refused() {
+  local name="$1" text="$2" more=(); shift 2
+  while [ "$1" != -- ]; do more+=("$1"); shift; done; shift
+  if sudo podman run --rm --privileged --security-opt label=type:unconfined_t --volume /dev:/dev --volume "$WORK:/keys:ro" "${more[@]}" \
+    "$REGISTRY/$NAME:first" /usr/libexec/snakeden/install --disk "$used" "$@" > "$answers/refused.txt" 2>&1; then fail "The installer takes $name"; fi
+  grep -q "$text" "$answers/refused.txt" || { cat "$answers/refused.txt"; fail "The installer does not say what is wrong with $name"; }
+  result "The installer, with $name" "refuses: $(tail -1 "$answers/refused.txt")"
+}
+key=(--key /keys/key.pub --erase)
+used_before="$(sudo sha256sum "$WORK/used.raw")"
+refused "a private key" 'is the private key' --pid=host -- --key /keys/key --erase
+refused "a container that does not see the computer" 'needs --pid=host' -- "${key[@]}"
+# As with LVM: something that can reach to other disks lies on this one.
+echo "0 100000 linear $used 0" | sudo dmsetup create on-top
+refused "a disk that something else is made of" 'belongs to a RAID' --pid=host -- "${key[@]}"
+sudo dmsetup remove --retry on-top
+[ "$(sudo sha256sum "$WORK/used.raw")" = "$used_before" ] || fail "The installer has changed a disk that it refuses"
+mkdir -p "$WORK/used"; sudo mount "$used" "$WORK/used"
+refused "a disk that the computer has mounted" 'is mounted' --pid=host -- "${key[@]}"
+refused "the same with --keep" 'is mounted' --pid=host -- --keep
+sudo umount "$WORK/used"
+sudo mkswap --quiet "$used"; sudo swapon "$used"
+refused "a disk with swap in use" 'in use' --pid=host -- "${key[@]}"
+sudo swapoff "$used"; sudo losetup --detach "$used"
+
 say "Install the first version on an empty disk"
 tag first
 start=$SECONDS
 install_disk first "$WORK/system.raw"
 result "Installed on an empty disk" "$((SECONDS - start)) seconds"
-truncate -s 4G "$WORK/one.raw" "$WORK/two.raw" "$WORK/three.raw"
+truncate -s 4G "$WORK/one.raw" "$WORK/two.raw" "$WORK/three.raw" "$WORK/four.raw"
+data="$data $(disk "$WORK/four.raw" four)"
 
 say "Start it"
 start=$SECONDS
@@ -52,10 +83,14 @@ say "The tools for the agent"
 on 'set -e; git --version; sops --version; age --version; restic version; rclone version | head -1; btrfs --version; upsd -V; smartctl --version | head -1; incus --version; smbd --version; qemu-ga --version; systemctl is-enabled qemu-guest-agent' 2>&1 | tee "$answers/tools.txt"
 
 make_pool_and_app
+# Some people keep files only in the datasets below the first one, which is mounted nowhere then.
+on 'zpool create -R /mnt -o cachefile=/etc/zfs/zpool.cache -O canmount=off -O mountpoint=/flat flat /dev/disk/by-id/virtio-four; zfs create flat/files; echo here > /mnt/flat/files/note'
+flat() { [ "$(on cat /mnt/flat/files/note)" = here ] && ! on lsattr -d /mnt/flat | grep -q -- '-i-'; }
 
 say "Restart it"
 result "Restart until SSH answers" "$(vm_reboot)"
 healthy 1
+flat || fail "The pool without a folder of its own is not there"
 result "Proof 3, an app is back after a restart with its data on the pool" yes
 
 say "The firewall"
@@ -123,9 +158,10 @@ write_note
 result "Restart into the update until SSH answers" "$(vm_reboot)"
 vm_settled
 healthy 2
-[ "$(kernel)" != "$old_kernel" ] || fail "The kernel is the same"
+[ "$(booted)" != "$old_digest" ] || fail "The update did not start"
 status updated
-result "Proof 4, an update with another kernel" "yes, from $old_kernel to $(kernel)"
+flat || fail "The pool without a folder of its own is not there"
+result "Proof 4, an update" "yes, from the kernel $old_kernel to $(kernel)"
 
 say "Go back by hand, with a pool that is newer than the update"
 on zpool create -R /mnt -o cachefile=/etc/zfs/zpool.cache -O mountpoint=/late late /dev/disk/by-id/virtio-three
@@ -148,6 +184,10 @@ result "A second pool survives going back, and its folder is protected when it i
 say "Install the system again on the same disk"
 identity() { on 'hostname; cat /etc/hostid /etc/machine-id | sha256sum; cat /etc/ssh/ssh_host_*_key.pub'; }
 identity > "$WORK/identity"
+# The newest system on the disk is not always the one that runs.
+on 'echo left > /etc/snakeden/mark'
+on bootc rollback; vm_reboot; healthy 3
+on 'test ! -e /etc/snakeden/mark && echo stays > /etc/snakeden/mark'
 on 'btrfs subvolume list -o /var/lib/snakeden; echo 900 > /etc/snakeden/zfs-memory' | tee "$answers/subvolumes-before.txt"
 vm_stop
 pools_before="$(sudo sha256sum "$WORK/one.raw" "$WORK/two.raw")"
@@ -164,6 +204,8 @@ allow_test_registry
 on 'btrfs subvolume list /sysroot; docker ps -a; zpool status; journalctl -b -u greenboot-healthcheck --no-pager' | tee "$answers/installed-again.txt"
 identity | diff "$WORK/identity" - || fail "The machine is another one now"
 [ "$(arc)" = 900 ] || fail "The settings of the machine are gone"
+[ "$(on cat /etc/snakeden/mark)" = stays ] || fail "The settings are from a version that the machine had left"
+flat || fail "The pool without a folder of its own is not there"
 [ -z "$(on docker ps -aq)" ] || fail "The old system is still there"
 diary_up
 [ "$(diary 'select * from notes')" = before ] || fail "The app on the system disk has lost its data"

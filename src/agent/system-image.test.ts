@@ -157,8 +157,8 @@ test("goes to an older version by its date, stays there, and goes on when asked"
 
   await updater().switchTo("20261212", step);
   expect(steps).toEqual([
-    "Looking for the version of 12 December 2026",
-    "Downloading the version of 12 December 2026",
+    "Looking for the version of December 12, 2026",
+    "Downloading the version of December 12, 2026",
   ]);
   const exact = `${repository}@${digestOf("20261212")}`;
   expect(system.commands).toEqual([`bootc switch --quiet ${exact}`]);
@@ -211,7 +211,7 @@ test("a version that is gone, refused or too old for a pool changes nothing", as
     ["20261222.1", "This machine already runs that version."],
     [
       "20261212",
-      "The version of 12 December 2026 is too old for the pool vault",
+      "The version of December 12, 2026 is too old for the pool vault",
     ],
   ] as const) {
     await expect(updater().switchTo(version, step)).rejects.toThrow(problem);
@@ -363,7 +363,7 @@ test("a date that names another version is refused", async () => {
     freeBytes: async () => free,
   });
   await expect(updater.switchTo("20261222", step)).rejects.toThrow(
-    "The server has another version under the name of 22 December 2026.",
+    "The server has another version under the name of December 22, 2026.",
   );
   expect(system.state.staged).toBeUndefined();
 });

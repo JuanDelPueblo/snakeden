@@ -33,7 +33,7 @@ export function Sizes({
           />
         )}
       </Field>
-      <Field label="Memory in GiB">
+      <Field label="Memory in GB">
         {(props) => (
           <Input
             {...props}

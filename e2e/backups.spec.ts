@@ -62,6 +62,7 @@ test("an app gets its data back from a backup, after a question", async ({
   await incomplete.getByRole("button", { name: "Restore" }).click();
   const question = page.getByRole("alertdialog", { name: `Restore ${name}` });
   await expect(question).toContainText("Also go back to its version from then");
+  await expect(question).toContainText("What it has saved since is gone");
   await question.getByRole("button", { name: "Restore app" }).click();
   await expect(
     page.getByRole("button", { name: "Restore anyway" }),
@@ -104,10 +105,13 @@ test("a single file is found in a backup and restored", async ({
   const question = page.getByRole("alertdialog", {
     name: "Restore IMG_2040.jpg?",
   });
+  await expect(question).toContainText("under another name");
   await question.getByRole("button", { name: "Restore file" }).click();
   await expect(page.getByText(/^It's in IMG_2040.jpg.restored-/)).toBeVisible(
     patience,
   );
+  // The page has said it already.
+  await expect(page.getByText(/^Took/)).toHaveCount(0);
   // Back goes up one folder after the other.
   await page.goBack();
   await expect(title(page, "photos")).toBeVisible();

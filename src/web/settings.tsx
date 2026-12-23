@@ -121,7 +121,7 @@ function ThemePicker() {
       {themes.map(({ value, label, icon }) => (
         <label
           key={value}
-          className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 transition-colors hover:border-input has-checked:border-primary has-checked:bg-accent has-checked:text-accent-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50 [&_svg]:size-4 [&_svg]:shrink-0"
+          className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 transition-colors hover:border-input has-checked:border-primary has-checked:bg-primary/8 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 [&_svg]:size-4 [&_svg]:shrink-0"
         >
           <input
             type="radio"
@@ -144,7 +144,7 @@ function InstallSetting() {
   if (isInstalled()) return null;
   return (
     <Setting
-      title="Install app"
+      title="Install SnakeDen"
       description={
         install
           ? "Opens in its own window, with an icon among your other apps."
@@ -153,7 +153,7 @@ function InstallSetting() {
     >
       {install && (
         <Button variant="outline" onClick={install}>
-          Install app
+          Install SnakeDen
         </Button>
       )}
     </Setting>

@@ -13,6 +13,7 @@ say "Fetch Debian"
 curl -fsSL --retry 5 -o "$WORK/debian.qcow2" "$debian"
 echo "$sum  $WORK/debian.qcow2" | sha512sum --check
 lan_start
+truncate -s 1G "$WORK/other.raw"
 # As small as many rented machines.
 export VM_MEMORY=4096
 
@@ -27,27 +28,48 @@ for firmware in uefi bios; do
     printf 'version: 2\nethernets:\n  card:\n    match: { macaddress: "%s" }\n    addresses: [ 10.0.2.50/24 ]\n    routes: [ { to: 0.0.0.0/0, via: 10.0.2.2 } ]\n    nameservers: { addresses: [ 8.8.8.8 ] }\n' "$den_mac" > "$WORK/network"
     network="--network-config=$WORK/network"
   fi
-  printf '#cloud-config\nhostname: rented\ndisable_root: false\nssh_authorized_keys:\n  - %s\n' "$(cat "$WORK/key.pub")" > "$WORK/user-data"
+  printf '#cloud-config\nhostname: rented\nssh_authorized_keys:\n  - %s\n' "$(cat "$WORK/key.pub")" > "$WORK/user-data"
   cloud-localds $network "$WORK/seed.img" "$WORK/user-data"
   rm -f "$WORK/system.raw"
   qemu-img convert -O raw "$WORK/debian.qcow2" "$WORK/system.raw"; truncate -s 24G "$WORK/system.raw"
   vm_start "replace-$firmware" $(disk "$WORK/system.raw" system) \
-    -drive "if=virtio,format=raw,readonly=on,file=$WORK/seed.img"
+    -drive "if=virtio,format=raw,readonly=on,file=$WORK/seed.img" $(disk "$WORK/other.raw" other)
+  # Debian lets nobody in as root, like at most providers.
+  export VM_USER=debian
   vm_wait
   on 'cloud-init status --wait > /dev/null; cat /etc/os-release | head -1; lsblk -f; df -h /; free -m; ip address; ip route; [ -d /sys/firmware/efi ] && echo UEFI || echo BIOS' | tee "$answers/debian-$firmware.txt"
-  key="$(on cat /etc/ssh/ssh_host_ed25519_key.pub)"
+
+  # Like any real one, it has started more than once. netplan can tell NetworkManager more then.
+  before="$(boot_id)"; on sudo systemctl reboot || true; vm_wait_new_boot "$before" 300
 
   say "Replace it"
   start=$SECONDS
-  on 'apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman' > /dev/null
-  printf "$insecure" | on 'mkdir -p /etc/containers/registries.conf.d; cat > /etc/containers/registries.conf.d/50-test.conf'
+  on 'sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman' > /dev/null
+  printf "$insecure" | on 'sudo mkdir -p /etc/containers/registries.conf.d; sudo tee /etc/containers/registries.conf.d/50-test.conf > /dev/null'
+  replace() {
+    on sudo podman run --rm --privileged --pid=host --network=host "$image:stable" \
+      /usr/libexec/snakeden/replace-linux --karg console=tty0 --karg console=ttyS0,115200n8 "$@" 2>&1
+  }
+  # refused NAME TEXT OPTIONS...: it has to say why, before anything has changed.
+  refused() {
+    local name="$1" text="$2"; shift 2
+    if replace "$@" > "$answers/refused.txt"; then fail "It goes on with $name"; fi
+    grep -q "$text" "$answers/refused.txt" || { cat "$answers/refused.txt"; fail "It does not say what is wrong with $name"; }
+    result "Before anything is replaced ($firmware), $name" "refused: $(tail -1 "$answers/refused.txt" | cut -c1-160)"
+  }
+  this=(--disk /dev/disk/by-id/virtio-system --from "$image:stable")
+  refused "a key that only shows a message" 'Nobody may log in as root' "${this[@]}"
+  on 'cat ~/.ssh/authorized_keys | sudo tee -a /root/.ssh/authorized_keys > /dev/null; sudo cut -c1-60 /root/.ssh/authorized_keys'
+  refused "a disk without the system" 'and not on' --disk /dev/disk/by-id/virtio-other --from "$image:stable"
+  refused "a partition" 'no whole disk' --disk /dev/disk/by-id/virtio-system-part1 --from "$image:stable"
+  refused "a name that cannot be one" 'no name for a machine' "${this[@]}" --name my_server
+  refused "an image that is not there" 'cannot be fetched' --disk /dev/disk/by-id/virtio-system --from "$image:missing"
   before="$(boot_id)"
-  on podman run --rm --privileged --pid=host --network=host "$image:stable" \
-    /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --from "$image:stable" \
-    --karg console=tty0 --karg console=ttyS0,115200n8 2>&1 | tee "$answers/replace-$firmware.txt"
+  replace "${this[@]}" | tee "$answers/replace-$firmware.txt"
+  export VM_USER=root
   # On the way, the small system in memory answers with the same kernel.
   limit=$((SECONDS + 700))
-  until now="$(boot_id)"; [ -n "$now" ] && [ "$now" != "$before" ]; do
+  until now="$(boot_id)"; [[ "$now" =~ ^[0-9a-f-]{36}$ ]] && [ "$now" != "$before" ]; do
     [ "$SECONDS" -lt "$limit" ] || { sudo tail -c 6000 "$WORK/replace-$firmware.log"; fail "SnakeDen does not come"; }
     on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -60; findmnt; free -m' > "$answers/in-memory-$firmware.new" 2> /dev/null && mv "$answers/in-memory-$firmware.new" "$answers/in-memory-$firmware.txt"
     sleep 5
@@ -67,10 +89,10 @@ for firmware in uefi bios; do
   say "Update it"
   tag second
   printf "$insecure" | on 'cat > /etc/containers/registries.conf.d/50-test.conf'
-  old="$(on uname -r)"
+  old="$(booted)"
   on bootc upgrade --quiet
   vm_reboot; vm_settled
-  [ "$(on uname -r)" != "$old" ] || fail "The update did not start"
-  result "Updated and started with $firmware" "$old, then $(on uname -r)"
+  [ "$(booted)" != "$old" ] || fail "The update did not start"
+  result "Updated and started with $firmware" yes
   vm_stop
 done

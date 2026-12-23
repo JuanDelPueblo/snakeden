@@ -306,3 +306,12 @@ test("the settings say when the tokens for Git end", async ({ page }) => {
     page.getByText(/^GITHUB_MACHINES_TOKEN ends on .*20\d\d/),
   ).toBeVisible();
 });
+
+test("without any apps, Home offers to install one", async ({ page }) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  await say("/api/events", "state", { apps: [], bookmarks: [] });
+  await expect(page.getByText("No apps yet")).toBeVisible();
+  await page.getByRole("link", { name: "Install app" }).click();
+  await expect(title(page, "Install app")).toBeVisible();
+});

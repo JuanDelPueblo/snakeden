@@ -289,7 +289,7 @@ const macsOf = ({ config, devices }: Instance) => [
 
 const describe = ({ cpus, memory, disk, autostart }: Vm) => [
   `${cpus} ${cpus === 1 ? "processor" : "processors"} and ${
-    memory % 1024 === 0 ? `${memory / 1024} GiB` : `${memory} MiB`
+    memory % 1024 === 0 ? `${memory / 1024} GB` : `${memory} MB`
   } of memory`,
   `The disk is ${disk}.`,
   autostart
