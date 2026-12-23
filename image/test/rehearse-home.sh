@@ -23,11 +23,6 @@ timed() { local name="$1" start=$SECONDS; shift; "$@"; result "$name" "$((SECOND
 sudo apt-get install -q -y --no-install-recommends smbclient python3-websocket bind9-dnsutils mtools dosfstools aria2 > /dev/null
 more_hosts=("$home_mac,$home")
 
-if [ "$part" = hang ]; then
-  . ./rehearsal/home-hang.sh
-  make_guest prepare_vm; lan_start; at_home; make_home; tn_stop; hang
-  exit
-fi
 if [ "$part" = back ]; then
   make_guest prepare_vm
   lan_start; at_home
