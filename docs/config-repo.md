@@ -129,16 +129,16 @@ Keep these things in mind:
 
 ## app.toml
 
-| Key              | Meaning                                                                                                                                                              |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `updates`        | `"auto"` installs a new version as soon as its checks have passed. `"ask"` waits for you. Default `"ask"`.                                                           |
-| `name`           | The name in SnakeDen. Without it, the label `homepage.name` counts, and then the name of the folder.                                                                 |
-| `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container, not the one of the machine.                      |
-| `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it. |
-| `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).  |
-| `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                             |
-| `[[job]]`        | Something that the app does once and then ends, see below                                                                                                            |
-| `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                  |
+| Key              | Meaning                                                                                                                                                                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updates`        | `"auto"` installs a new version as soon as its checks have passed. `"ask"` waits for you. Default `"ask"`.                                                                                                                                   |
+| `name`           | The name in SnakeDen. Without it, the label `homepage.name` counts, and then the name of the folder.                                                                                                                                         |
+| `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container, not the one of the machine. `[]` keeps them closed on purpose: only devices in Tailscale reach the published ports then. |
+| `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it.                                                                         |
+| `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).                                                                          |
+| `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                     |
+| `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                    |
+| `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                          |
 
 A job is a service in the Compose file that doesn't start with the app:
 

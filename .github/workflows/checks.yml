@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, app-installs]
   pull_request:
 
 permissions:
@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [btrfs, copies, kills, den]
+        part: [btrfs, copies, kills, den, setup]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,7 +74,7 @@ jobs:
           sudo docker cp "$id:/usr/local/bin/sops" /usr/local/bin/sops
           docker rm "$id"
       - name: Run apps, break them and kill the agent
-        if: matrix.part != 'den'
+        if: matrix.part != 'den' && matrix.part != 'setup'
         env:
           PART: ${{ matrix.part }}
         run: >
@@ -83,6 +83,12 @@ jobs:
       - name: Run apps from a den
         if: matrix.part == 'den'
         run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.docker.test.ts
+      - name: Set up a first machine, with Docker pretended
+        if: matrix.part == 'setup'
+        run: sudo env "PATH=$PATH" bun test src/agent/setup/whole-setup.test.ts
+      - name: Set up a first machine
+        if: matrix.part == 'setup'
+        run: sudo env "PATH=$PATH" bun scripts/setup-test.ts
       - name: Encrypt with SOPS, install apps and restore a backup from a den
         if: matrix.part == 'den'
         run: >
@@ -181,8 +187,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The same number as in the version of the image, so every machine can tell which program is newer.
-      - run: docker build --build-arg "AGENT_VERSION=$GITHUB_RUN_NUMBER" --tag "$IMAGE" .
+      # `snakeden setup` in the image installs a den of this version. The last number is also the version of
+      # the program for the machines, so every machine can tell which one is newer.
+      - run: >
+          docker build --tag "$IMAGE"
+          --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}"
+          --build-arg "SNAKEDEN_COMMIT=${{ github.sha }}" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE

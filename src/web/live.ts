@@ -35,6 +35,8 @@ let live: Live = {
 /** What the den sent, and what screens see of it. */
 let sent: Partial<DenState> = stored?.state ?? {};
 let shown: Partial<DenState> = sent;
+/** The lists that had something in them since the stream was opened. When one gets empty, all is gone. */
+const filled = new Set<string>();
 
 let stream: EventSource | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -85,6 +87,8 @@ export function connect() {
   if (live.connected) update({ connected: false });
   const current = new EventSource("/api/events");
   stream = current;
+  // It may be another den by now, which has just started.
+  filled.clear();
   aliveAt = Date.now();
 
   current.addEventListener("open", () => {
@@ -124,7 +128,10 @@ function heard() {
 
 function receive(change: Partial<DenState>) {
   sent = { ...sent, ...keepSame(change, sent) };
-  shown = keepKnown(sent, shown);
+  shown = keepKnown(sent, shown, filled);
+  for (const [key, value] of Object.entries(change)) {
+    if (Array.isArray(value) && value.length > 0) filled.add(key);
+  }
   heard();
   storeSoon();
 }
@@ -151,11 +158,13 @@ export function keepSame(
 
 /**
  * A den that has just started sends empty lists for the systems that haven't answered yet. Such a
- * list doesn't mean that there is nothing, so what was known before stays.
+ * list doesn't mean that there is nothing, so what was known before stays. Those that `filled` names had
+ * something in them, so there it does.
  */
 export function keepKnown(
   next: Partial<DenState>,
   before: Partial<DenState>,
+  filled: ReadonlySet<string> = new Set(),
 ): Partial<DenState> {
   const { connections = [] } = next;
   if (connections.every(({ answeredAt }) => answeredAt)) return next;
@@ -173,6 +182,8 @@ export function keepKnown(
     Array.isArray(value) && value.length === 0;
   for (const key of Object.keys(next) as (keyof DenState)[]) {
     if (!isEmpty(next[key])) continue;
+    // Which alerts are over is known above, for each system.
+    if (key !== "alerts" && filled.has(key)) continue;
     if ((last[key] && !isEmpty(last[key])) || waiting) {
       Object.assign(known, { [key]: last[key] });
     }

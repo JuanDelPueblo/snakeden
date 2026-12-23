@@ -1,12 +1,13 @@
 /**
  * Builds the program that runs on machines, for each processor, into `dist/agent`. With the private
  * release key in AGENT_RELEASE_KEY, it also signs them, so that machines can update by themselves.
- * AGENT_VERSION is the number of the build. A machine takes a program only when its number is higher.
+ * SNAKEDEN_VERSION is the version of the image, and its last number becomes that of the program. A machine
+ * takes a program only when its number is higher.
  *
  * bun scripts/build-agent.ts [--only x64]
  * bun scripts/build-agent.ts new-key
  */
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -93,10 +94,11 @@ async function build(only: string | undefined): Promise<void> {
       `Built the agent for ${architecture}, version ${version}, ${megabytes} MB, ${signer ? "signed" : "not signed"}`,
     );
   }
-  await copyFile(
-    join(root, "src/agent/install.sh"),
-    join(output, "install.sh"),
-  );
+  const script = await Bun.file(join(root, "src/agent/install.sh")).text();
+  // With it, the script knows when the program on a machine is the right one already.
+  const ready = script.replace(/^wanted=''$/m, `wanted='snakeden ${version}'`);
+  if (ready === script) fail("Couldn't find the place for the version.");
+  await Bun.write(join(output, "install.sh"), ready);
   await Bun.write(
     join(output, "releases.json"),
     `${JSON.stringify({ version, programs }, null, 2)}\n`,
@@ -111,9 +113,19 @@ async function compile(
   const target =
     architecture === "x64" ? "bun-linux-x64-baseline" : "bun-linux-arm64";
   const outfile = join(output, `snakeden-${architecture}`);
+  // `snakeden setup` starts the den of this version. A build without them can only be told which one.
+  const { SNAKEDEN_VERSION, SNAKEDEN_COMMIT } = process.env;
   await Bun.build({
     entrypoints: [join(root, "src/agent/main.ts")],
-    define: { "process.env.AGENT_VERSION": `"${version}"` },
+    define: {
+      "process.env.AGENT_VERSION": `"${version}"`,
+      ...(SNAKEDEN_VERSION && {
+        SNAKEDEN_VERSION: JSON.stringify(SNAKEDEN_VERSION),
+      }),
+      ...(SNAKEDEN_COMMIT && {
+        SNAKEDEN_COMMIT: JSON.stringify(SNAKEDEN_COMMIT),
+      }),
+    },
     // Not minified, because the log shows the lines around an error.
     compile: {
       target,
@@ -137,11 +149,10 @@ async function compile(
 
 /** The number of the build. Without one, as on a computer of a developer, it's 1. */
 function readVersion(): number {
-  const text = process.env.AGENT_VERSION?.trim() || "1";
-  if (!/^[1-9]\d{0,8}$/.test(text)) {
-    fail("AGENT_VERSION must be a whole number.");
-  }
-  return Number(text);
+  const version = process.env.SNAKEDEN_VERSION || "0.1.1";
+  const number = Number(/^\d+\.\d+\.(\d{1,9})$/.exec(version)?.[1]);
+  if (!(number > 0)) fail("SNAKEDEN_VERSION must look like 0.1.123.");
+  return number;
 }
 
 /** Undefined without a key, as in a build for a pull request. */

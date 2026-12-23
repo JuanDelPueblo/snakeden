@@ -17,8 +17,7 @@ test("only what isn't done is planned and applied, and a second run does nothing
     pretendStep("two", { done: false }),
   ];
   const planned = await plan(steps);
-  expect(planned.map(({ step }) => step.title)).toEqual(["Do two"]);
-  expect(planned[0]!.sentences).toEqual(["Change two"]);
+  expect(planned).toEqual(["Change two"]);
 
   const lines: string[] = [];
   expect(await apply(steps, (line) => lines.push(line))).toBe(true);

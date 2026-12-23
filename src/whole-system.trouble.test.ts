@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { join } from "node:path";
+import { chmodSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { AgentMessage } from "./agent/protocol.ts";
 import { newNonce } from "./agent/seal.ts";
 import { addressesOf, Store } from "./agent/store.ts";
@@ -382,4 +383,36 @@ test("too many secrets at once are refused with a reason", async () => {
     "the use of memory",
   );
   expect(used).toBe(true);
+}, 40_000);
+
+test("a test that waits in vain says for what, and a busy disk isn't a reason", async () => {
+  const files = { ...machine, ...app("wiki", "wiki:1.0.0") };
+  const environment: Record<string, string> = {};
+  system = await wholeSystem(files, { environment });
+  // As on a computer whose disk still writes what was there before.
+  writeFileSync(join(system.folder, "sync"), "#!/bin/sh\nsleep 60\n");
+  chmodSync(join(system.folder, "sync"), 0o755);
+  environment.PATH = `${system.folder}${delimiter}${process.env.PATH}`;
+  await system.join();
+  system.startAgent();
+  await installAll();
+
+  const goOn = system.holdDocker();
+  const id = `${machineId}/wiki`;
+  const change = await system.begin("/api/apps/action", {
+    ...{ id, action: "restart" },
+  });
+  await system.until((state) => system.app("wiki")(state)?.isBusy, "the start");
+  const { message } = await system
+    .until(() => false, "a wonder", 100)
+    .then(
+      () => new Error("It came."),
+      (error: Error) => error,
+    );
+  expect(message).toStartWith("Not in time: a wonder.");
+  expect(message).toContain('held by ["wait"]');
+  expect(message).toContain('"kind":"app-action"');
+  expect(message).toContain("test-service.ts");
+  goOn();
+  expect((await system.endOf(change)).status).toBe("succeeded");
 }, 40_000);
