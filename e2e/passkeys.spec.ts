@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, logIn, test, title } from "./app.ts";
 
@@ -60,6 +61,14 @@ async function choose(page: Page, name: string, action: string) {
 const button = (page: Page) =>
   page.getByRole("button", { name: "Use passkey" });
 
+async function checkAccess(page: Page) {
+  await page.evaluate(() =>
+    Promise.allSettled(document.getAnimations().map((one) => one.finished)),
+  );
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations.map(({ id }) => id)).toEqual([]);
+}
+
 // Both sizes share one den, so each has a name of its own.
 const nameFor = (what: string) => `${what} of ${test.info().project.name}`;
 
@@ -78,6 +87,7 @@ test("a passkey is added, renamed, used and removed", async ({ page }) => {
   await dialog.getByLabel("Password").fill("wrong");
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("alert")).toContainText("isn't right");
+  await checkAccess(page);
   expect(await credentials()).toHaveLength(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
@@ -102,7 +112,11 @@ test("a passkey is added, renamed, used and removed", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(login(page).getByText(better)).toBeVisible();
 
+  await checkAccess(page);
+
   await page.getByRole("button", { name: "Log out" }).click();
+  await expect(button(page)).toBeVisible();
+  await checkAccess(page);
   await button(page).click();
   await expect(title(page, "Settings")).toBeVisible();
   await expect(
