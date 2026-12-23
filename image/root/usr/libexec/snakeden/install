@@ -139,9 +139,8 @@ bootc install to-filesystem --generic-image --skip-finalize --skip-fetch-check "
 
 etc="$(echo "$root"/ostree/deploy/default/deploy/*.0/etc)"; var="$root/ostree/deploy/default/var"
 uuid="$(blkid --match-tag UUID --output value "$(part snakeden-system)")"
-# With "nofail", somebody can still log in when one of them can't be mounted.
+# With "nofail", somebody can still log in when it can't be mounted.
 line="UUID=$uuid /var/lib/snakeden btrfs subvol=snakeden,noatime,nofail 0 0"
-sed -i -E 's|^([^#]\S*\s+/boot\s+\S+\s+)(\S+)|\1\2,nofail|' "$etc/fstab"
 if [ -n "$keep" ]; then
   # Other disks stay in the list. The lines for this one are new.
   if [ -e "$saved/fstab" ]; then

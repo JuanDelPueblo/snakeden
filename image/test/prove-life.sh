@@ -129,7 +129,7 @@ on zpool create -R /mnt -o cachefile=/etc/zfs/zpool.cache -O mountpoint=/late la
 on bootc rollback; status rollback-queued
 write_note; vm_reboot; healthy 3
 [ "$(booted)" = "$old_digest" ] || fail "It did not go back"
-on mountpoint /mnt/late || fail "The machine has forgotten a pool"
+on mountpoint /mnt/late || { on 'journalctl -b -1 --no-pager -u snakeden-guard-pools | tail -5; journalctl -b --no-pager -u snakeden-recall-pools -u zfs-import-cache -u zfs-mount; ls -la --time-style=full-iso /etc/zfs /var/lib/snakeden; zpool list'; fail "The machine has forgotten a pool"; }
 status rolled-back
 result "Proof 5a, going back by hand" yes
 on bootc upgrade 2>&1 | tail -3; vm_reboot; healthy 3

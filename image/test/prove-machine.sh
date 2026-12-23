@@ -54,16 +54,16 @@ echo "SHARE_PASSWORD_SAM=$password" | on 'umask 077; cat > /root/config/secrets.
 # network goes away meanwhile, and prints what it answered.
 agent() {
   local name="agent-$1-$SECONDS" limit=$((SECONDS + 900))
-  on "systemd-run --quiet --unit $name -p StandardOutput=file:/root/$name.json -p StandardError=file:/root/$name.err /var/lib/snakeden/bin/machine $*"
+  on "systemd-run --quiet --unit $name -p StandardOutput=file:/run/$name.json -p StandardError=file:/run/$name.err /var/lib/snakeden/bin/machine $*"
   while :; do
     case "$(on systemctl is-active "$name" 2> /dev/null || true)" in
       inactive | failed) break ;;
     esac
-    [ "$SECONDS" -lt "$limit" ] || { on "cat /root/$name.err"; fail "The agent does not finish: $1"; }
+    [ "$SECONDS" -lt "$limit" ] || { on "cat /run/$name.err"; fail "The agent does not finish: $1"; }
     sleep 2
   done
-  on "cat /root/$name.err" >&2
-  on "cat /root/$name.json" | tee "$answers/$name.json"
+  on "cat /run/$name.err" >&2
+  on "cat /run/$name.json" | tee "$answers/$name.json"
 }
 nothing_differs() {
   local found; found="$(agent look)"
