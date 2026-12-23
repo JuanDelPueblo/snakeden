@@ -43,7 +43,11 @@ tn_stop() {
 tn_install() {
   local password try file="$1"; shift
   password="$(openssl rand -hex 16)"; tn_password="$password"
-  curl -fsS --retry 5 -o "$WORK/truenas.iso" "$TN_ISO"
+  # One connection can be so slow that this takes half an hour.
+  if [ ! -f "$WORK/truenas.iso" ]; then
+    sudo apt-get install -q -y --no-install-recommends aria2 > /dev/null
+    aria2c --quiet --max-connection-per-server=8 --split=8 --max-tries=5 --dir="$WORK" --out=truenas.iso "$TN_ISO"
+  fi
   echo "$TN_SHA256  $WORK/truenas.iso" | sha256sum --check
   # Sometimes the installer doesn't find the partitions that it has just made.
   for try in 1 2 3; do
@@ -56,7 +60,6 @@ tn_install() {
   done
   # The installer has closed its pool, so nothing is lost by switching it off.
   sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")"; sleep 3
-  rm "$WORK/truenas.iso"
   tn_start truenas-first $(disk "$file" system) "$@"
   python3 "$HERE/truenas-call.py" open "$password" "$WORK/key.pub"
   tn_wait

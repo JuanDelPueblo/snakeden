@@ -238,6 +238,8 @@ vm_at_home() {
   [ "$(in_vm cat /home/sam/Projects/den/now.txt)" = "$1" ] || { in_vm 'mount; journalctl -b --no-pager | grep -iE "nfs|mount" | tail'; on 'exportfs -v; systemctl status nfs-server --no-pager'; denials; fail "$1: the virtual machine does not see its folder"; }
   in_vm "su sam -s /bin/sh -c 'echo $1 > /home/sam/Projects/den/vm-now.txt'" || fail "$1: the virtual machine cannot write into its folder"
 }
+# Making the disk of the virtual machine must not hide a folder that has the same name.
+folder_at_home() { [ "$(on cat /mnt/ignis/vms/note.txt)" = 'do not hide me' ] || { on 'zfs list -o name,mounted,canmount,mountpoint -r ignis; ls -la /mnt/ignis/vms'; fail "$1: the files in a folder are hidden by a dataset"; }; }
 owners_at_home() {
   on 'cd /mnt/terra; stat -c "%u:%g:%a %n" media/films/from-pc.txt projects/den/now.txt projects/den/vm-now.txt' | tee "$answers/owners.txt"
   [ "$(cut -d: -f1,2 "$answers/owners.txt" | sort -u)" = 1000:100 ] || fail "$1: new files have the wrong owner"
@@ -246,7 +248,7 @@ den_at_home() { den_shows '[.machines[] | select(.online)] | length == 2' 120; }
 everything_at_home_works() {
   say "$1: look at everything, from a PC, from the virtual machine and in the apps"
   local part before=${#broken[@]}
-  for part in apps names films shares files vm owners den; do try "${part}_at_home" "$1"; done
+  for part in apps names films shares files vm folder owners den; do try "${part}_at_home" "$1"; done
   denials > /dev/null
   [ "${#broken[@]}" != "$before" ] || result "$1: names, web addresses, apps, shares, the export and the virtual machine work" yes
 }

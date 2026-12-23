@@ -111,6 +111,8 @@ make_home() {
 
   say "The data of apps"
   tn 'cd /mnt/ignis/apps; mkdir -p dns films/uploads files
+    # A plain folder with the name that the dataset for the virtual machine gets later.
+    mkdir /mnt/ignis/vms; echo "do not hide me" > /mnt/ignis/vms/note.txt
     python3 - <<PY
 import sqlite3
 films = sqlite3.connect("films/notes.sqlite")
@@ -157,7 +159,7 @@ truenas_works() {
 inventory='
   zfs get -H -p -o name,property,value guid,volsize -t filesystem,volume,snapshot -r ignis terra | sort
   cd /mnt; find ignis terra -type f -print0 | sort -z | xargs -0 sha256sum
-  find ignis terra -printf "%U:%G:%m %p\n" | sort -k2
+  find ignis terra -printf "%s %U:%G %m %p\n" | sort -k4
 '
 # leave_truenas: what the owner does in TrueNAS on the day, before the installation.
 leave_truenas() {
