@@ -31,3 +31,9 @@ export function generateVAPIDKeys() {
 export const generateRequestDetails = ({ endpoint }: { endpoint: string }) => ({
   ...{ endpoint, headers: {}, body: null },
 });
+
+/** `node:zlib`. Nothing in the page asks for a zipped answer. */
+export const constants = {};
+export function createGzip(): never {
+  throw new Error("The demo doesn't zip anything.");
+}

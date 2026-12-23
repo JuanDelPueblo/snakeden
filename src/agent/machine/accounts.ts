@@ -55,7 +55,7 @@ export async function lookAtAccounts(
     } else {
       found.changes.push({
         title: `Add the group ${name}`,
-        details: [`It has the number ${gid}.`],
+        details: [`The number of the group is ${gid}.`],
         make: async () => {
           await must(
             run,
@@ -122,7 +122,10 @@ function addUser(
 ): Planned {
   return {
     title: `Add the user ${name}`,
-    details: [`It has the number ${uid}.`, groupsText([main, ...others])],
+    details: [
+      `The number of the user is ${uid}.`,
+      groupsText([main, ...others]),
+    ],
     make: async () => {
       await must(
         run,
@@ -141,7 +144,7 @@ function addUser(
 
 const groupsText = ([main, ...others]: string[]) =>
   others.length > 0
-    ? `Its files belong to the group ${main}. It's also in ${others.join(", ")}.`
+    ? `Its files belong to the group ${main}. Also in ${others.join(", ")}.`
     : `Its files belong to the group ${main}.`;
 
 const numberDiffers = (

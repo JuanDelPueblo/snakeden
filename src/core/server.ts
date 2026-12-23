@@ -132,8 +132,10 @@ export function serveDen(
     },
     "/api/events": {
       GET: (request) =>
-        eventStream(request, (send) =>
-          den.state.subscribe((json) => send("state", json)),
+        eventStream(
+          request,
+          (send) => den.state.subscribe((json) => send("state", json)),
+          { zip: true },
         ),
     },
   };

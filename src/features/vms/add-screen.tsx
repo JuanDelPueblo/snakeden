@@ -146,10 +146,10 @@ function NewVm({
 
   return (
     <form onSubmit={save} className="flex flex-col gap-4">
-      <SectionCard title="What should it start with?">
+      <SectionCard title="Start with">
         <div
           role="radiogroup"
-          aria-label="What should it start with?"
+          aria-label="Start with"
           className="grid gap-2 @lg:grid-cols-2"
         >
           <OptionCard

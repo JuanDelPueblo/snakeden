@@ -1,3 +1,4 @@
+import { sampleLoads } from "./loads.ts";
 import {
   type AppsDriver,
   type DescribeImage,
@@ -19,7 +20,7 @@ import type { Api } from "../../core/http.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
-import type { App, AppAction, LogLine, Machine } from "../../core/types.ts";
+import type { App, AppAction, LogLine } from "../../core/types.ts";
 import {
   automationsIn,
   describeIn,
@@ -234,6 +235,7 @@ function appsDriver(
         })),
         alerts: homelab.alerts,
         bookmarks: homelab.bookmarks,
+        loads: sampleLoads(homelab),
       });
       reportApps();
       reportAutomations();
@@ -241,8 +243,7 @@ function appsDriver(
 
       while (!signal.aborted) {
         await wait(2000);
-        for (const machine of homelab.machines) drift(machine);
-        reportMachines();
+        report({ loads: sampleLoads(homelab) });
       }
     },
 
@@ -617,27 +618,6 @@ function storageDriver(
       }
     },
   };
-}
-
-function drift(machine: Machine): void {
-  if (!machine.online) return;
-  if (machine.cpuUse !== undefined) {
-    // Now and then something needs the processor for a moment.
-    const goal = Math.random() < 0.08 ? 0.8 : 0.12;
-    const next =
-      machine.cpuUse +
-      (goal - machine.cpuUse) * 0.25 +
-      (Math.random() - 0.5) * 0.06;
-    machine.cpuUse = Number(clamp(next, 0.01, 0.98).toFixed(3));
-  }
-  if (machine.memory) {
-    const { usedBytes, totalBytes } = machine.memory;
-    const next = usedBytes + (Math.random() - 0.5) * 0.01 * totalBytes;
-    machine.memory = {
-      totalBytes,
-      usedBytes: Math.round(clamp(next, 0.3 * totalBytes, 0.85 * totalBytes)),
-    };
-  }
 }
 
 function clamp(value: number, low: number, high: number): number {

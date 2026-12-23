@@ -110,7 +110,7 @@ test("a new machine becomes what its file says, and then nothing differs", async
     "Add the group family",
     "Add the group media",
     "Add the user sam",
-    "Keep earlier states of tank/photos",
+    "Keep snapshots of tank/photos",
     "Let sam open shares",
     "Change the shares for computers",
     "Turn on file sharing for computers",

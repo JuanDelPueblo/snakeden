@@ -162,7 +162,7 @@ These are about the machine itself:
 | `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                                                  |
 | `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                                       |
 | `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                                     |
-| `undo-vm`         | The name of a VM, one of its earlier states     | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                                                 |
+| `undo-vm`         | The name of a VM, one of its snapshots          | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                                                 |
 | `delete-vm-state` | The same                                        | Deletes that state                                                                                                                                            |
 | `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it.                      |
 | `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                                       |
@@ -203,15 +203,31 @@ A value for `seal-secrets` or `seal-backup` is in no job, no log and no message 
 
 The agent sends the state of all apps when something has changed, once a second at most: what runs, what Git has that isn't installed, the earlier states, and the last changes. It asks Git every ten minutes, and when the den wants to know. A long difference between files is left out when the message would be larger than 512 KB.
 
-Every 30 seconds, it also sends how much memory and processor each app needs.
-
 Logs share the line with everything else. The agent waits when the line is full, and drops the oldest lines when more than 2 MB wait. The reader sees how many are missing.
 
 The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour. Every 15 minutes, it also asks the repos that automations wait for.
 
+### How busy the machine is
+
+Every ten seconds, the agent sends how many threads of the processor are busy and how much memory is in use, for the machine and for each app and VM that runs. It does so only while a den is connected. `src/agent/usage.ts` reads all of it from files of Linux and starts no program:
+
+| Part    | Processor                                  | Memory                                                                                                    |
+| ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Machine | `/proc/stat`, without waiting for disks    | `MemTotal` minus `MemAvailable` in `/proc/meminfo`, minus the cache of ZFS above the least that ZFS keeps |
+| App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                        |
+| VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once             |
+
+A part of that cache, such as what ZFS knows about files, is in lists of Linux, and `MemAvailable` may count it as free already. Linux doesn't say how much of these lists belongs to ZFS. So the agent takes off only what surely isn't counted yet, and says too much rather than too little. With 400,000 small files on a pool, that was 1 GB of 9 GB, at most as much as Linux says itself.
+
+Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
+
+The den keeps the last values in memory and never in its database. In the live state they are in `loads`, apart from machines and apps. An open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 30 kB a minute, or 3 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs.
+
+For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots, the system or space that is only reserved. The rest are files. An entry for an app, for the disk of a VM or for one dataset names it. The den compares that with the apps, VMs and shares of the machine, so the entry leads to the right page.
+
 ### Reports about the machine itself
 
-One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. If Pi-hole runs here, it says whether that answers and which names it lacks. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
+One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the snapshots of folders that it keeps, its UPS and its VMs. If Pi-hole runs here, it says whether that answers and which names it lacks. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
 
 ### Reports about backups
 
@@ -221,7 +237,7 @@ Another message has the state of each target and what is copied where. It also n
 
 The agent compares the machine with its `machine.toml` each time that it has asked Git. The differences appear under "Config changes" next to those of its apps, and "Apply changes" makes them first, because an app can need a pool. One that fails doesn't keep the others from being made. The page of the machine shows what went wrong until it has worked.
 
-Nothing new from Git happens without a person. What somebody has agreed to once, the agent looks after by itself: every five minutes it puts back what is missing, for example a share after its pool is there again. It also keeps the earlier states of folders and starts the check of a pool for damage once a month. It never changes the network by itself.
+Nothing new from Git happens without a person. What somebody has agreed to once, the agent looks after by itself: every five minutes it puts back what is missing, for example a share after its pool is there again. It also takes the snapshots of folders and starts the check of a pool for damage once a month. It never changes the network by itself.
 
 The file and its secrets come from the copy of the config repo on the machine. So all of this works without the den and without a network.
 
@@ -243,6 +259,10 @@ Each person of a share can change files or only read. Samba looks at that only w
 
 The rights of the files count too. New files belong to the group of the person who makes them, and that group can change them. Nobody can write into a folder whose group can't, whatever the share says.
 
+Over NFS, a folder is open for addresses and networks, without a password. Whoever has such an address can open it, so name single computers where you can. The firewall lets everything in over Tailscale, so the Tailscale address of a laptop works as a client too. The laptop then uses the Tailscale address of the machine. The list of exports has the address that the machine sees, which isn't the one of the laptop when a subnet router is in between.
+
+Files that come over NFS belong to the user of the export, whoever saves them. A desktop can have another number for its own user. Its file manager then shows another owner, and everything still works, because the machine decides. The page of the share has the commands for Linux, from `src/features/storage/nfs-mount.ts`. On a desktop, programs wait for several minutes when the machine is away and then get an error, and a file that is being saved can be incomplete then. On a server, they wait.
+
 An agent refuses a `machine.toml` that has something newer than it knows. `machineFormat` in `src/config/machine.ts` goes up with each such addition. The den then asks for an update of the agent before it changes anything there.
 
 ### New VMs
@@ -251,15 +271,21 @@ A new VM gets a new ZFS volume, `<pool>/vms/<name>`. If there is no dataset `<po
 
 The systems to choose from are in `src/config/vm-images.ts`. All are the official images for clouds. The agent downloads the newest one together with the list of checksums from the project itself, and keeps it for the next VM. At the first start, [cloud-init](https://cloud-init.io) in the image makes the user with your SSH key and the right to use `sudo`. It reads that from a small second disk, which `src/agent/machine/seed.ts` makes. Nobody can sign in with a password.
 
-The page of a VM shows its address once the VM has spoken with the machine, or when the Incus agent runs in it.
+### The network of a VM
+
+The page of a VM shows each network card with its addresses, its MAC address and the bridge or network that it's connected to. The bridge of `[network]` leads into the network at home. Any other network is inside of the machine.
+
+With the [Incus agent](https://linuxcontainers.org/incus/docs/main/howto/instances_create/#install-the-incus-agent-into-virtual-machine-instances) in the VM, Incus knows all of its interfaces. `src/agent/machine/vm-network.ts` puts the addresses of the card at home first. A bridge or a VLAN that the VM has made on a card counts to the card. An interface of Tailscale or a VPN comes after the cards, and those between containers in the VM are left out. Without the Incus agent, the machine only knows addresses that it has heard from. The address that a VM had last is kept for as long as its card stays the same, and the page shows it while the VM is off.
+
+What a card receives and sends comes from the counters of Linux for the other end of its cable, together with [how busy the machine is](#how-busy-the-machine-is). They begin at zero when the VM starts.
 
 The console is the text console of the VM. Systems from the list have one. An installer that only shows a picture can't be used in the app, because that needs a viewer for SPICE in the browser, which is a large program of its own. Each VM has one console at a time, and the newest takes the place of the one before. It ends when you log out, when the password changes, or when the passkey that you logged in with is removed.
 
-### Earlier states of a VM
+### Snapshots of a VM
 
-An earlier state is a ZFS snapshot of the disk. It is on the same disks, so it's no backup. If the VM runs while you save, the state is like the disk after a power failure, which every current system can start from.
+A snapshot has the disk as it was. It is on the same disks, so it's no backup. If the VM runs meanwhile, the snapshot is like the disk after a power failure, which every current system can start from.
 
-A VM can have 50, and the one that is saved before going back always has a place. To go back, the agent makes sure that no other VM runs on this disk, shuts the VM down, saves how it is now, and writes the blocks that differ. `zfs rollback` would be faster, but it deletes every newer state. A clone would be another volume, and [the copies on another pool](backups.md#disks-of-vms) couldn't go on. If the power fails in the middle, the VM stays off until you go back again.
+A VM can have 50, and the one that is saved before going back always has a place. To go back, the agent makes sure that no other VM runs on this disk, shuts the VM down, takes a snapshot of now, and writes the blocks that differ. `zfs rollback` would be faster, but it deletes every newer snapshot. A clone would be another volume, and [the copies on another pool](backups.md#disks-of-vms) couldn't go on. If the power fails in the middle, the VM stays off until you go back again.
 
 ### A change of the network
 
@@ -281,28 +307,28 @@ The agent writes down when it is told to end. If that is missing at the next sta
 
 TrueNAS 25.10 has almost 150 kinds of alerts. They are in `src/middlewared/middlewared/alert/source` of its source. This is what becomes of those that matter at home:
 
-| TrueNAS warns about                             | In SnakeDen                                                                                                                                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A pool that isn't healthy, or almost full       | Yes. Almost full begins at 90 %, and gets urgent at 96 %.                                                                                                                          |
-| The disk that the system is on                  | Yes, like every other disk and folder                                                                                                                                              |
-| Errors of disks, failed tests, no spare sectors | Yes. SnakeDen also says when a disk doesn't manage its tests.                                                                                                                      |
-| A disk that is too hot                          | Yes, by the limit that the disk names                                                                                                                                              |
-| Snapshots, replications and rsync that fail     | Yes, for the earlier states of folders, for backups and for copies of VMs. SnakeDen also says when a backup is late or damaged, or when a test of it fails. A success is no alert. |
-| Shares that can't be used, or are locked        | Yes, with the reason                                                                                                                                                               |
-| The UPS: on battery, low, silent, worn out      | Yes                                                                                                                                                                                |
-| Apps that can't start                           | Yes, also apps that are down, unhealthy or only partly running, and Docker itself                                                                                                  |
-| Errors that the memory can't correct            | Yes. TrueNAS only does that on its own hardware.                                                                                                                                   |
-| A clock that is wrong                           | Yes, from five minutes on. On the machine that the den runs on, nobody notices.                                                                                                    |
-| Updates of the system                           | Only when one has waited for a week, closes a serious hole, was refused or didn't work                                                                                             |
-| Updates of apps, new features of a pool         | No alert. "Updates" lists those of apps.                                                                                                                                           |
-| Changed files of the system                     | No alert. The page of the machine lists them.                                                                                                                                      |
-| Certificates that end soon                      | Not yet. Traefik renews them by itself, but nobody is told when that fails.                                                                                                        |
-| Failed sign-ins over SSH                        | No. SSH only takes keys, never a password, and on a server that the internet reaches, the tries never stop. The den itself slows down whoever guesses its password.                |
-| Old SMB protocols and weak passwords for shares | Not needed. Samba refuses them.                                                                                                                                                    |
-| Too many snapshots, full quotas                 | No. SnakeDen deletes old snapshots itself, and sets no quotas.                                                                                                                     |
-| The wear of an SSD                              | No. Most SSDs work long after the number that their maker names. The alert comes when the spare memory runs out.                                                                   |
-| iSCSI, Active Directory, KMIP, FIPS, VMware     | No, because SnakeDen has none of these                                                                                                                                             |
-| Two controllers, enclosures, licenses, support  | No. These are about the hardware and the contracts of the company behind TrueNAS.                                                                                                  |
+| TrueNAS warns about                             | In SnakeDen                                                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A pool that isn't healthy, or almost full       | Yes. Almost full begins at 90 %, and gets urgent at 96 %.                                                                                                                 |
+| The disk that the system is on                  | Yes, like every other disk and folder                                                                                                                                     |
+| Errors of disks, failed tests, no spare sectors | Yes. SnakeDen also says when a disk doesn't manage its tests.                                                                                                             |
+| A disk that is too hot                          | Yes, by the limit that the disk names                                                                                                                                     |
+| Snapshots, replications and rsync that fail     | Yes, for snapshots of folders, for backups and for copies of VMs. SnakeDen also says when a backup is late or damaged, or when a test of it fails. A success is no alert. |
+| Shares that can't be used, or are locked        | Yes, with the reason                                                                                                                                                      |
+| The UPS: on battery, low, silent, worn out      | Yes                                                                                                                                                                       |
+| Apps that can't start                           | Yes, also apps that are down, unhealthy or only partly running, and Docker itself                                                                                         |
+| Errors that the memory can't correct            | Yes. TrueNAS only does that on its own hardware.                                                                                                                          |
+| A clock that is wrong                           | Yes, from five minutes on. On the machine that the den runs on, nobody notices.                                                                                           |
+| Updates of the system                           | Only when one has waited for a week, closes a serious hole, was refused or didn't work                                                                                    |
+| Updates of apps, new features of a pool         | No alert. "Updates" lists those of apps.                                                                                                                                  |
+| Changed files of the system                     | No alert. The page of the machine lists them.                                                                                                                             |
+| Certificates that end soon                      | Not yet. Traefik renews them by itself, but nobody is told when that fails.                                                                                               |
+| Failed sign-ins over SSH                        | No. SSH only takes keys, never a password, and on a server that the internet reaches, the tries never stop. The den itself slows down whoever guesses its password.       |
+| Old SMB protocols and weak passwords for shares | Not needed. Samba refuses them.                                                                                                                                           |
+| Too many snapshots, full quotas                 | No. SnakeDen deletes old snapshots itself, and sets no quotas.                                                                                                            |
+| The wear of an SSD                              | No. Most SSDs work long after the number that their maker names. The alert comes when the spare memory runs out.                                                          |
+| iSCSI, Active Directory, KMIP, FIPS, VMware     | No, because SnakeDen has none of these                                                                                                                                    |
+| Two controllers, enclosures, licenses, support  | No. These are about the hardware and the contracts of the company behind TrueNAS.                                                                                         |
 
 SnakeDen also warns about a machine that is offline, a VM that has failed or is gone, a DNS server at home that doesn't answer, and two copies of a machine.
 

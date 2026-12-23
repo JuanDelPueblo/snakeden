@@ -20,11 +20,13 @@ import {
   prepareDisk,
   workOnDisk,
 } from "./vm-disks.ts";
+import { liveState, mainAddress, networkOfVm } from "./vm-network.ts";
 import {
   type Findings,
   MachineProblem,
   type Planned,
   type VmState,
+  type VmNetwork,
 } from "./types.ts";
 
 type Vm = Machine["vms"][number];
@@ -141,7 +143,7 @@ export async function lookAtVms(
     const now = instances.find(({ name }) => name === vm.name);
     if (now && now.config[mark] !== "yes") {
       found.problems.push(
-        `There already is a VM named ${vm.name} on this machine that SnakeDen hasn't made. Rename one of them.`,
+        `Another VM on this machine is named ${vm.name}, and SnakeDen hasn't made that one. Rename one of them.`,
       );
       continue;
     }
@@ -288,13 +290,13 @@ const macsOf = ({ config, devices }: Instance) => [
 ];
 
 const describe = ({ cpus, memory, disk, autostart }: Vm) => [
-  `${cpus} ${cpus === 1 ? "processor" : "processors"} and ${
+  `${cpus} ${cpus === 1 ? "thread" : "threads"} and ${
     memory % 1024 === 0 ? `${memory / 1024} GB` : `${memory} MB`
   } of memory`,
   `The disk is ${disk}.`,
   autostart
-    ? "It starts together with the machine."
-    : "It doesn't start by itself.",
+    ? "The VM starts together with the machine."
+    : "The VM doesn't start by itself.",
 ];
 
 // Changing
@@ -418,7 +420,7 @@ async function turnOff(name: string, place: Place): Promise<void> {
   const { incus, memory } = place;
   if (busy.get(memory)?.has(name)) {
     throw new MachineProblem(
-      `${name} is going back to an earlier state right now. Try again when that's done.`,
+      `${name} is going back to a snapshot right now. Try again when that's done.`,
     );
   }
   forget(name, memory);
@@ -614,7 +616,7 @@ async function checkDisks(
   if (!other) return;
   throw new MachineProblem(
     other.status === "Stopped"
-      ? `${what}, because ${other.name} has the same disk and is going back to an earlier state.`
+      ? `${what}, because ${other.name} has the same disk and is going back to a snapshot.`
       : `${what} while ${other.name} runs, because they have the same disk. Shut down ${other.name} first.`,
   );
 }
@@ -741,7 +743,7 @@ const busy = new WeakMap<Memory, Set<string>>();
 const isGoingBack = (name: string, memory: Memory) =>
   memory.read().goingBack?.includes(name) === true;
 const halfDone = (name: string) =>
-  `Going back to an earlier state of ${name} was interrupted, so its disk is incomplete. Go back again.`;
+  `Going back to a snapshot of ${name} was interrupted, so its disk is incomplete. Go back again.`;
 
 /**
  * Makes the disk of a VM what it was. Whatever ends this in the middle leaves the VM off, and it can't
@@ -779,7 +781,7 @@ export async function undoVm(
     }
     const states = (await readStates([disk], run)).get(disk);
     if (!states?.some(({ id }) => id === state)) {
-      throw new MachineProblem(`This state of ${name} isn't there anymore.`);
+      throw new MachineProblem(`This snapshot of ${name} isn't there anymore.`);
     }
     const isAgain = isGoingBack(name, memory);
     const wasOn = before.status !== "Stopped";
@@ -794,7 +796,7 @@ export async function undoVm(
       await checkDisks(before, incus, memory, paths, `${name} can't go back`);
       if (!isAgain) {
         // Half of a disk is no state that anybody wants back.
-        step("Saving how it is now");
+        step("Taking a snapshot");
         await saveState(name, disk, "undo", run, now);
       }
       // Incus would start it with the machine, whatever is on its disk.
@@ -847,6 +849,8 @@ export async function readVms(
   run: Run,
   memory: Memory,
   paths: Paths,
+  /** The bridge into the network at home. */
+  bridge?: string,
 ): Promise<VmState[]> {
   if (vms.length === 0) return [];
   let instances: Instance[] | undefined;
@@ -860,28 +864,32 @@ export async function readVms(
     }
     problem = "Incus, which runs the VMs, doesn't answer.";
   }
-  const running = new Set(
-    instances
-      ?.filter(({ status }) => status === "Running")
-      .map(({ name }) => name),
-  );
-  const addresses = new Map(
+  const incus = new Incus(paths.incus);
+  const networks = new Map(
     await Promise.all(
-      vms.map(async ({ name, mac }) => {
-        const found = running.has(name) && (await addressOf(name, mac, paths));
-        return [name, found || undefined] as const;
+      vms.map(async (vm) => {
+        const instance = instances?.find(({ name }) => name === vm.name);
+        const live =
+          instance?.status === "Running"
+            ? await liveState(incus, vm.name)
+            : undefined;
+        return [vm.name, networkOfVm(vm, instance, live, bridge)] as const;
       }),
     ),
   );
+  const lasts = rememberAddresses(vms, networks, memory);
   const saved = await readStates(
     vms.flatMap(({ disk }) => (disk.startsWith("/") ? [] : [disk])),
     run,
   );
   return vms.map(({ name, cpus, memory: size, autostart, disk }) => {
-    const address = addresses.get(name);
+    const network = networks.get(name)!;
+    const address = mainAddress(network);
+    const lastAddress = address ? undefined : lasts.get(name);
     const base = {
       ...{ name, cpus, memory: size, autostart },
       ...(address && { address }),
+      network: { ...network, ...(lastAddress && { lastAddress }) },
       ...{ states: saved.get(disk), disk },
     };
     if (isGoingBack(name, memory)) {
@@ -904,6 +912,27 @@ export async function readVms(
       state: status ? (states[status] ?? "unknown") : "missing",
     };
   });
+}
+
+/** The address that each VM had last, for as long as it has the same network card. */
+function rememberAddresses(
+  vms: Vm[],
+  networks: ReadonlyMap<string, VmNetwork>,
+  memory: Memory,
+): Map<string, string> {
+  const before = memory.read().vmAddresses ?? [];
+  const now = vms.flatMap(({ name, mac }) => {
+    const address = mainAddress(networks.get(name)!);
+    if (address) return { vm: name, mac, address };
+    return before.find((one) => one.vm === name && one.mac === mac) ?? [];
+  });
+  try {
+    if (!Bun.deepEquals(before, now)) memory.update({ vmAddresses: now });
+  } catch (error) {
+    // Nobody misses it, and the VM can say what it wants. The rest of the machine still has to be told.
+    console.error("Couldn't remember the addresses of the VMs:", error);
+  }
+  return new Map(now.map(({ vm, address }) => [vm, address]));
 }
 
 /** Only for a VM that SnakeDen has made, and only while it runs. */
@@ -929,32 +958,4 @@ export async function openConsole(
       force: true,
     }),
   );
-}
-
-type NetworkState = {
-  hwaddr?: string;
-  addresses?: { family: string; address: string; scope: string }[];
-};
-
-/** Incus knows it from a program in the VM, or because the VM has spoken with this machine. */
-async function addressOf(
-  name: string,
-  mac: string,
-  paths: Paths,
-): Promise<string | undefined> {
-  try {
-    const state = await new Incus(paths.incus).find<{
-      network?: Record<string, NetworkState> | null;
-    }>(`${instancePath(name)}/state`, 10_000);
-    const own = Object.values(state?.network ?? {})
-      .filter(({ hwaddr }) => !hwaddr || hwaddr.toLowerCase() === mac)
-      .flatMap(({ addresses = [] }) => addresses)
-      .filter(({ scope }) => scope === "global");
-    const found =
-      own.find(({ family }) => family === "inet") ?? own.find(() => true);
-    return found?.address;
-  } catch {
-    // It's only for people, and the rest is known without.
-    return undefined;
-  }
 }

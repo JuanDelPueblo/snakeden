@@ -36,6 +36,10 @@ export const shareName = ({ name, path }: Pick<Share, "name" | "path">) =>
 
 const together = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
+/** The protocol, by the name that every system has for it. */
+export const shareKind = ({ name }: Pick<Share, "name">) =>
+  name === undefined ? "NFS" : "SMB";
+
 /** For example "For sam and ada", "For sam, read only" or "For sam and ada, read only for kids". */
 export function whoCanOpen({
   clients,

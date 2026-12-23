@@ -17,7 +17,7 @@ import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import { describeOwn, describeSelf, missingPools } from "./own.ts";
-import { poolsOf, systemOf } from "./report.ts";
+import { loadOf, poolsOf, systemOf } from "./report.ts";
 
 type MachinePart = NonNullable<DriverUpdate["machines"]>[number];
 
@@ -50,7 +50,7 @@ export function agentDriver(
     if (!report) return;
     heardAt = new Date().toISOString();
     place.hasDen = report.bootId === config.ownBootId;
-    const known = poolsOf(machineId, report);
+    const known = poolsOf(machineId, report, own);
     const pools = own
       ? [...missingPools(machineId, own, known), ...known]
       : known;
@@ -115,8 +115,10 @@ export function agentDriver(
           ),
         ],
       }),
-      ...(link.apps &&
-        describeApps(place, link.apps, report.jobs, link.usage, own)),
+      ...(link.apps && describeApps(place, link.apps, report.jobs, own)),
+      ...(link.usage && {
+        loads: [loadOf(machineId, link.usage)],
+      }),
     });
     onAnswer(true);
   }
@@ -155,7 +157,10 @@ export function agentDriver(
         if (event !== "report" && event !== "lost" && !link.isReady) return;
         clearTimeout(failing);
         if (event === "lost") failing = failLater(pace.graceMs);
-        else show(tell);
+        else if (event === "usage") {
+          // Nothing else has changed, and this comes every few seconds.
+          tell({ loads: [loadOf(machineId, link.usage!)] });
+        } else show(tell);
       });
       const end = () => {
         stop();

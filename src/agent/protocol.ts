@@ -59,6 +59,8 @@ const id = text(64, /^[A-Za-z0-9][\w-]*$/);
 /** One spelling for what the rules of machine.toml call a name. */
 const vmName = text(40, /^[a-z0-9]+(-[a-z0-9]+)*$/);
 const words = text(500);
+const macAddress = text(17, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/);
+const ipAddress = text(100, /^[0-9a-f.:]+$/i);
 const bytes = whole();
 /** The folder of an app in the config repo. */
 const appName = text(40, /^[a-z0-9]+(-[a-z0-9]+)*$/);
@@ -466,7 +468,20 @@ const pool = object({
   ),
   /** Null when it was never checked. */
   checkedAt: nullable(optional(date)),
-  contents: list(object({ label: text(200), bytes }), 200),
+  contents: list(
+    object({
+      ...{ label: text(200), bytes },
+      /** The name of the app that the folder belongs to, if there is such an app. */
+      app: optional(text(300)),
+      /** The full name of a volume, such as "tank/vms/dev". */
+      volume: optional(text(500)),
+      /** The dataset that is all of this, such as "tank/photos". */
+      folder: optional(text(500)),
+      /** Unset for files, and for whatever nobody can name. */
+      kind: optional(oneOf("apps", "vms", "snapshots", "system", "reserved")),
+    }),
+    200,
+  ),
 });
 export type PoolReport = ReturnType<typeof pool>;
 
@@ -779,6 +794,8 @@ const ownState = object({
     object({
       path: text(1000),
       client: text(100),
+      /** Missing from an older agent, whose exports have only one. */
+      clients: optional(list(text(100))),
       user: text(100),
       isReadOnly: optional(oneOfTrue),
       problem: optional(words),
@@ -853,7 +870,28 @@ const ownState = object({
       memory: whole(),
       autostart: flag,
       state: oneOf("running", "stopped", "missing", "failed", "unknown"),
-      address: optional(text(100, /^[0-9a-f.:]+$/i)),
+      address: optional(ipAddress),
+      network: optional(
+        object({
+          cards: list(
+            object({
+              name: text(40),
+              mac: macAddress,
+              network: optional(text(40)),
+              isHome: optional(oneOfTrue),
+              isUp: optional(flag),
+              addresses: list(ipAddress, 20),
+            }),
+            20,
+          ),
+          others: list(
+            object({ name: text(40), addresses: list(ipAddress, 20) }),
+            20,
+          ),
+          hasTools: optional(flag),
+          lastAddress: optional(ipAddress),
+        }),
+      ),
       states: optional(
         list(
           object({
@@ -887,6 +925,53 @@ export const parseOwnState = ownState;
 
 export type { BackupsState } from "./backup-shapes.ts";
 export const parseBackups = backupsState;
+
+const needs = {
+  /** How many threads it keeps busy, for example 0.5. Missing at the first look. */
+  cores: optional(number(0, 10_000)),
+  /** Without the files that Linux only keeps in memory for the next time. */
+  memoryBytes: bytes,
+};
+/** How busy the machine is now. The system needs what no app and no VM does. */
+const usageReport = {
+  /** Agents from before December 2026 only know what the apps need. */
+  machine: optional(
+    object({
+      /** How many threads the processor has. */
+      threads: whole(1, 10_000),
+      cores: needs.cores,
+      memory: usage,
+    }),
+  ),
+  /** Those that run. */
+  apps: list(object({ app: appName, ...needs }), 300),
+  vms: optional(
+    list(
+      object({
+        ...{ vm: vmName, ...needs },
+        /** What its network cards have moved since the VM has started, seen from the VM. */
+        cards: optional(
+          list(
+            object({
+              ...{ mac: macAddress, received: bytes, sent: bytes },
+              /** Now, in bytes. Missing at the first look. */
+              ...{
+                receivedPerSecond: optional(bytes),
+                sentPerSecond: optional(bytes),
+              },
+            }),
+            20,
+          ),
+        ),
+      }),
+      100,
+    ),
+  ),
+};
+export type UsageReport = Omit<
+  Extract<AgentMessage, { type: "usage" }>,
+  "type"
+>;
 
 const agentMessages = {
   /** The machine itself, when something has changed. */
@@ -927,18 +1012,7 @@ const agentMessages = {
       isCut: optional(oneOfTrue),
     }),
   }),
-  /** What the apps that run need now. */
-  usage: object({
-    type: oneOf("usage"),
-    apps: list(
-      object({
-        app: appName,
-        cores: optional(number(0, 10_000)),
-        memoryBytes: bytes,
-      }),
-      300,
-    ),
-  }),
+  usage: object({ type: oneOf("usage"), ...usageReport }),
   /** The backups, when something about them has changed. */
   backups: object({ type: oneOf("backups"), backups: backupsState }),
   "listed-backups": object({

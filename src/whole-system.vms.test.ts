@@ -82,7 +82,7 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
   expect(options).not.toHaveProperty("problem");
 
   for (const [more, problem] of [
-    [{ keys: "" }, "It needs an SSH key"],
+    [{ keys: "" }, "Add an SSH key"],
     [{ keys: "-----BEGIN PRIVATE KEY-----" }, "This is a private key."],
     [{ name: "Web Server" }, "name"],
     [{ size: 0 }, "in whole GB."],
@@ -114,7 +114,7 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
   ]);
   expect(state.configSources[0]!.changes).toEqual([]);
   expect(await problemOf(system.post("/api/vms/add", wanted))).toBe(
-    "There already is a VM named web.",
+    "Another VM is named web.",
   );
 }, 40_000);
 
@@ -198,8 +198,8 @@ test("a VM goes back to how it was, and the state of now is saved first", async 
   const back = await system.change("/api/vms/undo", body);
   expect(back).toMatchObject({ status: "succeeded" });
   expect(steps(back)).toEqual([
-    ...["Shutting down web", "Saving how it is now"],
-    ...["Putting the earlier state back", "Starting web"],
+    ...["Shutting down web", "Taking a snapshot"],
+    ...["Putting the snapshot back", "Starting web"],
   ]);
   expect(readFileSync(disk, "utf8")).toBe("Debian 13");
   expect(await states()).toMatchObject([{ isBeforeUndo: true }, first!]);
@@ -207,7 +207,7 @@ test("a VM goes back to how it was, and the state of now is saved first", async 
     status: "succeeded",
   });
   expect(await problemOf(system.post("/api/vms/undo", body))).toBe(
-    "This state isn't there anymore.",
+    "This snapshot isn't there anymore.",
   );
 }, 30_000);
 
@@ -377,7 +377,8 @@ testWithSops(
 
     const nfs = {
       ...{ machine: machineId, kind: "nfs", path: "/mnt/tank/photos" },
-      ...{ client: "192.0.2.20", user: "sam", isWritable: false },
+      ...{ clients: ["192.0.2.20", "100.64.0.7"], user: "sam" },
+      isWritable: false,
     };
     expect(await system.change("/api/shares/save", nfs)).toMatchObject({
       status: "succeeded",
@@ -386,7 +387,11 @@ testWithSops(
       status: "succeeded",
     });
     expect((await system.read()).shares).toMatchObject([
-      { path: "/mnt/tank/photos", clients: ["192.0.2.20"], writers: [] },
+      {
+        path: "/mnt/tank/photos",
+        clients: ["192.0.2.20", "100.64.0.7"],
+        writers: [],
+      },
     ]);
   },
   60_000,

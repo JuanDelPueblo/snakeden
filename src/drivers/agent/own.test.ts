@@ -1,3 +1,4 @@
+import { loadOf, poolsOf } from "./report.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { OwnState, Report } from "../../agent/protocol.ts";
 import type { Pool } from "../../core/types.ts";
@@ -197,4 +198,97 @@ test("the end of a token that only a machine has is shown and told", async () =>
     text: expect.stringContaining("next to cloud-server/machine.toml"),
   });
   expect(connections.flatMap(({ tokens }) => tokens ?? [])).toEqual(tokens);
+});
+
+test("the network of a VM stays with it, and what it moves is with the loads", async () => {
+  const machine = await joinDen(den);
+  const agent = await agentOf(den, machine);
+  const mac = "02:00:00:12:34:56";
+  const card = { name: "enp5s0", mac, network: "br0", addresses: [] };
+  const network = {
+    cards: [{ ...card, isHome: true as const, addresses: ["192.0.2.45"] }],
+    ...{ others: [], hasTools: false },
+  };
+  agent.send({
+    ...{ type: "machine", machine: own({ vms: [vm({ network })] }) },
+  });
+  agent.send({
+    ...{ type: "usage", apps: [] },
+    vms: [
+      {
+        ...{ vm: vm().name, memoryBytes: 1e9 },
+        cards: [{ mac, received: 9000, sent: 10, receivedPerSecond: 70 }],
+      },
+    ],
+  });
+  await until(() => den.den.state.read().loads.length > 0, "the load");
+  const { loads, vms } = den.den.state.read();
+  expect(vms[0]?.network).toEqual(network);
+  expect(loads[0]?.vms).toEqual([
+    {
+      ...{ id: `${machine.machineId}/dev`, memoryBytes: 1e9 },
+      cards: [
+        { mac, receivedBytes: 9000, sentBytes: 10, receivedPerSecond: 70 },
+      ],
+    },
+  ]);
+});
+
+test("tells how busy a machine is, also with an agent that only knows its apps", () => {
+  const apps = [{ app: "wiki", cores: 0.5, memoryBytes: 1e8 }];
+  const wiki = { id: "shed/wiki", cores: 0.5, memoryBytes: 1e8 };
+  expect(loadOf("shed", { apps })).toEqual({
+    ...{ machineId: "shed", apps: [wiki], vms: [] },
+  });
+  const memory = { usedBytes: 3e9, totalBytes: 2e9 };
+  const machine = { threads: 4, cores: 1, memory };
+  const vms = [{ vm: "dev", memoryBytes: 1e9 }];
+  expect(loadOf("shed", { machine, apps, vms })).toEqual({
+    ...{ machineId: "shed", threads: 4, cores: 1, apps: [wiki] },
+    memory: { usedBytes: 2e9, totalBytes: 2e9 },
+    vms: [{ id: "shed/dev", memoryBytes: 1e9 }],
+  });
+});
+
+test("what takes the space of a pool leads to its VM, app or share", () => {
+  const usage = { usedBytes: 1, totalBytes: 2 };
+  const content = (label: string, more: object = {}) => ({
+    ...{ label, bytes: 1, ...more },
+  });
+  const contents = [
+    content("Disk of dev", { kind: "vms", volume: "tank/vms/dev" }),
+    content("Disk of old", { kind: "vms", volume: "tank/vms/old" }),
+    content("wiki", { app: "wiki" }),
+    content("Photos", { folder: "tank/photos" }),
+    content("Films", { folder: "tank/films" }),
+    content("Music", { folder: "tank/music" }),
+    content("Snapshots", { kind: "snapshots" }),
+  ] as Report["pools"][number]["contents"];
+  const pool = {
+    ...{ name: "tank", condition: "healthy" as const, usage, contents },
+    ...{ toleratesFailures: 0, disks: [], checkedAt: null },
+  };
+  const share = { name: "Photos", path: "/mnt/tank/photos", users: ["sam"] };
+  const client = "192.0.2.20";
+  const state = own({
+    vms: [vm({ disk: "tank/vms/dev" })],
+    shares: [{ ...share, isWritable: true }],
+    // The same folder over both leads to the one that has a name.
+    exports: ["photos", "films"].map((name) => ({
+      ...{ path: `/mnt/tank/${name}`, client, user: "sam" },
+    })),
+  });
+  const [found] = poolsOf("shed", reportOf({ pools: [pool] }), state);
+  expect(found!.contents).toEqual([
+    { label: "dev", bytes: 1, kind: "vms", vmId: "shed/dev" },
+    { label: "Disk of old", bytes: 1, kind: "vms" },
+    { label: "wiki", bytes: 1, appId: "shed/wiki" },
+    { label: "Photos", bytes: 1, shareId: "shed/share Photos" },
+    {
+      ...{ label: "Films", bytes: 1 },
+      shareId: "shed/export /mnt/tank/films 192.0.2.20",
+    },
+    { label: "Music", bytes: 1 },
+    { label: "Snapshots", bytes: 1, kind: "snapshots" },
+  ]);
 });
