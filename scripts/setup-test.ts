@@ -468,7 +468,7 @@ const titles = [
 
 async function testAll() {
   await waitFor("Docker", () => onMachine("docker info"));
-  await $`docker save ${image} | ${enter()} docker load`
+  await $`docker save ${image} | ${enter()} env -u DOCKER_HOST docker load`
     .env({ ...process.env, ...environment })
     .quiet();
   // tmpfiles.d does it on the real system.
