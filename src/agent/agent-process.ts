@@ -69,7 +69,7 @@ export async function runAgent(
           console.error("Couldn't use the config repo:", error),
         );
     },
-    opened: () => void apps.tellNow().catch(report("tell about the apps")),
+    opened: () => apps.tellNow().catch(report("tell about the apps")),
     changed(address) {
       if (address === undefined) logs.stopAll();
       options.changed?.(address);

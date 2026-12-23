@@ -398,9 +398,8 @@ export class Connection {
         reading = false;
       }
     };
-    void report().then(() => {
-      if (this.line === line) this.options.opened?.();
-    });
+    // What the first report says has ended, the den wants to see. A slow Docker must not hold it up.
+    void Promise.race([this.options.opened?.(), sleep(5000)]).then(report);
     const reports = setInterval(() => void report(), this.timing.reportMs);
     const alive = setInterval(
       () => line.send({ type: "alive" }),
@@ -453,8 +452,8 @@ export type ConnectionOptions = {
   receive(id: string, request: Request, arrival: { fresh: boolean }): void;
   /** Everything from the den that isn't a request and needs no answer. */
   hear?(message: Exclude<DenMessage, { type: "request" | "heard" }>): void;
-  /** Called on each new line, after the first report. */
-  opened?(): void;
+  /** Called on each new line. The first report waits for it, but not for long. */
+  opened?(): Promise<void>;
   /** The address on which the den has answered just now, or undefined when the line is gone. */
   changed?(address: string | undefined): void;
   timing?: Partial<Timing>;

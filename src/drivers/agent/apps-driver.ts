@@ -191,6 +191,11 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       }
     }
     version.arrived();
+    // They may be just what brings it back. A new version leaves it stopped.
+    if (settings && before.deployed && before.state === "stopped") {
+      const start = { kind: "app-action" as const, action: "start" as const };
+      await carryOut(now, { ...start, app: now.id }, progress);
+    }
   }
 
   /**

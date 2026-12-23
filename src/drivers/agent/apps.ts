@@ -233,7 +233,7 @@ function configSourceOf(place: Place, state: AppsState): ConfigSource {
   const { commit, checkedAt, problem, apps } = state;
   return {
     id: sourceIdOf(place),
-    name: `Config of ${place.machine.name}`,
+    name: `Git for ${place.machine.name}`,
     ...(commit && { commit }),
     ...(checkedAt && { checkedAt }),
     ...(problem && { problem }),

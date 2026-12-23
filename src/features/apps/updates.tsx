@@ -194,10 +194,12 @@ function UpdateItem({
           {problem}
         </ProblemNote>
       ) : (
-        major && (
+        (update.failedBefore || major) && (
           <p className="text-muted-foreground">
-            It can change how {app.name} works.
-            {hasNotes && " Read the release notes first."}
+            {update.failedBefore &&
+              "This version didn't work before, so the one from before came back. "}
+            {major && `It can change how ${app.name} works.`}
+            {major && hasNotes && " Read the release notes first."}
           </p>
         )
       )}

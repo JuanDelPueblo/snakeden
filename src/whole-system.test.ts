@@ -81,7 +81,7 @@ test("a machine joins, and the first app is installed from Git", async () => {
   });
   const [source] = (await system.read()).configSources;
   expect(source).toMatchObject({
-    name: "Config of Home server",
+    name: "Git for Home server",
     commit: { message: "Start" },
     changes: [{ kind: "add", title: "Wiki on Home server" }],
   });

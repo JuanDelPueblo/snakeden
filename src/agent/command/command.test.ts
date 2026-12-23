@@ -138,11 +138,11 @@ test("shows automations and logs", async () => {
   await startService();
   await snakeden("update wiki");
   expect((await snakeden("jobs")).out).toMatch(
-    /^wiki  clean  Never\s+in \d+ (hour|minute)s?$/m,
+    /^wiki {2}clean {2}Never\s+in \d+ (hour|minute)s?$/m,
   );
   expect((await snakeden("run wiki clean")).out).toBe("clean is done.");
   expect((await snakeden("jobs")).out).toMatch(
-    /^wiki  clean  Worked just now/m,
+    /^wiki {2}clean {2}Worked just now/m,
   );
   home.docker.codes.set("clean", 3);
   expect(await snakeden("run wiki clean")).toMatchObject({

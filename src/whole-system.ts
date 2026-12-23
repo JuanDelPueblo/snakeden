@@ -62,7 +62,7 @@ export async function wholeSystem(
             agentFolder: join(folder, "programs"),
             access: { repo: { url: `https://github.com/${repo}.git` } },
           },
-          { pace: { lookMs: 20, askMs: 100, reportEveryMs: 1 } },
+          { pace: { lookMs: 20, askMs: 300, reportEveryMs: 1 } },
         ),
         drivers: [
           githubDriver(
@@ -70,7 +70,7 @@ export async function wholeSystem(
               ...{ repo, token, bot: "renovate[bot]" },
               ...{ database, api: github.api },
             },
-            ...([5, 100] as const),
+            ...([5, 500] as const),
           ),
         ],
       };
@@ -205,7 +205,7 @@ export async function wholeSystem(
         ({ operations }) =>
           operations.find((one) => one.id === id && one.status !== "running"),
         "the end of the change",
-        20_000,
+        60_000,
       ),
     async logs(app: string): Promise<LogLine[]> {
       const query = new URLSearchParams({ id: app, lines: "50" });

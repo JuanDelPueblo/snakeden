@@ -74,7 +74,11 @@ const options: Partial<EngineOptions> =
         traefik: { host: "127.0.0.1", port: 9 },
         timing: { limitMs: 50, crashingMs: -1, everyMs: 5 },
       }
-    : { socket: process.env.REAL_DOCKER, firewall: { open: async () => {} } };
+    : {
+        socket: process.env.REAL_DOCKER,
+        firewall: { open: async () => {} },
+        timing: { crashingMs: 3000 },
+      };
 
 if (command === "join") {
   saveAgeKey(folder, newAgeKey());

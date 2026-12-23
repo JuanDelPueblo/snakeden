@@ -10,6 +10,13 @@ import {
   type Progress,
 } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
+import {
+  isCompose,
+  isEncrypted,
+  isValues,
+  placeOf,
+  ownFiles,
+} from "./settings-files.ts";
 import { changedImages, findMistakes } from "./compose-check.ts";
 
 /** One file behind an app, as the page of its settings gets it. */
@@ -30,19 +37,6 @@ export type AppSettings = {
   files: SettingsFile[];
   /** The names of the secrets. Missing when they can't be changed here. */
   secrets?: string[];
-};
-
-/** The Compose file has a form and checks of its own. The others are only text. */
-export const isCompose = ({ file }: { file: string }) =>
-  file.endsWith("/compose.yaml");
-/** Nobody can read or write these without the key of the machine. */
-const isEncrypted = (file: string) =>
-  /\/secrets(\.env|\/[^/]+)$/.test(file) && !isCompose({ file });
-const isValues = (file: string) => file.endsWith("/secrets.env");
-const order = ["compose.yaml", "app.toml", "traefik.yaml"];
-const placeOf = (file: string) => {
-  const place = order.findIndex((name) => file.endsWith(`/${name}`));
-  return place < 0 ? order.length : place;
 };
 
 const timeoutMs = 60 * 60_000;
@@ -84,7 +78,7 @@ export function settingsApi({ state, operations }: Den): Api {
           .readFiles([file])
           .then(([one]) => one)
           .catch((error: unknown) => {
-            const isOwn = placeOf(file) < order.length;
+            const isOwn = ownFiles.length > placeOf(file);
             if (error instanceof Problem && error.status === 409 && !isOwn) {
               return undefined;
             }

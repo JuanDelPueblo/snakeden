@@ -55,6 +55,8 @@ export class MachineApps {
   private engine: AppEngine | undefined;
   private stopWatching = new AbortController();
   private signal: AbortSignal | undefined;
+  /** Until then, nobody knows anything, and to say nothing is better than to say that there are no apps. */
+  private isStarted = false;
   private apps: AppReport[] = [];
   private main: Main | undefined;
   private checkedAt: string | undefined;
@@ -76,7 +78,12 @@ export class MachineApps {
   async start(signal: AbortSignal): Promise<void> {
     this.signal = signal;
     const access = this.options.access.repo();
-    if (access) await this.use(access);
+    try {
+      if (access) await this.use(access);
+    } finally {
+      this.isStarted = true;
+      this.tellSoon();
+    }
     const clock = setInterval(
       () => void this.look(),
       this.timing.fetchMs + Math.random() * 1000,
@@ -153,6 +160,7 @@ export class MachineApps {
 
   /** Tells how the apps are now, so that whoever hears of the end of a change also sees its effect. */
   async tellNow(): Promise<void> {
+    if (!this.isStarted) return;
     this.apps = await this.list();
     // A new version may have come from a newer one.
     this.main = await this.options.readMain();
@@ -284,7 +292,7 @@ export class MachineApps {
   }
 
   private tellSoon(): void {
-    if (this.telling || this.signal?.aborted) return;
+    if (!this.isStarted || this.telling || this.signal?.aborted) return;
     const waitMs = this.toldAt + this.timing.tellMs - performance.now();
     this.telling = setTimeout(() => this.tell(), Math.max(0, waitMs));
   }

@@ -35,8 +35,10 @@ import {
   useAppChange,
   usesSettings,
 } from "./actions.ts";
+import { EarlierCard } from "./earlier-card.tsx";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
+import { RemoveCard } from "./remove-card.tsx";
 import { UnfinishedSettings, UpdatesCard } from "./updates.tsx";
 
 const back = { href: "/apps", label: "Apps" };
@@ -162,7 +164,14 @@ function AppPage({ app }: { app: App }) {
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}
           </div>
-          <RecentChanges kind="app" id={app.id} />
+          <div className="grid min-w-0 gap-4">
+            <RecentChanges kind="app" id={app.id} />
+            {/* Nothing can be changed on a machine that is off. */}
+            {!isOffline && <EarlierCard app={app} />}
+            {!isOffline && (
+              <RemoveCard app={app} machine={machine?.name ?? app.machineId} />
+            )}
+          </div>
         </div>
       </div>
       <LogPanel
@@ -310,6 +319,9 @@ function AppState({
             )}
           </Fact>
           {version && <Fact name="Version">{version}</Fact>}
+          {app.updatesItself && (
+            <Fact name="New versions">Installed by themselves</Fact>
+          )}
           {app.dataBytes !== undefined && (
             <Fact name="Space in use">{formatBytes(app.dataBytes)}</Fact>
           )}

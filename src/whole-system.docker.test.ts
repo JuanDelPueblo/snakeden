@@ -1,0 +1,205 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type Files,
+  machineId,
+  versionOf,
+  wholeSystem,
+  type WholeSystem,
+} from "./whole-system.ts";
+
+// The same with a real Docker and real secrets, as root:
+//
+//   DOCKER_TEST=1 bun test src/whole-system.docker.test.ts
+//
+// It needs sops. DOCKER_SOCKET names another socket, and DOCKER_BASE an image with a shell that is there.
+// Everything made in Docker is called "linktest", except for the network "proxy".
+const isWanted = process.env.DOCKER_TEST === "1";
+const socket = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
+const base = process.env.DOCKER_BASE ?? "busybox:1.37.0";
+const app = "linktest";
+const appId = `${machineId}/${app}`;
+const image = (version: string) => `${app}/wiki:${version}`;
+
+const program = `v=$(cat /version)
+echo "wiki $v starts"
+case $v in *9) exit 3 ;; esac
+echo $v >> /data/versions
+echo "$PASSWORD" > /data/password
+trap 'exit 0' TERM
+while true; do echo "wiki $v works"; sleep 1 & wait; done`;
+
+function docker(command: string[], input?: string): string {
+  const { exitCode, stdout, stderr } = Bun.spawnSync(["docker", ...command], {
+    env: { ...process.env, DOCKER_HOST: `unix://${socket}` },
+    ...(input !== undefined && { stdin: Buffer.from(input) }),
+  });
+  if (exitCode !== 0) throw new Error(stderr.toString());
+  return stdout.toString().trim();
+}
+
+const wiki = (version: string): Files => ({
+  [`${appId}/compose.yaml`]: `services:
+  web:
+    image: ${image(version)}
+    restart: unless-stopped
+    environment:
+      PASSWORD: \${PASSWORD}
+    volumes: ["\${APP_DATA}/db:/data"]
+    healthcheck: { test: "test -s /data/versions", interval: 1s, start_period: 5s }
+  clean:
+    image: ${image("1.0.0")}
+    entrypoint: [sh, -c, "echo cleaned up"]
+    profiles: ["job"]
+`,
+});
+
+function removeAll() {
+  const label = `label=com.docker.compose.project=${app}`;
+  for (const kind of ["container", "network"]) {
+    const all = kind === "container" ? ["--all"] : [];
+    const ids = docker([kind, "ls", ...all, "--quiet", "--filter", label]);
+    const force = kind === "container" ? ["--force"] : [];
+    if (ids) docker([kind, "rm", ...force, ...ids.split("\n")]);
+  }
+}
+
+describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
+  let system: WholeSystem;
+  beforeAll(async () => {
+    removeAll();
+    for (const version of ["1.0.0", "1.1.0", "1.1.9"]) {
+      docker(
+        ["build", "--quiet", "--tag", image(version), "-"],
+        `FROM ${base}\nRUN echo ${version} > /version\nENTRYPOINT ["sh", "-c", ${JSON.stringify(program)}]\n`,
+      );
+    }
+    system = await wholeSystem(
+      {
+        [`${machineId}/machine.toml`]: "",
+        ...wiki("1.0.0"),
+        [`${appId}/app.toml`]:
+          '[[job]]\nname = "Clean up"\nservice = "clean"\n',
+      },
+      { environment: { REAL_DOCKER: socket } },
+    );
+  }, 60_000);
+  afterAll(async () => {
+    await system?.stop();
+    removeAll();
+  });
+
+  const data = (name: string) => {
+    const path = join(system.agentFolder, "apps", app, "db", name);
+    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  };
+  const appNow = async () => system.app(app)(await system.read());
+
+  test("joins, gets a secret and runs the first version", async () => {
+    await system.join();
+    system.startAgent();
+    const before = await system.until(system.app(app), "the app in Git");
+    // Nothing gives it a password yet, so the checks refuse it.
+    expect(before.actions).toEqual([]);
+    const key = /public key: (\S+)/.exec(
+      readFileSync(join(system.agentFolder, "age.key"), "utf8"),
+    )![1];
+    await system.github.push("main", {
+      ".sops.yaml": `creation_rules: [{ path_regex: ^${machineId}/, age: ${key} }]\n`,
+    });
+    const value = "  a $HOME, 'quoted' \"password\"";
+    const saved = await system.change("/api/apps/settings", {
+      ...{ id: appId, files: [], secrets: [{ name: "PASSWORD", value }] },
+      otherChanges: before.settingsInGit?.otherChanges?.id,
+    });
+    expect(saved).toMatchObject({ status: "succeeded" });
+    expect(await system.github.file(`${appId}/secrets.env`)).toStartWith(
+      "PASSWORD=ENC[",
+    );
+    await system.until(
+      (state) => system.app(app)(state)?.state === "running",
+      "the first version",
+    );
+    expect(data("password")).toBe(`${value}\n`);
+    expect(system.agentLog()).not.toContain("quoted");
+  }, 120_000);
+
+  test("updates, follows the logs, and runs an automation", async () => {
+    await system.github.propose(1, { files: wiki("1.1.0") });
+    const ready = await system.until(
+      (state) =>
+        system
+          .app(app)(state)
+          ?.updates?.find(({ problem }) => !problem),
+      "the new version",
+    );
+    const { id, commit } = ready;
+    expect(
+      await system.change("/api/apps/action", {
+        ...{ id: appId, action: "update", update: { id, commit } },
+      }),
+    ).toMatchObject({ status: "succeeded" });
+    expect(versionOf(await appNow())).toBe("1.1.0");
+    expect(data("versions")).toBe("1.0.0\n1.1.0\n");
+    const lines = await system.logs(appId);
+    expect(lines[0]!.text).toBe("wiki 1.1.0 starts");
+
+    const [automation] = (await system.read()).automations;
+    expect(
+      await system.change("/api/automations/run", { id: automation!.id }),
+    ).toMatchObject({ status: "succeeded" });
+  }, 120_000);
+
+  test("takes a version back that ends again and again", async () => {
+    await system.github.propose(2, { files: wiki("1.1.9") });
+    const ready = await system.until(
+      (state) =>
+        system
+          .app(app)(state)
+          ?.updates?.find(({ problem }) => !problem),
+      "the new version",
+    );
+    const { id, commit } = ready;
+    const failed = await system.change("/api/apps/action", {
+      ...{ id: appId, action: "update", update: { id, commit } },
+    });
+    expect(failed.status).toBe("failed");
+    expect(failed.problem).toContain("exit code 3");
+    expect(failed.problem).toEndWith("Git has the version before again too.");
+    await system.until(
+      (state) => versionOf(system.app(app)(state)) === "1.1.0",
+      "the version before",
+    );
+    expect(docker(["ps", "--filter", `name=${app}-web`, "--quiet"])).not.toBe(
+      "",
+    );
+    expect(await system.github.file(`${appId}/compose.yaml`)).toBe(
+      wiki("1.1.0")[`${appId}/compose.yaml`]!,
+    );
+  }, 180_000);
+
+  test("goes back with the data, and is removed", async () => {
+    const now = await appNow();
+    const [, first] = now!.earlier!.map(({ id }) => id);
+    const earlier = first ?? now!.earlier![0]!.id;
+    expect(
+      await system.change("/api/apps/undo", {
+        ...{ id: appId, earlier, installed: now!.installed },
+      }),
+    ).toMatchObject({ status: "succeeded" });
+    expect(versionOf(await appNow())).toBe("1.0.0");
+    // It starts once more, with the data from that time.
+    expect(data("versions")).toBe("1.0.0\n1.0.0\n");
+    const { installed } = (await appNow())!;
+    expect(
+      await system.change("/api/apps/remove", {
+        ...{ id: appId, installed, keepData: false },
+      }),
+    ).toMatchObject({ status: "succeeded" });
+    expect(data("versions")).toBeUndefined();
+    expect(docker(["ps", "--all", "--filter", `name=${app}-`, "--quiet"])).toBe(
+      "",
+    );
+  }, 120_000);
+});

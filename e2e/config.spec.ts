@@ -10,11 +10,13 @@ test("config changes are looked at, agreed to and applied", async ({
   await page.getByRole("link", { name: "3 config changes" }).click();
   await expect(title(page, "Config changes")).toBeFocused();
 
-  await page.getByRole("button", { name: /Jellyfin on Home server/ }).click();
+  // The only change of a machine is open from the start.
   await expect(page.getByText("jellyfin/jellyfin:10.11.5")).toBeVisible();
 
-  await page.getByRole("button", { name: "Apply changes" }).click();
-  const question = page.getByRole("alertdialog", { name: "Apply 3 changes" });
+  await page
+    .getByRole("button", { name: "Apply changes from Git for Cloud server" })
+    .click();
+  const question = page.getByRole("alertdialog", { name: "Apply 2 changes" });
   await expect(question.getByRole("list", { name: "Removes" })).toHaveText(
     "Old wiki on Cloud server",
   );
@@ -29,14 +31,20 @@ test("config changes are looked at, agreed to and applied", async ({
   });
   await expect(page.getByText("Nothing to apply")).toBeVisible();
   await expect(page.getByText("Checked just now")).toBeVisible();
-  await expect(page.getByRole("link", { name: /config change/ })).toBeHidden();
+  // What another machine has stays.
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: "1 config change" }),
+  ).toBeVisible();
 });
 
 test("the keyboard keeps its place while the config is checked", async ({
   page,
 }) => {
   await logIn(page, "/config");
-  const check = page.getByRole("button", { name: "Check for changes" });
+  const check = page.getByRole("button", {
+    name: "Check for changes in Git for Home server",
+  });
   // Another test may be applying the changes right now, which takes a while.
   const patience = { timeout: 15_000 };
   await expect(check).toBeEnabled(patience);

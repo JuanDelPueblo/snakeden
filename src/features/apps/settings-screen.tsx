@@ -12,13 +12,15 @@ import type { App, Operation } from "@/core/types.ts";
 import { load, send } from "@/web/api.ts";
 import { joinNames } from "@/web/apps.ts";
 import { confirm } from "@/web/components/confirm.tsx";
+import { ExpandableRow } from "@/web/components/expandable-row.tsx";
+import { List } from "@/web/components/list.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import {
   AppsOutdatedNote,
   NoneLoaded,
 } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card } from "@/web/components/section-card.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { readLive, useDen, useRunningOperation } from "@/web/live.ts";
@@ -39,8 +41,15 @@ import {
   withText,
 } from "./draft.ts";
 import { fileName, reviewOf } from "./review.ts";
-import type { SettingsFile } from "./settings-api.ts";
+import {
+  filledSecrets,
+  type SecretDraft,
+  secretProblems,
+  SecretsCard,
+} from "./secrets-card.tsx";
+import type { AppSettings, SettingsFile } from "./settings-api.ts";
 import { ChangesCard, changesId } from "./settings-changes.tsx";
+import { isCompose } from "./settings-files.ts";
 import { SettingsForm } from "./settings-form.tsx";
 import { UnfinishedSettings } from "./updates.tsx";
 import { goToLine, WholeFile } from "./whole-file.tsx";
@@ -129,6 +138,8 @@ function useDrafts(appId: string) {
   /** Files that somebody else has changed since, by their name. */
   const [newer, setNewer] = useState<Record<string, SettingsFile>>({});
   const [problem, setProblem] = useState<string>();
+  /** The names of the secrets. Undefined when they can't be changed here. */
+  const [secrets, setSecrets] = useState<string[]>();
   /** Until then nobody knows whether what was typed is in Git by now. */
   const [isLoading, setLoading] = useState(true);
   const latest = useRef(drafts);
@@ -139,7 +150,7 @@ function useDrafts(appId: string) {
     setProblem(undefined);
     setLoading(true);
     try {
-      const { files } = await load<{ files: SettingsFile[] }>(
+      const { files, secrets } = await load<AppSettings>(
         `/api/apps/settings?${new URLSearchParams({ id: appId })}`,
       );
       const conflicts: Record<string, SettingsFile> = {};
@@ -155,6 +166,7 @@ function useDrafts(appId: string) {
         return mine;
       });
       setDrafts(next);
+      setSecrets(secrets);
       setNewer(conflicts);
       return !next.some(isChanged);
     } catch (error) {
@@ -186,7 +198,7 @@ function useDrafts(appId: string) {
         : others,
     );
   };
-  return { drafts, newer, problem, isLoading, reload, change };
+  return { drafts, newer, problem, secrets, isLoading, reload, change };
 }
 
 function Editor({
@@ -194,6 +206,7 @@ function Editor({
   drafts,
   newer,
   problem: loadProblem,
+  secrets,
   isLoading,
   reload,
   change: changeDraft,
@@ -204,12 +217,24 @@ function Editor({
   const machine = useDen("machines")?.find(({ id }) => id === app.machineId);
   const isOutdated = useAppsOutdated() !== undefined;
   const settled = useDeferredValue(drafts);
-  const review = useMemo(() => reviewOf(settled), [settled]);
-  const isDirty = drafts.some(isChanged);
+  const [secretDrafts, setSecretDrafts] = useState<SecretDraft[]>([]);
+  const newSecrets = filledSecrets(secretDrafts);
+  const fromFiles = useMemo(() => reviewOf(settled), [settled]);
+  const review = {
+    ...fromFiles,
+    missing: [
+      ...fromFiles.missing,
+      ...secretProblems(secretDrafts, secrets ?? []),
+    ],
+    secrets: newSecrets.map(({ name }) => name),
+  };
+  const isDirty =
+    drafts.some(isChanged) || secretDrafts.some(({ value }) => value !== "");
   const running = useRunningOperation(app.id);
   const { problem, isSaving, save, forgetRefusal } = useSaving({
     app,
     drafts,
+    secrets: newSecrets,
     running,
     isDirty,
     reload,
@@ -248,7 +273,8 @@ function Editor({
   function trySave() {
     // What is on screen can be a moment older than what was typed.
     const { exposed, missing, mistakes } = reviewOf(drafts);
-    if (missing.length > 0 || mistakes.length > 0) return;
+    const isWrong = secretProblems(secretDrafts, secrets ?? []).length > 0;
+    if (isWrong || missing.length > 0 || mistakes.length > 0) return;
     if (exposed.length === 0) return void save().catch(() => {});
     confirm({
       title: `Save ${joinNames(exposed)} to Git?`,
@@ -274,21 +300,40 @@ function Editor({
       <UnfinishedSettings app={app} />
       {loadProblem && <LoadProblem problem={loadProblem} onTryAgain={reload} />}
       <fieldset disabled={isBusy} className="contents">
-        {drafts.map((draft) => {
-          const { git } = draft;
-          return (
-            <FileEditor
-              key={git.file}
-              app={app}
-              machine={machine?.name ?? app.machineId}
-              draft={draft}
-              newer={newer[git.file]}
-              isSingle={drafts.length === 1}
-              onChange={change}
-              fields={fields.current}
-            />
-          );
-        })}
+        {drafts
+          .filter(({ git }) => isCompose(git))
+          .map((draft) => {
+            const { git } = draft;
+            return (
+              <FileEditor
+                key={git.file}
+                app={app}
+                machine={machine?.name ?? app.machineId}
+                draft={draft}
+                newer={newer[git.file]}
+                isSingle={
+                  drafts.filter(({ git }) => isCompose(git)).length === 1
+                }
+                onChange={change}
+                fields={fields.current}
+              />
+            );
+          })}
+        {secrets && (
+          <SecretsCard
+            names={secrets}
+            drafts={secretDrafts}
+            onChange={(next) => {
+              forgetRefusal();
+              setSecretDrafts(next);
+            }}
+          />
+        )}
+        <OtherFiles
+          drafts={drafts.filter(({ git }) => !isCompose(git))}
+          newer={newer}
+          onChange={change}
+        />
       </fieldset>
       {isDirty && !isBusy && <ReviewBar />}
       <ChangesCard
@@ -308,12 +353,14 @@ function Editor({
 function useSaving({
   app,
   drafts,
+  secrets,
   running,
   isDirty,
   reload,
 }: {
   app: App;
   drafts: Draft[];
+  secrets: { name: string; value: string }[];
   running?: Operation;
   isDirty: boolean;
   reload: () => Promise<boolean>;
@@ -357,6 +404,7 @@ function useSaving({
           seen: draft.git.version,
           text: textOf(draft),
         })),
+        ...(secrets.length > 0 && { secrets }),
         otherChanges: app.settingsInGit?.otherChanges?.id,
       });
       setWatched({ id, isMine: true });
@@ -385,6 +433,91 @@ function useSaving({
     },
   };
 }
+
+/** Files without a form. Few people need them, so they are closed at first. */
+function OtherFiles({
+  drafts,
+  newer,
+  onChange,
+}: {
+  drafts: Draft[];
+  newer: Record<string, SettingsFile>;
+  onChange: (draft: Draft) => void;
+}) {
+  if (drafts.length === 0) return null;
+  return (
+    <SectionCard title="Other files" padded={false}>
+      <List>
+        {drafts.map((draft) => {
+          const { git, edit } = draft;
+          const name = fileName(git.path);
+          const latest = newer[git.file];
+          return (
+            <ExpandableRow
+              key={git.file}
+              title={name}
+              detail={
+                about[name] ??
+                (git.others.length > 0 ? "Other apps use it too" : undefined)
+              }
+              startsOpen={latest !== undefined}
+              trailing={
+                isChanged(draft) && (
+                  <span className="text-muted-foreground">Changed</span>
+                )
+              }
+            >
+              <div className="flex flex-col gap-3 px-4 pt-1 pb-4">
+                {latest && (
+                  <ProblemNote
+                    title={`${name} has changed in Git since you opened it`}
+                    action={
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onChange(rebase(draft, latest))}
+                        >
+                          Keep my changes
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onChange(openDraft(latest))}
+                        >
+                          Discard my changes
+                        </Button>
+                      </div>
+                    }
+                  >
+                    Keeping your changes undoes the ones in Git.
+                  </ProblemNote>
+                )}
+                {git.others.length > 0 ? (
+                  <p className="text-muted-foreground">
+                    It can't be changed here.
+                  </p>
+                ) : (
+                  <WholeFile
+                    label={`Text of ${name}`}
+                    text={edit.by === "text" ? edit.text : git.text}
+                    onChange={(text) => onChange(withText(draft, text))}
+                    field={() => {}}
+                  />
+                )}
+              </div>
+            </ExpandableRow>
+          );
+        })}
+      </List>
+    </SectionCard>
+  );
+}
+
+const about: Record<string, string> = {
+  "app.toml": "What SnakeDen has to know about the app",
+  "traefik.yaml": "Its web addresses",
+};
 
 function FileEditor({
   app,
