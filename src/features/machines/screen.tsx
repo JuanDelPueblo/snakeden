@@ -69,8 +69,9 @@ export default function MachineScreen() {
     isGone && (removal?.status === "succeeded" || thrownOut.has(id));
   useEffect(() => {
     if (!wasRemoved) return;
-    thrownOut.delete(id);
     leaveTo("/machines");
+    // Leaving takes a moment, and until then the machine counts as removed and not as unknown.
+    return () => void thrownOut.delete(id);
   }, [wasRemoved, id]);
   if (isGone && !wasRemoved && removal?.status !== "running") {
     return (
