@@ -328,6 +328,38 @@ networks: { proxy: { external: true } }
       180_000,
     );
 
+    testIn("btrfs", "copies")(
+      "data from a backup, and the way back from it",
+      async () => {
+        const other = join(root, "from-backup");
+        const bring = (written: string) => {
+          // The backups make a volume where they can.
+          if (isBtrfs) must("btrfs", "--quiet", "subvolume", "create", other);
+          mkdirSync(join(other, "data"), { recursive: true });
+          writeFileSync(join(other, "data/written-by"), written);
+          writeFileSync(join(other, "mark"), "");
+          return { data: other };
+        };
+        const now = () => allIn(layoutOf(root).app(app).data);
+        const { snapshot } = await engine.restoreData(app, bring("1\n"));
+        expect(await ask("/version")).toBe("2\n");
+        expect(now()).toContain("mark");
+        expect(existsSync(other)).toBe(false);
+        await engine.undo(app, snapshot!);
+        expect(now()).not.toContain("mark");
+        expect(data()).toBe("2\n");
+
+        // Only a newer version could read this.
+        await expect(engine.restoreData(app, bring("7\n"))).rejects.toThrow(
+          "The version before runs again, with its data from before.",
+        );
+        expect(now()).not.toContain("mark");
+        expect(existsSync(other)).toBe(false);
+        expect(await ask("/version")).toBe("2\n");
+      },
+      120_000,
+    );
+
     testIn("btrfs")(
       "an address that leads nowhere",
       async () => {
