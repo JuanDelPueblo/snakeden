@@ -1,0 +1,26 @@
+# Open to the internet at https://notes.example.org, with a bridge for chatbots at mcp.notes.example.org.
+services:
+  notes:
+    image: ghcr.io/juandelpueblo/pretend-notes:v1.0.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      SERVER_SECRET: ${SERVER_SECRET}
+      PUBLIC_ORIGIN: https://notes.example.org
+      SECRET_FILE: /run/secrets/push.json
+    volumes:
+      - ${APP_DATA}:/data
+      - ${APP_SECRETS}/push.json:/run/secrets/push.json:ro
+    networks:
+      - proxy
+    labels:
+      - homepage.group=Files
+      - homepage.name=Notes
+      - homepage.href=https://notes.example.org
+
+networks:
+  proxy:
+    external: true

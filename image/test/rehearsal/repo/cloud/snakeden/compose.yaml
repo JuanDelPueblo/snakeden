@@ -1,0 +1,32 @@
+# SnakeDen itself, at https://den.example.org. The address works only over Tailscale.
+services:
+  snakeden:
+    image: ghcr.io/juandelpueblo/snakeden:0.1.1
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      TZ: ${TZ}
+      DEN_URL: https://den.example.org
+      DEN_PASSWORD: ${DEN_PASSWORD}
+      DEN_SESSION_KEY: ${DEN_SESSION_KEY}
+      GITHUB_REPO: someone/config
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
+      GITHUB_MACHINES_TOKEN: ${GITHUB_MACHINES_TOKEN}
+      # ntfy runs on this machine too, so nothing leaves it.
+      NTFY_URL: http://ntfy
+      NTFY_TOKEN: ${NTFY_TOKEN}
+      NTFY_TOPICS: apps
+    volumes:
+      - ${APP_DATA}:/data
+    networks:
+      - proxy
+    labels:
+      - homepage.group=System
+      - homepage.name=SnakeDen
+      - homepage.href=https://den.example.org
+
+networks:
+  proxy:
+    external: true
