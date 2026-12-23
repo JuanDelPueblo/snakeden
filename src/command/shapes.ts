@@ -78,8 +78,11 @@ export const jobShape = (job: Automation) =>
   known({
     id: job.id,
     name: job.name,
+    app: job.appId,
     running: job.running,
     schedule: job.schedule,
+    waitsFor: job.waitsFor,
+    built: job.builds?.newest,
     nextRunAt: job.nextRunAt,
     lastRun: job.lastRun,
   });

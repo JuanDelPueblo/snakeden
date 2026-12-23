@@ -45,7 +45,7 @@ const open: Record<KeyRights, { GET: Path[]; POST: Path[] }> = {
     GET: [
       ...(["/api/events", "/api/operations"] as const),
       ...(["/api/apps/logs", "/api/apps/notes"] as const),
-      "/api/backups/list",
+      ...(["/api/backups/list", "/api/automations/log"] as const),
     ],
     POST: [],
   },
@@ -54,6 +54,7 @@ const open: Record<KeyRights, { GET: Path[]; POST: Path[] }> = {
     POST: [
       ...(["/api/apps/action", "/api/apps/undo"] as const),
       ...(["/api/vms/action", "/api/automations/run"] as const),
+      "/api/automations/stop",
       ...(["/api/config/check", "/api/config/apply"] as const),
       ...(["/api/backups/run", "/api/backups/restore-app"] as const),
     ],

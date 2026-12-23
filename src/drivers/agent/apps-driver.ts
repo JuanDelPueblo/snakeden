@@ -101,6 +101,15 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     return app;
   }
 
+  function findAutomation(automationId: string) {
+    const [, id = "", job = ""] = automationId.split("/");
+    const app = find(`${link.id}/${id}`);
+    if (app.about.jobs.some(({ service }) => service === job)) {
+      return { app, job };
+    }
+    throw new Problem("This automation doesn't exist anymore.", 404);
+  }
+
   const quick = (late: string) => ({
     limitMs: pace.quickMs,
     late,
@@ -318,6 +327,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         error.status,
       );
     }
+    // Otherwise the page would show the version that failed as a change until the next look.
+    await check().catch(() => {});
     return new Problem(
       `${error.message} Git has the version before again too.`,
       error.status,
@@ -465,13 +476,26 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     },
 
     async runAutomation(automationId, progress) {
-      const [, id = "", job = ""] = automationId.split("/");
-      const app = find(`${link.id}/${id}`);
-      const automation = app.about.jobs.find(({ service }) => service === job);
-      if (!automation) {
-        throw new Problem("This automation doesn't exist anymore.", 404);
-      }
+      const { app, job } = findAutomation(automationId);
       await carryOut(app, { kind: "run-job", app: app.id, job }, progress);
+    },
+
+    async stopAutomation(automationId) {
+      const { app, job } = findAutomation(automationId);
+      await link.request(
+        { kind: "stop-job", app: app.id, job },
+        quick(`${machine} is still stopping it. Look again in a moment.`),
+      ).done;
+    },
+
+    async automationLog(automationId) {
+      const { app, job } = findAutomation(automationId);
+      const { lines } = await link.ask(
+        { kind: "read-job-log", app: app.id, job },
+        "job-log",
+        quick(`${machine} hasn't sent the log. Try again.`),
+      );
+      return lines;
     },
 
     checkConfig: () => check(),

@@ -55,10 +55,10 @@ export class LogFeed {
 }
 
 /** As it grows in the sealed message. */
-const sizeOf = (line: LogLine) =>
+export const sizeOf = (line: LogLine) =>
   Buffer.byteLength(JSON.stringify(JSON.stringify(line))) + 1;
 
-const cut = (text: string) =>
+export const cut = (text: string) =>
   text.length <= longestLine
     ? text.toWellFormed()
     : `${text.slice(0, longestLine - 2).toWellFormed()} …`;

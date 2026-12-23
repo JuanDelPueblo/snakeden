@@ -56,6 +56,8 @@ beforeEach(() => {
     tellSealed: (id, text) => void done.push(`sealed ${id} ${text}`),
     apps: {
       check: async () => void done.push("check"),
+      stopJob: async (app, job) => void done.push(`stop ${app} ${job}`),
+      readJobLog: async () => [],
       change: async (request, step) => {
         step(`Changing ${request.app}`);
         done.push(`change ${request.app}`);
@@ -69,6 +71,7 @@ beforeEach(() => {
           ? { status: "succeeded", note: "It went well." }
           : { status: "failed", problem: "The version before runs again." },
     },
+    tellJobLog: (id) => void done.push(`job log ${id}`),
     downloads: {
       async run({ seen }) {
         done.push(`download ${seen}`);

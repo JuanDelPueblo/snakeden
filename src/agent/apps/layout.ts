@@ -12,6 +12,8 @@ export const layoutOf = (root: string) => ({
   traefik: join(root, "traefik"),
   /** Stays empty, so that Compose finds nothing there. */
   empty: join(root, "empty"),
+  /** The code of projects whose images are built here. */
+  builds: join(root, "builds"),
   /** Data of apps that were removed. */
   removed: join(root, "removed"),
   /** The name of an app has no dot, so what is next to it can't be another app. */

@@ -5,7 +5,7 @@ import {
   readApp,
   secretsFile,
 } from "./app.ts";
-import type { Job, Owner } from "./app-settings.ts";
+import type { Build, Job, Owner } from "./app-settings.ts";
 import { checkReadApp } from "./check-app.ts";
 import type { Files } from "./files.ts";
 import { type Identity, identify } from "./identity.ts";
@@ -13,12 +13,17 @@ import { readMachine, rightsOf } from "./machine.ts";
 import type { OpenPort } from "./ports.ts";
 import { type Problem, reportTo } from "./problem.ts";
 import { readSopsRules, recipientsFor } from "./sops.ts";
+import { buildIdOf, type Source } from "./source.ts";
 
 /** What the files say about an app for people and for the den. */
 export type About = Identity & {
   /** Whether a new version waits for a person. */
   updates: "ask" | "auto";
-  jobs: Job[];
+  /** What it does now and then, builds among them. */
+  jobs: (Job & {
+    /** Set for a build. */
+    builds?: { image: string } & Source;
+  })[];
 };
 
 /** What a machine needs to know about an app before it deploys it. */
@@ -38,6 +43,7 @@ export type Plan = {
   folders: ReturnType<typeof foldersOf>;
   /** Root, when it's missing. */
   owner?: Owner;
+  builds: Build[];
 };
 
 /** Reads and checks an app for its own machine. It never throws. */
@@ -68,9 +74,13 @@ export function planApp({
       recipients: recipientsIn(sopsYaml, app),
     }),
   );
-  const { updates, jobs, needs, ports, secretFiles, owner } = app.settings;
+  const { updates, jobs, needs, ports, secretFiles, owner, builds } =
+    app.settings;
   return {
-    about: { ...identify(app), updates, jobs },
+    about: {
+      ...{ ...identify(app), updates },
+      jobs: [...jobs, ...builds.map(jobOf)],
+    },
     problems: problems
       .filter(({ level }) => level === "error")
       .map((problem) => withPlace(problem, app)),
@@ -80,8 +90,16 @@ export function planApp({
     secretOwners: secretFiles,
     folders: foldersOf(app),
     ...(owner && { owner }),
+    builds,
   };
 }
+
+const jobOf = ({ name, image, source, schedule, isByHand }: Build) => ({
+  ...{ name, service: buildIdOf(image) },
+  ...(schedule && { schedule }),
+  ...(!schedule && !isByHand && { source }),
+  builds: { image, ...source },
+});
 
 function recipientsIn(sopsYaml: string | undefined, { folder }: App) {
   const read = sopsYaml === undefined ? undefined : readSopsRules(sopsYaml);

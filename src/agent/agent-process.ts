@@ -211,7 +211,7 @@ export async function runAgent(
     runByItself: (app, job) =>
       requests.receive(
         randomUUID(),
-        { kind: "run-job", app, job },
+        { kind: "run-job", app, job, byItself: true },
         { fresh: true },
       ),
     timing: options.timing?.apps,
@@ -299,6 +299,7 @@ export async function runAgent(
       tellFileChange: (id, diff) =>
         answer(id, { type: "file-change", id, diff }),
       tellSealed: (id, text) => answer(id, { type: "sealed", id, text }),
+      tellJobLog: (id, lines) => answer(id, { type: "job-log", id, lines }),
       tellListed: (id, listed) =>
         answer(id, { type: "listed-backups", id, listed }),
       tellEntries: (id, listed) =>
@@ -420,6 +421,7 @@ export type AgentOptions = {
     | ("report" | "testDisk" | "apps" | "own" | "backups" | "dns")
     | ("downloads" | "showFile" | "tellFileChange")
     | ("tellSealed" | "tellListed" | "tellEntries" | "tellSealedBackup")
+    | "tellJobLog"
   >;
   /** To find Pi-hole among the containers. */
   docker: HomeDnsOptions["docker"];
