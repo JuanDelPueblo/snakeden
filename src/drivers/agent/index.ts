@@ -6,7 +6,7 @@ import type { MachineDoor } from "../../core/server.ts";
 import type { ConfigAccess } from "../../agent/protocol.ts";
 import { releaseKey } from "../../agent/release-key.ts";
 import type { KeyPair } from "../../agent/seal.ts";
-import { agentCare } from "./care.ts";
+import { agentCare, type CareOptions } from "./care.ts";
 import { machineDoor } from "./door.ts";
 import { denKeys } from "./keys.ts";
 import { admitOwnMachine } from "./own-machine.ts";
@@ -22,13 +22,15 @@ type Options = {
   /** Has the script that adds a machine, and the programs for it. */
   agentFolder: string;
   /** As in `CareOptions`. */
-  repo?: string;
+  repo?: CareOptions["repo"];
   access?: ConfigAccess;
+  /** The key of a home den. The main den has told it to the machines. */
+  homeKey?: KeyPair;
 };
 
 /** Looks after the machines, and lets them in. */
 export function machineCare(
-  { database, dataFolder, url, machines, agentFolder, repo, access }: Options,
+  options: Options,
   /** Only tests change these. */
   forTests: {
     pace?: Partial<Pace>;
@@ -40,8 +42,10 @@ export function machineCare(
   care: MachineCare;
   door: MachineDoor;
 } {
+  const { database, dataFolder, url, machines, agentFolder } = options;
+  const { repo, access, homeKey } = options;
   const pace = { ...realPace, ...forTests.pace };
-  let keys: KeyPair | undefined;
+  let keys: KeyPair | undefined = homeKey;
   const store = new MachineStore(database);
   admitOwnMachine(dataFolder, store, (forTests.now ?? Date.now)());
   const { care, doorman } = agentCare({
@@ -53,6 +57,7 @@ export function machineCare(
     ownBootId: forTests.ownBootId ?? readBootId(),
     repo,
     access,
+    isHome: homeKey !== undefined,
     pace,
     now: forTests.now ?? Date.now,
   });

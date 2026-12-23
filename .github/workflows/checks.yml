@@ -89,6 +89,9 @@ jobs:
       - name: Set up a first machine
         if: matrix.part == 'setup'
         run: sudo env "PATH=$PATH" bun scripts/setup-test.ts
+      - name: Use two dens
+        if: matrix.part == 'den'
+        run: sudo env "PATH=$PATH" bun test src/whole-system.home.test.ts
       - name: Encrypt with SOPS, install apps and restore a backup from a den
         if: matrix.part == 'den'
         run: >

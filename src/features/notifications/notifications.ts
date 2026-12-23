@@ -6,14 +6,21 @@ import { hideInLog, logError } from "../../core/log.ts";
 import type { NotificationCount } from "../../core/types.ts";
 import { isPushService } from "./endpoint.ts";
 import { Inbox } from "./inbox.ts";
-import { Push } from "./push.ts";
+import { Push, type SharedDevice } from "./push.ts";
 import { Sources, topicSource } from "./sources.ts";
-import { type VapidKeys, vapidKeys } from "./vapid.ts";
+import { saveVapidKeys, type VapidKeys, vapidKeys } from "./vapid.ts";
 import { Watcher } from "./watcher.ts";
 
 const lookMs = 5000;
 /** A disk that is almost full has space at one moment and none at the next. */
 const spaceMs = 30_000;
+
+/** What the home den needs to reach the same devices. */
+export type SharedPush = {
+  keys: VapidKeys;
+  devices: SharedDevice[];
+  muted: string[];
+};
 
 /** The inbox, the devices, and what fills and empties them. */
 export class Notifications {
@@ -28,6 +35,8 @@ export class Notifications {
   /** When the disk was last found to be full. */
   private fullAt: number | undefined;
 
+  private readonly folder: string;
+
   constructor(options: {
     database: Database;
     /** Where the key pair is kept. */
@@ -37,6 +46,7 @@ export class Notifications {
     isPushService?: (endpoint: string) => boolean;
   }) {
     const { database, folder, url } = options;
+    this.folder = folder;
     this.keys = vapidKeys(folder);
     hideInLog([this.keys.privateKey]);
     this.sources = new Sources(database);
@@ -59,11 +69,34 @@ export class Notifications {
     });
   }
 
-  /** Watches the den's state and sends what waits, until `signal` aborts. */
+  /** For the home den. */
+  export(): SharedPush {
+    const { publicKey, privateKey } = this.keys;
+    return {
+      keys: { publicKey, privateKey },
+      devices: this.push.export(),
+      muted: this.sources.muted(),
+    };
+  }
+
+  /** The other way round: this is the home den, and `shared` comes from the main one. */
+  takeOver({ keys, devices, muted }: SharedPush): void {
+    if (keys.privateKey !== this.keys.privateKey) {
+      saveVapidKeys(this.folder, keys);
+      // Whoever sends reads them from here.
+      Object.assign(this.keys, keys);
+    }
+    this.push.replace(devices);
+    for (const id of this.sources.muted()) this.sources.setPush(id, true);
+    for (const id of muted) this.sources.setPush(id, false);
+  }
+
+  /** Sends what waits until `signal` aborts, and looks for news in the den's state unless told not to. */
   start(
     { state, operations }: Pick<Den, "state" | "operations">,
     topics: string[],
     signal: AbortSignal,
+    { isWatching = true }: { isWatching?: boolean } = {},
   ): void {
     this.sources.addTopics(topics);
     this.tell = (count) => {
@@ -85,7 +118,7 @@ export class Notifications {
       try {
         // Without news, nothing else would find out that there is space again.
         if (this.fullAt !== undefined) this.inbox.checkSaving();
-        watcher.look(state.read(), Date.now());
+        if (isWatching) watcher.look(state.read(), Date.now());
         // Someone can set the clock back in the meantime.
         const sinceFull = Math.abs(Date.now() - (this.fullAt ?? 0));
         if (sinceFull >= spaceMs) this.setFull(undefined);

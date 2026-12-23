@@ -116,6 +116,7 @@ export class FakeZfs {
             )
             .join("\n");
         }
+        if (last === "name") return [...this.datasets.keys()].join("\n");
         const { snapshots, bookmarks } = this.need(last);
         return [
           ...snapshots.map((one) => ({ ...one, sign: "@" })),
@@ -131,9 +132,16 @@ export class FakeZfs {
         if (key === "type") return type;
         return properties[key] ?? "-";
       }
-      case "create":
-        if (!this.datasets.has(last)) this.add(last, "filesystem");
+      case "create": {
+        this.need(last.slice(0, last.lastIndexOf("/")));
+        // Everything else would be mounted over the folder with its name.
+        if (rest[0] !== "-o" || rest[1] !== "canmount=off") {
+          throw new Error(`${last} hides a folder.`);
+        }
+        if (this.datasets.has(last)) throw new Error("dataset already exists");
+        this.add(last, "filesystem");
         return "";
+      }
       default:
         throw new Error(`Nobody knows ${verb}.`);
     }

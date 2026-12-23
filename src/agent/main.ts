@@ -23,6 +23,7 @@ import { createBackups } from "./backups/backups.ts";
 import { bootcUpdater } from "./bootc.ts";
 import { ChangedFiles } from "./changed-files.ts";
 import { countStates } from "./command/apps.ts";
+import { table } from "./command/table.ts";
 import { describeUps } from "./command/machine.ts";
 import { Client } from "./command/client.ts";
 import { runCompose } from "./command/compose.ts";
@@ -62,6 +63,7 @@ import {
   runtimeFolder,
   runTrial,
   serviceIsRunning,
+  type Status,
   stopService,
   trial,
   waitForConnection,
@@ -113,6 +115,7 @@ Machine
   join <address> <key>       Join a den, with the key from "Add machine"
                              --key: give this machine its old key for secrets
   address <address>          Use another address of the same den
+  dens                       List the dens that this machine trusts
   repo [address]             Show the config repo, or use another one
   key                        Show the public key for secrets
   leave                      Leave the den
@@ -189,6 +192,45 @@ function requireJoined() {
   return state;
 }
 
+let status: Status = { version: agentVersion, connected: false };
+function noteStatus(change: Partial<Status>): void {
+  status = { ...status, ...change };
+  try {
+    writeStatus(status);
+  } catch (error) {
+    console.error("Couldn't write down the state of the line:", error);
+  }
+}
+
+/** The dens that may look after this machine. */
+async function showDens(json: boolean): Promise<number> {
+  const state = requireJoined();
+  const now = (await serviceIsRunning()) ? readStatus() : undefined;
+  const dens = [
+    {
+      ...{ den: "main", address: addressesOf(state)[0]! },
+      connected: now?.connected === true,
+    },
+    ...(state.home
+      ? [
+          {
+            ...{ den: "home", address: state.home.url },
+            connected: now?.homeConnected === true,
+          },
+        ]
+      : []),
+  ];
+  if (json) terminal.out(JSON.stringify(dens));
+  else {
+    const rows = dens.map(({ den, address, connected }) => [
+      ...[den === "main" ? "Main den" : "Home den", address],
+      connected ? "Connected" : "Not connected",
+    ]);
+    terminal.out(table(rows));
+  }
+  return 0;
+}
+
 async function runService(): Promise<number> {
   const stopping = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -221,13 +263,10 @@ async function runService(): Promise<number> {
         makeSettings: (readConfig, reachDen) =>
           createMachineSettings({ readConfig, reachDen, firewallChanges }),
         changed(address) {
-          try {
-            const connected = address !== undefined;
-            writeStatus({ version: agentVersion, connected, address });
-          } catch (error) {
-            console.error("Couldn't write down the state of the line:", error);
-          }
+          noteStatus({ connected: address !== undefined, address });
         },
+        homeChanged: (address) =>
+          noteStatus({ homeConnected: address !== undefined }),
       },
       stopping.signal,
     );
@@ -485,10 +524,13 @@ const localCommands = [
 function isForDen(args: string[]): boolean {
   const [command = ""] = args;
   if (localCommands.includes(command)) return false;
+  const isRoot = process.getuid?.() === 0;
+  // On a machine, these are the dens that it trusts itself.
+  if (command === "dens" && isRoot && new Store().read()) return false;
   if (isOwnCommand(command) || args.includes("--den")) return true;
   // A computer that isn't a machine of SnakeDen has no service to ask.
   if (!existsSync(dataFolder) && !runsSnakeDen()) return true;
-  return process.getuid?.() !== 0 && new Logins().list().length > 0;
+  return !isRoot && new Logins().list().length > 0;
 }
 
 /** The lines about one command, or all of them. */
@@ -521,6 +563,7 @@ async function main(args: string[]): Promise<number> {
     key: [],
     leave: [],
     status: [],
+    dens: [],
     version: [],
   };
   const isKnown = Object.hasOwn(expected, command);
@@ -568,6 +611,8 @@ async function main(args: string[]): Promise<number> {
       return showPublicKey(json);
     case "status":
       return await showStatus(json);
+    case "dens":
+      return await showDens(json);
     default: {
       // When this fails, everything stays, so that the same command can be run again.
       const complete = await leave(store, access);

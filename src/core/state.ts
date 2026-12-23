@@ -12,6 +12,7 @@ import {
 import type {
   App,
   Connection,
+  Dens,
   DenState,
   Machine,
   NotificationCount,
@@ -101,6 +102,7 @@ export class LiveState {
       operations: [],
       notifications: { unread: 0, revision: 0 },
       profile: {},
+      dens: { role: "main" },
     };
     for (const key of Object.keys(this.current) as (keyof DenState)[]) {
       this.sent.set(key, JSON.stringify(this.current[key]));
@@ -185,6 +187,10 @@ export class LiveState {
 
   setNotifications(notifications: NotificationCount): void {
     this.set("notifications", notifications);
+  }
+
+  setDens(dens: Dens): void {
+    this.set("dens", dens);
   }
 
   setProfile(profile: Profile): void {
@@ -497,6 +503,11 @@ export class LiveState {
     return isKnown || isSaved ? undefined : changes;
   }
 
+  isHomeDen({ id }: Pick<App, "id">): boolean {
+    const { dens } = this.current;
+    return dens.role === "main" && dens.home?.appId === id;
+  }
+
   /**
    * The versions that change a file of this app. What one says about itself doesn't count: it belongs to
    * an app only because of its files, and it can be accepted only if it changes nothing else.
@@ -518,7 +529,9 @@ export class LiveState {
       }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
         ? "It changes more than this app, so it can't be accepted here."
-        : update.problem;
+        : this.isHomeDen(app)
+          ? "The home den gets each version from the main den, once that works."
+          : update.problem;
       if (problem === update.problem) return [update];
       return [{ ...update, problem, waiting: undefined }];
     });

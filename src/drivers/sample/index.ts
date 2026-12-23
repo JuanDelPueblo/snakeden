@@ -10,6 +10,8 @@ import {
   type VmsDriver,
 } from "../../core/drivers.ts";
 import { contentId } from "../../core/content-id.ts";
+import type { Den } from "../../core/den.ts";
+import type { Api } from "../../core/http.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
@@ -27,6 +29,7 @@ import {
   withVmActions,
   sampleLog,
 } from "./homelab.ts";
+import { sampleHomeDen } from "./home-den.ts";
 import { describeSampleImage, sampleInstalls } from "./installs.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
 import { sampleCare } from "./machines.ts";
@@ -46,6 +49,7 @@ export function sampleHomelab(
   drivers: Driver[];
   care: MachineCare;
   topics: string[];
+  homeDen?: (den: Den, url: URL) => Api;
   describeImage: DescribeImage;
 } {
   const homelab = buildHomelab(kind);
@@ -69,6 +73,10 @@ export function sampleHomelab(
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
     topics: kind === "empty" ? [] : sampleTopics,
+    ...(kind === "homelab" && {
+      homeDen: (den: Den, url: URL) =>
+        sampleHomeDen({ den, url, wait, homelab, publish: apps.publish }),
+    }),
     describeImage: describeSampleImage,
   };
 }

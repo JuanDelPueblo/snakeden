@@ -183,7 +183,16 @@ function denOn(root: string) {
       body: JSON.stringify(body),
     });
   async function logIn(): Promise<string> {
-    const answer = await post("/api/login", { password });
+    const end = Date.now() + 10_000;
+    let answer: Response | undefined;
+    // Docker may be starting the den again right now.
+    while (!answer) {
+      answer = await post("/api/login", { password }).catch((error) => {
+        if (Date.now() > end) throw error;
+        return undefined;
+      });
+      if (!answer) await Bun.sleep(50);
+    }
     expect(answer.status).toBeLessThan(300);
     return answer.headers.get("set-cookie")!.split(";")[0]!;
   }

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newHomeKey, writeHomeKey } from "./home-key.ts";
 import { checkFolders, readSettings, SettingsError } from "./settings.ts";
 
 const complete = {
@@ -26,6 +27,27 @@ test("a den needs no more than an address, a password and a key", () => {
   expect(settings.sample).toBeUndefined();
   expect(settings.github).toBeUndefined();
   expect(settings.ntfy).toBeUndefined();
+});
+
+test("a home den takes everything but its own key from the main den", () => {
+  const key = newHomeKey();
+  const home = {
+    DEN_URL: "https://home.den.example.com",
+    MAIN_DEN_URL: "https://den.example.com/",
+    HOME_DEN_KEY: writeHomeKey(key),
+  };
+  const settings = readSettings(home);
+  expect(settings.home).toEqual({ mainUrl: "https://den.example.com", key });
+  // Nobody can log in with a password that stands for "none".
+  expect(settings).toMatchObject({ password: "", sessionKey: "" });
+  expect(settings.github).toBeUndefined();
+
+  const [incomplete] = mistakesIn({ ...home, HOME_DEN_KEY: "half.a-key" });
+  expect(incomplete).toStartWith("HOME_DEN_KEY isn't complete.");
+  expect(mistakesIn({ ...home, HOME_DEN_KEY: "" })).toHaveLength(1);
+  expect(
+    mistakesIn({ ...home, MAIN_DEN_URL: "http://den.example.com" }),
+  ).toEqual(["MAIN_DEN_URL must start with https://."]);
 });
 
 test("secrets can come from a file, and the environment wins over it", () => {

@@ -1,14 +1,9 @@
 import type { Database } from "bun:sqlite";
-import {
-  createHmac,
-  randomInt,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { Problem } from "./drivers.ts";
 import { hashOf, type KeyAnswer, type KeyRights } from "./key-text.ts";
 import { LoginLimit } from "./login-limit.ts";
-import type { Settings } from "./settings.ts";
+import type { LoginSecret } from "./login-secret.ts";
 
 /** The key of the command line on one computer. */
 export type CommandKey = {
@@ -19,6 +14,15 @@ export type CommandKey = {
   /** ISO dates */
   addedAt: string;
   usedAt?: string;
+};
+
+/** A key as it goes to the home den. The hash opens nothing. */
+export type SharedKey = {
+  id: string;
+  name: string;
+  rights: KeyRights;
+  hash: string;
+  addedAt: number;
 };
 
 /** A computer that waits until somebody confirms its code. */
@@ -81,17 +85,16 @@ export class Keys {
   private readonly waiting = new Map<string, Asking>();
   private readonly tries = new LoginLimit();
   private readonly ends = new Map<string, AbortController>();
-  /** A new password ends the keys as it ends every session. */
-  private readonly login: string;
 
   constructor(
     private readonly database: Database,
-    { password, sessionKey }: Pick<Settings, "password" | "sessionKey">,
+    /** A new password ends the keys as it ends every session. */
+    private readonly secret: () => LoginSecret | undefined,
     private readonly now: () => number = Date.now,
-  ) {
-    this.login = createHmac("sha256", sessionKey)
-      .update(`command keys v1\0${password}`)
-      .digest("base64url");
+  ) {}
+
+  private get login(): string {
+    return this.secret()?.keys ?? "";
   }
 
   /** Any computer can ask, so nothing that it says is shown before somebody types its code. */
@@ -228,6 +231,36 @@ export class Keys {
     }
     this.tries.succeeded("all");
     return asking;
+  }
+
+  /** All of them, as the home den needs them. */
+  export(): SharedKey[] {
+    return this.database
+      .query<SharedKey, [string]>(
+        "SELECT id, name, rights, key_hash AS hash, created_at AS addedAt FROM command_keys WHERE login = ? ORDER BY id",
+      )
+      .all(this.login);
+  }
+
+  /** Takes over those of the main den, and forgets all others. */
+  replace(keys: SharedKey[]): void {
+    const { login } = this;
+    this.database.transaction(() => {
+      const wanted = new Set(keys.map(({ id }) => id));
+      const known = this.database
+        .query<{ id: string }, []>("SELECT id FROM command_keys")
+        .all();
+      for (const { id } of known) if (!wanted.has(id)) this.remove(id);
+      for (const { id, name, rights, hash, addedAt } of keys) {
+        this.database
+          .query(
+            `INSERT INTO command_keys (id, name, rights, key_hash, login, created_at) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, rights = excluded.rights,
+              key_hash = excluded.key_hash, login = excluded.login`,
+          )
+          .run(id, name, rights, hash, login, addedAt);
+      }
+    })();
   }
 
   private forgetOld(): void {

@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { openTestDatabase } from "../../core/test-database.ts";
 import type {
   Alert,
@@ -7,7 +7,7 @@ import type {
   Operation,
 } from "../../core/types.ts";
 import { Inbox, mostEntries } from "./inbox.ts";
-import { Watcher } from "./watcher.ts";
+import { homeKey, Watcher } from "./watcher.ts";
 
 const home = "home-server";
 const start = Date.parse("2026-01-01T00:00:00Z");
@@ -55,6 +55,7 @@ beforeEach(() => {
     operations: [],
     notifications: { unread: 0, revision: 0 },
     profile: {},
+    dens: { role: "main" },
   };
   const database = openTestDatabase();
   inbox = new Inbox(database, {
@@ -197,6 +198,112 @@ test("other machines keep their voice during an outage", () => {
   state.alerts = [alert({ machineId: "cloud", source: "apps" })];
   pass(minutes(1));
   expect(heard).toEqual(["Home server is offline", "A pool needs you"]);
+});
+
+describe("with a home den", () => {
+  const minutes = 60;
+  function setHome(connected: boolean, machines = [home, "garage"]) {
+    state.dens = {
+      role: "main",
+      home: {
+        ...{ url: "https://home.den.example.com", appId: `${home}/home-den` },
+        ...{ machineId: home, connected, machines },
+      },
+    };
+  }
+  function setLine(isUp: boolean) {
+    setHome(isUp);
+    setOnline(isUp);
+    state.machines[2]!.online = isUp;
+  }
+  beforeEach(() => {
+    state.machines.push({
+      ...{ id: "garage", name: "Garage server", online: true },
+      capabilities: [],
+    });
+    setHome(true);
+    pass(60);
+  });
+
+  test("an outage of the line at home is one message, and so is its end", () => {
+    setLine(false);
+    pass(10 * minutes);
+    expect(heard).toEqual(["Home is offline"]);
+    expect(inbox.openProblems().map(({ key }) => key)).toEqual([homeKey]);
+    setLine(true);
+    pass(10 * minutes);
+    expect(heard).toEqual(["Home is offline", "over: Home is back online"]);
+  });
+
+  test("one machine that is off isn't the whole home, also without the home den", () => {
+    setOnline(false);
+    setHome(false);
+    pass(10 * minutes);
+    expect(heard).toEqual(["Home server is offline"]);
+  });
+
+  test("a machine that was off before the outage isn't back because of it", () => {
+    setOnline(false);
+    pass(10 * minutes);
+    setLine(false);
+    pass(20 * minutes);
+    setHome(true);
+    state.machines[2]!.online = true;
+    pass(20 * minutes);
+    expect(heard).toEqual([
+      "Home server is offline",
+      "Home is offline",
+      "over: Home is back online",
+    ]);
+  });
+
+  test("nobody hears that home is back while it's still away", () => {
+    setLine(false);
+    pass(10 * minutes);
+    // The den has restarted, and knows nothing about them yet.
+    for (const machine of state.machines) machine.online = null;
+    pass(5 * minutes);
+    expect(heard).toEqual(["Home is offline"]);
+    // Somebody removes the home den, and the machines there stand for themselves.
+    setLine(false);
+    state.dens = { role: "main" };
+    pass(10 * minutes);
+    expect(heard).toEqual([
+      "Home is offline",
+      "Home server is offline",
+      "Garage server is offline",
+    ]);
+    expect(inbox.openProblems().map(({ key }) => key)).not.toContain(homeKey);
+  });
+
+  test("a home den that is closed by a new login is news once", () => {
+    setHome(false);
+    Object.assign(state.dens, {
+      home: {
+        ...(state.dens as { home: object }).home,
+        addAgain: "login-changed",
+      },
+    });
+    pass(60);
+    expect(heard).toEqual(["The home den has to be added again"]);
+    setHome(true);
+    pass(10 * minutes);
+    expect(heard).toHaveLength(1);
+    expect(inbox.openProblems()).toEqual([]);
+  });
+
+  test("a machine that stays off after the outage is news of its own", () => {
+    setLine(false);
+    pass(10 * minutes);
+    setHome(true);
+    setOnline(true);
+    pass(10 * minutes);
+    expect(heard).toEqual([
+      "Home is offline",
+      "over: Home is back online",
+      "Garage server is offline",
+    ]);
+  });
 });
 
 test("a connection that keeps failing counts, also while it tries again", () => {

@@ -1,13 +1,17 @@
-import { CloudOffIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { cn } from "cn";
+import { CloudOffIcon, HouseWifiIcon } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
-import { connect, useLive } from "@/web/live.ts";
+import { inOtherDen } from "@/web/dens.ts";
+import { connect, useDen, useLive } from "@/web/live.ts";
 
 /** Most breaks in the connection heal before anyone would have read about them. */
 const patienceMs = 2000;
+/** The main den can take a moment on a slow line, and nobody should leave it for that. */
+const otherMs = 4000;
 
 /** Whether there has been no connection for longer than a page needs to open. */
-export function useIsLost(): boolean {
+export function useIsLost(ms = patienceMs): boolean {
   const connected = useLive("connected");
   const [lost, setLost] = useState(false);
 
@@ -16,22 +20,27 @@ export function useIsLost(): boolean {
       setLost(false);
       return;
     }
-    const timer = setTimeout(() => setLost(true), patienceMs);
+    const timer = setTimeout(() => setLost(true), ms);
     return () => clearTimeout(timer);
-  }, [connected]);
+  }, [connected, ms]);
 
   return lost && !connected;
 }
 
-/** Says that the connection is lost and how old everything on screen is. */
+const actionLook =
+  "relative inline-flex min-h-7 items-center rounded-md px-1.5 font-medium pointer-coarse:after:absolute pointer-coarse:after:-inset-2 whitespace-nowrap underline underline-offset-3";
+
+/** Says that the connection is lost and how old everything on screen is, and where the other den is. */
 export function ConnectionNote() {
   const heardAt = useLive("heardAt");
   const isLost = useIsLost();
+  const isLong = useIsLost(otherMs);
+  const dens = useDen("dens");
+  const home = dens?.role === "main" ? dens.home : undefined;
   return (
     <div role="status">
       {isLost && (
-        <div className="flex items-center justify-center gap-2 border-y bg-warning-surface px-4 py-1 animate-in fade-in-0">
-          <CloudOffIcon aria-hidden className="size-4 shrink-0 text-warning" />
+        <Note icon={<CloudOffIcon aria-hidden className="text-warning" />}>
           <span>
             Not connected.
             {heardAt !== undefined && (
@@ -42,15 +51,56 @@ export function ConnectionNote() {
               </>
             )}
           </span>
-          <button
-            type="button"
-            onClick={connect}
-            className="relative min-h-7 rounded-md px-1.5 font-medium pointer-coarse:after:absolute pointer-coarse:after:-inset-2 whitespace-nowrap underline underline-offset-3"
-          >
+          <button type="button" onClick={connect} className={actionLook}>
             Try again
           </button>
-        </div>
+          {/* A page of its own, because a browser lets no page ask another den in the background. */}
+          {isLong && home && (
+            <a href={inOtherDen(home.url)} className={actionLook}>
+              Open home den
+            </a>
+          )}
+        </Note>
       )}
+      {!isLost && dens?.role === "home" && (
+        <Note
+          isQuiet
+          icon={<HouseWifiIcon aria-hidden className="text-muted-foreground" />}
+        >
+          <span>
+            {dens.main.answers
+              ? "This is the home den. The main den answers."
+              : "This is the home den. The main den doesn't answer."}
+          </span>
+          {dens.main.answers && (
+            <a href={inOtherDen(dens.main.url)} className={actionLook}>
+              Open main den
+            </a>
+          )}
+        </Note>
+      )}
+    </div>
+  );
+}
+
+function Note({
+  icon,
+  isQuiet = false,
+  children,
+}: {
+  icon: ReactNode;
+  isQuiet?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-center gap-x-2 border-y px-4 py-1 animate-in fade-in-0 [&_svg]:size-4 [&_svg]:shrink-0",
+        isQuiet ? "bg-muted" : "bg-warning-surface",
+      )}
+    >
+      {icon}
+      {children}
     </div>
   );
 }
