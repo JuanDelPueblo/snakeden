@@ -161,6 +161,8 @@ export class Link {
       if (job.status !== "running" && this.waiting.has(job.id) && this.held) {
         this.take(line, this.held);
       }
+      // An automation shows whether it runs.
+      if (job.kind === "run-job" && this.isReady) this.tell("apps");
       this.hearJob(job);
       return;
     }

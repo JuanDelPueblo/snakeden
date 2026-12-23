@@ -60,5 +60,5 @@ export function sizeWords(bytes: number): string {
     value /= 1000;
     units.shift();
   }
-  return `${value < 10 && value % 1 ? value.toFixed(1) : Math.round(value)} ${units[0]}`;
+  return `${Number(value.toFixed(value < 10 ? 1 : 0))} ${units[0]}`;
 }

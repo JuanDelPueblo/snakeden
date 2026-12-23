@@ -155,7 +155,7 @@ test("does nothing twice", async () => {
   await requests.receive("look", { kind: "report", findUpdates: true }, fresh);
   await requests.receive("look", { kind: "report", findUpdates: true }, fresh);
   expect(done).toEqual(["install next", "test a short", "report true"]);
-  expect(told.at(-1)).toEqual({
+  expect(told.findLast(({ id }) => id === "look")).toEqual({
     id: "look",
     kind: "report",
     status: "succeeded",
