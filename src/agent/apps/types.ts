@@ -62,6 +62,25 @@ export interface AppEngine {
    * snapshot first, so this can be undone too.
    */
   undo(app: string, snapshot: string, step?: Step): Promise<AppResult>;
+  /**
+   * Puts other data in the place of the app's, for example from a backup, and starts the app with it. When
+   * it doesn't work then, everything goes back. The data of now gets a snapshot first, so `undo` takes it
+   * back too. When the app isn't deployed, it gets deployed with this data, and data that was there is
+   * moved aside.
+   */
+  restoreData(
+    app: string,
+    input: {
+      /**
+       * A folder on the same file system. When this throws and the folder is still there, it still belongs
+       * to whoever has called. Otherwise the engine has taken it over.
+       */
+      data: string;
+      /** The version to run with it, from the main branch. Missing for the one that is deployed. */
+      commit?: string;
+    },
+    step?: Step,
+  ): Promise<AppResult>;
   /** Runs an automation of the app, by the name of its Compose service, and waits for its end. */
   runJob(app: string, service: string, step?: Step): Promise<AppResult>;
 
@@ -83,7 +102,14 @@ export interface AppEngine {
 }
 
 export type AppAction =
-  "deploy" | "start" | "stop" | "restart" | "remove" | "undo" | "job";
+  | "deploy"
+  | "start"
+  | "stop"
+  | "restart"
+  | "remove"
+  | "undo"
+  | "restore"
+  | "job";
 
 /** How a change ended. The machine remembers the last ones of each app. */
 export type AppResult = {
@@ -189,7 +215,7 @@ export type SnapshotReport = {
   /** ISO date */
   at: string;
   /** What came after it. */
-  before: "deploy" | "undo";
+  before: "deploy" | "undo" | "restore";
   /** The version that ran at that time. */
   commit: string;
   images: { service: string; image: string }[];

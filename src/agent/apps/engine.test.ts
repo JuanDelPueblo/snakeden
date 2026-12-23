@@ -811,3 +811,69 @@ test("a service that starts again only after an error still has to run", async (
     "web ended by itself.",
   );
 });
+
+test("puts other data in the place of the app's, and takes it back", async () => {
+  const from = (tag: string) => {
+    const data = join(home.folder, "from-backup");
+    mkdirSync(join(data, "db"), { recursive: true });
+    writeFileSync(join(data, "db", "written-by"), `${tag}\n`);
+    return data;
+  };
+  const { engine } = home;
+  await expect(engine.restoreData("wiki", { data: from("1") })).rejects.toThrow(
+    "isn't on this machine",
+  );
+  const { commit: first } = await deploy("1");
+  const { commit: second } = await deploy("2");
+  const { deployed } = await report();
+
+  // The version of now with older data.
+  const { snapshot, ...result } = await engine.restoreData("wiki", {
+    data: from("1"),
+  });
+  expect(result).toMatchObject({ action: "restore", commit: second! });
+  expectVersion("2");
+  expect(home.data("wiki")).toBe("1\n2\n");
+  expect((await report()).snapshots[0]).toMatchObject({
+    ...{ id: snapshot!, before: "restore" },
+  });
+
+  // The version of then.
+  const data = from("1");
+  await engine.restoreData("wiki", { data, commit: first! });
+  expectVersion("1");
+  expect(home.data("wiki")).toBe("1\n");
+  expect(existsSync(data)).toBe(false);
+  // The version that was left did nothing wrong.
+  expect((await report()).changes).toMatchObject({ folder: deployed!.folder });
+  expect((await report()).changes).not.toHaveProperty("failedBefore");
+
+  // Data that this version can't read.
+  const bad = engine.restoreData("wiki", { data: from("7") });
+  await expect(bad).rejects.toThrow("The version before runs again, with");
+  expectVersion("1");
+  expect(home.data("wiki")).toBe("1\n");
+  expect(existsSync(data)).toBe(false);
+  expect(home.state("wiki").failed).toEqual([]);
+
+  // What fails before anything happens leaves the data to whoever brought it.
+  const wrong = { data: from("1"), commit: "0".repeat(40) };
+  await expect(engine.restoreData("wiki", wrong)).rejects.toThrow("isn't on");
+  expect(existsSync(data)).toBe(true);
+  await engine.stop("wiki");
+  await engine.restoreData("wiki", { data });
+  expect(await report()).toMatchObject({ state: "stopped", stopped: true });
+
+  // An app that isn't here, with data that somebody has left there.
+  await engine.remove("wiki", { keepData: false });
+  const place = home.layout.app("wiki").data;
+  mkdirSync(place);
+  writeFileSync(join(place, "old"), "");
+  const { message } = await engine.restoreData("wiki", {
+    ...{ data: from("1"), commit: second! },
+  });
+  expectVersion("2");
+  const [aside] = allIn(home.layout.removed);
+  expect(message).toContain(join(home.layout.removed, aside!));
+  expect(allIn(home.layout.removed)).toEqual([aside!, `${aside}/old`]);
+});

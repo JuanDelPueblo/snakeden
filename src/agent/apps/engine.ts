@@ -228,14 +228,7 @@ class Engine implements AppEngine {
       { commit },
       step,
       async (step, begun) => {
-        step("Getting the new version from Git");
-        await this.repo.fetch();
-        await this.repo.requireOnMain(commit);
-        const { machine } = this.preparing;
-        const folder = await this.repo.folderAt(commit, `${machine}/${app}`);
-        if (!folder) {
-          throw new AppProblem("Git doesn't have this app for this machine.");
-        }
+        const folder = await this.fetchFolder(app, commit, step);
         const { deployed, failed } = this.states.read(app);
         const { seen, byItself } = options;
         if (seen !== undefined && seen !== changeIdOf(deployed, folder)) {
@@ -248,21 +241,7 @@ class Engine implements AppEngine {
             "This version went wrong here before, so it isn't installed again by itself.",
           );
         }
-        step("Checking the new version");
-        await this.volumes.requireWhole(this.layout.app(app).data);
-        if (!deployed && (await this.docker.containers(app)).length > 0) {
-          throw new AppProblem(
-            `This machine already runs containers of a project called ${app}, and they aren't from here. Remove them first.`,
-          );
-        }
-        const version = await prepare(
-          this.preparing,
-          app,
-          commit,
-          folder,
-          step,
-        );
-        this.runner.requireMounts(version);
+        const version = await this.prepare(app, commit, folder, step);
         return await this.changes.replace(
           app,
           {
@@ -273,6 +252,79 @@ class Engine implements AppEngine {
         );
       },
     );
+  }
+
+  private async fetchFolder(
+    app: string,
+    commit: string,
+    step: Step,
+  ): Promise<string> {
+    step("Getting the new version from Git");
+    await this.repo.fetch();
+    await this.repo.requireOnMain(commit);
+    const path = `${this.preparing.machine}/${app}`;
+    const folder = await this.repo.folderAt(commit, path);
+    if (!folder) {
+      throw new AppProblem("Git doesn't have this app for this machine.");
+    }
+    return folder;
+  }
+
+  private async prepare(
+    app: string,
+    commit: string,
+    folder: string,
+    step: Step,
+  ): Promise<Version> {
+    step("Checking the new version");
+    await this.volumes.requireWhole(this.layout.app(app).data);
+    const { deployed } = this.states.read(app);
+    if (!deployed && (await this.docker.containers(app)).length > 0) {
+      throw new AppProblem(
+        `This machine already runs containers of a project called ${app}, and they aren't from here. Remove them first.`,
+      );
+    }
+    const version = await prepare(this.preparing, app, commit, folder, step);
+    this.runner.requireMounts(version);
+    return version;
+  }
+
+  async restoreData(
+    app: string,
+    { data, commit }: { data: string; commit?: string },
+    step?: Step,
+  ): Promise<AppResult> {
+    return await this.change(app, "restore", {}, step, async (step, begun) => {
+      const { deployed } = this.states.read(app);
+      const now = this.layout.app(app).data;
+      if (!existsSync(data)) throw new AppProblem("The data isn't there.");
+      await this.volumes.requireWhole(data);
+      await this.volumes.requireWhole(now);
+      requireSpace(this.layout.root, this.preparing.leastFreeBytes);
+      const other = commit && commit !== deployed?.commit ? commit : undefined;
+      let version = deployed;
+      if (other) {
+        begun.commit = other;
+        const folder = await this.fetchFolder(app, other, step);
+        version = await this.prepare(app, other, folder, step);
+      }
+      if (!version) throw new AppProblem("This app isn't on this machine.");
+      begun.commit = version.commit;
+      this.runner.requireMounts(version);
+      const isAside = !deployed && existsSync(now);
+      return await this.changes.replace(
+        app,
+        {
+          ...{ id: begun.id, startedAt: begun.startedAt, action: "restore" },
+          ...{ phase: "untouched", snapshot: begun.id, version, data },
+          ...(!other && { keepsFiles: true }),
+          ...(isAside && {
+            keepDataIn: join(this.layout.removed, `${app}-${begun.id}`),
+          }),
+        },
+        step,
+      );
+    });
   }
 
   async undo(app: string, snapshot: string, step?: Step): Promise<AppResult> {

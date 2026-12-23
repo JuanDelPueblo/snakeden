@@ -12,7 +12,7 @@ import type { Volumes } from "./volumes.ts";
 const parseSnapshot = object({
   id: text(100),
   at: text(100),
-  before: oneOf("deploy", "undo"),
+  before: oneOf("deploy", "undo", "restore"),
   /** Missing when nothing was deployed. */
   version: optional(parseVersion),
 });

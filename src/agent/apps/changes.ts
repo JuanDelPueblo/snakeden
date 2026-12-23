@@ -3,7 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import type { Docker } from "../docker/types.ts";
 import type { Step } from "../system.ts";
 import type { ConfigRepo } from "./config-repo.ts";
-import { isStoppedByHand } from "./health.ts";
+import { isRunning, isStoppedByHand } from "./health.ts";
 import type { Layout } from "./layout.ts";
 import type { Runner } from "./runner.ts";
 import type { Snapshots } from "./snapshots.ts";
@@ -82,7 +82,7 @@ export class Changes {
       await atPoint("adopted");
       await snapshots.take(app, {
         ...{ id: change.snapshot, at: change.startedAt },
-        before: change.action === "undo" ? "undo" : "deploy",
+        before: change.action === "remove" ? "deploy" : change.action,
         ...(deployed && { version: deployed }),
       });
       await atPoint("saved");
@@ -138,7 +138,7 @@ export class Changes {
 
   /** Ends a change that was interrupted, or that got stuck. */
   async settle(app: string, step: Step): Promise<Outcome> {
-    const { states, runner } = this.options;
+    const { states, docker, runner } = this.options;
     const { change, stopped } = states.read(app);
     if (change?.phase === "removing") return await this.remove(app, step);
     if (change?.phase !== "proven") {
@@ -148,8 +148,12 @@ export class Changes {
     // The version has worked, so whatever is wrong now isn't about it.
     const version = change.version!;
     let down: AppState["down"];
-    await runner.takeDown(app);
-    if (!stopped) {
+    const runs =
+      !stopped &&
+      !runner.missingMount(version) &&
+      isRunning(version.services, await docker.containers(app));
+    if (!runs) await runner.takeDown(app);
+    if (!runs && !stopped) {
       step("Starting the app");
       try {
         runner.requireMounts(version);
@@ -172,9 +176,18 @@ export class Changes {
   private async install(app: string, change: Change): Promise<void> {
     const { layout, volumes, snapshots, runner, atPoint } = this.options;
     const paths = layout.app(app);
+    if (change.data) {
+      if (change.keepDataIn && existsSync(paths.data)) {
+        await mkdir(layout.removed, { recursive: true, mode: 0o700 });
+        await rename(paths.data, change.keepDataIn);
+      }
+      await volumes.remove(paths.data);
+      await atPoint("removed the old data");
+      await rename(change.data, paths.data);
+    }
     if (change.from) {
       await snapshots.restore(app, change.from);
-    } else {
+    } else if (!change.keepsFiles) {
       for (const [now, next] of [
         [paths.folder, paths.nextFolder],
         [paths.secrets, paths.nextSecrets],
@@ -183,8 +196,8 @@ export class Changes {
         await atPoint("removed the old files");
         await rename(next, now);
       }
-      await volumes.sync(layout.root);
     }
+    await volumes.sync(layout.root);
     await atPoint("files are there");
     await runner.connect(app, change.version);
   }
@@ -193,7 +206,7 @@ export class Changes {
   private async finish(app: string): Promise<Outcome> {
     const { states, snapshots, atPoint } = this.options;
     const { change, deployed, failed } = states.read(app);
-    const { version, action, snapshot } = change!;
+    const { version, action, snapshot, keepDataIn } = change!;
     // There is nothing to go back to when this is its first version.
     if (snapshot && !deployed) await snapshots.remove(app, snapshot);
     await this.tidy(app, version);
@@ -215,6 +228,9 @@ export class Changes {
         failed: [...left, ...others],
       },
       ...(snapshot && deployed && { snapshot }),
+      ...(keepDataIn && {
+        message: `The data that was here before is in ${keepDataIn} now.`,
+      }),
     };
   }
 
@@ -223,7 +239,7 @@ export class Changes {
     const { layout, states, snapshots, volumes, runner, atPoint } =
       this.options;
     const { change, deployed, stopped, failed } = states.read(app);
-    const { version, snapshot } = change!;
+    const { version, snapshot, action, data, keepDataIn } = change!;
     step(deployed ? "Going back to the version before" : "Removing it again");
     if (change!.phase === "switching") {
       await runner.takeDown(app, "failed");
@@ -231,10 +247,15 @@ export class Changes {
       await snapshots.restore(app, snapshot!);
       await atPoint("back: restored");
       await runner.connect(app, deployed);
+      // It is back at its place, from the snapshot.
+      if (keepDataIn) await volumes.remove(keepDataIn);
       // From here on it's all as before, so this is never done twice.
       states.update(app, {
         change: { ...change!, phase: "untouched", why },
-        failed: [failureOf(version!, why), ...failed],
+        // Other data says nothing about the version.
+        ...(action !== "restore" && {
+          failed: [failureOf(version!, why), ...failed],
+        }),
       });
       await atPoint("back: written down");
     } else {
@@ -242,6 +263,7 @@ export class Changes {
       await runner.takeDown(app);
       await volumes.repair(layout.app(app).data);
     }
+    if (data) await volumes.remove(data);
 
     let now = "It isn't on this machine any more.";
     let isAsBefore = true;

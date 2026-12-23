@@ -2,7 +2,7 @@
 
 Each app is a Compose project from its folder in [the config repo](config-repo.md). The agent installs it, updates it, takes it back when it doesn't work, and tells how it is. This page explains how it does that, what it refuses, and why it was built this way. The code is in `src/agent/apps`, and `src/agent/docker` is the only folder that talks to Docker.
 
-The agent has only fixed operations: deploy, start, stop, restart, remove, undo, run a job, and read logs. A request names an app, and for a deploy also a commit. It never holds a command, a path or a file.
+The agent has only fixed operations: deploy, start, stop, restart, remove, undo, restore data, run a job, and read logs. A request names an app, and for a deploy also a commit. It never holds a command, a path or a file.
 
 ## Folders
 
@@ -74,13 +74,19 @@ If an app should run and doesn't start, for example because another program hold
 
 The agent always removes containers and never only stops them. Otherwise, Docker could start half of a change by itself when the machine starts.
 
+## Data from a backup
+
+The backups can hand the engine a folder with other data, and the commit of the version that belongs to it. The engine then does the same as for a deploy, with this data in the place of the app's: a snapshot first, the way back when the app doesn't work with it, and an undo later. The version that was left doesn't count as failed.
+
+When the app isn't on the machine, it's deployed with this data. Data that was in its folder moves to `removed`.
+
 ## Jobs
 
 A job runs in a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log.
 
 ## Undo
 
-Each snapshot in the report is a moment before an update or an undo. An undo makes a snapshot of now first, so it can be undone too. After that, it takes the same steps as a deploy, with the files and secrets of the snapshot instead of the ones in Git. The version that was left counts as one that failed, or the next automatic update would bring it back.
+Each snapshot in the report is a moment before an update, an undo or a restore. An undo makes a snapshot of now first, so it can be undone too. After that, it takes the same steps as a deploy, with the files and secrets of the snapshot instead of the ones in Git. The version that was left counts as one that failed, or the next automatic update would bring it back.
 
 ## When an app is healthy
 

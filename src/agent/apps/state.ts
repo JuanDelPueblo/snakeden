@@ -70,7 +70,7 @@ export type Version = ReturnType<typeof parseVersion>;
 
 const parseChange = object({
   id: word,
-  action: oneOf("deploy", "undo", "remove"),
+  action: oneOf("deploy", "undo", "restore", "remove"),
   startedAt: word,
   /**
    * "untouched": everything is as it was before, except that the app may not run.
@@ -85,7 +85,11 @@ const parseChange = object({
   version: optional(parseVersion),
   /** The snapshot that an undo goes back to. */
   from: optional(word),
-  /** Where the data of a removed app goes. Without it, the data is deleted. */
+  /** The data to put in the place of the app's. */
+  data: optional(path),
+  /** The files and secrets that are deployed stay. */
+  keepsFiles: optional(flag),
+  /** Where the data goes that is there. Without it, the data is deleted. */
   keepDataIn: optional(path),
   /** Why it is being taken back. */
   why: optional(sentences),
@@ -98,7 +102,16 @@ export type Change = ReturnType<typeof parseChange>;
 const parseResult: Shape<AppResult> = object({
   id: word,
   app: word,
-  action: oneOf("deploy", "start", "stop", "restart", "remove", "undo", "job"),
+  action: oneOf(
+    "deploy",
+    "start",
+    "stop",
+    "restart",
+    "remove",
+    "undo",
+    "restore",
+    "job",
+  ),
   startedAt: word,
   endedAt: word,
   succeeded: flag,
