@@ -399,7 +399,7 @@ test("a password in an address says which characters fit", async () => {
     service('environment: ["URL=pg://app:${DB_PASS?}@db", "KEY=${API_KEY?}"]'),
   );
   expect(template.questions.map(({ id, hint }) => [id, hint])).toEqual([
-    ["DB_PASS", "It's part of an address, so use only letters and digits."],
+    ["DB_PASS", "Part of an address, so use only letters and digits."],
     ["API_KEY", undefined],
   ]);
 });
@@ -425,7 +425,7 @@ devices: ["/dev/dri:/dev/dri"]`),
   expect(template.compose).toContain("- /etc/machine-id:");
   expect(template.files).toEqual({ "files/app.yml": "file_1" });
   expect(template.questions.map(({ label }) => label)).toEqual([
-    "What is in app.yml",
+    "Content of app.yml",
     "Folder for /data",
   ]);
 });

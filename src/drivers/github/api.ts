@@ -200,6 +200,12 @@ export function connect(api: string, repo: string, token: string) {
   };
 }
 
+/** For when GitHub gives no answer at all. */
+export const silence = {
+  problem: "GitHub doesn't answer.",
+  advice: "Check the internet connection of SnakeDen's machine.",
+};
+
 /** Says why GitHub can't be read, or why it refused one request. */
 export function requestProblem(error: unknown, repo: string): Problem {
   if (error instanceof Problem) return error;
@@ -213,18 +219,18 @@ export function requestProblem(error: unknown, repo: string): Problem {
       case undefined:
         return (
           certificateProblem("GitHub", (cause as { code?: unknown })?.code) ??
-          "GitHub doesn't answer. Check that this machine can reach the internet."
+          `${silence.problem} ${silence.advice}`
         );
       case 401:
-        return "GitHub doesn't accept the token. It may have expired. Create a new one and put it in GITHUB_TOKEN.";
+        return "GitHub refuses the token. Save a new one as GITHUB_TOKEN.";
       case 403:
         return `The GitHub token isn't allowed to do this. ${rights}`;
       case 404:
-        return `The GitHub token can't see ${repo}. Check GITHUB_REPO and the repositories that the token is for.`;
+        return `The GitHub token can't see ${repo}. Check GITHUB_REPO and the repositories of the token.`;
       default:
         return status >= 500
           ? "GitHub has a problem of its own. Try again in a moment."
-          : `GitHub refused this. It says: ${message}`;
+          : `GitHub refused this: ${message}`;
     }
   };
   return new Problem(text(), 502, { cause: error });

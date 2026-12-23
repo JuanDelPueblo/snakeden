@@ -117,13 +117,23 @@ export function alertsOf(
     }
     for (const disk of report.disks) {
       if (disk.condition === "failing") {
+        // Its pool doesn't use it anymore.
+        const isLost = pools.some(({ disks }) =>
+          disks.some(
+            ({ name, condition }) =>
+              name === disk.name && condition === "failed",
+          ),
+        );
         found.push({
           key: `failing/${disk.id}`,
           level: "critical",
           isAboutStorage: true,
           diskId: disk.id,
-          title: `Disk ${disk.name} in ${name} is failing`,
-          text: [disk.problem, "Copy its data and replace it."]
+          title: `Disk ${disk.name} in ${name} ${isLost ? "has failed" : "is failing"}`,
+          text: [
+            disk.problem,
+            isLost ? "Replace it." : "Copy its data and replace it.",
+          ]
             .filter(Boolean)
             .join(" "),
         });

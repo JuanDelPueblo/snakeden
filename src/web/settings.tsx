@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Connection } from "@/core/types.ts";
+import { forgetFarewells } from "@/features/machines/farewells.tsx";
 import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
 import {
   clearNotifications,
@@ -19,8 +20,8 @@ import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { RelativeTime } from "@/web/components/relative-time.tsx";
-import { formatFullDay } from "@/web/format.ts";
+import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
+import { formatDuration, formatFullDay } from "@/web/format.ts";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
@@ -44,6 +45,7 @@ export default function SettingsScreen() {
     if (!isOut && readLive().session !== "out") return;
     // Whoever has this browser next must not get messages about the homelab.
     const leftOver = await clearNotifications(hasLeft);
+    forgetFarewells();
     endSession();
     // After that, because the end of a session closes every message.
     if (leftOver) toast.add({ type: "warning", title: leftOver });
@@ -195,9 +197,19 @@ function Connections() {
   );
 }
 
+/** Most things answer again by themselves, so it takes a while until somebody has to do something. */
+const patienceMs = 10 * 60_000;
+
+function Silence({ since, advice }: { since?: string; advice: string }) {
+  const ms = useNow() - Date.parse(since ?? "");
+  if (since === undefined) return `No answer yet. ${advice}`;
+  return `No answer for ${formatDuration(ms, 1)}${ms > patienceMs ? `. ${advice}` : ""}`;
+}
+
 function ConnectionRow({ connection }: { connection: Connection }) {
   const { name, state, problem, answeredAt, tokens = [] } = connection;
   const failed = state === "failed";
+  const isSilent = connection.advice !== undefined;
   return (
     <ListRow
       icon={
@@ -216,8 +228,11 @@ function ConnectionRow({ connection }: { connection: Connection }) {
       detail={
         (failed || tokens.length > 0) && (
           <>
-            {failed && problem}
-            {failed && answeredAt && (
+            {failed && isSilent && (
+              <Silence since={answeredAt} advice={connection.advice!} />
+            )}
+            {failed && !isSilent && problem}
+            {failed && !isSilent && answeredAt && (
               <span className="block">
                 Last answered <RelativeTime at={answeredAt} />
               </span>

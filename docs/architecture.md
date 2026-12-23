@@ -526,7 +526,7 @@ The tools under SnakeDen split things into many categories. SnakeDen merges them
 | Datasets, subvolumes and folders      | The space that an app uses |
 | Snapshots                             | Earlier states             |
 
-The words on the left never appear in the interface.
+The interface uses the words on the right for these things.
 
 ## Decisions
 

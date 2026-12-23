@@ -62,7 +62,7 @@ export function OwnFile({
       <SectionCard title="Settings">
         <div className="flex flex-col gap-1.5">
           <label htmlFor={id} className="font-medium">
-            What is in .env
+            Content of .env
             <span className="font-normal text-muted-foreground">
               {" "}
               (optional)

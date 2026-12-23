@@ -426,7 +426,7 @@ test("when only one of two files got through, it says which", async () => {
   await expect(
     save({ [films]: after, [more]: "a: 2\n" }, { app: "app:2" }),
   ).rejects.toThrow(
-    `Git has the new ${films}, but not ${more}. GitHub refused this.`,
+    `Git has the new ${films}, but not ${more}. GitHub refused this: No`,
   );
   const [update] = await until((all) => all.length === 1);
   expect(update!.files).toEqual([nameOf(films)]);
