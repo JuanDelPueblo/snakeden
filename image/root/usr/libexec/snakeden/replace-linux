@@ -35,7 +35,8 @@ while [ $# -ge 2 ]; do
   esac
   shift 2
 done
-[ -b "$disk" ] || fail "Name the disk with --disk"
+[ -n "$disk" ] || fail "Name the disk with --disk"
+in_host test -b "$disk" || fail "$disk is no disk"
 
 # These are outside of what the old system closes when it stops.
 memory="$host/run/initramfs/snakeden"

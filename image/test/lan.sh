@@ -14,7 +14,7 @@ lan_start() {
   sudo iptables -I FORWARD -i lan0 -j ACCEPT
   sudo iptables -I FORWARD -o lan0 -j ACCEPT
   sudo iptables -t nat -A POSTROUTING -s 10.0.2.0/24 ! -d 10.0.2.0/24 -j MASQUERADE
-  sudo dnsmasq --interface=lan0 --bind-interfaces --except-interface=lo --no-hosts --log-dhcp --log-facility="$WORK/router.log" \
+  sudo dnsmasq --interface=lan0 --bind-interfaces --except-interface=lo --no-hosts --log-facility="$WORK/router.log" \
     --dhcp-range=10.0.2.100,10.0.2.200,1h --dhcp-authoritative \
     --dhcp-host="$den_mac,$VM_HOST" --dhcp-host="$guest_mac,$guest"
 }

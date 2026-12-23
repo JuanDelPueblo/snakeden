@@ -134,7 +134,8 @@ RUN set -eux; \
     # SnakeDen decides when a machine updates, and nothing reports to others.
     systemctl mask bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer; \
     systemctl disable rpm-ostree-countme.timer fwupd-refresh.timer kdump.service bluetooth.service; \
-    systemctl mask dnf-makecache.timer; \
+    # The last three are only for older versions of NFS, and would listen for them.
+    systemctl mask dnf-makecache.timer rpcbind.socket rpcbind.service rpc-statd.service; \
     systemctl enable docker.service containerd.service tailscaled.service smartd.service \
       snakeden-firewall.service snakeden-guard-pools.service \
       snakeden-hostid.service snakeden-recall-pools.service snakeden-agent.service \
