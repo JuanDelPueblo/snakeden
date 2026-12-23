@@ -1,0 +1,80 @@
+import { expect, test } from "bun:test";
+import type { Container } from "../docker/types.ts";
+import { defaultTiming, isStoppedByHand, judge, stateOf } from "./health.ts";
+import type { Version } from "./state.ts";
+
+const container = (more: Partial<Container> = {}): Container => ({
+  ...{ id: "1", name: "films-web-1", project: "films", service: "web" },
+  ...{ isOneOff: false, image: "films:1", state: "running", exitCode: 0 },
+  ...{ hasFailed: false, restarts: 0, comesBack: true, networks: [] },
+  startedAt: new Date(Date.now() - 60_000).toISOString(),
+  ...more,
+});
+const service = (
+  name: string,
+  role: Version["services"][number]["role"] = "service",
+) => ({ name, role, image: "films:1" });
+const says = (
+  containers: Container[],
+  { role, passed = 0 }: { role?: "once"; passed?: number } = {},
+) => judge([service("web", role)], containers, passed, defaultTiming);
+
+test("an app is healthy when all that should run does", () => {
+  const services = [
+    ...[service("web"), service("setup", "once"), service("clean", "job")],
+  ];
+  const setup = container({
+    ...{ service: "setup", state: "exited", comesBack: false },
+  });
+  const web = container();
+  const judgeAll = (containers: Container[]) =>
+    judge(services, containers, 0, defaultTiming);
+  expect(judgeAll([web, setup])).toEqual({ is: "good" });
+  expect(judgeAll([web])).toEqual({
+    ...{ is: "waiting", why: "setup doesn't start." },
+  });
+  // A second copy that doesn't run counts too.
+  const sick = container({ health: "unhealthy" });
+  expect(judgeAll([web, sick, setup]).is).toBe("waiting");
+});
+
+test("waits for what can still become good, and not for the rest", () => {
+  const justNow = new Date().toISOString();
+  expect(says([container({ startedAt: justNow })]).is).toBe("waiting");
+  const healthy = container({ startedAt: justNow, health: "healthy" });
+  expect(says([healthy]).is).toBe("good");
+  expect(says([container({ health: "starting" })]).is).toBe("waiting");
+
+  const crashing = container({ state: "restarting", restarts: 9, exitCode: 2 });
+  expect(says([crashing]).is).toBe("waiting");
+  expect(says([crashing], { passed: 100_000 })).toEqual({
+    is: "bad",
+    why: "web ends again and again, the last time with exit code 2.",
+  });
+  const gone = { state: "exited", comesBack: false } as const;
+  expect(says([container(gone)]).is).toBe("bad");
+  expect(says([container(gone)], { role: "once" }).is).toBe("good");
+  const failed = container({ ...gone, exitCode: 3 });
+  expect(says([failed], { role: "once" })).toEqual({
+    ...{ is: "bad", why: "web ended with exit code 3." },
+  });
+});
+
+test("tells a stop by hand from a problem", () => {
+  const stopped = container({ state: "exited", exitCode: 137 });
+  const setup = container({ service: "setup", comesBack: false });
+  expect(isStoppedByHand([stopped, setup])).toBe(true);
+  expect(isStoppedByHand([stopped, container()])).toBe(false);
+  expect(isStoppedByHand([{ ...stopped, hasFailed: true }])).toBe(false);
+  expect(isStoppedByHand([setup])).toBe(false);
+  expect(isStoppedByHand([])).toBe(false);
+});
+
+test("the worst container counts for its service", () => {
+  const all = [container(), container({ health: "unhealthy" })];
+  expect(stateOf(service("web"), all)).toMatchObject({ state: "unhealthy" });
+  expect(stateOf(service("web"), [])).toEqual({ state: "stopped" });
+  const run = container({ service: "clean", isOneOff: true });
+  expect(stateOf(service("clean", "job"), [run])).toEqual({ state: "running" });
+  expect(stateOf(service("clean"), [run])).toEqual({ state: "stopped" });
+});
