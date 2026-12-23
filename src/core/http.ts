@@ -17,6 +17,11 @@ export function problemResponse(
   return Response.json({ problem: message }, { status, headers });
 }
 
+export function withCookies(response: Response, cookies: string[]): Response {
+  for (const cookie of cookies) response.headers.append("Set-Cookie", cookie);
+  return response;
+}
+
 export async function readBody(
   request: Request,
 ): Promise<Record<string, unknown>> {

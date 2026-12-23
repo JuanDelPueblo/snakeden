@@ -15,16 +15,22 @@ import {
   readBody,
   sessionEnds,
   textField,
+  withCookies,
 } from "./http.ts";
 import { type CommandKey, isOpenTo, keyIn, type Keys } from "./keys.ts";
 import { loginSecret } from "./login-secret.ts";
 import { logError } from "./log.ts";
 import { clientOf, LoginLimit } from "./login-limit.ts";
+import type { Passkeys } from "./passkeys.ts";
+import { type Attempt, passkeysApi } from "./passkeys-api.ts";
 import { Sessions } from "./session.ts";
 import type { Settings } from "./settings.ts";
 import { type appFromSource, securityHeaders } from "./web-files.ts";
 
-const publicPaths = new Set(["/api/health", "/api/session", "/api/login"]);
+const publicPaths = new Set([
+  ...["/api/health", "/api/session", "/api/login"],
+  ...["/api/login/passkey/begin", "/api/login/passkey"],
+]);
 /** What a computer asks before it has a key. A session opens nothing here. */
 const keyPaths = new Set([
   ...["/api/keys/ask", "/api/keys/own", "/api/keys/end"],
@@ -52,17 +58,48 @@ export function serveDen(
   door?: MachineDoor,
   {
     keys,
+    passkeys,
     sessions = new Sessions(settings.url, () => loginSecret(settings)),
     whyClosed = () => undefined,
   }: {
     /** For the command line. Without them, only browsers get in. */
     keys?: Keys;
+    passkeys?: Passkeys;
     sessions?: Sessions;
     /** Says why this den doesn't do something, for whoever is logged in. */
     whyClosed?: (method: string, path: string) => string | undefined;
   } = {},
 ): Server<undefined> {
   const limit = new LoginLimit();
+
+  const attempt: Attempt = (request, server, work) => {
+    if (!sessions.isReady) {
+      throw new Problem(
+        "This home den hasn't heard from the main den yet. Try again when the main den answers.",
+        503,
+      );
+    }
+    const client = clientOf(
+      server.requestIP(request)?.address,
+      request.headers.get("x-forwarded-for"),
+    );
+    const wait = Math.ceil(limit.waitMs(client) / 1000);
+    if (wait > 0) {
+      return problemResponse(
+        `Too many wrong tries. Try again in ${wait} ${wait === 1 ? "second" : "seconds"}.`,
+        429,
+        { "Retry-After": String(wait) },
+      );
+    }
+    try {
+      work();
+    } catch (error) {
+      if (error instanceof Problem) limit.failed(client);
+      throw error;
+    }
+    limit.succeeded(client);
+    return undefined;
+  };
 
   const core: Api = {
     "/api/health": { GET: () => Response.json({ ok: true }) },
@@ -71,30 +108,12 @@ export function serveDen(
     },
     "/api/login": {
       async POST(request, server) {
-        const client = clientOf(
-          server.requestIP(request)?.address,
-          request.headers.get("x-forwarded-for"),
-        );
         const password = textField(await readBody(request), "password");
-        if (!sessions.isReady) {
-          throw new Problem(
-            "This home den hasn't heard from the main den yet. Try again when the main den answers.",
-            503,
-          );
-        }
-        const wait = Math.ceil(limit.waitMs(client) / 1000);
-        if (wait > 0) {
-          return problemResponse(
-            `Too many wrong passwords. Try again in ${wait} ${wait === 1 ? "second" : "seconds"}.`,
-            429,
-            { "Retry-After": String(wait) },
-          );
-        }
-        if (!sessions.passwordIsRight(password)) {
-          limit.failed(client);
+        const refused = attempt(request, server, () => {
+          if (sessions.passwordIsRight(password)) return;
           throw new Problem("That password isn't right. Try again.", 401);
-        }
-        limit.succeeded(client);
+        });
+        if (refused) return refused;
         return withCookies(
           Response.json({ loggedIn: true }),
           sessions.create(),
@@ -117,7 +136,8 @@ export function serveDen(
         ),
     },
   };
-  const apis: Api = Object.assign({}, core, ...features);
+  const login = passkeys && passkeysApi(passkeys, sessions, attempt);
+  const apis: Api = Object.assign({}, core, login, ...features);
 
   async function answer(
     request: Request,
@@ -164,7 +184,7 @@ export function serveDen(
     if (session) {
       sessionEnds.set(request, session.expiresAt);
       logins.set(request, session.loggedInAt);
-      accessEnds.set(request, sessions.ended);
+      accessEnds.set(request, sessions.endOf(session));
     } else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
       return problemResponse("Log in to continue.", 401);
     }
@@ -255,11 +275,6 @@ function forBoth(
       else door.close?.(socket, code, reason);
     },
   };
-}
-
-function withCookies(response: Response, cookies: string[]): Response {
-  for (const cookie of cookies) response.headers.append("Set-Cookie", cookie);
-  return response;
 }
 
 function notOpen({ rights }: CommandKey, method: string, path: string) {

@@ -1,6 +1,6 @@
 import { Problem } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
-import { browserName } from "./browser-name.ts";
+import { browserName } from "../../core/browser-name.ts";
 import type { Notifications } from "./notifications.ts";
 import type { NewDevice } from "./shared.ts";
 
