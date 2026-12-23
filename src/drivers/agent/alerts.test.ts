@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { openTestDatabase } from "../../core/test-database.ts";
-import type { DenState } from "../../core/types.ts";
+import type { DenState, Pool } from "../../core/types.ts";
 import { Inbox } from "../../features/notifications/inbox.ts";
 import { Watcher } from "../../features/notifications/watcher.ts";
 import type { DiskReport } from "../../agent/protocol.ts";
@@ -42,6 +42,24 @@ test("a failing disk is critical, and stays the same alert", () => {
   });
   expect(find(report)).toEqual([first!]);
   expect(find({ disks: [disk()] })).toEqual([]);
+});
+
+test("a disk that its pool has given up has failed, and is still the same alert", () => {
+  const report = reportOf({ disks: [disk({ condition: "failing" })] });
+  const pool = (name: string): Pool => ({
+    ...{ id: "home-server/tank", machineId: machine.id, name: "tank" },
+    ...{ condition: "healthy", toleratesFailures: 0, contents: [] },
+    usage: { usedBytes: 0, totalBytes: 1 },
+    disks: [{ name, sizeBytes: 1, kind: "hdd", condition: "failed" }],
+  });
+  const find = alertsOf("agent:home-server", machine);
+  const [failing] = find(report, [pool("sdb")], false);
+  const [failed] = find(report, [pool("sda")], false);
+  expect(failing!.title).toBe("Disk sda in Home server is failing");
+  expect(failed).toMatchObject({
+    ...{ id: failing!.id, since: failing!.since },
+    ...{ title: "Disk sda in Home server has failed", text: "Replace it." },
+  });
 });
 
 test("a hot disk is judged by its own limit, and doesn't flap", () => {

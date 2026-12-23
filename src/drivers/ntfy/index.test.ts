@@ -29,7 +29,7 @@ async function problemWith(
 test("a proxy that finds no ntfy behind it isn't taken for ntfy", async () => {
   expect(
     await problemWith(() => new Response("Bad gateway", { status: 502 })),
-  ).toStartWith("Couldn't reach ntfy.");
+  ).toBe("ntfy doesn't answer.");
 });
 
 test("a full disk isn't blamed on ntfy", async () => {

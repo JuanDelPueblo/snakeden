@@ -12,6 +12,7 @@ import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
 import { addMachinePath, machinePath } from "@/web/paths.ts";
 import { countProblems, useProblems } from "@/web/problems.ts";
+import { Farewells } from "./farewells.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
 
 export default function MachinesScreen() {
@@ -30,6 +31,7 @@ export default function MachinesScreen() {
           )
         }
       />
+      <Farewells />
       {!machines && <CardSkeleton />}
       {machines?.length === 0 && (
         <Card>
