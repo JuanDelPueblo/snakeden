@@ -6,7 +6,16 @@ import { SwitchField } from "@/web/components/form.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 
-export function RemoveCard({ vm, disabled }: { vm: Vm; disabled: boolean }) {
+export function RemoveCard({
+  vm,
+  machine,
+  disabled,
+}: {
+  vm: Vm;
+  /** The name of its machine. */
+  machine: string;
+  disabled: boolean;
+}) {
   const { id, name, disk = "", states = [] } = vm;
   // SnakeDen never deletes a disk that is a file.
   const isFile = disk === "" || disk.startsWith("/");
@@ -43,7 +52,7 @@ export function RemoveCard({ vm, disabled }: { vm: Vm; disabled: boolean }) {
   }
 
   return (
-    <SectionCard title="Remove">
+    <SectionCard title={`Remove from ${machine}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="min-w-0 grow basis-40 text-muted-foreground">
           {isFile ? "Its disk stays." : "You choose if its disk stays."}

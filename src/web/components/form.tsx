@@ -1,6 +1,6 @@
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import { ChevronDownIcon, type LucideIcon } from "lucide-react";
+import { type ComponentProps, type ReactNode, useId } from "react";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 
@@ -94,26 +94,31 @@ export function Field({
   );
 }
 
+/** The browser's own list, because a phone shows a long one better than a page can. */
 export function Select({
   value,
   onChange,
-  children,
   ...props
-}: {
-  id: string;
+}: Omit<ComponentProps<"select">, "className" | "onChange"> & {
   value: string;
   onChange: (value: string) => void;
-  children: ReactNode;
 }) {
   return (
-    <select
-      {...props}
-      value={value}
-      onChange={({ target }) => onChange(target.value)}
-      className="h-8 w-full rounded-lg border border-input bg-card px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm pointer-coarse:h-11"
-    >
-      {children}
-    </select>
+    <div className="relative">
+      <select
+        {...props}
+        value={value}
+        onChange={({ target }) => onChange(target.value)}
+        className={cn(
+          "h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-card py-1 pr-8 pl-2.5 text-base outline-none pointer-coarse:h-11 md:text-sm",
+          "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 aria-invalid:border-destructive",
+        )}
+      />
+      <ChevronDownIcon
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-2.5 my-auto size-4 text-muted-foreground"
+      />
+    </div>
   );
 }
 

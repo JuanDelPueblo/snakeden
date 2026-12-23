@@ -34,7 +34,7 @@ export default function VmSettingsScreen() {
   return (
     <>
       <PageHeader
-        title={vm ? `Settings of ${vm.name}` : "Settings"}
+        title={vm ? `${vm.name} settings` : "Settings"}
         back={{ href: vmPath(id), label: vm?.name ?? "VM" }}
       />
       <div className="max-w-2xl">
@@ -135,7 +135,7 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
       )}
       <Button
         type="submit"
-        className="self-start"
+        className="self-start max-sm:w-full"
         disabled={isBusy || !isTouched}
         focusableWhenDisabled
       >

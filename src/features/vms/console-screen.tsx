@@ -29,7 +29,7 @@ export default function ConsoleScreen() {
   return (
     <>
       <PageHeader
-        title={vm ? `Console of ${vm.name}` : "Console"}
+        title={vm ? `${vm.name} console` : "Console"}
         back={{ href: vmPath(id), label: vm?.name ?? "VM" }}
       />
       {vm ? <Console key={id} vm={vm} /> : <CardSkeleton cards={1} />}
@@ -74,7 +74,7 @@ function Console({ vm: { id, name } }: { vm: Vm }) {
         <div
           ref={place}
           role="group"
-          aria-label={`Console of ${name}`}
+          aria-label={`${name} console`}
           className="h-[calc(100dvh-16rem)] min-h-64 overflow-hidden"
         />
       </Card>

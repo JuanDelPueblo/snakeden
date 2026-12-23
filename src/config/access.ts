@@ -53,10 +53,10 @@ export const accessHints = ({
 export type Reach = "tailscale" | "internet" | "unknown";
 
 const whoIsEveryone: Record<Reach, string> = {
-  tailscale: "Everyone in your Tailscale network can open it.",
-  internet: "Everyone on the internet can open it.",
+  tailscale: "Anyone in your Tailscale network can open it.",
+  internet: "Anyone on the internet can open it.",
   unknown:
-    "Everyone who can reach the machine can open it. On a rented server, or if your router forwards to it, that is the whole internet.",
+    "Anyone who can reach the machine can open it. On a rented server, or if your router forwards to it, that is the whole internet.",
 };
 
 /** What the other apps of the machine have to do with it. */
