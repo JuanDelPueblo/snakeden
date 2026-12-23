@@ -20,6 +20,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
+import { poolParts } from "@/web/usage-parts.ts";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import {
@@ -60,7 +61,14 @@ export function PoolCard({
             {advice}
           </ProblemNote>
         )}
-        {isSizeKnown && <UsageBar label="Space in use" usage={usage} />}
+        {isSizeKnown && (
+          <UsageBar
+            label="Space in use"
+            usage={usage}
+            parts={poolParts(pool)}
+            withAmounts
+          />
+        )}
         <ul className="flex flex-wrap gap-x-6 gap-y-2 empty:hidden">
           {safety && (
             <Remark

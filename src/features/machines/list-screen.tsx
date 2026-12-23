@@ -2,7 +2,10 @@ import { ChevronRightIcon, PlusIcon, ServerIcon } from "lucide-react";
 import { useId } from "react";
 import { Link } from "wouter";
 import type { Machine } from "@/core/types.ts";
-import { MachineUsage } from "@/web/components/machine-usage.tsx";
+import {
+  MachineUsage,
+  MachineUsageLegend,
+} from "@/web/components/machine-usage.tsx";
 import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
@@ -38,6 +41,7 @@ export default function MachinesScreen() {
           <EmptyState icon={<ServerIcon />} title="No machines" />
         </Card>
       )}
+      <MachineUsageLegend machines={machines ?? []} className="mb-3" />
       <ul className="grid gap-4 lg:grid-cols-2">
         {machines?.map((machine) => (
           <li key={machine.id} className="min-w-0">

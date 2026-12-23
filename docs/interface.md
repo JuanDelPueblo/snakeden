@@ -72,8 +72,9 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | The same for the system of a machine         | `StateCard` with a `title`                                         |
 | What was last done to an app, VM or machine  | `RecentChanges`                                                    |
 | A change in a list of changes                | `OperationRow`                                                     |
-| Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`                       |
-| Everything that is in use on a machine       | `MachineUsage`                                                     |
+| Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`, and with `parts`     |
+| The last hour of a machine                   | `UsageChart`                                                       |
+| Everything that is in use on a machine       | `MachineUsage`, with one `MachineUsageLegend` on the page          |
 | A moment                                     | `RelativeTime`                                                     |
 | The picture of an app or bookmark            | `AppIcon`, and with `framed` where pictures stand below each other |
 | The state of an app on its picture           | `StateMark`, with the word next to it at least for screen readers  |
@@ -131,6 +132,12 @@ Bookmarks have neither a page nor actions here, so they have no button, and a lo
 Many app icons are black, so `AppIcon` puts them on a light plate in the dark theme. It can only look at the colours of a picture whose site allows that (CORS). The others get a thin light edge.
 
 The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `src/web/components/mark.tsx` and run `bun scripts/make-icons.ts`.
+
+### Bars of usage
+
+A bar shows what takes the space: apps, VMs, files, snapshots and the system, always in this order and in the same colours. `src/web/usage-parts.ts` puts everything into these groups. No part depends on its colour alone. A gap separates it from the next one, and its name and amount stand below the bar (`withAmounts`). Where many bars are close together, a legend stands above them instead, and only screen readers get the amounts of each bar.
+
+These colours say nothing about how full something is. A bar that is nearly full gets an amber or red frame, a sign and the word "full".
 
 ## Write text
 

@@ -904,6 +904,8 @@ const ownState = object({
       ),
       /** The path of a file, or the name of a volume. */
       disk: optional(text(500)),
+      /** What the file of its disk takes. */
+      fileBytes: optional(bytes),
       problem: optional(words),
     }),
     100,
@@ -1013,6 +1015,22 @@ const agentMessages = {
     }),
   }),
   usage: object({ type: oneOf("usage"), ...usageReport }),
+  /** How busy the machine was in the last hour. It comes with each new line, and each time a minute ends. */
+  "past-usage": object({
+    type: oneOf("past-usage"),
+    /** The clock of the machine. */
+    now: date,
+    /** The last minute in the lists, by its start. */
+    endedAt: date,
+    /** Shares from 0 to 1, one for each minute, oldest first. Null when nobody has measured. */
+    processor: list(nullable(number(0, 1)), 60),
+    memory: list(nullable(number(0, 1)), 60),
+    /** The highest moment of each minute. */
+    peaks: object({
+      processor: list(nullable(number(0, 1)), 60),
+      memory: list(nullable(number(0, 1)), 60),
+    }),
+  }),
   /** The backups, when something about them has changed. */
   backups: object({ type: oneOf("backups"), backups: backupsState }),
   "listed-backups": object({

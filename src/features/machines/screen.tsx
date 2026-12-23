@@ -5,13 +5,13 @@ import {
   PlusIcon,
   ServerCogIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ComponentProps, type ReactNode, useEffect } from "react";
 import { Link, useParams } from "wouter";
-import type { App, Machine, Pool, Vm } from "@/core/types.ts";
+import { doing } from "@/core/change-words.ts";
+import type { App, Pool, Vm } from "@/core/types.ts";
 import { describeApp } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
-import { MachineUsage } from "@/web/components/machine-usage.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { LastSeen, NoneLoaded } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
@@ -21,12 +21,15 @@ import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
+import { Spinner } from "@/web/components/spinner.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { useIsHome } from "@/web/dens.ts";
+import { poolParts } from "@/web/usage-parts.ts";
+import { InUseCard } from "./in-use-card.tsx";
 import { formatVmSize } from "@/web/format.ts";
-import { useDen, useLoad, useRunningOperation } from "@/web/live.ts";
+import { useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo, usePlace } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
@@ -175,7 +178,7 @@ export default function MachineScreen() {
               />
             </div>
             <div className="flex min-w-0 flex-col gap-4">
-              <InUse machine={machine} isRestarting={isRestarting} />
+              <InUseCard machine={machine} isRestarting={isRestarting} />
               {machine.dns && (
                 <DnsCard machine={machine} dns={machine.dns} seen={seen} />
               )}
@@ -200,30 +203,6 @@ export default function MachineScreen() {
         </div>
       )}
     </>
-  );
-}
-
-function InUse({
-  machine,
-  isRestarting,
-}: {
-  machine: Machine;
-  isRestarting: boolean;
-}) {
-  const { id, online, system } = machine;
-  const memory = useLoad(id)?.memory;
-  const hasStorage = system !== undefined && system.fileSystems.length > 0;
-  const isOld = online === false;
-  const isKnown = !isOld && memory !== undefined;
-  if (!isKnown && !hasStorage) return null;
-  return (
-    <SectionCard
-      id="in-use"
-      title="In use"
-      description={isOld && !isRestarting && "Before the machine went offline"}
-    >
-      <MachineUsage machine={machine} withPools={false} />
-    </SectionCard>
   );
 }
 
@@ -254,7 +233,12 @@ function Pools({ pools, seen }: { pools: Pool[]; seen: ReactNode }) {
               title={
                 // A pool that could not be opened since the den started has no size.
                 pool.usage.totalBytes > 0 ? (
-                  <UsageBar label={pool.name} usage={pool.usage} />
+                  <UsageBar
+                    label={pool.name}
+                    usage={pool.usage}
+                    parts={poolParts(pool)}
+                    withAmounts
+                  />
                 ) : (
                   pool.name
                 )
@@ -295,7 +279,8 @@ function Vms({
                 title={vm.name}
                 detail={formatVmSize(vm)}
                 trailing={
-                  <StateBadge
+                  <CurrentState
+                    id={vm.id}
                     state={vm.state}
                     isOffline={outdated?.reason === "offline"}
                     isOld={outdated !== undefined}
@@ -359,7 +344,8 @@ function Apps({
                 title={app.name}
                 detail={describeApp(app)}
                 trailing={
-                  <StateBadge
+                  <CurrentState
+                    id={app.id}
                     state={app.state}
                     isOffline={isOffline}
                     isOld={outdated !== undefined}
@@ -371,5 +357,20 @@ function Apps({
         )}
       </ShowMore>
     </SectionCard>
+  );
+}
+
+/** The state of an app or a VM. While it's being changed it stops for a moment, and nobody wanted that. */
+function CurrentState({
+  id,
+  ...state
+}: { id: string } & ComponentProps<typeof StateBadge>) {
+  const operation = useRunningOperation(id);
+  if (!operation || state.isOffline) return <StateBadge {...state} />;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+      <Spinner className="text-primary" />
+      {doing(operation)}
+    </span>
   );
 }

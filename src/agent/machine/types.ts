@@ -176,6 +176,8 @@ export type VmState = {
   /** Starts with the machine. */
   autostart: boolean;
   state: "running" | "stopped" | "missing" | "failed" | "unknown";
+  /** What the file of its disk takes, when it has one. */
+  fileBytes?: number;
   /** Where it can be reached, as far as this machine has heard from it. */
   address?: string;
   network?: VmNetwork;
