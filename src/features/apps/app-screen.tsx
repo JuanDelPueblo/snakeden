@@ -25,7 +25,7 @@ import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { formatBytes, formatCores, formatMemory } from "@/web/format.ts";
-import { useDen } from "@/web/live.ts";
+import { useDen, useLoad } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
 import { findSilent, useAppsOutdated } from "@/web/problems.ts";
@@ -253,6 +253,7 @@ function AppState({
   );
   const result = useResult(app.id);
   const isOld = useAppsOutdated() !== undefined;
+  const needs = useLoad(app.machineId)?.apps.find(({ id }) => id === app.id);
 
   return (
     <StateCard
@@ -333,11 +334,11 @@ function AppState({
           {app.updatesItself && (
             <Fact name="New versions">Installed by themselves</Fact>
           )}
-          {app.usage && !isOffline && (
+          {needs && !isOffline && (
             <>
-              <Fact name="Memory">{formatMemory(app.usage.memoryBytes)}</Fact>
-              {app.usage.cores !== undefined && (
-                <Fact name="Processor">{formatCores(app.usage.cores)}</Fact>
+              <Fact name="Memory">{formatMemory(needs.memoryBytes)}</Fact>
+              {needs.cores !== undefined && (
+                <Fact name="Processor">{formatCores(needs.cores)}</Fact>
               )}
             </>
           )}

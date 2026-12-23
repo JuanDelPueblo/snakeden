@@ -832,7 +832,11 @@ export class TestMachine {
         const one = { family: "inet", address, scope: "global" };
         const own = { hwaddr: lan?.hwaddr, addresses: address ? [one] : [] };
         const lo = { family: "inet", address: "127.0.0.1", scope: "local" };
-        return sync({ network: { enp5s0: own, lo: { addresses: [lo] } } });
+        return sync({
+          // The process of the test stands for that of the VM.
+          pid: process.pid,
+          network: { enp5s0: own, lo: { addresses: [lo] } },
+        });
       }
       const instance = this.instances.get(basename(pathname));
       return instance ? sync(instance) : missing();

@@ -71,6 +71,13 @@ test("a typical pool becomes a short list in which every byte counts once", () =
     }),
     dataset("fast/unused-disk", { own: 3 * mb, type: "VOLUME" }),
   ]);
+  const kinds = poolContents(root).flatMap(({ label, kind }) =>
+    kind ? [[label, kind]] : [],
+  );
+  expect(kinds).toEqual([
+    ["VM disks", "vms"],
+    ["Old versions (snapshots)", "snapshots"],
+  ]);
   const list = contents(root);
   expect(list).toEqual({
     Media: 1500,

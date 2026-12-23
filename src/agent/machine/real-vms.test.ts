@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Run, run } from "../run.ts";
+import { UsageReader } from "../usage.ts";
 import { VmConsoles } from "../vm-console.ts";
 import { createMachineSettings } from "./settings.ts";
 
@@ -143,6 +144,34 @@ mac = "02:00:00:5d:0e:01"
       );
     },
     10 * minute,
+  );
+
+  test(
+    "shows how busy it is",
+    async () => {
+      const { address } = await vm();
+      await inGuest(
+        address!,
+        "head -c 300000000 /dev/zero > /dev/shm/x; nohup timeout 60 yes > /dev/null 2>&1 & exit",
+      );
+      const reader = new UsageReader({
+        docker: { listRunning: async () => [], pidOf: async () => undefined },
+        ...{ apps: () => [], vms: () => ["web"], incusSocket: incus },
+        firstLookMs: 10_000,
+      });
+      const { machine, vms = [] } = await reader.read();
+      console.log(JSON.stringify({ machine, vms }));
+      expect(vms).toHaveLength(1);
+      const { cores, memoryBytes } = vms[0]!;
+      expect(cores).toBeGreaterThan(0.7);
+      expect(cores).toBeLessThan(1.5);
+      // Its GB, and a little for the program that plays the computer.
+      expect(memoryBytes).toBeGreaterThan(300e6);
+      expect(memoryBytes).toBeLessThan(1.3 * 2 ** 30);
+      expect(machine!.cores).toBeGreaterThanOrEqual(cores!);
+      await inGuest(address!, "rm /dev/shm/x");
+    },
+    2 * minute,
   );
 
   test(

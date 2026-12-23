@@ -203,11 +203,25 @@ A value for `seal-secrets` or `seal-backup` is in no job, no log and no message 
 
 The agent sends the state of all apps when something has changed, once a second at most: what runs, what Git has that isn't installed, the earlier states, and the last changes. It asks Git every ten minutes, and when the den wants to know. A long difference between files is left out when the message would be larger than 512 KB.
 
-Every 30 seconds, it also sends how much memory and processor each app needs.
-
 Logs share the line with everything else. The agent waits when the line is full, and drops the oldest lines when more than 2 MB wait. The reader sees how many are missing.
 
 The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour. Every 15 minutes, it also asks the repos that automations wait for.
+
+### How busy the machine is
+
+Every ten seconds, the agent sends how many threads of the processor are busy and how much memory is in use, for the machine and for each app and VM that runs. It does so only while a den is connected. `src/agent/usage.ts` reads all of it from files of Linux and starts no program:
+
+| Part    | Processor                                  | Memory                                                                                                    |
+| ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Machine | `/proc/stat`, without waiting for disks    | `MemTotal` minus `MemAvailable` in `/proc/meminfo`, minus the cache of ZFS above the least that ZFS keeps |
+| App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                        |
+| VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once             |
+
+Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
+
+The den keeps the last values in memory and never in its database. In the live state they are in `loads`, apart from machines and apps, so an open browser gets a few kB every ten seconds and not all lists. An agent from before December 2026 only tells what each app needs.
+
+For a pool of ZFS, the report also says which entry of its contents is snapshots and which is the disks of VMs.
 
 ### Reports about the machine itself
 

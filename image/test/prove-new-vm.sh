@@ -81,6 +81,63 @@ agent console web > "$answers/console.json"
 grep -q 'login: ' "$answers/console.json" || { cat "$answers/console.json"; fail "The console says nothing"; }
 result "Its text console asks who is there" yes
 
+say "How busy the machine is"
+image="$(on docker inspect --format '{{.Config.Image}}' notes-db-1)"
+# usage NAME: what the agent says, next to what the system says about the same 20 seconds.
+usage() {
+  on 'nohup sh -c "vmstat 20 2 | tail -1 > /run/vmstat & top -b -d 20 -n 2 -p $(pgrep -x qemu-kvm) | tail -1 > /run/top" > /dev/null 2>&1 &'
+  agent usage > "$answers/usage-$1.json"
+  on 'sleep 22; set -x; cat /run/vmstat /run/top; free -b; docker stats --no-stream; grep -E "^(size|c_min|c_max) " /proc/spl/kstat/zfs/arcstats
+    grep -E "^Pss_(Anon|Shmem)" "/proc/$(pgrep -x qemu-kvm)/smaps_rollup"' > "$answers/system-$1.txt" 2>&1
+  jq -c . "$answers/usage-$1.json"; cat "$answers/system-$1.txt"
+}
+# number NAME FILTER: from what the agent has said.
+number() { jq -r "$2" "$answers/usage-$1.json"; }
+# within WHAT NUMBER LEAST MOST
+within() {
+  awk -v n="$2" -v a="$3" -v b="$4" 'BEGIN { exit !(n != "" && n != "null" && n >= a && n <= b) }' || fail "$1 is $2, and not between $3 and $4"
+}
+usage idle
+within "What the idle virtual machine keeps busy" "$(number idle '.vms[0].cores')" 0 0.5
+# A container with one full thread, 300 MB of memory, and 200 MB of files that Linux only keeps for the
+# next time. The same in the virtual machine, whose files are inside its memory anyway.
+on "docker run --detach --name busy --label com.docker.compose.project=busy --shm-size 400m --entrypoint sh $image \
+  -c 'head -c 300000000 /dev/zero > /dev/shm/x; head -c 200000000 /dev/zero > /tmp/x; while :; do :; done'"
+in_guest 'head -c 500000000 /dev/zero > /dev/shm/x; nohup sh -c "while :; do :; done" > /dev/null 2>&1 & echo $! > busy'
+sleep 10
+usage busy
+app="$(number busy '.apps[] | select(.app == "busy")')"
+within "What the container keeps busy" "$(jq .cores <<< "$app")" 0.85 1.05
+within "The memory of the container" "$(jq .memoryBytes <<< "$app")" 300000000 330000000
+within "What the virtual machine keeps busy" "$(number busy '.vms[0].cores')" 0.85 1.4
+within "What top says about it" "$(on cat /run/top | awk '{ print $9 / 100 }')" 0.85 1.4
+shown="$(awk '/^Pss_/ { sum += $2 * 1024 } END { printf "%d", sum }' "$answers/system-busy.txt")"
+within "The memory of the virtual machine" "$(number busy '.vms[0].memoryBytes')" "$((shown - 50000000))" "$((shown + 50000000))"
+within "The memory of the virtual machine" "$shown" 500000000 2300000000
+# vmstat: 13 user, 14 system, 15 idle, 16 waiting, 17 taken by others.
+within "What the machine keeps busy" "$(number busy .machine.cores)" $(on cat /run/vmstat | awk -v t="$(number busy .machine.threads)" '{ busy = t * ($13 + $14) / 100; print busy - 0.3, busy + 0.3 }')
+[ "$(number busy .machine.threads)" = "$(on nproc)" ] || fail "The machine has another number of threads"
+result "One full thread in a container and in a virtual machine" "$(jq .cores <<< "$app") and $(number busy '.vms[0].cores') of the $(number busy .machine.cores) that are busy"
+result "300 MB in a container, and a virtual machine of 2 GiB" "$(jq .memoryBytes <<< "$app") and $(number busy '.vms[0].memoryBytes') bytes"
+# Linux counts the cache of ZFS as used, and the agent doesn't. So it says the same with a large one and a small one.
+cache() { awk '$1 == "size" { print $3 }' "$answers/system-$1.txt"; }
+used_by_linux() { awk '/^Mem:/ { print $2 - $7 }' "$answers/system-$1.txt"; }
+on 'head -c 2500M /dev/urandom > /mnt/tank/notes/large; sync; cat /mnt/tank/notes/large > /dev/null'
+usage large
+on 'echo 400000000 > /sys/module/zfs/parameters/zfs_arc_max
+  for _ in $(seq 60); do [ "$(awk "\$1 == \"size\" { print \$3 }" /proc/spl/kstat/zfs/arcstats)" -gt 600000000 ] || break; sleep 2; done'
+usage small
+fallen="$(($(cache large) - $(cache small)))"
+within "What the cache of ZFS has given back" "$fallen" 500000000 9000000000
+within "What Linux counts less" "$(($(used_by_linux large) - $(used_by_linux small)))" "$((fallen / 2))" 9000000000
+large="$(number large .machine.memory.usedBytes)" small="$(number small .machine.memory.usedBytes)"
+within "What the agent counts less" "$((large - small))" -300000000 300000000
+within "All parts together" "$(jq '[.apps[], .vms[]] | map(.memoryBytes) | add' "$answers/usage-small.json")" 1 "$small"
+result "The machine uses $((small / 1000000)) MB" "and $((large / 1000000)) MB while the cache of ZFS is $((fallen / 1000000)) MB larger"
+on /usr/libexec/snakeden/limit-zfs-memory
+on 'docker rm --force busy; rm /mnt/tank/notes/large'
+in_guest 'kill "$(cat busy)"; rm busy /dev/shm/x'
+
 say "An earlier state, and a larger disk"
 in_guest 'echo before > note; sync'
 agent save web > /dev/null

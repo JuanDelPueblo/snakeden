@@ -26,7 +26,7 @@ import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { formatVmSize } from "@/web/format.ts";
-import { useDen, useRunningOperation } from "@/web/live.ts";
+import { useDen, useLoad, useRunningOperation } from "@/web/live.ts";
 import { leaveTo } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
@@ -207,10 +207,11 @@ function InUse({
   machine: Machine;
   isRestarting: boolean;
 }) {
-  const { online, cpuUse, memory, system } = machine;
+  const { id, online, system } = machine;
+  const memory = useLoad(id)?.memory;
   const hasStorage = system !== undefined && system.fileSystems.length > 0;
   const isOld = online === false;
-  const isKnown = !isOld && (cpuUse !== undefined || memory !== undefined);
+  const isKnown = !isOld && memory !== undefined;
   if (!isKnown && !hasStorage) return null;
   return (
     <SectionCard

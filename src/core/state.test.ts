@@ -37,7 +37,12 @@ test("machines are there before any driver answers, and drivers add to them", ()
   state.report("one", {
     connection: connected,
     machines: [
-      { id: machine.id, online: true, capabilities: ["apps"], cpuUse: 0.5 },
+      {
+        id: machine.id,
+        online: true,
+        capabilities: ["apps"],
+        startedAt: "one",
+      },
       { id: "stranger", online: true },
     ],
   });
@@ -48,7 +53,7 @@ test("machines are there before any driver answers, and drivers add to them", ()
         id: machine.id,
         name: "nas01",
         capabilities: ["storage", "apps"],
-        cpuUse: undefined,
+        startedAt: undefined,
       },
     ],
   });
@@ -57,7 +62,7 @@ test("machines are there before any driver answers, and drivers add to them", ()
       ...machine,
       online: true,
       capabilities: ["apps", "storage"],
-      cpuUse: 0.5,
+      startedAt: "one",
     },
   ]);
 });
@@ -79,17 +84,17 @@ test("a system that stopped answering can't keep a machine online", () => {
 
 test("a system that stopped answering can't overwrite what another one says", () => {
   const { state } = setUp();
-  const use = (cpuUse: number) => [{ id: machine.id, cpuUse }];
+  const started = (startedAt: string) => [{ id: machine.id, startedAt }];
   const failed = { state: "failed", problem: "Gone." } as const;
-  state.report("two", { connection: connected, machines: use(0.9) });
-  state.report("one", { connection: connected, machines: use(0.1) });
+  state.report("two", { connection: connected, machines: started("later") });
+  state.report("one", { connection: connected, machines: started("earlier") });
   // While both answer, the later driver wins.
-  expect(state.read().machines[0]?.cpuUse).toBe(0.9);
+  expect(state.read().machines[0]?.startedAt).toBe("later");
 
   state.report("two", { connection: failed });
-  expect(state.read().machines[0]?.cpuUse).toBe(0.1);
+  expect(state.read().machines[0]?.startedAt).toBe("earlier");
   state.report("one", { connection: failed });
-  expect(state.read().machines[0]?.cpuUse).toBe(0.9);
+  expect(state.read().machines[0]?.startedAt).toBe("later");
 });
 
 test("a driver replaces only its own entries, and owns them", () => {
@@ -175,6 +180,21 @@ test("browsers get whole keys, once per burst and only when they changed", async
   state.report("one", { apps: [] });
   await afterBurst();
   expect(messages).toHaveLength(2);
+});
+
+test("how busy a machine is doesn't bring the machines and apps along", async () => {
+  const { state, messages } = setUp();
+  const loads = (cores: number) => [
+    { machineId: machine.id, cores, threads: 4, apps: [], vms: [] },
+  ];
+  state.report("one", { apps: [app("a")], loads: loads(1) });
+  await afterBurst();
+  state.report("one", { loads: loads(2) });
+  await afterBurst();
+  expect(messages).toHaveLength(3);
+  expect(messages[2]?.loads).toEqual(loads(2));
+  expect(messages[2]).not.toHaveProperty("apps");
+  expect(messages[2]).not.toHaveProperty("machines");
 });
 
 test("a machine that goes offline keeps the values it had", () => {

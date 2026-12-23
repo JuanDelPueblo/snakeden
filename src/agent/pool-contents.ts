@@ -55,22 +55,22 @@ export function poolUsage(root: Dataset): PoolReport["usage"] {
  * entries are made only from those parts.
  */
 export function poolContents(root: Dataset): Entry[] {
-  type Owner = { label: string; isApp?: true };
+  type Owner = Pick<Entry, "label" | "kind"> & { isApp?: true };
   const entries = new Map<string, Entry & Owner>();
-  function add({ label, isApp }: Owner, bytes: number) {
+  function add({ label, kind, isApp }: Owner, bytes: number) {
     // An app can be called like one of the other entries.
     const key = isApp ? `app ${label}` : label;
     const entry = entries.get(key);
     if (entry) entry.bytes += bytes;
-    else entries.set(key, { label, bytes, isApp });
+    else entries.set(key, { label, bytes, kind, isApp });
   }
 
   /** `inside` is the entry that takes the dataset's own files. Unset, the dataset may choose. */
   function visit(dataset: Dataset, inside: Owner | null) {
     const old = dataset.usedbysnapshots;
-    add({ label: "Old versions (snapshots)" }, old);
+    add({ label: "Old versions (snapshots)", kind: "snapshots" }, old);
     if (dataset.type === "VOLUME") {
-      return add({ label: "VM disks" }, dataset.used - old);
+      return add({ label: "VM disks", kind: "vms" }, dataset.used - old);
     }
 
     const name = lastPart(dataset.id);
@@ -119,7 +119,11 @@ export function poolContents(root: Dataset): Entry[] {
     entry.bytes -= cut;
     excess -= cut;
   }
-  return list.map(({ label, bytes }) => ({ label, bytes }));
+  return list.map(({ label, bytes, kind }) => ({
+    label,
+    bytes,
+    ...(kind && { kind }),
+  }));
 }
 
 function isAppFolder(dataset: Dataset): boolean {

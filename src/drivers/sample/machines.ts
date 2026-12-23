@@ -22,7 +22,6 @@ import { type Homelab, type SampleSystem, setAppState } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
 const GB = 1e9;
-const GiB = 2 ** 30;
 const minute = 60_000;
 
 /** This one needs help after the first restart of its machine. */
@@ -108,8 +107,6 @@ export function sampleCare(
         name,
         online: true,
         capabilities: ["apps"],
-        cpuUse: 0.05,
-        memory: { usedBytes: 1.4 * GiB, totalBytes: 16 * GiB },
         startedAt: new Date(Date.now() - 20 * minute).toISOString(),
         missingKey: {
           file: "example/homelab@main:.sops.yaml",

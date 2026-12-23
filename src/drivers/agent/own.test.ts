@@ -1,3 +1,4 @@
+import { loadOf } from "./report.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { OwnState, Report } from "../../agent/protocol.ts";
 import type { Pool } from "../../core/types.ts";
@@ -195,4 +196,20 @@ test("the end of a token that only a machine has is shown and told", async () =>
     text: expect.stringContaining("next to cloud-server/machine.toml"),
   });
   expect(connections.flatMap(({ tokens }) => tokens ?? [])).toEqual(tokens);
+});
+
+test("tells how busy a machine is, also with an agent that only knows its apps", () => {
+  const apps = [{ app: "wiki", cores: 0.5, memoryBytes: 1e8 }];
+  const wiki = { id: "shed/wiki", cores: 0.5, memoryBytes: 1e8 };
+  expect(loadOf("shed", { apps })).toEqual({
+    ...{ machineId: "shed", apps: [wiki], vms: [] },
+  });
+  const memory = { usedBytes: 3e9, totalBytes: 2e9 };
+  const machine = { threads: 4, cores: 1, memory };
+  const vms = [{ vm: "dev", memoryBytes: 1e9 }];
+  expect(loadOf("shed", { machine, apps, vms })).toEqual({
+    ...{ machineId: "shed", threads: 4, cores: 1, apps: [wiki] },
+    memory: { usedBytes: 2e9, totalBytes: 2e9 },
+    vms: [{ id: "shed/dev", memoryBytes: 1e9 }],
+  });
 });

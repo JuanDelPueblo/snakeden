@@ -115,6 +115,9 @@ async function startService() {
   const server = startLocalServer(runtimeFolder, {
     ...{ apps, own, backups, requests },
     changedFiles: { list: async () => changedFiles },
+    usage: {
+      readOnce: async () => ({ apps: [{ app: "wiki", memoryBytes: 1000 }] }),
+    },
   });
   await apps.start(stopping.signal);
   await requests.settle();

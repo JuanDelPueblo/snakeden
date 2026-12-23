@@ -1,9 +1,10 @@
-import type { MachineSystem, Pool } from "../../core/types.ts";
+import type { MachineLoad, MachineSystem, Pool } from "../../core/types.ts";
 import type {
   AppsState,
   BackupsState,
   OwnState,
   Report,
+  UsageReport,
 } from "../../agent/protocol.ts";
 
 const earliest = Date.UTC(2000, 0);
@@ -237,3 +238,20 @@ export const poolsOf = (machineId: string, { pools }: Report): Pool[] =>
     id: `${machineId}/${pool.name}`,
     machineId,
   }));
+
+export function loadOf(
+  machineId: string,
+  { machine, apps, vms = [] }: UsageReport,
+): MachineLoad {
+  const idOf = (name: string) => `${machineId}/${name}`;
+  return {
+    machineId,
+    ...(machine && { ...machine, memory: possible(machine.memory) }),
+    apps: unique(apps, ({ app }) => app).map(({ app, ...needs }) => ({
+      ...{ id: idOf(app), ...needs },
+    })),
+    vms: unique(vms, ({ vm }) => vm).map(({ vm, ...needs }) => ({
+      ...{ id: idOf(vm), ...needs },
+    })),
+  };
+}

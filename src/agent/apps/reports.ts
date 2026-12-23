@@ -16,7 +16,6 @@ import {
   type AppChanges,
   AppProblem,
   type AppReport,
-  type AppUsage,
   type RunState,
   type ServiceReport,
 } from "./types.ts";
@@ -47,7 +46,6 @@ export class Reports {
   private readonly comparisons = new Map<string, Comparison>();
   /** By the name of the folder, which always holds the same. */
   private readonly files = new Map<string, string[]>();
-  private readonly lastCpu = new Map<string, { at: number; used: number }>();
   /** Apps whose containers may have changed. "*" stands for all of them. */
   private readonly stale = new Set<string>();
   private woken = Promise.withResolvers<void>();
@@ -127,35 +125,6 @@ export class Reports {
       this.wake();
       await sleep(1_000);
     }
-  }
-
-  async usage(): Promise<Record<string, AppUsage>> {
-    const { docker } = this.options;
-    const running = (await docker.containers()).filter(
-      ({ state, project }) => state === "running" && project,
-    );
-    const usage: Record<string, AppUsage> = {};
-    const seen = new Set<string>();
-    await Promise.all(
-      running.map(async ({ id, project }) => {
-        const found = await docker.usage(id).catch(() => undefined);
-        if (!found) return;
-        const at = performance.now();
-        const before = this.lastCpu.get(id);
-        this.lastCpu.set(id, { at, used: found.cpuNanoseconds });
-        seen.add(id);
-        const app = (usage[project!] ??= { memoryBytes: 0 });
-        app.memoryBytes += found.memoryBytes;
-        if (!before || at <= before.at) return;
-        const busyMs = (found.cpuNanoseconds - before.used) / 1e6;
-        const cores = Math.max(0, busyMs / (at - before.at));
-        app.cores = (app.cores ?? 0) + cores;
-      }),
-    );
-    for (const id of this.lastCpu.keys()) {
-      if (!seen.has(id)) this.lastCpu.delete(id);
-    }
-    return usage;
   }
 
   async isInGit(app: string): Promise<boolean> {

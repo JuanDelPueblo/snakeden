@@ -5,6 +5,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { YAML } from "bun";
 import { readProject } from "./compose.ts";
@@ -21,6 +22,9 @@ import {
   type Project,
   type ResolvedProject,
 } from "./types.ts";
+
+/** Linux has no process with such a number. */
+const firstPid = 100_000_000;
 
 /**
  * Plays Docker in memory. The tag of an image says how its container behaves:
@@ -49,6 +53,8 @@ export class FakeDocker implements Docker {
   readonly stopping = new Set<string>();
   /** Automations that only end when somebody ends them. */
   readonly endless = new Set<string>();
+  /** The containers whose first process somebody has asked for. */
+  private readonly processes: string[] = [];
   private readonly ends = new Map<string, () => void>();
   private number = 0;
   private tell: ((project: string | undefined) => void) | undefined;
@@ -120,9 +126,32 @@ export class FakeDocker implements Docker {
     this.images.delete(reference);
   }
 
-  async usage() {
-    this.number += 5e8;
-    return { memoryBytes: 1024, cpuNanoseconds: this.number };
+  async listRunning() {
+    return [...this.running].flatMap(([project, containers]) =>
+      containers
+        .filter(({ state }) => state === "running")
+        .map(({ id }) => ({ id, project })),
+    );
+  }
+
+  async pidOf(container: string): Promise<number> {
+    return firstPid + this.processes.push(container) - 1;
+  }
+
+  /** The files of Linux, with some about the containers. Each uses 2 MB, and time whenever it's looked at. */
+  async readText(path: string): Promise<string> {
+    const pid = Number(/^\/proc\/(\d+)\/cgroup$/.exec(path)?.[1]);
+    const container = this.processes[pid - firstPid];
+    if (container) return `0::/fake/${container}\n`;
+    if (!path.startsWith("/sys/fs/cgroup/fake/")) {
+      return await readFile(path, "utf8");
+    }
+    if (path.endsWith("/cpu.stat")) {
+      return `usage_usec ${(this.number += 10_000)}\n`;
+    }
+    return path.endsWith("/memory.current")
+      ? "5000000\n"
+      : "active_file 1000000\ninactive_file 1500000\nslab_reclaimable 500000\n";
   }
 
   async logs(container: Container): Promise<LogLine[]> {

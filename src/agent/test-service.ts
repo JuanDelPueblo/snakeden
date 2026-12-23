@@ -123,30 +123,31 @@ const updater = bootcUpdater({
   ...{ run: system.run, look: new LastLook(folder), root: folder },
   freeBytes: async () => 1e12,
 });
-const options: Partial<EngineOptions> =
-  process.env.REAL_DOCKER === undefined
-    ? {
-        docker: new LastingDocker(),
-        // The disk of the computer that runs the tests may be busy with something else for a minute.
-        run: async (command, options) =>
-          command[0] === "sync"
-            ? { code: 0, out: "", error: "" }
-            : await (isMoved ? runGit : run)(command, options),
-        firewall: { allow: async () => {} },
-        // Nothing listens there.
-        traefik: { host: "127.0.0.1", port: 9 },
-        timing: { limitMs: 50, crashingMs: -1, everyMs: 5, steadyMs: 0 },
-      }
-    : {
-        socket: process.env.REAL_DOCKER,
-        firewall: { allow: async () => {} },
-        timing: {
-          crashingMs: 3000,
-          ...(process.env.LIMIT_MS && {
-            limitMs: Number(process.env.LIMIT_MS),
-          }),
-        },
-      };
+const lasting =
+  process.env.REAL_DOCKER === undefined ? new LastingDocker() : undefined;
+const options: Partial<EngineOptions> = lasting
+  ? {
+      docker: lasting,
+      // The disk of the computer that runs the tests may be busy with something else for a minute.
+      run: async (command, options) =>
+        command[0] === "sync"
+          ? { code: 0, out: "", error: "" }
+          : await (isMoved ? runGit : run)(command, options),
+      firewall: { allow: async () => {} },
+      // Nothing listens there.
+      traefik: { host: "127.0.0.1", port: 9 },
+      timing: { limitMs: 50, crashingMs: -1, everyMs: 5, steadyMs: 0 },
+    }
+  : {
+      socket: process.env.REAL_DOCKER,
+      firewall: { allow: async () => {} },
+      timing: {
+        crashingMs: 3000,
+        ...(process.env.LIMIT_MS && {
+          limitMs: Number(process.env.LIMIT_MS),
+        }),
+      },
+    };
 
 if (command === "join") {
   saveAgeKey(folder, newAgeKey());
@@ -214,7 +215,11 @@ await runAgent(
       replaceProgram: async () => {},
       leave: async () => {},
     },
-    docker: options.docker ?? { containers: async () => [] },
+    docker: lasting ?? {
+      containers: async () => [],
+      listRunning: async () => [],
+      pidOf: async () => undefined,
+    },
     runner: {
       // The real one starts a process of its own.
       async start(id) {
@@ -281,6 +286,10 @@ await runAgent(
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
+      usage: {
+        firstLookMs: 20,
+        ...(lasting && { readText: (path) => lasting.readText(path) }),
+      },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100, spaceMs: 100 },
       comeback: { everyMs: 50, patienceMs: 5_000 },
       dns: {
