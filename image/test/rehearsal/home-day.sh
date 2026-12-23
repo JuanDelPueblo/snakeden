@@ -39,6 +39,13 @@ add_home_to_repo() {
   push "Add the server at home"
 }
 
+# Until the image has it: the visitors of an app keep their own address, also over Tailscale.
+keep_visitors() {
+  on 'mkdir -p /etc/snakeden/firewall.d; cat > /etc/snakeden/firewall.d/tailscale.nft; systemctl reload snakeden-firewall; nft list table inet snakeden | tail -8' <<'NFT'
+add chain inet snakeden postrouting { type filter hook postrouting priority srcnat - 10; policy accept; }
+add rule inet snakeden postrouting iifname "tailscale0" ct status dnat meta mark set meta mark & 0xff00ffff
+NFT
+}
 make_cloud() {
   say "The machine with the den"
   at_cloud
@@ -47,7 +54,7 @@ make_cloud() {
   install_disk first "$WORK/cloud.raw" --key /key.pub --name cloud --erase
   # shellcheck disable=SC2046
   vm_start cloud -smp 2 $(disk "$WORK/cloud.raw" system)
-  vm_wait; trust_world
+  vm_wait; trust_world; keep_visitors
   way=cloud round=0; setup no first
   for _ in $(seq 30); do den_login && break; sleep 2; done
   den_shows '.machines[0].online'
@@ -87,7 +94,7 @@ install_snakeden() {
   # shellcheck disable=SC2086
   vm_start home $boot $pools; vm_wait; vm_settled
   on '. /etc/os-release; echo "$PRETTY_NAME"; getenforce; hostname; ip -br address; lsblk -o NAME,SIZE,FSTYPE,LABEL,SERIAL; systemctl --failed --no-pager; zpool import' | tee "$answers/home-new.txt"
-  trust_world
+  trust_world; keep_visitors
 }
 
 open_pools() {
