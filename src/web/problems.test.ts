@@ -238,14 +238,19 @@ test("a problem without a page of its own leads to its place on the page of its 
     }),
     alert("battery", { machineId: "home", part: "ups" }),
     alert("copied", { machineId: "home" }),
+    alert("silent", { machineId: "home", appId: "home/pihole", part: "dns" }),
     alert("off", { machineId: "home", isAboutStorage: true }),
     alert("strange", { machineId: "none" }),
   ];
-  const found = findProblems({ alerts, machines: [machine("home", true)] });
+  const found = findProblems({
+    ...{ alerts, machines: [machine("home", true)] },
+    apps: [app("home", "pihole", "running")],
+  });
   expect(found.map(({ href }) => href)).toEqual([
     "/machines/home#disk%20a",
     "/machines/home#ups",
     "/machines/home#system",
+    "/machines/home#dns",
     "/storage",
     "/settings",
   ]);

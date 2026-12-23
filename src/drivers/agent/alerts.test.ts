@@ -161,6 +161,9 @@ test("the battery says in its title how long it lasts", () => {
     const [alert, ...others] = look(change);
     expect(alert).toMatchObject({ title, part: "ups" });
     expect(alert).not.toHaveProperty("text");
+    expect(alert?.endTitle).toBe(
+      title.includes("UPS") ? undefined : "Home server is back on mains power",
+    );
     expect(others).toEqual([]);
   }
 });

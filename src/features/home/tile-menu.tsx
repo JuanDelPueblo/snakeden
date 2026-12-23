@@ -5,7 +5,12 @@ import {
   InfoIcon,
   type LucideIcon,
 } from "lucide-react";
-import { type ReactElement, type ReactNode, useRef } from "react";
+import {
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+  useRef,
+} from "react";
 import { Link } from "wouter";
 import { doing } from "@/core/change-words.ts";
 import type { App, AppAction } from "@/core/types.ts";
@@ -35,6 +40,7 @@ import {
   SheetTitle,
 } from "@/web/components/ui/sheet.tsx";
 import { useDen } from "@/web/live.ts";
+import { ignoreSecondTap } from "@/web/long-press.ts";
 import { useCloseOnBack } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
 import { useAreAppsOutdated } from "@/web/problems.ts";
@@ -138,7 +144,7 @@ export function TileMenu({
         <DropdownMenuTrigger
           aria-label={`Actions for ${name}`}
           className={cn(
-            "grid size-11 place-items-center rounded-xl text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground",
+            "grid place-items-center rounded-xl text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground",
             className,
           )}
         >
@@ -171,7 +177,7 @@ export function TileMenu({
         onOpenChangeComplete={(isOpen) => {
           const action = chosen.current;
           chosen.current = undefined;
-          if (!isOpen && action) change(action);
+          if (!isOpen && action) change(action, undefined, focusAfter);
         }}
       >
         <SheetContent
@@ -194,7 +200,10 @@ export function TileMenu({
                 {"link" in entry ? (
                   <entry.link.type
                     {...(entry.link.props as object)}
-                    onClick={onClose}
+                    onClick={(event: MouseEvent) => {
+                      ignoreSecondTap(event);
+                      onClose();
+                    }}
                     className={rowLook}
                   >
                     {describe(entry)}
@@ -203,8 +212,9 @@ export function TileMenu({
                   <button
                     type="button"
                     aria-disabled={disabled || undefined}
-                    onClick={() => {
+                    onClick={(event) => {
                       if (disabled) return;
+                      ignoreSecondTap(event);
                       chosen.current = entry.action;
                       onClose();
                     }}

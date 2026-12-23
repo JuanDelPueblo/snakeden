@@ -12,7 +12,8 @@ import { LevelIcon } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
-import { appPath, machinePath } from "@/web/paths.ts";
+import { appPath, backupsPath, machinePath, vmPath } from "@/web/paths.ts";
+import { useProblems } from "@/web/problems.ts";
 import { findLinks } from "./links.ts";
 import type { Notification } from "./shared.ts";
 
@@ -96,35 +97,49 @@ export function NotificationContent({
   );
 }
 
+/** Where to find more about news that is about no app or machine. */
+const pages: Record<string, { href: string; name: string }> = {
+  operations: { href: "/activity/history", name: "history" },
+  automations: { href: "/automations", name: "automations" },
+  machines: { href: "/settings", name: "settings" },
+  critical: { href: "/settings", name: "settings" },
+  alerts: { href: "/settings", name: "settings" },
+};
+
 const linkLook = cn(
   buttonVariants({ variant: "outline" }),
   "h-auto min-h-8 max-w-full py-1 whitespace-normal [overflow-wrap:anywhere] pointer-coarse:min-h-10",
 );
 
 /**
- * The app or machine that it is about, while the den still knows it, or else the page about it. What the
- * title leaves out is there.
+ * The place that the same problem leads to in the lists, while it lasts. Then the app or machine that it is
+ * about, while the den still knows it, or else the page about it. What the title leaves out is there.
  */
 function SubjectLink({
-  notification: { appId, machineId, source },
+  notification: { alertId, appId, machineId, source },
 }: {
   notification: Notification;
 }) {
+  const problem = useProblems().find(({ id }) => id === `alert ${alertId}`);
   const app = useDen("apps")?.find(({ id }) => id === appId);
   const machine = useDen("machines")?.find(({ id }) => id === machineId);
-  const subject = app
-    ? { href: appPath(app.id), name: app.name }
-    : machine
-      ? { href: machinePath(machine.id), name: machine.name }
-      : source === "operations"
-        ? { href: "/activity/history", name: "history" }
-        : source === "automations"
-          ? { href: "/automations", name: "automations" }
-          : source === "machines"
-            ? { href: "/settings", name: "settings" }
-            : ["critical", "alerts"].includes(source)
-              ? { href: "/activity", name: "activity" }
-              : undefined;
+  const vms = useDen("vms");
+  const vm = vms?.find(({ id }) => vmPath(id) === problem?.href);
+  const isIn = (page: string) => problem?.href.split("#")[0] === page;
+  const subject =
+    problem && isIn(backupsPath)
+      ? { href: problem.href, name: "backups" }
+      : problem && isIn("/storage")
+        ? { href: problem.href, name: "storage" }
+        : problem && vm
+          ? { href: problem.href, name: vm.name }
+          : problem && machine && isIn(machinePath(machine.id))
+            ? { href: problem.href, name: machine.name }
+            : app
+              ? { href: appPath(app.id), name: app.name }
+              : machine
+                ? { href: machinePath(machine.id), name: machine.name }
+                : pages[source];
   if (!subject) return null;
   return (
     <Link href={subject.href} className={linkLook}>

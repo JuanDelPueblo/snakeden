@@ -557,13 +557,19 @@ export type Alert = {
    * it already, and for advice that everybody knows.
    */
   text?: string;
-  /** The card on the page of the machine that it leads to. Without one, that is "system". */
+  /** What to say when it's over, where "Resolved: " in front of the title would sound wrong. */
+  endTitle?: string;
+  /**
+   * The card on the page of the machine that it leads to, also when it's about an app. Without one, an alert
+   * about nothing else leads to "system".
+   */
   part?: MachinePart;
   /** ISO date */
   since: string;
 };
 
-export type MachinePart = "system" | "updates" | "ups" | "in-use";
+export type MachinePart =
+  "system" | "updates" | "ups" | "in-use" | "dns" | "home-den";
 
 /** The code of a project, and what counts as new there: a commit on a branch, or a tag. */
 export type Project = { repo: string; ref: string };

@@ -24,11 +24,12 @@ export function SystemCard({
   const { outdated, isClosed, isBusy, changeOf } = useMachineChange(machine);
   // Whatever is about an app, a disk or something else with a place of its own is explained there.
   const alerts = useDen("alerts")?.filter(
-    ({ machineId, level, text, part = "system", ...about }) =>
+    ({ id, machineId, level, part = "system", ...about }) =>
       machineId === machine.id &&
       level !== "info" &&
-      text &&
       part === "system" &&
+      // The state of the card says that already.
+      !id.endsWith("/restart") &&
       !(about.appId || about.vmId || about.isAboutStorage || about.diskId),
   );
   const update = useAction("/api/machines/update-agent");

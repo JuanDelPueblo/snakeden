@@ -15,6 +15,8 @@ type Press = {
   x: number;
   y: number;
   timer: ReturnType<typeof setTimeout>;
+  /** Stops listening for a second finger. */
+  end: AbortController;
   isDown: boolean;
   /** The person wanted something else, such as to scroll. */
   isOver: boolean;
@@ -30,11 +32,12 @@ export function useLongPress(open: (() => void) | undefined) {
   const press = useRef<Press>(undefined);
   const latest = useRef(open);
   latest.current = open;
-  useEffect(() => () => clearTimeout(press.current?.timer), []);
+  useEffect(() => giveUp, []);
 
   function giveUp() {
     if (!press.current) return;
     clearTimeout(press.current.timer);
+    press.current.end.abort();
     press.current.isOver = true;
   }
 
@@ -56,16 +59,24 @@ export function useLongPress(open: (() => void) | undefined) {
   return {
     onPointerDown(event: PointerEvent) {
       if (!isInside(event)) return;
-      // A second finger means a gesture, such as zooming.
-      if (!event.isPrimary) return giveUp();
-      clearTimeout(press.current?.timer);
+      if (!event.isPrimary) return;
+      giveUp();
       press.current = undefined;
       if (!latest.current || event.pointerType === "mouse") return;
       const { clientX: x, clientY: y } = event;
+      const end = new AbortController();
       press.current = {
         ...{ x, y, isDown: true, isOver: false, hasOpened: false },
-        timer: setTimeout(fire, holdMs),
+        ...{ timer: setTimeout(fire, holdMs), end },
       };
+      // A second finger means a gesture, such as zooming, wherever it is.
+      addEventListener(
+        "pointerdown",
+        (other) => (other as globalThis.PointerEvent).isPrimary || giveUp(),
+        {
+          ...{ capture: true, signal: end.signal },
+        },
+      );
     },
     onPointerMove({ clientX, clientY }: PointerEvent) {
       if (!press.current?.isDown) return;
@@ -98,21 +109,50 @@ export function useLongPress(open: (() => void) | undefined) {
   };
 }
 
+/** What a browser makes of a tap. The first one would also move the focus. */
+const parts = ["mousedown", "click"] as const;
+
+/** Lets nothing hear of the taps that `isMeant` picks, until `signal` ends that. */
+function ignoreTaps(
+  signal: AbortSignal,
+  isMeant: (event: globalThis.MouseEvent) => boolean,
+) {
+  const ignore = (event: globalThis.MouseEvent) => {
+    // The keyboard and screen readers click without a pointer.
+    if (event.detail === 0 || !isMeant(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  for (const part of parts) {
+    addEventListener(part, ignore, { capture: true, signal });
+  }
+}
+
 /**
  * When the finger goes up, some browsers still click on what is there: the link, or whatever has just opened
  * over it.
  */
 function ignoreClick() {
-  const ignore = (event: Event) => {
-    // The keyboard and screen readers click without a pointer.
-    if ((event as globalThis.MouseEvent).detail === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  addEventListener("click", ignore, true);
-  addEventListener(
-    "pointerdown",
-    () => removeEventListener("click", ignore, true),
-    { capture: true, once: true },
+  const end = new AbortController();
+  ignoreTaps(end.signal, () => true);
+  addEventListener("pointerdown", () => end.abort(), {
+    ...{ capture: true, signal: end.signal },
+  });
+}
+
+const secondTapMs = 700;
+const samePlacePixels = 40;
+
+/**
+ * Call it for a tap that closes what lies over the page. A second one in the same place, by somebody who isn't
+ * sure about the first, would hit whatever comes up there. Taps elsewhere still count.
+ */
+export function ignoreSecondTap({ clientX, clientY, detail }: MouseEvent) {
+  if (detail === 0) return;
+  ignoreTaps(
+    AbortSignal.timeout(secondTapMs),
+    (event) =>
+      Math.hypot(event.clientX - clientX, event.clientY - clientY) <
+      samePlacePixels,
   );
 }

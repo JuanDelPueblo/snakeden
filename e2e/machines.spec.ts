@@ -804,6 +804,7 @@ test("more about a problem is on the page that it leads to", async ({
   const alerts = [
     alert("the memory", { machineId: "garage-server" }),
     alert("a test", { machineId: "garage-server", diskId: "garage-3" }),
+    alert("Docker", { machineId: "garage-server", text: undefined }),
     alert("the app", {
       ...{ machineId: "home-server", appId: "home-server/grafana" },
     }),
@@ -811,9 +812,11 @@ test("more about a problem is on the page that it leads to", async ({
   await say("/api/events", "state", { alerts });
   const system = page.getByRole("region", { name: "System", exact: true });
   await expect(system).toContainText("More about the memory");
+  // One whose title says it all has to be there too, or the card would look fine.
+  await expect(system).toContainText("Docker");
   await expect(system).not.toContainText("a test");
   await page
-    .getByRole("region", { name: "2 problems need attention" })
+    .getByRole("region", { name: "3 problems need attention" })
     .getByRole("link", { name: "a test" })
     .click();
   await expect(page.getByText("More about a test")).toBeVisible();
@@ -825,4 +828,27 @@ test("more about a problem is on the page that it leads to", async ({
   await expect(title(page, "Grafana")).toBeVisible();
   await say("/api/events", "state", { alerts });
   await expect(page.getByText("More about the app")).toBeVisible();
+});
+
+test("a change that takes long doesn't link the page of its machine to itself", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/machines/garage-server");
+  const operation: Operation = {
+    ...{ id: "slow", title: "Apply changes", action: "apply", steps: [] },
+    target: { kind: "machine", id: "garage-server", name: "Garage server" },
+    ...{ status: "running", startedAt: ago(1), problem: "Still running." },
+  };
+  await say("/api/events", "state", { alerts: [], operations: [operation] });
+  const list = page.getByRole("region", { name: "1 problem needs attention" });
+  await expect(list).toContainText("taking longer than usual");
+  await expect(list.getByRole("link")).toHaveCount(0);
+});
+
+test("an address with a broken place still opens the page", async ({
+  page,
+}) => {
+  await logIn(page, "/machines/garage-server#%");
+  await expect(title(page, "Garage server")).toBeVisible();
 });

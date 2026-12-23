@@ -398,7 +398,8 @@ function findProblem(reply: SmartReply, tests: SelfTest[]): string | undefined {
   if (newest.some((test) => test?.passed === false)) {
     return "The last self-test found an error.";
   }
-  if (failing.length > 0) return "It's past the limits that its maker set.";
+  if (failing.length > 0)
+    return "The disk is past the limits that its maker set.";
   return undefined;
 }
 

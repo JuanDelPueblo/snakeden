@@ -251,7 +251,7 @@ function aboutApps(
         : // One that runs only has a problem when a change could be neither finished nor taken back.
           (troubles[state]?.(name) ??
           `The last change of ${name} didn't finish`);
-      return { ...shared, title, ...(!path && { text: problem }) };
+      return { ...shared, title, text: problem };
     }
     const title = stopped ? undefined : troubles[state]?.(name);
     return title && state !== "unknown" ? { ...shared, title } : [];

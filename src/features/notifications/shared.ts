@@ -18,6 +18,8 @@ export type Notification = {
   machineId?: string;
   /** The app that it is about. */
   appId?: string;
+  /** The alert that it is about, whose place in the app is known while it lasts. */
+  alertId?: string;
   /** What the sender of a message wants a tap to open. */
   url?: string;
   /** More things to open, as the sender named them. */

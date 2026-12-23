@@ -241,13 +241,19 @@ export class Watcher {
   }
 
   private resolve(
-    { key, at, isUntold }: Entry,
+    { key, at, isUntold, machineId }: Entry,
     state: Readonly<DenState>,
     now: number,
   ): void {
     const { machines, connections } = state;
     if (key.startsWith("alert:")) {
-      this.inbox.resolve(key, now, isUntold ? "none" : "quiet");
+      const { ups } = machines.find(({ id }) => id === machineId) ?? {};
+      // A UPS that falls silent takes the alert along, and says nothing about the power.
+      const isUnsure = key.endsWith("/ups/power") && ups?.power !== "outlet";
+      this.inbox.resolve(
+        ...([key, now, isUntold ? "none" : "quiet"] as const),
+        isUnsure ? { endTitle: "" } : undefined,
+      );
       return;
     }
     const length = duration(this.since.get(key)! - Date.parse(at));
@@ -477,12 +483,14 @@ function machineProblem({ id, name }: Machine): Problem {
 
 /** Its page has the text, and a notification says enough without it. */
 function alertProblem(alert: Alert): Problem {
-  const { level, title, machineId, appId } = alert;
+  const { id, level, title, endTitle, machineId, appId } = alert;
   return {
     key: alertKey(alert),
     source: level === "critical" ? "critical" : "alerts",
     level,
     title,
+    ...(endTitle && { endTitle }),
+    alertId: id,
     machineId,
     appId,
     holdMs: alertMs,

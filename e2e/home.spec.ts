@@ -8,6 +8,7 @@ import {
   test,
   tileOf,
   title,
+  touchAt,
 } from "./app.ts";
 
 const menuOf = (page: Page, name: string) =>
@@ -122,11 +123,6 @@ test("a long press opens a menu, and neither the app nor the browser's own menu"
   });
   await logIn(page);
   const tile = tileOf(page, "Grafana");
-  // There is nothing for a finger to hit by mistake.
-  await expect(tile.getByRole("button", { name: /^Actions/ })).toHaveCSS(
-    "pointer-events",
-    "none",
-  );
   const { up } = await finger(page, tile);
   const menu = menuOf(page, "Grafana");
   await expect(menu).toBeVisible();
@@ -142,6 +138,8 @@ test("a long press opens a menu, and neither the app nor the browser's own menu"
   await up();
   await page.waitForTimeout(300);
   await expect(menu).toBeVisible();
+  // The browser would give the focus to whatever is where the finger was.
+  await expect(menu.locator(":focus")).toHaveCount(1);
   expect(context.pages()).toHaveLength(1);
   await expect(page.locator("html")).toHaveAttribute(
     "data-ticks",
@@ -165,6 +163,7 @@ test("a long press opens a menu, and neither the app nor the browser's own menu"
   await expect(menu).toHaveCount(0);
   await question.getByRole("button", { name: "Cancel" }).tap();
   await expect(question).toHaveCount(0);
+  await expect(tile.getByRole("link")).toBeFocused();
 
   // A tap still opens the app afterwards.
   const opened = context.waitForEvent("page");
@@ -225,6 +224,108 @@ test("a finger that scrolls opens nothing", async ({
   await up();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(context.pages()).toHaveLength(1);
+});
+
+test("two fingers open nothing, wherever the second one is", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await logIn(page);
+  const { join, up } = await finger(page, tileOf(page, "Grafana"));
+  await join(0, 160);
+  await page.waitForTimeout(hold);
+  await up();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a second tap on an entry of the menu hits nothing below it", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await logIn(page);
+  const { up } = await finger(page, tileOf(page, "Grafana"));
+  const menu = menuOf(page, "Grafana");
+  const entry = menu.getByRole("button", { name: "Stop app" });
+  await expect(entry).toBeVisible();
+  await up();
+  await page.waitForTimeout(300);
+  const { x, y, height } = (await entry.boundingBox())!;
+  const at = { x: x + 40, y: y + height / 2 };
+  // The bottom bar is there.
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(400);
+  const before = page.url();
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(before);
+  // A tap somewhere else counts right away.
+  const question = page.getByRole("alertdialog", { name: "Stop Grafana?" });
+  await question.getByRole("button", { name: "Cancel" }).tap();
+  await expect(question).toHaveCount(0);
+});
+
+test("on a device with a mouse and a touch screen, a tap opens the app and not the menu", async ({
+  browser,
+  baseURL,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  const context = await browser.newContext({
+    ...{ baseURL, hasTouch: true, viewport: { width: 1280, height: 900 } },
+  });
+  const page = await context.newPage();
+  await logIn(page);
+  expect(
+    await page.evaluate(() => matchMedia("(any-hover: hover)").matches),
+  ).toBe(true);
+  const tile = tileOf(page, "Grafana");
+  const button = tile.getByRole("button", { name: "Actions for Grafana" });
+  await expect(tile).toBeVisible();
+  const { x, y, width } = (await tile.boundingBox())!;
+  // Where the button would be, and right on its corner.
+  for (const [left, top] of [
+    [24, 22],
+    [5, 1],
+    [8, 4],
+  ] as const) {
+    const opened = context.waitForEvent("page");
+    const { up } = await touchAt(page, { x: x + width - left, y: y + top });
+    await page.waitForTimeout(80);
+    await up();
+    await (await opened).close();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(button).toHaveCSS("opacity", "0");
+  }
+  await tile.hover();
+  await expect(button).toHaveCSS("opacity", "1");
+  await button.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await context.close();
+});
+
+test("a screen reader on a phone can press the button that nobody sees", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await logIn(page);
+  const button = page.getByRole("button", { name: "Actions for Grafana" });
+  await button.evaluate((one) => one.scrollIntoView({ block: "center" }));
+  // VoiceOver taps the middle of an element, and TalkBack clicks without a place.
+  const isHit = await button.evaluate((one) => {
+    const { x, y, width, height } = one.getBoundingClientRect();
+    return one.contains(
+      document.elementFromPoint(x + width / 2, y + height / 2),
+    );
+  });
+  expect(isHit).toBe(true);
+  await button.evaluate((one) => (one as HTMLElement).click());
+  await expect(
+    page.getByRole("menu", { name: "Actions for Grafana" }),
+  ).toBeVisible();
 });
 
 test("tiles stand below each other in all groups", async ({ page }) => {

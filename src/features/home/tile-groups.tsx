@@ -2,6 +2,8 @@ import { cn } from "cn";
 import {
   type CSSProperties,
   type ReactNode,
+  type RefObject,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -144,6 +146,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
   const isDead = isOff(state, isOffline);
   const [isPressed, setPressed] = useState(false);
   const item = useRef<HTMLLIElement>(null);
+  useMouseMark(item);
   // A bookmark has nothing but its address, so the browser's own menu says more.
   const longPress = useLongPress(app && (() => setPressed(true)));
   const linkLook =
@@ -212,7 +215,8 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
         )}
       </div>
       {app && (
-        // The button waits for a mouse or the keyboard. A finger must never hit something that it can't see.
+        // The button waits for a mouse or the keyboard. Until then, it's a single point in the corner: a
+        // finger must never hit something that it can't see, but the double tap of a screen reader has to.
         <TileMenu
           tile={tile}
           app={app}
@@ -220,11 +224,35 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           isPressed={isPressed}
           onClose={() => setPressed(false)}
           focusAfter={() => item.current?.querySelector("a")}
-          className="pointer-events-none absolute top-0 right-1 z-10 opacity-0 transition-[opacity,color] focus-visible:pointer-events-auto focus-visible:opacity-100 data-popup-open:pointer-events-auto data-popup-open:opacity-100 @2xl:top-1/2 @2xl:-translate-y-1/2 [@media(any-hover:hover)]:group-[&:hover]/tile:pointer-events-auto [@media(any-hover:hover)]:group-[&:hover]/tile:opacity-100"
+          className="absolute top-0 right-1 z-10 size-px overflow-hidden opacity-0 transition-[opacity,color] group-data-mouse/tile:size-11 group-data-mouse/tile:opacity-100 focus-visible:size-11 focus-visible:opacity-100 data-popup-open:size-11 data-popup-open:opacity-100 @2xl:group-data-mouse/tile:top-1/2 @2xl:group-data-mouse/tile:-translate-y-1/2 @2xl:focus-visible:top-1/2 @2xl:focus-visible:-translate-y-1/2 @2xl:data-popup-open:top-1/2 @2xl:data-popup-open:-translate-y-1/2"
         />
       )}
     </li>
   );
+}
+
+/**
+ * Marks an element with `data-mouse` while a mouse is over it. `:hover` also counts a finger on a device that
+ * has both, and already when the browser looks for what the finger has hit.
+ */
+function useMouseMark(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const element = ref.current!;
+    const mark = ({ pointerType }: PointerEvent) =>
+      element.toggleAttribute("data-mouse", pointerType === "mouse");
+    const unmark = () => element.removeAttribute("data-mouse");
+    element.addEventListener("pointerenter", mark);
+    // The mouse can rest on a tile that a finger taps.
+    element.addEventListener("pointerdown", mark);
+    element.addEventListener("pointermove", mark);
+    element.addEventListener("pointerleave", unmark);
+    return () => {
+      element.removeEventListener("pointerenter", mark);
+      element.removeEventListener("pointerdown", mark);
+      element.removeEventListener("pointermove", mark);
+      element.removeEventListener("pointerleave", unmark);
+    };
+  }, [ref]);
 }
 
 /** Nothing while the app simply runs. */

@@ -77,6 +77,7 @@ function aboutUps(machine: string, ups: OwnState["ups"]): Found[] {
         : minutes > 0
           ? `${machine} has ${minutes} ${minutes === 1 ? "minute" : "minutes"} left on battery`
           : `${machine} is running on battery`,
+      endTitle: `${machine} is back on mains power`,
       since,
     });
   }
@@ -167,7 +168,8 @@ function aboutDns(
   if (!dns || dns.answers) return [];
   return [
     {
-      ...{ key: "dns", level: "critical", appId: `${machineId}/${dns.app}` },
+      ...{ key: "dns", level: "critical", part: "dns" },
+      appId: `${machineId}/${dns.app}`,
       title: `DNS at home is down, because ${dns.name} on ${machine} doesn't answer`,
     },
   ];

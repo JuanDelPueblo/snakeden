@@ -113,6 +113,9 @@ test("alerts name what is wrong, and leave out what somebody wanted", () => {
   expect(about(app({ state: "stopped", problem }))).toEqual([
     "Wiki can't start, because /mnt/tank isn't there",
   ]);
+  expect(
+    find(reportOf(), [], false, [app({ state: "stopped", problem })])[0]?.text,
+  ).toBe(problem);
   // Why it's down or stuck is on its page.
   const why = "One of its programs has ended.";
   expect(about(app({ state: "stopped", problem: why }))).toEqual([

@@ -135,7 +135,6 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 - Don't start a sentence, a title or a label with "It", "What", a vague "This", "Here's" or "There is". Name the thing, or leave the words out: "25 minutes left on battery". Short questions such as "What changed?" are fine.
 - Write short, plain sentences in sentence case. Use contractions. Leave out jokes, exclamation marks, emoji and "we".
 - Where SnakeDen has its own word for something, use that one. They are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath). Common technical words such as port, container, network and DNS are fine, and better than a roundabout phrase.
-- Never start a sentence, a title or a label with "It" or "What". Name the thing.
 - Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
 - Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
 - Give the same thing the same name everywhere. Values "couldn't be loaded", apps have "logs", and what a person does to an app or a VM is a "change".

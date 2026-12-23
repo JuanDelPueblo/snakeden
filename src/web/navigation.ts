@@ -48,7 +48,14 @@ export function goBackTo(page: string): boolean {
   return true;
 }
 
-const placeInAddress = () => decodeURIComponent(location.hash.slice(1));
+function placeInAddress(): string {
+  try {
+    return decodeURIComponent(location.hash.slice(1));
+  } catch {
+    // Somebody has changed it by hand.
+    return "";
+  }
+}
 
 /**
  * The place on the page that the address names after "#", scrolled into view as soon as `isReady` says that

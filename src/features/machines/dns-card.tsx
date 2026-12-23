@@ -32,7 +32,7 @@ export function DnsCard({
   const nameOf = (one: string) =>
     machines?.find(({ id }) => id === one)?.name ?? one;
   return (
-    <SectionCard title="DNS at home" description={seen}>
+    <SectionCard id="dns" title="DNS at home" description={seen}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div role="status" className="min-w-0">

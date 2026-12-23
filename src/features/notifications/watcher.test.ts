@@ -7,6 +7,7 @@ import type {
   Operation,
 } from "../../core/types.ts";
 import { Inbox, mostEntries } from "./inbox.ts";
+import { pushMessage } from "./message.ts";
 import { homeKey, Watcher } from "./watcher.ts";
 
 const home = "home-server";
@@ -755,4 +756,35 @@ test("a failure that has no place in a full inbox changes nothing", () => {
   changes = 0;
   pass(minutes(5));
   expect(changes).toBe(0);
+});
+
+test("the end of an alert can have a title of its own, but no guess", () => {
+  const ends: string[] = [];
+  inbox = new Inbox(openTestDatabase(), {
+    changed: () => {},
+    push: (entry) => {
+      if (entry.resolvedAt) ends.push(pushMessage(entry, 0, true).title);
+    },
+  });
+  watcher = newWatcher();
+  const endTitle = "Home server is back on mains power";
+  const title = "Home server has 3 minutes left on battery";
+  const battery = alert({ id: "agent:home-server/ups/power", title, endTitle });
+  const ups = { isLow: false, needsNewBattery: false };
+  for (const [power, end] of [
+    ["outlet", endTitle],
+    // Its cable came off, so nobody knows whether there's power again.
+    ["unknown", `Resolved: ${title}`],
+  ] as const) {
+    state.machines[0]!.ups = { ...ups, power: "battery" };
+    state.alerts = [battery];
+    pass(minutes(1));
+    state.machines[0]!.ups = { ...ups, power };
+    state.alerts = [];
+    pass(minutes(40));
+    expect(ends.at(-1)).toBe(end);
+  }
+  expect(ends).toHaveLength(2);
+  expect(page()[0]).toMatchObject({ title, alertId: battery.id });
+  expect(page()[0]).not.toHaveProperty("endTitle");
 });

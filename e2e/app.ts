@@ -26,8 +26,12 @@ export async function finger(page: Page, on: Locator) {
   // Not only into the window, because the bottom bar covers a part of it.
   await on.evaluate((one) => one.scrollIntoView({ block: "center" }));
   const { x, y, width, height } = (await on.boundingBox())!;
+  return touchAt(page, { x: x + width / 2, y: y + height / 2 });
+}
+
+/** The same for a place in the window. */
+export async function touchAt(page: Page, at: { x: number; y: number }) {
   const session = await page.context().newCDPSession(page);
-  const at = { x: x + width / 2, y: y + height / 2 };
   const touch = (type: string, touchPoints: { x: number; y: number }[]) =>
     session.send("Input.dispatchTouchEvent", {
       type: type as "touchStart",
@@ -35,6 +39,9 @@ export async function finger(page: Page, on: Locator) {
     });
   await touch("touchStart", [at]);
   return {
+    /** A second finger, this far from the first one. */
+    join: (dx: number, dy: number) =>
+      touch("touchStart", [at, { x: at.x + dx, y: at.y + dy }]),
     move: (dx: number, dy: number) =>
       touch("touchMove", [{ x: at.x + dx, y: at.y + dy }]),
     up: () => touch("touchEnd", []),

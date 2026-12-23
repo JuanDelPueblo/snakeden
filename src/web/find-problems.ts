@@ -113,7 +113,7 @@ export function findProblems({
     found.push({
       ...{ id: "home den", level: "warning", ...lostHome },
       machineId: home.machineId,
-      href: machinePath(home.machineId),
+      href: machinePartPath(home.machineId, "home-den"),
     });
   }
 
@@ -149,21 +149,22 @@ export function findProblems({
       text,
       since,
       machineId,
-      href: app
-        ? appPath(app.id)
-        : pool
-          ? poolPath(pool.id)
-          : vm
-            ? vmPath(vm.id)
-            : alert.isAboutBackups
-              ? backupsPath
-              : alert.isAboutStorage && !alert.diskId
-                ? "/storage"
-                : machine
-                  ? alert.diskId
-                    ? diskPath(machine.id, alert.diskId)
-                    : machinePartPath(machine.id, alert.part ?? "system")
-                  : "/settings",
+      href:
+        app && !(machine && alert.part)
+          ? appPath(app.id)
+          : pool
+            ? poolPath(pool.id)
+            : vm
+              ? vmPath(vm.id)
+              : alert.isAboutBackups
+                ? backupsPath
+                : alert.isAboutStorage && !alert.diskId
+                  ? "/storage"
+                  : machine
+                    ? alert.diskId
+                      ? diskPath(machine.id, alert.diskId)
+                      : machinePartPath(machine.id, alert.part ?? "system")
+                    : "/settings",
     });
   }
   for (const app of apps) {

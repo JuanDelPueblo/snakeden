@@ -82,6 +82,7 @@ export const folderAlerts = (machineId: string, source: string): Alert[] => [
     ...{ id: `${source}/ups/power`, machineId, source, level: "warning" },
     part: "ups",
     title: "Home server has 25 minutes left on battery",
+    endTitle: "Home server is back on mains power",
     since: ago(4 * minute),
   },
   {
