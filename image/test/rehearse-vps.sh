@@ -128,7 +128,7 @@ old_server() {
       --volume /srv/push.json:/push.json:ro --volume /srv/notes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
   sleep 5
   on "for text in 'first note' 'a note with ünïcödé'; do curl -fsS -H 'Authorization: Bearer $server_secret' --data \"\$text\" http://127.0.0.1:8080/api/notes; done"
-  # A real one has started more than once, and netplan only then says everything that it can say about the network.
+  # A real one has started more than once. From then on, netplan tells NetworkManager to leave the card alone.
   vm_reboot
   on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/notes/uploads/file-$i; done; chown -R 1000:1000 /srv/notes/uploads; docker logs notes'
 }

@@ -6,15 +6,13 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "41 2 * * 0"
-  push:
-    branches: [rehearse-vps, rehearse-next, rehearse-final]
 
 permissions:
   contents: read
 
 concurrency:
-  group: rehearsal-${{ github.ref }}-${{ github.run_id }}
-  cancel-in-progress: false
+  group: rehearsal-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
