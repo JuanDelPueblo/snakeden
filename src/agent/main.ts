@@ -244,7 +244,8 @@ async function setUpHere(given: {
       (await waitForConnection(3_000)) !== undefined,
   };
   return await setUp({
-    ...{ run, root: dataFolder, runtimeFolder, store, access, client },
+    ...{ run, root: dataFolder, store, access, client },
+    temporary: `${runtimeFolder}-setup`,
     service: { ...service, isRunning: serviceIsRunning },
     async join(address, key) {
       await join(address, key, { store, service });

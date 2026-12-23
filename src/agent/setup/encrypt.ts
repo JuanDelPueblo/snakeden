@@ -14,8 +14,7 @@ export async function encryptValues(
   values: Record<string, string>,
 ): Promise<string> {
   mkdirSync(temporary, { recursive: true, mode: 0o700 });
-  // The service cleans up folders with this name after a kill.
-  const folder = mkdtempSync(join(temporary, "seal-"));
+  const folder = mkdtempSync(join(temporary, "secrets-"));
   try {
     const file = join(folder, "values.json");
     // In a plain dotenv file, SOPS would take "\\n" for a new line.
@@ -41,7 +40,7 @@ export async function decryptValues(
 ): Promise<Record<string, string>> {
   if (text === undefined) return {};
   mkdirSync(temporary, { recursive: true, mode: 0o700 });
-  const folder = mkdtempSync(join(temporary, "seal-"));
+  const folder = mkdtempSync(join(temporary, "secrets-"));
   try {
     const [file, keyFile] = [join(folder, "secrets.env"), join(folder, "key")];
     writeFileSync(file, text, { mode: 0o600 });

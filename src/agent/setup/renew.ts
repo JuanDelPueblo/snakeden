@@ -73,7 +73,7 @@ export async function renewTokens(options: SetupOptions): Promise<boolean> {
 
   say("Saving it in the config repo");
   const path = `${machine}/${denApp}/secrets.env`;
-  const temporary = options.runtimeFolder;
+  const { temporary } = options;
   const privateKey = readFileSync(keyFileIn(root), "utf8");
   await changeRepo(
     repoWith(writeToken),

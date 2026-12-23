@@ -308,7 +308,7 @@ function newMachine(
       const store = new Store(root);
       return await setUp({
         ...{ run, root, store, service, ask, again, environment },
-        runtimeFolder: joinPath(root, "run"),
+        temporary: joinPath(root, "memory"),
         access: new Access(root),
         client: new Client(joinPath(root, "run")),
         async join(_, key) {

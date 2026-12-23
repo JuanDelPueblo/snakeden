@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Access } from "../access.ts";
 import { type AgeKey, readAgeKey, saveAgeKey } from "../age-key.ts";
@@ -48,8 +48,8 @@ export type SetupOptions = {
   run: Run;
   /** The folder of the agent. */
   root: string;
-  /** For what may only exist in memory. */
-  runtimeFolder: string;
+  /** For what may only exist in memory. Only setup uses it, because the service empties its own. */
+  temporary: string;
   store: Store;
   access: Access;
   client: Client;
@@ -81,6 +81,8 @@ export type SetupOptions = {
 /** Makes this the first machine with a den, or brings it back after an installation. Returns the exit code. */
 export async function setUp(options: SetupOptions): Promise<number> {
   const { run, root, say, service } = options;
+  // A kill in the wrong moment leaves a secret there, which only root can read.
+  rmSync(options.temporary, { recursive: true, force: true });
   const answersFile = join(root, "setup.env");
   const answers = new Answers({
     ...{ environment: options.environment, file: options.file, say },
@@ -174,7 +176,7 @@ async function firstMachine(
   options: SetupOptions,
   asking: Asking,
 ): Promise<Work> {
-  const { run, runtimeFolder, root } = options;
+  const { run, temporary, root } = options;
   const image = options.forTests?.image ?? denImage;
   if (!image) {
     throw new AgentProblem(
@@ -211,7 +213,7 @@ async function firstMachine(
         ),
       async apply() {
         const encrypt = (values: Record<string, string>) =>
-          encryptValues(run, runtimeFolder, key.publicKey, values);
+          encryptValues(run, temporary, key.publicKey, values);
         const findImage = () => pinImage(run, image);
         await changeRepo(
           repo,
@@ -374,7 +376,7 @@ SnakeDen runs. Open it on a device in your Tailscale network:
 
 /** Whatever runs for this machine according to Git, with the data that is still on its disk. */
 async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
-  const { run, root, client, say, runtimeFolder } = options;
+  const { run, root, client, say, temporary } = options;
   const { answers } = asking;
   const { repo, files, machine, key } = await askKnownMachine(asking);
   const den = denOn(files, machine);
@@ -393,7 +395,7 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
   if (den) {
     const valuesOf = async (app: string) =>
       await decryptValues(
-        ...([run, runtimeFolder, key.privateKey] as const),
+        ...([run, temporary, key.privateKey] as const),
         files.get(`${machine}/${app}/secrets.env`),
       );
     // A machine that signs in to Tailscale again gets another address there.
