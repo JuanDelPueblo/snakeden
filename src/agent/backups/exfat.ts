@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import type { Run } from "../run.ts";
 import { TargetProblem } from "./restic.ts";
@@ -65,14 +66,15 @@ export async function tidyExfat(
 async function isLeftOpen(device: string): Promise<boolean> {
   const start = Buffer.alloc(512);
   try {
-    const file = await open(device);
+    // Fails while it's mounted. It has the note then too, and nobody may repair it.
+    const file = await open(device, constants.O_RDONLY | constants.O_EXCL);
     try {
       await file.read(start, 0, start.length, 0);
     } finally {
       await file.close();
     }
   } catch {
-    // To mount it fails as well, and says why.
+    // When there is something wrong, to mount it fails as well, and says why.
     return false;
   }
   const isExfat = start.toString("latin1", 3, 11) === "EXFAT   ";
