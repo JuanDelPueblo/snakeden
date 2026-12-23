@@ -21,9 +21,13 @@ export type AppSettings = {
   /** Without these mount points it must not start. */
   needs: string[];
   jobs: Job[];
+  /** Who owns the folders for data and cache when the agent makes them. Missing for root. */
+  owner?: Owner;
   /** Who owns a file from secrets/ on the machine, by the name of the file. */
-  secretFiles: Record<string, { user: number; group: number }>;
+  secretFiles: Record<string, Owner>;
 };
+
+export type Owner = { user: number; group: number };
 
 /** For an app without app.toml, and in place of what can't be read. */
 export const defaultSettings = (): AppSettings => ({
@@ -33,6 +37,16 @@ export const defaultSettings = (): AppSettings => ({
   jobs: [],
   secretFiles: {},
 });
+
+const ownerRule = {
+  is: (text: string) => /^\d{1,9}:\d{1,9}$/.test(text),
+  hint: 'Write the numbers of the user and the group, such as "1000:1000".',
+};
+
+function readOwner(text: string): Owner {
+  const [user = 0, group = 0] = text.split(":").map(Number);
+  return { user, group };
+}
 
 const pathRule = {
   is: (path: string) => /^(\/[^/\s]+)+$/.test(path) && !path.includes("/.."),
@@ -55,6 +69,8 @@ export function readAppSettings(text: string, report: Report): AppSettings {
     .texts("ports", openPortRule)
     .map((port) => readOpenPort(port)!);
   settings.needs = file.texts("needs", pathRule);
+  const owner = file.text("owner", ownerRule);
+  if (owner) settings.owner = readOwner(owner);
 
   for (const table of file.tables("job")) {
     const name = table.need("name", table.text("name"));
@@ -76,15 +92,19 @@ export function readAppSettings(text: string, report: Report): AppSettings {
       report(`Two jobs have the name "${name}". Give each a name of its own.`),
   );
 
+  findRepeated(
+    settings.jobs,
+    (job) => job.service,
+    (service) =>
+      report(
+        `Two jobs start the service ${service}. Give each a service of its own.`,
+      ),
+  );
+
   const owners = file.table("secret_files");
   for (const file of owners?.names() ?? []) {
-    const owner = owners!.text(file, {
-      is: (value) => /^\d{1,9}:\d{1,9}$/.test(value),
-      hint: 'Write the numbers of the user and the group, such as "1000:1000".',
-    });
-    if (!owner) continue;
-    const [user = 0, group = 0] = owner.split(":").map(Number);
-    settings.secretFiles[file] = { user, group };
+    const owner = owners!.text(file, ownerRule);
+    if (owner) settings.secretFiles[file] = readOwner(owner);
   }
   file.finish();
   return settings;

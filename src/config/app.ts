@@ -79,6 +79,26 @@ export function readApp(
   return { app, problems };
 }
 
+/**
+ * The folders that the app mounts from its own data and cache, by their path in there. They have to exist
+ * before it starts, because Docker would make them for root.
+ */
+export function foldersOf({ compose }: App): {
+  in: "APP_DATA" | "APP_CACHE";
+  path: string;
+}[] {
+  const mounts = compose?.services.flatMap(({ mounts }) => mounts) ?? [];
+  const found = mounts.flatMap(({ type, source = "" }) => {
+    const [, name, path = ""] =
+      /^\$\{?(APP_DATA|APP_CACHE)\}?(?:\/(.+))?$/.exec(source) ?? [];
+    return type === "bind" && name ? [`${name}/${path}`] : [];
+  });
+  return [...new Set(found)].map((one) => {
+    const [name = "", ...path] = one.split("/").filter(Boolean);
+    return { in: name as "APP_DATA" | "APP_CACHE", path: path.join("/") };
+  });
+}
+
 /** Only started for a job, so nobody expects it to run. */
 export const isJob = ({ profiles }: Service) => profiles.includes("job");
 

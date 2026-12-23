@@ -220,7 +220,8 @@ function checkSharePasswords(
   }
   checkRecipients(secrets, keys(file), file, report);
   for (const name of names) {
-    if (secrets.names.includes(name)) continue;
+    const isThere = secrets.names.includes(name);
+    if (isThere && !secrets.empty.includes(name)) continue;
     report(`${name} is missing. Add it with: sops ${file}`);
   }
 }

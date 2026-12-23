@@ -290,7 +290,7 @@ test("an app waits for the pools that it uses", () => {
 test("app.toml has only settings that exist", () => {
   const settings = (text: string) => inCompose("", "", { "app.toml": text });
   expect(settings('update = "auto"')).toEqual([
-    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, job, secret_files.',
+    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, owner, job, secret_files.',
   ]);
   expect(settings('updates = "never"')[0]).toContain('Write "ask" or "auto"');
   expect(settings("name = 5")[0]).toContain("has to be a text in quotes");
@@ -390,6 +390,11 @@ test("secrets are encrypted", () => {
   expect(one).toStartWith("secrets.env The value of NEW isn't encrypted.");
   expect(one).not.toContain("hello");
 
+  const empty = encryptedValues(["KEY"]).replace(/^KEY=.*$/m, "KEY=");
+  expect(inCompose(service, "", { "secrets.env": empty })).toEqual([
+    "secrets.env KEY has no value. Fill it in with: sops home/app/secrets.env",
+  ]);
+
   const [file] = inCompose("", "", { "secrets/a.json": '{"key":"hello"}' });
   expect(file).toStartWith("secrets/a.json This file isn't encrypted.");
   const structured = '{"key":"ENC[abc]","sops":{"mac":"ENC[abc]"}}';
@@ -433,6 +438,16 @@ test("secrets that are still missing can wait when somebody says so", () => {
   expect(
     inCompose("", "", { "secrets.env.example": "KEY=hello" }).join(),
   ).toContain("Remove the value of KEY.");
+});
+
+test("every job has a service of its own", () => {
+  const job = (name: string) =>
+    `[[job]]\nname = "${name}"\nservice = "clean"\n`;
+  const [problem] = problemsOf({
+    "compose.yaml": `${compose("")}  clean:\n    image: a/b:1.0\n    profiles: [job]\n`,
+    "app.toml": job("Clean") + job("Clean more"),
+  });
+  expect(problem).toContain("Two jobs start the service clean");
 });
 
 test("the owner of a secret file is a number", () => {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addressesOf, readApp } from "./app.ts";
+import { addressesOf, foldersOf, readApp } from "./app.ts";
 import { filesIn } from "./files.ts";
 import { iconUrl, identify } from "./identity.ts";
 import { goodRepo } from "./test-repo.ts";
@@ -51,6 +51,17 @@ test("only addresses that lead to the app itself tell its health", () => {
       .replace("http://photos:3000", "http://192.0.2.1"),
   );
   expect(addressesOf(readApp("home/photos", files).app)).toEqual([]);
+});
+
+test("the folders for data are known before the app starts", () => {
+  expect(foldersOf(photos().app)).toEqual([
+    { in: "APP_DATA", path: "library" },
+    { in: "APP_CACHE", path: "" },
+    { in: "APP_DATA", path: "database" },
+  ]);
+  const files = new Map([["app.toml", 'owner = "568:100"']]);
+  const { app } = readApp("home/a", files);
+  expect(app.settings.owner).toEqual({ user: 568, group: 100 });
 });
 
 test("icons are pictures on the web", () => {

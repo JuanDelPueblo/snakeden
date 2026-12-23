@@ -316,6 +316,11 @@ function checkVariables(
   }
   const used = new Set(variables.map(({ name }) => name));
   for (const name of names) {
+    if (givenVariables.includes(name)) {
+      report(
+        `SnakeDen gives \${${name}} a value itself, so ${isWaiting ? secretsExample : secretsFile} can't have it. Choose another name.`,
+      );
+    }
     if (used.has(name)) continue;
     report(
       `${isWaiting ? secretsExample : secretsFile} has ${name}, but this file doesn't use it. Remove it there, or write \${${name}} where the app needs it.`,
@@ -509,6 +514,11 @@ function checkSecrets(
     if (found.plain.length > 0) {
       report(
         `The value of ${found.plain.join(", ")} isn't encrypted. Anyone who can read the repo can read it, so change it where it comes from. Then add it with: sops ${folder}/${file}`,
+      );
+    }
+    if (found.empty.length > 0) {
+      report(
+        `${found.empty.join(", ")} has no value. Fill it in with: sops ${folder}/${file}`,
       );
     }
     checkRecipients(found, recipients, `${folder}/${file}`, report);

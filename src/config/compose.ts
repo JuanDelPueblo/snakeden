@@ -275,6 +275,17 @@ function readLabels(value: unknown): Record<string, string> {
 /** The network that Traefik and the apps share. The agent makes it on every machine. */
 export const sharedNetwork = "proxy";
 
+/**
+ * How the agent makes that network. Traefik has a fixed address, because some apps trust only what comes
+ * from there. Docker gives addresses from the range to all others, so that nobody else gets that one.
+ */
+export const sharedNetworkRange = {
+  subnet: "172.30.255.0/24",
+  gateway: "172.30.255.1",
+  range: "172.30.255.128/25",
+  traefik: "172.30.255.2",
+};
+
 /** The key of the shared network in this file, when the file has it. */
 export const sharedNetworkKey = ({ networks }: Compose) =>
   networks.find(({ key, name = key }) => name === sharedNetwork)?.key;

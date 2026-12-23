@@ -8,6 +8,8 @@ export type Encrypted = {
   names: string[];
   /** Names whose value isn't encrypted, because someone added them by hand. */
   plain: string[];
+  /** Names without a value, as in a copy of the example that nobody filled in. */
+  empty: string[];
 };
 
 /** Undefined when the file isn't encrypted. */
@@ -28,6 +30,7 @@ export function readEncryptedValues(text: string): Encrypted | undefined {
     plain: others
       .filter(({ value }) => value !== "" && !isEncrypted(value))
       .map(({ name }) => name),
+    empty: others.filter(({ value }) => value === "").map(({ name }) => name),
   };
 }
 
@@ -48,6 +51,7 @@ export function readEncryptedFile(
     }),
     names: [],
     plain: isEncrypted(String(rest.data)) ? [] : ["data"],
+    empty: [],
   };
 }
 
