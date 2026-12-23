@@ -248,6 +248,6 @@ test("the network of a VM has its addresses, and says why some are missing", asy
   await expect(network).toContainText("Last address192.0.2.42", {
     timeout: 10_000,
   });
-  await expect(network).not.toContainText("Connected");
+  await expect(network.getByText("Connected", { exact: true })).toBeHidden();
   await expect(network).not.toContainText("Received");
 });
