@@ -576,7 +576,7 @@ networks: { proxy: { external: true } }
     testIn("kills")(
       "a kill at every point of an update that works",
       async () => {
-        let number = 2;
+        let number = Number(await ask("/version"));
         const seen = new Set<string>();
         for (let point = 1; ; point++) {
           const commit = repo.save(app, wiki({ number: number + 1 }));
