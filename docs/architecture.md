@@ -285,7 +285,7 @@ An app with `updates = "auto"` installs new versions without asking, so two thin
 - **The tag has no version**, such as `latest` with a digest. Then the other tags say which step it is: the one with the version that leads to the same image, such as `35.0.4`. The agent remembers it while the tag and Git still agree, or takes the label `org.opencontainers.image.version`. A label alone isn't enough, because an image takes over those of the image that it's built on. If one of the two versions stays unknown, you decide. A tag such as `16` or `1.28` says itself how far it can go.
 - **Before 1.0**, a new second number always waits for you.
 - **GitLab** always waits for you, because it needs some versions in between.
-- **Several images of one app with the same version now**, such as a server and its helper, only move on together. While one of them can't, the others wait for you.
+- **Several images of one app with the same owner and the same version now**, such as a server and its helper, only move on together. While one of them can't, the others wait for you.
 
 These rules decide more precisely:
 

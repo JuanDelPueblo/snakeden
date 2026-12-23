@@ -362,13 +362,17 @@ test("images with the same version only move on together", async () => {
     signIns: async () => new Map(),
     local: async () => undefined,
   });
-  const own = [`${server}:v3.3.6`, `${learning}:v3.3.6`, "postgres:18.1"];
+  const own = [
+    ...[`${server}:v3.3.6`, `${learning}:v3.3.6`],
+    // Only by chance.
+    ...["other/thing:v3.3.6", "wiki:v3.3.6", "cleaner:v3.3.6"],
+  ];
   const steps = async () => {
     await images.look(own);
     return images.ofApp(own).map(({ to, step, why }) => [to, step, why]);
   };
   registry.publish(own[0]!);
-  registry.publish(own[2]!);
+  for (const other of own.slice(2)) registry.publish(other);
   registry.publish(`${server}:v3.3.7`);
   // Nobody could look at the other one.
   const waits = [`${server}:v3.3.7`, "unsure", reasons.together];
@@ -380,6 +384,11 @@ test("images with the same version only move on together", async () => {
   expect(await steps()).toEqual([
     [`${server}:v3.3.7`, undefined, undefined],
     [`${learning}:v3.3.7`, undefined, undefined],
+  ]);
+  registry.publish("wiki:v3.3.7");
+  expect((await steps()).at(-1)).toEqual([
+    "wiki:v3.3.7",
+    ...[undefined, undefined],
   ]);
 });
 

@@ -161,8 +161,8 @@ export class NewerImages {
   }
 
   /**
-   * The same for all images of one app. Those with the same version now belong together, so none of them moves
-   * on without asking while another one can't come along.
+   * The same for all images of one app. Those of one owner with the same version now belong together, so none
+   * of them moves on without asking while another one can't come along.
    */
   ofApp(images: string[]): NewerImage[] {
     const all = images.map((image) => ({ image, newer: this.of(image) }));
@@ -170,16 +170,21 @@ export class NewerImages {
       const next = newer.find(({ step }) => !step);
       return next && readImage(next.to).tag;
     };
+    /** For example "ghcr.io/team" and the version. Two official images of Docker have nothing in common. */
+    const familyOf = (image: string) => {
+      const { name, tag = "" } = readImage(image);
+      const owner = name.slice(0, Math.max(name.lastIndexOf("/"), 0));
+      return owner && /\d/.test(tag) ? `${owner} ${tag}` : image;
+    };
     return all.flatMap(({ image, newer }) => {
-      const { tag = "" } = readImage(image);
       const next = newer.find(({ step }) => !step);
       const isAlone = all.every(
         (other) =>
           isLocalImage(other.image) ||
-          readImage(other.image).tag !== tag ||
+          familyOf(other.image) !== familyOf(image) ||
           goal(other.newer) === goal(newer),
       );
-      if (!next || isAlone || !/\d/.test(tag)) return newer;
+      if (!next || isAlone) return newer;
       return [
         { ...next, step: "unsure" as const, why: reasons.together },
         // One for each service is enough to decide about.
