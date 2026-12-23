@@ -140,16 +140,16 @@ These are about apps. Each names the app by its folder in the config repo:
 
 These are about the machine itself:
 
-| Request           | Arguments                                      | What the agent does                                                                                          |
-| ----------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `apply-machine`   | The id of the differences that the person saw  | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes |
-| `control-vm`      | The name of a VM, `start`, `stop` or `restart` | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                      |
-| `save-vm`         | The name of a VM                               | Saves how its disk is now                                                                                    |
-| `undo-vm`         | The name of a VM, one of its earlier states    | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                |
-| `delete-vm-state` | The same                                       | Deletes that state                                                                                           |
-| `delete-vm`       | The name of a VM, whether its disk goes too    | Deletes a VM that `machine.toml` doesn't have anymore. Only the agent knows which disk it had.               |
-| `open-console`    | The name of a VM, the size of the window       | Opens its text console. The den gets `console` messages until it sends `close-console`.                      |
-| `find-places`     | None                                           | Sends the pools with their free space, and folders and ISO files on them                                     |
+| Request           | Arguments                                       | What the agent does                                                                                                                      |
+| ----------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                             |
+| `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                  |
+| `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                |
+| `undo-vm`         | The name of a VM, one of its earlier states     | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                            |
+| `delete-vm-state` | The same                                        | Deletes that state                                                                                                                       |
+| `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it. |
+| `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                  |
+| `find-places`     | None                                            | Sends the pools with their free space, and folders and ISO files on them                                                                 |
 
 These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
 
@@ -208,25 +208,25 @@ The file and its secrets come from the copy of the config repo on the machine. S
 
 ### Changes from the app
 
-Shares and VMs can be added, changed and removed in the app. It changes the same `machine.toml` that you can edit by hand, with one commit. `src/config/edit-toml.ts` changes only the lines that have to change, so comments and the order stay, and it refuses a file that it doesn't understand. The machine then gets exactly this change: if something else waits for it under "Config changes", the app asks you to apply that first. When the change fails on the machine, it stays in Git, and you find it under "Config changes".
+Shares and VMs can be added, changed and removed in the app. It changes the same `machine.toml` that you can edit by hand, with one commit. `src/config/edit-toml.ts` changes only the lines that have to change, so comments and the order stay, and it refuses a file that it doesn't understand. The machine then gets exactly this change: if something else waits for it under "Config changes", the app asks you to apply that first. If somebody pushes something at the same moment, nothing is changed. A new share or VM that the machine can't make is taken back in Git. Any other change that fails stays there, and you find it under "Config changes".
 
-A new folder for a share is made when a person has agreed to it, and only while its pool is open. New people get a user on the machine, with a number from 3000 on, and their password goes encrypted into `secrets.env`.
+A new folder for a share is made when a person has agreed to it, and only while its pool is open. New people get a user on the machine, with a number from 20000 on that owns no files yet, and their password goes encrypted into `secrets.env`.
 
 ### New VMs
 
-A new VM gets a new ZFS volume, `<pool>/vms/<name>`. The disk of a VM that was removed can still be there, so the new one then gets another name. The volume is called `…-unfinished` until everything is on it, so no VM starts from half of a system.
+A new VM gets a new ZFS volume, `<pool>/vms/<name>`. If there is no dataset `<pool>/vms`, the agent makes one that is never mounted, because it would hide the files of a folder with that name. The disk of a VM that was removed can still be there, so the new one then gets another name. The volume is called `…-unfinished` until everything is on it, so no VM starts from half of a system.
 
 The systems to choose from are in `src/config/vm-images.ts`. All are the official images for clouds. The agent downloads the newest one together with the list of checksums from the project itself, and keeps it for the next VM. At the first start, [cloud-init](https://cloud-init.io) in the image makes the user with your SSH key and the right to use `sudo`. It reads that from a small second disk, which `src/agent/machine/seed.ts` makes. Nobody can sign in with a password.
 
 The page of a VM shows its address once the VM has spoken with the machine, or when the Incus agent runs in it.
 
-The console is the text console of the VM. Systems from the list have one. An installer that only shows a picture can't be used in the app, because that needs a viewer for SPICE in the browser, which is a large program of its own. Each VM has one console at a time, and the newest takes the place of the one before.
+The console is the text console of the VM. Systems from the list have one. An installer that only shows a picture can't be used in the app, because that needs a viewer for SPICE in the browser, which is a large program of its own. Each VM has one console at a time, and the newest takes the place of the one before. It ends when you log out.
 
 ### Earlier states of a VM
 
 An earlier state is a ZFS snapshot of the disk. It is on the same disks, so it's no backup. If the VM runs while you save, the state is like the disk after a power failure, which every current system can start from.
 
-To go back, the agent shuts the VM down, saves how it is now, and writes the blocks that differ. `zfs rollback` would be faster, but it deletes every newer state. A clone would be another volume, and [the copies on another pool](backups.md#disks-of-vms) couldn't go on. If the power fails in the middle, the VM stays off until you go back again.
+A VM can have 50, and the one that is saved before going back always has a place. To go back, the agent makes sure that no other VM runs on this disk, shuts the VM down, saves how it is now, and writes the blocks that differ. `zfs rollback` would be faster, but it deletes every newer state. A clone would be another volume, and [the copies on another pool](backups.md#disks-of-vms) couldn't go on. If the power fails in the middle, the VM stays off until you go back again.
 
 ### A change of the network
 

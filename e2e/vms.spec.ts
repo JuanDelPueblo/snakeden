@@ -89,10 +89,10 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
 
   await page.getByRole("button", { name: "Remove VM" }).click();
   const question = page.getByRole("alertdialog", { name: `Remove ${name}?` });
-  await expect(question).toContainText("It stays on its pool.");
+  await expect(question).toContainText(`fast/vms/${name} stays.`);
   await question.getByRole("switch", { name: "Keep its disk" }).click();
   await expect(question).toContainText("deleted for good");
-  await question.getByRole("button", { name: "Remove VM" }).click();
+  await question.getByRole("button", { name: "Remove VM and disk" }).click();
   await expect(title(page, "VM not found")).toBeVisible({ timeout: 20_000 });
 });
 
