@@ -33,6 +33,13 @@ const parts: Record<
     what: "the update",
     at: "for",
   },
+  "make-space": {
+    plain: "make",
+    doing: "Making",
+    done: "Made",
+    what: "space",
+    at: "on",
+  },
   "resume-updates": {
     plain: "resume",
     doing: "Resuming",

@@ -160,6 +160,25 @@ export class MachineApps {
     }
   }
 
+  canMakeSpace = async (): Promise<boolean> =>
+    (await this.engine?.canMakeSpace()) ?? false;
+
+  /** The answer says what is gone, for the history. */
+  async makeSpace(step: Step): Promise<string | undefined> {
+    const removed = await this.engine?.makeSpace(step);
+    if (!removed) return undefined;
+    const { snapshots, images } = removed;
+    const what = [
+      ...(snapshots > 0
+        ? [`${snapshots} old ${snapshots === 1 ? "snapshot" : "snapshots"}`]
+        : []),
+      ...(images > 0
+        ? [`${images} old ${images === 1 ? "image" : "images"}`]
+        : []),
+    ];
+    return what.length > 0 ? what.join(" and ") : undefined;
+  }
+
   async list(): Promise<AppReport[]> {
     return (await this.engine?.list()) ?? [];
   }

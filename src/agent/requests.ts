@@ -38,7 +38,7 @@ export type Machine = {
   apps: Pick<
     MachineApps,
     | ("check" | "change" | "hold" | "seal" | "endingOf")
-    | ("stopJob" | "readJobLog")
+    | ("stopJob" | "readJobLog" | "makeSpace")
   >;
   own: Pick<OwnMachine, "change" | "changesNetwork" | "endingOf">;
   backups: Pick<
@@ -121,6 +121,10 @@ const handlers: { [K in Handled]: Handler<K> } = {
   "download-update": {
     how: "backup",
     run: (request, { downloads }, step) => downloads.run(request, step),
+  },
+  "make-space": {
+    how: "backup",
+    run: (_, { apps }, step) => apps.makeSpace(step),
   },
   "switch-system": {
     how: "job",
@@ -254,7 +258,8 @@ const isOwn = (request: Request | undefined): request is OwnRequest =>
   handlers[request.kind].how === "own";
 const isBackup = (
   request: Request | undefined,
-): request is BackupWork | Extract<Request, { kind: "download-update" }> =>
+): request is
+  BackupWork | Extract<Request, { kind: "download-update" | "make-space" }> =>
   request !== undefined &&
   request.kind !== "follow-logs" &&
   handlers[request.kind].how === "backup";

@@ -231,6 +231,10 @@ await runAgent(
         ...(isMoved && { run: runGit }),
         ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
+        readSpace: async () => ({
+          usedBytes: existsSync(inFolder("disk-is-full")) ? 99e9 : 10e9,
+          totalBytes: 100e9,
+        }),
       }),
     makeBackups: (_, files, engine) =>
       fakeBackups({
@@ -262,7 +266,7 @@ await runAgent(
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
-      ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
+      ...{ usageMs: 200, disksMs: 50, holdMs: 100, spaceMs: 100 },
       dns: {
         ...{
           everyMs: 100,

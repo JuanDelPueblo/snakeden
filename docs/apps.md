@@ -47,9 +47,20 @@ The second part is the change:
 4. Put the new files and secrets in place, then the file for Traefik and the ports for the firewall.
 5. Start the app, and wait until it's healthy.
 6. Write down that the new version has worked.
-7. Delete old snapshots and images. The five newest snapshots stay for up to 14 days, and the newest one stays however old it is. The images of the version before stay too.
+7. Delete old snapshots and images. The five newest snapshots stay for up to 14 days, and the newest one stays however old it is. The images of the version before stay too. When the disk gets full, more goes: see [below](#when-the-disk-gets-full).
 
 An app that somebody has stopped goes through the same steps, but isn't started. It doesn't matter whether they stopped it in SnakeDen or with `docker stop`.
+
+### When the disk gets full
+
+A full disk stops every app. So the agent looks every ten minutes how much room there is, and begins to clean when less than 12% and less than 60 GB are free. That is a bit earlier than the warning of the den, which comes with 10% and 50 GB.
+
+1. It removes images that no app runs and that the last undo doesn't need.
+2. It removes snapshots, the oldest first, until there is some room again. The newest one of each app always stays, with its image.
+
+The history then says what is gone, such as "Removed 3 old snapshots on Home server, because its disk was almost full". If there is nothing left to remove, the warning comes and a person has to look.
+
+On btrfs, the agent asks `btrfs filesystem usage` instead of Linux. Btrfs keeps a part of the disk for its own records, and when that is full, nothing can be written, although `df` still shows free space.
 
 ### When a version doesn't work
 

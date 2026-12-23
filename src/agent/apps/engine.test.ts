@@ -470,6 +470,59 @@ test("snapshots of an agent from before lose their secrets once", async () => {
   expectVersion("1");
 });
 
+test("a disk that gets full loses the oldest snapshots first, and never what the last undo needs", async () => {
+  let free = 50;
+  home.start({
+    readSpace: async () => ({
+      usedBytes: 100e9 - free * 1e9,
+      totalBytes: 100e9,
+    }),
+  });
+  for (const tag of ["1", "2", "3", "4"]) await deploy(tag);
+  const all = (await report()).snapshots.map(({ id }) => id);
+  expect(all).toHaveLength(3);
+  // Something has kept this image from going away with its version.
+  home.docker.images.add("wiki:2.0");
+  const state = home.state("wiki");
+  writeFileSync(
+    home.layout.app("wiki").state,
+    JSON.stringify({ ...state, images: [...state.images, "wiki:2.0"] }),
+  );
+  expect(await home.engine.canMakeSpace()).toBe(false);
+
+  free = 8;
+  expect(await home.engine.canMakeSpace()).toBe(true);
+  // Each snapshot that goes gives back 7 GB.
+  const { snapshots } = home.layout.app("wiki");
+  home.start({
+    readSpace: async () => {
+      const count = allIn(snapshots).filter((one) => !one.includes("/")).length;
+      const now = free + (3 - count) * 7;
+      return { usedBytes: 100e9 - now * 1e9, totalBytes: 100e9 };
+    },
+  });
+  const steps: string[] = [];
+  expect(await home.engine.makeSpace((step) => steps.push(step))).toEqual({
+    ...{ snapshots: 1, images: 1 },
+  });
+  expect(steps).toEqual(["Removing old images", "Removing old snapshots"]);
+  expect((await report()).snapshots.map(({ id }) => id)).toEqual(
+    all.slice(0, 2),
+  );
+
+  // However full it is, the way back stays.
+  home.start({
+    readSpace: async () => ({ usedBytes: 99e9, totalBytes: 100e9 }),
+  });
+  expect(await home.engine.makeSpace(() => {})).toEqual({
+    ...{ snapshots: 1, images: 0 },
+  });
+  expect(await home.engine.canMakeSpace()).toBe(false);
+  expect(home.docker.images.has("wiki:3.0")).toBe(true);
+  await home.engine.undo("wiki", all[0]!);
+  expectVersion("3");
+});
+
 test("keeps a few snapshots and the image from before", async () => {
   home.start({ keepSnapshots: { count: 2, days: 14 } });
   for (const tag of ["1", "2", "3", "4"]) await deploy(tag);

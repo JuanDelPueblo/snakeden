@@ -333,6 +333,40 @@ export class Changes {
     }
   }
 
+  /**
+   * Images that nothing here needs now or for the last undo: older ones that were built or stayed behind.
+   * Those of older snapshots go together with these.
+   */
+  async spareImages(app: string): Promise<string[]> {
+    const { docker, states, snapshots } = this.options;
+    const { deployed, images, built = [], change } = states.read(app);
+    if (change) return [];
+    const earlier = snapshots.list(app).map(({ version }) => version);
+    const newest = built.filter(
+      ({ id }, i) => built.findIndex((one) => one.id === id) === i,
+    );
+    const others = states
+      .names()
+      .filter((name) => name !== app)
+      .flatMap((name) => states.read(name).images);
+    const needed = new Set([
+      ...[deployed, earlier[0]].flatMap(imagesOf),
+      ...earlier.flatMap(imagesOf).filter(isLocalImage),
+      ...newest.map(({ image, tag }) => `${image}:${tag}`),
+      ...others,
+    ]);
+    const all = [
+      ...images,
+      ...built.map(({ image, tag }) => `${image}:${tag}`),
+    ];
+    const spare: string[] = [];
+    for (const image of new Set(all)) {
+      const isThere = !needed.has(image) && (await docker.image(image));
+      if (isThere) spare.push(image);
+    }
+    return spare;
+  }
+
   private async forgetBuilds(app: string): Promise<void> {
     const { docker, states, builds } = this.options;
     try {

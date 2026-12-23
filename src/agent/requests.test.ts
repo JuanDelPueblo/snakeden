@@ -66,6 +66,7 @@ beforeEach(() => {
       },
       hold: async () => () => {},
       seal: async ({ values }) => `${values[0]!.name}=ENC[]`,
+      makeSpace: async () => "2 old images",
       endingOf: async ({ app }) =>
         app === "wiki"
           ? { status: "succeeded", note: "It went well." }

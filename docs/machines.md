@@ -157,11 +157,12 @@ These are about apps. Each names the app by its folder in the config repo:
 
 These are about the machine itself:
 
-| Request          | Arguments                                      | What the agent does                                                                                          |
-| ---------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `apply-machine`  | The id of the differences that the person saw  | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes |
-| `control-vm`     | The name of a VM, `start`, `stop` or `restart` | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                      |
-| `pause-blocking` | Whether to pause                               | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that  |
+| Request          | Arguments                                      | What the agent does                                                                                                                                           |
+| ---------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-machine`  | The id of the differences that the person saw  | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                                                  |
+| `control-vm`     | The name of a VM, `start`, `stop` or `restart` | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                                       |
+| `make-space`     | None                                           | Removes [old snapshots and images](apps.md#when-the-disk-gets-full) if the disk is almost full. The agent does it by itself, and the den only hears about it. |
+| `pause-blocking` | Whether to pause                               | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that                                                   |
 
 These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
 

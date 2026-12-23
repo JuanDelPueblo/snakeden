@@ -24,7 +24,8 @@ const words: Partial<
 const mostInAnHour = 40;
 
 /**
- * Shows what the other den does on a machine, while it runs and in the history. Each machine remembers its
+ * Shows what the other den does on a machine, while it runs and in the history, and what a machine has done
+ * by itself. Each machine remembers its
  * last changes, so a den that was away finds out too.
  */
 export function adoptJobs(
@@ -44,9 +45,14 @@ export function adoptJobs(
   link.listen((event) => {
     // The apps come next to the first report, and without them nobody knows their names.
     if (event === "lost" || !link.report || !link.apps || !link.isReady) return;
-    if (!isShared()) return;
     for (const job of link.report.jobs) {
-      if (!job.den || job.den === role || !job.startedAt) continue;
+      const isByItself = job.kind === "make-space" && !job.den;
+      if (!job.startedAt) continue;
+      // It's over in a moment, and only worth a word when something is gone.
+      if (isByItself && !job.note && job.status !== "failed") continue;
+      if (!isByItself && (!isShared() || !job.den || job.den === role)) {
+        continue;
+      }
       if (known.has(job.id)) continue;
       taken = taken.filter((at) => now() - at < hour);
       // The machine still has it later on, unless it's busy with many more.
@@ -63,7 +69,12 @@ export function adoptJobs(
         isTaken();
         const { title, action, target } = operation;
         den.operations.record({
-          ...{ ...elsewhere, title, action, target, from, status: job.status },
+          ...{ ...elsewhere, title, action, target, status: job.status },
+          ...(!isByItself && { from }),
+          ...(isByItself &&
+            job.note && {
+              outcome: `Removed ${job.note} on ${link.name}, because its disk was almost full`,
+            }),
           finishedAt: link.moveDate(job.endedAt ?? job.startedAt),
           ...(job.problem && { problem: job.problem }),
         });
@@ -144,6 +155,11 @@ function describe(link: Link, job: Job): NewOperation | undefined {
         title: `Download the update for ${machine.name}`,
         ...{ action: "download-update", timeoutMs },
         target: { kind: "machine", ...machine },
+      };
+    case "make-space":
+      return {
+        ...{ title: `Make space on ${machine.name}`, action: "make-space" },
+        ...{ timeoutMs, target: { kind: "machine", ...machine } },
       };
     case "go-back":
     case "switch-system":

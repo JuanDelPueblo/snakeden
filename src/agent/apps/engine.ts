@@ -17,6 +17,7 @@ import { connectDocker } from "../docker/docker.ts";
 import type { Docker } from "../docker/types.ts";
 import { run as runProgram, type Run } from "../run.ts";
 import { shorten } from "../store.ts";
+import { isTight, readSpace, type Usage } from "../disk-space.ts";
 import type { Step } from "../system.ts";
 import { Builds, type SourceVersion } from "./builds.ts";
 import { Changes, type Outcome } from "./changes.ts";
@@ -78,6 +79,8 @@ export type EngineOptions = {
   keepSnapshots?: { count: number; days: number };
   /** With less than this on the disk, nothing new is installed. */
   leastFreeBytes?: number;
+  /** How full the disk with the apps is. Only tests change it. */
+  readSpace?: () => Promise<Usage | undefined>;
   // The rest is for tests.
   docker?: Docker;
   firewall?: Firewall;
@@ -123,6 +126,9 @@ class Engine implements AppEngine {
   private readonly news = new Map<string, string>();
   /** Why a repo couldn't be asked, by app and automation. */
   private readonly lookProblems = new Map<string, string>();
+  /** Old ones that Docker keeps, because some other container uses them. */
+  private readonly usedImages = new Set<string>();
+  private readonly readSpace: () => Promise<Usage | undefined>;
   private readonly endingMs = 200;
   private lastRetry = 0;
   private isMeasuring = false;
@@ -152,6 +158,7 @@ class Engine implements AppEngine {
       folder: this.layout.repo,
     });
     this.states = new AppStates(this.layout);
+    this.readSpace = options.readSpace ?? (() => readSpace(run, root));
     this.volumes = new Volumes(run);
     this.snapshots = new Snapshots(this.layout, this.volumes, (...of) =>
       decryptSecrets(this.preparing, ...of),
@@ -1078,6 +1085,68 @@ class Engine implements AppEngine {
     } finally {
       this.isMeasuring = false;
     }
+  }
+
+  /** The snapshots that nobody needs for the last undo, the oldest first. */
+  private spareSnapshots(): { app: string; id: string; at: string }[] {
+    return this.states
+      .names()
+      .filter((app) => !this.busy.has(app) && !this.states.read(app).change)
+      .flatMap((app) =>
+        this.snapshots
+          .list(app)
+          .slice(1)
+          .map(({ id, at }) => ({ app, id, at })),
+      )
+      .sort((a, b) => a.at.localeCompare(b.at));
+  }
+
+  private async isTight(isCleaning: boolean): Promise<boolean> {
+    const usage = await this.readSpace();
+    return usage !== undefined && isTight(usage, isCleaning);
+  }
+
+  async canMakeSpace(): Promise<boolean> {
+    if (this.isHeld || !(await this.isTight(false))) return false;
+    if (this.spareSnapshots().length > 0) return true;
+    for (const app of this.states.names()) {
+      if (this.busy.has(app)) continue;
+      const images = await this.changes.spareImages(app);
+      if (images.some((one) => !this.usedImages.has(one))) return true;
+    }
+    return false;
+  }
+
+  async makeSpace(step: Step): Promise<{ snapshots: number; images: number }> {
+    const removed = { snapshots: 0, images: 0 };
+    const removeImages = async (app: string) => {
+      await this.alone(app, "undo", newBegun().startedAt, async () => {
+        for (const image of await this.changes.spareImages(app)) {
+          await this.docker.removeImage(image);
+          const isGone = (await this.docker.image(image)) === undefined;
+          if (isGone) removed.images++;
+          else this.usedImages.add(image);
+        }
+      });
+    };
+    step("Removing old images");
+    for (const app of this.states.names()) {
+      if (!this.busy.has(app) && !this.isHeld) await removeImages(app);
+    }
+    step("Removing old snapshots");
+    while (!this.isHeld && (await this.isTight(true))) {
+      const [oldest] = this.spareSnapshots();
+      if (!oldest) break;
+      const { app, id } = oldest;
+      await this.alone(app, "undo", newBegun().startedAt, async () => {
+        await this.snapshots.remove(app, id);
+        removed.snapshots++;
+      });
+      await removeImages(app);
+      // Otherwise it would go on and on, because the space isn't free yet.
+      await this.volumes.settle(this.layout.root);
+    }
+    return removed;
   }
 
   private requireDeployed(app: string): Version {

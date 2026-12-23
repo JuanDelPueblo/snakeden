@@ -369,6 +369,16 @@ export async function runAgent(
   const reports = setInterval(() => {
     if (lines().some(({ connection }) => connection.isOpen)) void reportSoon();
   }, options.timing?.reportMs ?? 60_000);
+  // A disk that gets full stops every app, so this doesn't wait for a person.
+  const space = setInterval(
+    async () => {
+      if (!isSettled || !(await apps.canMakeSpace().catch(() => false))) return;
+      await requests
+        .receive(randomUUID(), { kind: "make-space" }, { fresh: true })
+        .catch(report("make space"));
+    },
+    options.timing?.spaceMs ?? 10 * 60_000,
+  );
   let isAsking = false;
   const clock = setInterval(async () => {
     // Nobody else wants to know it all the time.
@@ -391,6 +401,7 @@ export async function runAgent(
   } finally {
     clearInterval(clock);
     clearInterval(reports);
+    clearInterval(space);
     endHome();
     main.logs.stopAll();
     // Programs that still copy something would go on without anybody.
@@ -465,6 +476,7 @@ export type AgentOptions = {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;
+    spaceMs?: number;
     system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;
     disksMs?: number;
     holdMs?: number;
