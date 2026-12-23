@@ -348,14 +348,14 @@ test("an app waits for the pools that it uses", () => {
 test("app.toml has only settings that exist", () => {
   const settings = (text: string) => inCompose("", "", { "app.toml": text });
   expect(settings('update = "auto"')).toEqual([
-    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, tailscale, needs, backup, provides, owner, job, build, secret_files.',
+    'app.toml:1 "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, tailscale, needs, backup, provides, owner, job, build, secret_files.',
   ]);
   expect(settings('updates = "never"')[0]).toContain('Write "ask" or "auto"');
   expect(settings("name = 5")[0]).toContain("has to be a text in quotes");
   expect(settings('ports = ["80"]')[0]).toContain('such as "53/udp"');
-  expect(settings("a =")[0]).toStartWith("app.toml This isn't valid TOML.");
+  expect(settings("a =")[0]).toStartWith("app.toml:1 This isn't valid TOML.");
   expect(settings("[[job]]\nname = 'A'")).toEqual([
-    'app.toml [[job]] "A": "service" is missing.',
+    'app.toml:1 [[job]] "A": "service" is missing.',
   ]);
 });
 
@@ -457,6 +457,13 @@ test("secrets are encrypted", () => {
   expect(inCompose(service, "", { "secrets.env": empty })).toEqual([
     "secrets.env KEY has no value. Fill it in with: sops home/app/secrets.env",
   ]);
+
+  // The last line of a key looks like a name with a value.
+  const tail = "VJTUt9Us8cKjMzEfYyjiWA4R4SECRETbQ";
+  const spread = `KEY=-----BEGIN KEY-----\n${tail}==\n${encryptedValues(["KEY"])}`;
+  const problems = inCompose(service, "", { "secrets.env": spread }).join();
+  expect(problems).toContain("The value of KEY, line 2 isn't encrypted.");
+  expect(problems).not.toContain(tail);
 
   const [file] = inCompose("", "", { "secrets/a.json": '{"key":"hello"}' });
   expect(file).toStartWith("secrets/a.json This file isn't encrypted.");

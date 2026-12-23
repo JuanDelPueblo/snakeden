@@ -178,12 +178,7 @@ const tokenPage = (name: string, repo: string, rights: string) =>
 
 /** Where to make a new token for the den, with everything that it needs. */
 export const writeTokenPage = (repo: string) =>
-  tokenPage(
-    "SnakeDen",
-    repo,
-    // Only setup changes a workflow, and it uses the same token.
-    "contents=write&workflows=write",
-  );
+  tokenPage("SnakeDen", repo, "contents=write");
 /** The same for the one that every machine gets. */
 export const readTokenPage = (repo: string) =>
   tokenPage("SnakeDen machines", repo, "contents=read");

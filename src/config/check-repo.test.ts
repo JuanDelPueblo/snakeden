@@ -188,7 +188,7 @@ test(".sops.yaml has a key for every machine", () => {
     "cloud and home have the same key",
   );
   expect(problemsWith(rules(homeKey, "age1todo")).join()).toContain(
-    '"age1todo" isn\'t a public key of age',
+    ".sops.yaml:5 The key here isn't a public key of age",
   );
   expect(
     problemsWith({
@@ -247,7 +247,7 @@ test("an app on the allow list has to exist", () => {
       "home/machine.toml": 'docker_socket = ["watcher", "gone"]\npools = []',
     }),
   ).toEqual([
-    "home/machine.toml docker_socket names gone, but there is no such app. Remove it.",
+    "home/machine.toml docker_socket names gone, but there is no such app yet. Remove it if none is coming.",
   ]);
 });
 

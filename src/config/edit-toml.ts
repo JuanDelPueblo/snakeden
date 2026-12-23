@@ -313,6 +313,33 @@ const keyStart = /^\s*(?:([\w-]+)|"([^"\\]*)"|'([^']*)')\s*=\s*/;
 const header =
   /^\s*(\[\[|\[)\s*([\w-]+(?:\s*\.\s*[\w-]+)*)\s*(\]\]|\])\s*(#.*)?$/;
 
+/**
+ * Finds the line of a key, or of the table when it isn't there. The path is empty for the top of the file.
+ * Of several tables with the same path, `index` is the number.
+ */
+export function tomlLines(
+  text: string,
+): (
+  table: { path: string; index: number },
+  key?: string,
+) => number | undefined {
+  const file = scan(text);
+  return ({ path, index }, key) => {
+    if (!file) return undefined;
+    const table = file.tables.find(
+      (one) => one.key === path && one.index === index,
+    );
+    const keys = path === "" ? file.keys : table?.keys;
+    const own = keys?.find((one) => one.key === key);
+    // A table that nobody knows is a key of the one around it.
+    const below = file.tables.find(
+      (one) => one.key === (path === "" ? key : `${path}.${key}`),
+    );
+    const at = own?.from ?? below?.at ?? table?.at;
+    return at === undefined ? undefined : at + 1;
+  };
+}
+
 /** Undefined for a file with something in it that isn't plain, such as a key with a dot. */
 function scan(text: string): Scanned | undefined {
   const newLine = text.includes("\r\n") ? "\r\n" : "\n";

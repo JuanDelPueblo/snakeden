@@ -264,7 +264,7 @@ Three parts work together here. The agent looks (`src/agent/apps/newer-images.ts
 
 ### Setup
 
-1. On GitHub, open Settings, Developer settings, Fine-grained tokens, and create a token for the config repo with the permission Contents (read and write). `snakeden setup` also needs Workflows (read and write), to add the checks. GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. The page of GitHub under "Connections" in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
+1. On GitHub, open Settings, Developer settings, Fine-grained tokens, and create a token for the config repo with the permission Contents (read and write). GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. The page of GitHub under "Connections" in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
 2. Set `GITHUB_REPO` and `GITHUB_TOKEN`.
 3. For private images, add a `[[registry]]` to [`machine.toml`](config-repo.md#machinetoml).
 
@@ -479,7 +479,6 @@ The den shows only what it knows. GitHub doesn't list what a fine-grained token 
 
 - A den that isn't an app on one of its machines can't replace its tokens. They come from somewhere else then.
 - The page of a machine shows tokens that only the machine has, such as the one for `ghcr.io`, with their end. They are replaced in Git.
-- ntfy tells when a token ends, but no notification warns about it.
 
 ### Rejected alternatives
 

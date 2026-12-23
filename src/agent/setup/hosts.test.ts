@@ -34,7 +34,6 @@ const world = serveHosts(
     tokens: {
       write: allRights,
       reader: { contents: "read" },
-      "no-workflows": { ...allRights, workflows: false },
       classic: { login: "Someone", scopes: "repo, read:packages" },
       other: { login: "Someone" },
     },
@@ -136,13 +135,23 @@ test("a push by somebody else at the same moment isn't lost, and the token is in
   expect(left).toEqual([]);
 });
 
-test("GitHub's refusal of a workflow is explained", async () => {
-  const workflow = async () => ({
-    ".github/workflows/checks.yaml": "on: {}\n",
-  });
+test("a workflow that is there already stays, and doesn't stand in the way", async () => {
+  const path = ".github/workflows/checks.yaml";
+  const copy = join(root, "copy");
+  await $`git clone -q ${bare} ${copy}`.quiet();
+  await Bun.write(join(copy, path), "on: {}\n");
+  await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Add a workflow" && git push -q origin main`
+    .cwd(copy)
+    .quiet();
+  const more = async () => ({ "attic/more.txt": "more\n" });
+  await changeRepo(repoWith("write"), more, "Add");
+  expect(await show("attic/more.txt")).toBe("more\n");
+  expect(await show(path)).toBe("on: {}\n");
+  // The token has no right to change it.
+  const changed = async () => ({ [path]: "on: push\n" });
   await expect(
-    changeRepo(repoWith("no-workflows"), workflow, "Add"),
-  ).rejects.toThrow("lacks the permission Workflows");
+    changeRepo(repoWith("write"), changed, "Change"),
+  ).rejects.toThrow();
 });
 
 test("another branch than main, and a repository for something else", async () => {

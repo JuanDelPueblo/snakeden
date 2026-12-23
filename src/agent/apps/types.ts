@@ -1,3 +1,4 @@
+import type { Mistake } from "../protocol.ts";
 import type { About } from "../../config/plan.ts";
 import { AgentProblem, type Step } from "../system.ts";
 
@@ -291,6 +292,8 @@ export type AppChanges = {
   images: { service: string; from?: string; to?: string }[];
   /** Why it can't be deployed as it is. Empty when nothing speaks against it. */
   problems: string[];
+  /** The same with their places. */
+  mistakes: Mistake[];
   /** This exact folder was tried here before and went wrong, or somebody has undone it. */
   failedBefore?: { at: string; message: string };
 };

@@ -50,6 +50,8 @@ export type Plan = {
   about: About;
   /** Why it must not be deployed, in sentences for people. */
   problems: string[];
+  /** The same with their places, from the top of the repo. */
+  mistakes: Problem[];
   /** Mount points without which it must not start. */
   needs: string[];
   /** Ports of its containers that the firewall lets in. */
@@ -102,6 +104,7 @@ export function planApp({
     );
     problems.push(...checkNextTo(app, neighbours, settings));
   }
+  const mistakes = problems.filter(({ level }) => level === "error");
   const { updates, jobs, needs, ports, secretFiles, owner, builds } =
     app.settings;
   return {
@@ -109,9 +112,8 @@ export function planApp({
       ...{ ...identify(app), updates },
       jobs: [...jobs.map(aboutJob), ...builds.map(jobOf)],
     },
-    problems: problems
-      .filter(({ level }) => level === "error")
-      .map((problem) => withPlace(problem, app)),
+    problems: mistakes.map((problem) => withPlace(problem, app)),
+    mistakes,
     needs,
     ports,
     addresses: addressesOf(app),

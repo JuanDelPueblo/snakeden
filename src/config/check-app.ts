@@ -41,7 +41,7 @@ import {
   unknownServiceKeys,
   unknownTopKeys,
 } from "./rights.ts";
-import { type Encrypted, readEncryptedFile } from "./sops.ts";
+import { type Encrypted, nameOrLine, readEncryptedFile } from "./sops.ts";
 import { parseValues } from "../core/values.ts";
 
 export const denNetworkHelp =
@@ -496,8 +496,11 @@ function checkVariables(
       );
     }
     if (used.has(name)) continue;
+    const shown = nameOrLine(files.get(file)!, name);
     report(
-      `${file} has ${name}, but this file doesn't use it. Remove it there, or write \${${name}} where the app needs it.`,
+      shown === name
+        ? `${file} has ${name}, but this file doesn't use it. Remove it there, or write \${${name}} where the app needs it.`
+        : `${file} has something in ${shown} that this file doesn't use. Remove it there.`,
       { level: "warning" },
     );
   }
@@ -815,14 +818,17 @@ function checkSecrets(
     `sops encrypt ${options}--in-place ${folder}/${file}`;
   const checkOne = (file: string, found: Encrypted) => {
     const report = reportIn(file);
+    const text = files.get(file)!;
+    const listed = (names: string[]) =>
+      names.map((name) => nameOrLine(text, name)).join(", ");
     if (found.plain.length > 0) {
       report(
-        `The value of ${found.plain.join(", ")} isn't encrypted. Anyone who can read the repo can read it, so change it where it comes from. Then add it with: sops ${folder}/${file}`,
+        `The value of ${listed(found.plain)} isn't encrypted. Anyone who can read the repo can read it, so change it where it comes from. Then add it with: sops ${folder}/${file}`,
       );
     }
     if (found.empty.length > 0) {
       report(
-        `${found.empty.join(", ")} has no value. Fill it in with: sops ${folder}/${file}`,
+        `${listed(found.empty)} has no value. Fill it in with: sops ${folder}/${file}`,
       );
     }
     checkRecipients(found, recipients, `${folder}/${file}`, report);
@@ -871,7 +877,7 @@ function checkSecrets(
 export function checkExample(text = "", report: Report) {
   const filled = Object.entries(parseValues(text))
     .filter(([, value]) => value !== "")
-    .map(([name]) => name);
+    .map(([name]) => nameOrLine(text, name));
   if (filled.length === 0) return;
   report(
     `This file isn't encrypted and only lists names. Remove the value of ${filled.join(", ")}.`,
@@ -895,5 +901,6 @@ export function checkRecipients(
   if (isRight) return;
   report(
     `This file is encrypted for other keys than .sops.yaml names for this machine. On a computer that can open it, run: sops updatekeys ${file}`,
+    { cause: "key" },
   );
 }

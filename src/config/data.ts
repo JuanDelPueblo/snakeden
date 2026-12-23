@@ -42,6 +42,9 @@ export function readYaml(text: string): Yaml {
     // An alias without an anchor, or one that would grow without an end.
     return { mistake: "The aliases in this file can't be resolved." };
   }
+  if (isCircular(data)) {
+    return { mistake: "An alias in this file leads back to itself." };
+  }
   if (!isData(data)) {
     return { mistake: "This file needs names with values, such as services:." };
   }
@@ -49,6 +52,25 @@ export function readYaml(text: string): Yaml {
     data,
     lineOf: (path) => lines.linePos(positionOf(document, path)).line,
   };
+}
+
+/** Whoever follows such data never comes to an end. */
+function isCircular(
+  value: unknown,
+  around = new Set<unknown>(),
+  done = new Set<unknown>(),
+): boolean {
+  if (typeof value !== "object" || value === null || done.has(value)) {
+    return false;
+  }
+  if (around.has(value)) return true;
+  around.add(value);
+  const found = Object.values(value).some((one) =>
+    isCircular(one, around, done),
+  );
+  around.delete(value);
+  done.add(value);
+  return found;
 }
 
 /** Where the entry at this path is, or the closest thing around it that the file itself has. */

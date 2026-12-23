@@ -72,6 +72,7 @@ export class MachineApps {
   private isStarted = false;
   private apps: AppReport[] = [];
   private main: Main | undefined;
+  private mistakes: AppsState["mistakes"];
   private checkedAt: string | undefined;
   private isStarting = false;
   /** Ends when the newest access has been taken over. */
@@ -278,6 +279,7 @@ export class MachineApps {
       ...(secretsKey && { secretsKey }),
       ...(keyInGit && { keyInGit }),
       apps: this.apps,
+      ...(this.mistakes && { mistakes: this.mistakes }),
       files: this.main?.files ?? new Map(),
       nextRuns: this.schedules.next(this.apps),
       automations: {
@@ -468,8 +470,21 @@ export class MachineApps {
       this.isRefreshDue = false;
       const apps = await this.list();
       this.main = await this.options.readMain();
+      const { commit } = this.main ?? {};
+      this.mistakes = commit && (await this.findMistakes(commit.id));
       this.apps = apps;
     });
+  }
+
+  /** Whatever goes wrong here must not hide how the apps are. */
+  private async findMistakes(commit: string): Promise<AppsState["mistakes"]> {
+    try {
+      return await this.options.findMistakes?.(commit);
+    } catch (error) {
+      console.error("Couldn't check the config repo:", error);
+      // Nothing was corrected, so what was found before still counts.
+      return this.mistakes;
+    }
   }
 
   /** A look at Git that nobody waits for. */
@@ -518,6 +533,8 @@ export type MachineAppsOptions = {
   makeEngine(repo: RepoAccess): AppEngine;
   /** What the main branch holds, in the copy on this machine. */
   readMain(): Promise<Main | undefined>;
+  /** What is wrong in a commit of it. */
+  findMistakes?(commit: string): Promise<AppsState["mistakes"]>;
   /** What sealing a secret needs. Without a public key, this machine has none. */
   seal(): Omit<SealOptions, "publicKey"> & { publicKey?: string };
   tell(state: AppsState): void;

@@ -29,6 +29,7 @@ import {
 } from "../../config/source.ts";
 import { isTag } from "../../config/newer-tags.ts";
 import { isDigest, placeOf } from "../../core/registry.ts";
+import { mistakesOf, mistakesOfMachine, notesOf } from "./git-alerts.ts";
 import { ownChanges } from "./own.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
 
@@ -60,7 +61,7 @@ export function describeApps(
 ): Pick<DriverUpdate, "apps" | "appFiles" | "automations" | "configSources"> {
   const { apps } = state;
   return {
-    apps: apps.map((app) => describeApp(place, app, state.automations)),
+    apps: apps.map((app) => describeApp(place, app, state)),
     appFiles: place.repo
       ? apps.flatMap((app) => describeFiles(place, app) ?? [])
       : [],
@@ -81,11 +82,9 @@ const serviceStates: Record<
   done: "stopped",
 };
 
-function describeApp(
-  place: Place,
-  app: ReportedApp,
-  automations: AppsState["automations"],
-): App {
+function describeApp(place: Place, app: ReportedApp, state: AppsState): App {
+  const { automations } = state;
+  const mistakes = mistakesOf(place, app, state);
   const { about, deployed, changes, data, snapshots, services } = app;
   // Automations have a page of their own, and what has done its work isn't meant to run.
   const lasting = services.filter(
@@ -121,6 +120,7 @@ function describeApp(
           changes?.problems.join(" ") ??
           "Git doesn't say how to install this app.",
       }),
+    ...(mistakes.length > 0 && { mistakesInGit: mistakes }),
     ...(app.busy && { isBusy: true }),
     actions: isInstalled
       ? actionsFor(app.state, mustRun)
@@ -439,9 +439,16 @@ function configSourceOf(
   own: OwnState | undefined,
 ): ConfigSource {
   const { commit, checkedAt, problem, apps } = state;
+  const ofMachine = mistakesOfMachine(place, state).map(
+    ({ path, line, text }) =>
+      `${path}${line === undefined ? "" : `, line ${line}`}: ${text}`,
+  );
   const open = [
-    ...(own?.problem ? [own.problem] : []),
+    ...ofMachine,
+    // The machine says only the first one, and without its file.
+    ...(own?.problem && ofMachine.length === 0 ? [own.problem] : []),
     ...(own?.look?.problems ?? []),
+    ...notesOf(place, state),
   ];
   return {
     id: sourceIdOf(place),

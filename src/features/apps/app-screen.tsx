@@ -12,6 +12,7 @@ import { AutomationsCard } from "@/features/automations/app-card.tsx";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
+import { MistakesNote } from "@/web/components/mistakes-note.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import {
   AppsOutdatedNote,
@@ -311,8 +312,22 @@ function AppState({
           <ProblemNote>
             {machine?.name} is offline, so nothing can be done here.
           </ProblemNote>
-        ) : trouble && !busy ? (
-          <ProblemNote level={trouble.level}>{trouble.text}</ProblemNote>
+        ) : (trouble || app.mistakesInGit) && !busy ? (
+          <>
+            {trouble && (
+              <ProblemNote level={trouble.level}>{trouble.text}</ProblemNote>
+            )}
+            {app.mistakesInGit && (
+              <MistakesNote
+                title={
+                  app.installed
+                    ? "The changes in Git can't be installed"
+                    : `${app.name} can't be installed yet`
+                }
+                mistakes={app.mistakesInGit}
+              />
+            )}
+          </>
         ) : (
           offered.length === 0 &&
           !busy &&

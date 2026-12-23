@@ -110,7 +110,8 @@ export function checkRepo(
       for (const name of names) {
         if (apps.some((app) => app.id === name)) continue;
         reportIn(`${id}/${machineFile}`)(
-          `${key} names ${name}, but there is no such app. Remove it.`,
+          `${key} names ${name}, but there is no such app yet. Remove it if none is coming.`,
+          { level: "warning" },
         );
       }
     }
@@ -179,7 +180,9 @@ function checkFolders(files: Files, reportIn: ReportIn) {
       reportIn(`${top}/${name}`)(
         other
           ? `Rename ${other} to ${composeFile}. SnakeDen looks for that name only.`
-          : `This folder has no ${composeFile}, so it isn't an app. Add the file, or remove the folder.`,
+          : `This folder has no ${composeFile}, so it isn't an app, and SnakeDen ignores it.`,
+        // It may be for notes.
+        { level: other ? "error" : "warning" },
       );
     }
   }
@@ -210,9 +213,14 @@ function checkRules(
   const { rules } = read;
   for (const one of new Set(rules.flatMap(({ recipients }) => recipients))) {
     if (isRecipient(one)) continue;
+    // Somebody may have pasted the secret half, so it isn't repeated here.
+    const at = text.split(/\r?\n/).findIndex((line) => line.includes(one));
     report(
-      `"${one}" isn't a public key of age. It begins with age1 and is 62 characters long.`,
-      { level: secretsCanWait ? "warning" : "error" },
+      "The key here isn't a public key of age. One begins with age1 and is 62 characters long.",
+      {
+        ...(at >= 0 && { line: at + 1 }),
+        level: secretsCanWait ? "warning" : "error",
+      },
     );
   }
   const keysOf = ({ id }: MachineFolder) =>
@@ -404,6 +412,10 @@ function checkRoutersTogether(apps: App[], reportIn: ReportIn) {
         traefik?.middlewares.map(({ name, protocol }) => protocol + name) ?? [],
     ),
   );
+  // The middleware may be in there.
+  const isUnreadable = apps.some(
+    ({ files, traefik }) => files.has(traefikFile) && !traefik,
+  );
   for (const app of apps) {
     const { traefik } = app;
     if (!traefik) continue;
@@ -439,7 +451,7 @@ function checkRoutersTogether(apps: App[], reportIn: ReportIn) {
         if (middlewares.has(protocol + wanted)) continue;
         report(
           `The router ${name} uses the middleware ${middleware}, which no app on this machine has. Traefik would refuse the address. Add it, or check the spelling.`,
-          { line },
+          { line, ...(isUnreadable && { cause: "other-file" }) },
         );
       }
     }

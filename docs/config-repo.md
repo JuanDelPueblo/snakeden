@@ -366,7 +366,14 @@ A change here waits under "Config changes" until somebody applies it. [Machines]
 
 ## Checks
 
-Run them on your computer, or in GitHub Actions for every commit:
+Each machine reads a new commit after ten minutes at most, or at once after "Check for changes" under "Config changes". What it finds shows up in two ways:
+
+- **What keeps an app from being installed, or `machine.toml` from being taken over.** Home has it as a problem, a notification tells you, and the page of the app or the machine leads to each line. The machine finds this out with the same checks as before an install. The app that runs stays as it is until you have corrected it.
+- **Everything else**, such as a `docker-compose.yml` that nobody looks at, or a mistake in an app that has nothing new in Git. That is only a note under "Config changes".
+
+A machine sees only its own folder and `.sops.yaml`. What is wrong in the folder of a machine that is off shows up when it's on again. When a file of one app can't be read, what follows from it in others isn't told, so there can be more to correct after that.
+
+To find a mistake before you push it, run the same checks on your computer:
 
 ```bash
 bun src/config/check.ts path/to/the/repo
@@ -374,7 +381,7 @@ bun src/config/check.ts path/to/the/repo
 
 The command prints every problem with its file, its line and what to do. It ends with 1 if there is an error. A warning doesn't stop anything. With `--secrets-can-wait`, a secret that nobody has added yet is only a warning. Use that while you fill a new repo.
 
-The agent runs the same checks again before it changes an app, and refuses one with an error. The checks refuse:
+The checks refuse:
 
 - `build:` in `compose.yaml`, because nothing would say later which version runs. A [`[[build]]` in `app.toml`](automations.md#build-an-image-on-the-machine) does the same, and gives the image a version
 - a build from a folder with a file `secrets.env` in it, because the secrets would end up in the image
@@ -400,7 +407,45 @@ The agent runs the same checks again before it changes an app, and refuses one w
 
 Between the apps of one machine, they also refuse the same port, the same web address, the same name in the networks `proxy` and `den`, and the same name for Traefik.
 
-Docker Compose itself judges the rest of a Compose file. Let it read each one in your workflow too, with `docker compose config --quiet`.
+Docker Compose itself judges the rest of a Compose file. The machine lets it read each one before it installs it. On your computer, `docker compose config --quiet` does the same.
+
+### In GitHub Actions
+
+GitHub can also run the checks for each commit and each pull request. SnakeDen doesn't need that, and `snakeden setup` doesn't add it: in a private repo, GitHub counts the minutes of each run, and many accounts have none or few. If you want it, save this as `.github/workflows/checks.yaml`. Setup did that in earlier versions, and such a file can stay.
+
+```yaml
+# Finds mistakes before a machine does. It always uses the newest checks of SnakeDen.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    name: Config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.x
+      - name: Get the checks
+        run: |
+          git clone --quiet --depth 1 https://github.com/JuanDelPueblo/snakeden.git "$RUNNER_TEMP/snakeden"
+          cd "$RUNNER_TEMP/snakeden"
+          bun install --frozen-lockfile --ignore-scripts
+      # Also refuses secrets that aren't encrypted.
+      - name: Check machines, apps and secrets
+        run: bun "$RUNNER_TEMP/snakeden/src/config/check.ts" .
+```
 
 ## From Renovate to SnakeDen
 
@@ -409,8 +454,8 @@ Earlier versions of `snakeden setup` used [Renovate](https://github.com/apps/ren
 1. Remove the repo from the Renovate app in your [settings on GitHub](https://github.com/settings/installations), or uninstall the app.
 2. Close the open pull requests of `renovate[bot]`, and delete their branches.
 3. Delete `renovate.json`.
-4. In `.github/workflows/checks.yaml`, replace the id of the commit in the line `SNAKEDEN: …` with `main`, and delete the comment above it that begins with `renovate:`. Renovate raised this id. Without it, the checks would stay as old as they are now.
-5. If you like, take the permissions Pull requests, Commit statuses and Actions away from the token of the den. It only needs Contents, and Workflows for `snakeden setup`.
+4. Delete `.github/workflows/checks.yaml`, or replace it with the one [above](#in-github-actions). The old one names a commit that only Renovate raised.
+5. If you like, take the permissions Pull requests, Commit statuses, Actions and Workflows away from the token of the den. It only needs Contents.
 
 `GITHUB_BOT` in the settings of the den does nothing anymore.
 
@@ -421,4 +466,4 @@ Earlier versions of `snakeden setup` used [Renovate](https://github.com/apps/ren
 - **Traefik reads files instead of labels.** To read labels, it needs access to Docker, and whoever breaks into it then controls the machine. Traefik is the one program that everybody can reach.
 - **Folders instead of volumes.** The agent copies `APP_DATA` in a moment before each update, and puts it back when the update fails. It can't do that for a volume, whose place only Docker knows.
 - **Secrets next to the app.** A reinstalled machine needs its key and this repo, and nothing else. The names stay readable, so a commit shows which secret an app got, but not its value.
-- **The checks run twice.** On GitHub or on your computer, you learn of a mistake early. On the machine, they are what counts, because a commit can reach `main` without them.
+- **The machine checks, and not GitHub.** A commit can reach `main` without any check before it, so only those on the machine count. A private repo also has few minutes for GitHub Actions, or none.
