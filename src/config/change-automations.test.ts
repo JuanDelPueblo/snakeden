@@ -304,10 +304,10 @@ test("refuses what the machine couldn't do, with a reason", () => {
   expect(mistakeOf(removeAutomation(files, "nobody"))).toContain(
     "isn't in Git",
   );
-  const quoted = settings.replace("name = ", '"name" = ');
+  const strange = settings.replace("name = ", "a.b = 1\nname = ");
   expect(
     mistakeOf(
-      switchAutomation({ settings: quoted, compose }, "build.viewer", false),
+      switchAutomation({ settings: strange, compose }, "build.viewer", false),
     ),
   ).toContain("can't change safely");
   expect(partsOf(compose).map(({ name }) => name)).toEqual([
