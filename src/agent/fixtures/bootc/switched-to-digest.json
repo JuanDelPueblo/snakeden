@@ -1,0 +1,67 @@
+{
+  "apiVersion": "org.containers.bootc/v1",
+  "kind": "BootcHost",
+  "metadata": { "name": "host" },
+  "spec": {
+    "bootOrder": "default",
+    "image": {
+      "image": "10.0.2.2:5000/snakeden-os@sha256:bbd71fe6ae295956d837ecf7ab3e7e1f03ec98364b6ab425815ce9307ea67f30",
+      "transport": "registry"
+    }
+  },
+  "status": {
+    "booted": {
+      "cachedUpdate": null,
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os@sha256:bbd71fe6ae295956d837ecf7ab3e7e1f03ec98364b6ab425815ce9307ea67f30",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:bbd71fe6ae295956d837ecf7ab3e7e1f03ec98364b6ab425815ce9307ea67f30",
+        "timestamp": "2026-12-23T06:55:28Z",
+        "version": "dev"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "50f01077120ba7b8ffc686376d1026528f2a914261928cc6c8d305af4ba1963f",
+        "deploySerial": 0,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": true,
+      "store": "ostreeContainer"
+    },
+    "readOnly": false,
+    "rollback": {
+      "cachedUpdate": null,
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os:stable",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:66348ea4d444a87c83bcae5c23460ee85a74feca6fd85e1ce9d21263b2b0dfff",
+        "timestamp": "2026-12-23T06:58:35Z",
+        "version": "dev"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "3e8db8b08c19f0d5c7007dd2cf15f9b781161315f4a8d7dbd5baf07304eb9d77",
+        "deploySerial": 1,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": false,
+      "store": "ostreeContainer"
+    },
+    "rollbackQueued": false,
+    "staged": null,
+    "type": "bootcHost",
+    "usrOverlay": null
+  }
+}

@@ -14,10 +14,11 @@ const earliest = Date.UTC(2000, 0);
  */
 export function tidy(report: Report, clockMs: number): Report {
   const now = Date.now();
-  const move = (date: string) =>
+  const past = (date: string, byMs = 0) =>
     new Date(
-      Math.min(now, Math.max(earliest, Date.parse(date) + clockMs)),
+      Math.min(now, Math.max(earliest, Date.parse(date) + byMs)),
     ).toISOString();
+  const move = (date: string) => past(date, clockMs);
   const maybe = (date: string | undefined) => date && move(date);
   return {
     ...report,
@@ -43,6 +44,22 @@ export function tidy(report: Report, clockMs: number): Report {
     updates: report.updates && {
       ...report.updates,
       checkedAt: maybe(report.updates.checkedAt),
+      pausedAt: maybe(report.updates.pausedAt),
+      runs: report.updates.runs && {
+        ...report.updates.runs,
+        // This one doesn't come from the clock of the machine.
+        builtAt:
+          report.updates.runs.builtAt && past(report.updates.runs.builtAt),
+      },
+      available: report.updates.available && {
+        ...report.updates.available,
+        since: maybe(report.updates.available.since),
+        urgentSince: maybe(report.updates.available.urgentSince),
+      },
+    },
+    changedFiles: report.changedFiles && {
+      ...report.changedFiles,
+      files: unique(report.changedFiles.files, ({ id }) => id),
     },
   };
 }
@@ -193,6 +210,7 @@ export function systemOf(
   extra: Pick<MachineSystem, "agentUpdate" | "problem">,
 ): MachineSystem {
   const { bootId, fileSystems, updates, restartNeededSince, previous } = report;
+  const { changedFiles } = report;
   return {
     name: report.system,
     bootId,
@@ -201,6 +219,7 @@ export function systemOf(
     updates,
     restartNeededSince,
     previous,
+    changedFiles,
     ...extra,
   };
 }

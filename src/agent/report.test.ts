@@ -14,6 +14,13 @@ beforeEach(() => {
   spyOn(console, "error").mockImplementation(() => {});
 });
 
+const unused = {
+  triedAt: () => undefined,
+  lostDownload: async () => undefined,
+  download: async () => {},
+  switchTo: async () => {},
+  resume: async () => {},
+};
 const updater: SystemUpdater = {
   findUpdates: async () => ({
     available: { id: "image-3", from: "Version 2", to: "Version 3" },
@@ -22,6 +29,7 @@ const updater: SystemUpdater = {
   restartNeededSince: async () => "2026-05-01T08:00:00.000Z",
   previous: async () => ({ id: "image-1", name: "Version 1" }),
   goBack: async () => {},
+  ...unused,
 };
 const files: Record<string, string> = {
   "/proc/sys/kernel/random/boot_id": "0f0e0d0c-1111-2222-3333-444455556666\n",
@@ -109,6 +117,7 @@ test("an updater that fails doesn't take the report with it", async () => {
         throw new Error("no");
       },
       goBack: async () => {},
+      ...unused,
     },
     {
       patienceMs: 10,
