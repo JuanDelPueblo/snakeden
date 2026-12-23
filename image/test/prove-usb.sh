@@ -40,9 +40,12 @@ on 'systemd-run --quiet --wait --pipe --unit usb -p UMask=0077 -p WorkingDirecto
   -E HOME=/root -E TMPDIR=/var/lib/snakeden/usb/tmp -E USB_MONITOR=10.0.2.2:4445 -E USB_FOLDER=/mnt/tank/photos \
   /var/lib/snakeden/bin/bun test src/whole-system.usb-disk.test.ts 2>&1' | tee "$answers/usb.txt" || done=$?
 on 'dmesg | grep -iE "exfat|usb|sd[a-z]" | tail -100' > "$answers/usb-kernel.txt"
+# The disk with exFAT is still plugged in, and the program of the image looks at it before the machine is in a den.
+on '/usr/lib/snakeden/snakeden check-disks' | tee "$answers/usb-check.txt" || true
 refused | comm -13 "$WORK/refused-before" - | tee "$answers/usb-denials.txt"
 [ "$done" = 0 ] || fail "The tests with disks"
 if grep -qE '[1-9][0-9]* skip' "$answers/usb.txt"; then fail "Something was not tested"; fi
+grep -q '"My Films" is good for backups' "$answers/usb-check.txt" || fail "The program does not accept the disk"
 [ ! -s "$answers/usb-denials.txt" ] || fail "SELinux has refused something"
 while read -r _ what; do result "A disk ${what%%: *}" "${what#*: }"; done < <(grep '^RESULT' "$answers/usb.txt")
 result "A disk with exFAT is set up, pulled out, damaged and filled, and other files on it stay" yes

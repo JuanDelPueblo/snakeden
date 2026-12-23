@@ -70,6 +70,11 @@ export class Disks {
     return this.linkOf(uuid) !== undefined;
   }
 
+  /** Throws, with a sentence for people, when no backup would be written to it. Nothing changes on it. */
+  async tryOut(uuid: string, name: string): Promise<void> {
+    await this.requireGood(uuid, { name, mayWrite: true });
+  }
+
   /** Mounts it, unless it is already. `close` has to be called afterwards, however it went. */
   async open(
     uuid: string,
