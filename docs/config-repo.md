@@ -1,6 +1,6 @@
 # The config repo
 
-One private repository on GitHub says what runs on which machine. SnakeDen installs what is on its branch `main`, and nothing else. This page describes the folders and files in it, every setting, and what the checks refuse. `src/config` reads and checks them.
+One private repository on GitHub says what runs on which machine. SnakeDen installs what is on its branch `main`, and nothing else. [How the agent runs apps](apps.md) explains what happens on the machine. This page describes the folders and files in it, every setting, and what the checks refuse. `src/config` reads and checks them.
 
 ## Folders
 
@@ -188,25 +188,27 @@ sops encrypt --input-type binary --output-type binary --in-place home/photos/sec
 
 Everything is optional. What is missing stays as the system has it.
 
-| Key             | Meaning                                                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pools`         | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                             |
-| `docker_socket` | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                     |
-| `ports`         | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                  |
-| `[network]`     | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it.  |
-| `[ups]`         | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                     |
-| `[[registry]]`  | A registry with private images: `host` and `user`                                                                                                                               |
-| `[[group]]`     | `name` and `gid`                                                                                                                                                                |
-| `[[user]]`      | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                           |
-| `[[snapshots]]` | `dataset`, `schedule` as for a job, and `keep`, the number of snapshots that stay                                                                                               |
-| `[[share]]`     | A folder for computers over SMB: `name`, `path`, `users`, and `writable`, which is `false` by default                                                                           |
-| `[[export]]`    | A folder over NFS: `path`, `client`, which is an address or a network, and `user`. Everything that the client does counts as done by that user.                                 |
-| `[[vm]]`        | `name`, `cpus`, `memory` such as `"16GiB"`, `disk`, `mac`, and `autostart`, which is `true` by default. `disk` is a ZFS volume such as `"tank/vms/dev"`, or the path of a file. |
+| Key              | Meaning                                                                                                                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pools`          | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                                 |
+| `docker_socket`  | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                         |
+| `system_folders` | Apps that may mount folders of the system, such as `/` for a monitor. They can read the keys of the machine and the secrets of all apps. An app in `docker_socket` may do that too. |
+| `ports`          | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                      |
+| `[network]`      | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it.      |
+| `[ups]`          | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                         |
+| `[[registry]]`   | A registry with private images: `host` and `user`                                                                                                                                   |
+| `[[group]]`      | `name` and `gid`                                                                                                                                                                    |
+| `[[user]]`       | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                               |
+| `[[snapshots]]`  | `dataset`, `schedule` as for a job, and `keep`, the number of snapshots that stay                                                                                                   |
+| `[[share]]`      | A folder for computers over SMB: `name`, `path`, `users`, and `writable`, which is `false` by default                                                                               |
+| `[[export]]`     | A folder over NFS: `path`, `client`, which is an address or a network, and `user`. Everything that the client does counts as done by that user.                                     |
+| `[[vm]]`         | `name`, `cpus`, `memory` such as `"16GiB"`, `disk`, `mac`, and `autostart`, which is `true` by default. `disk` is a ZFS volume such as `"tank/vms/dev"`, or the path of a file.     |
 
 An example with all of them:
 
 ```toml
 docker_socket = ["watcher"]
+system_folders = ["monitor"]
 ports = ["22/tcp"]
 pools = ["tank"]
 
@@ -258,7 +260,7 @@ mac = "02:00:00:12:34:56"
 
 The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`.
 
-`src/config` reads and checks this file. Nothing applies it to a machine yet, except `docker_socket`.
+`src/config` reads and checks this file. So far, the agent uses only `docker_socket`, `system_folders` and `[[registry]]`.
 
 ## Checks
 
@@ -275,8 +277,9 @@ The agent runs the same checks again before it changes an app, and refuses one w
 - a build on the machine, because then no two machines are sure to have the same image. Build in GitHub Actions
 - volumes that Docker manages, because they are in no snapshot and no backup, and a reinstall deletes them
 - an image without an exact version or a digest
-- Docker's socket, or a folder with it, for an app that isn't in `docker_socket`
-- folders of SnakeDen, Docker or other apps, and paths with `..`
+- Docker's socket for an app that isn't in `docker_socket`
+- `/`, `/etc`, `/root`, `/run`, `/var` and what is in them, for an app that isn't in `system_folders`. `/etc/localtime` and `/etc/timezone` are fine for everybody
+- folders of SnakeDen and other apps, and paths with `..`
 - a published port that isn't in `ports`, and one in `ports` that no service publishes
 - a file, a secret or a variable that the app uses and that isn't there
 - secrets that aren't encrypted, or that are encrypted for another machine
