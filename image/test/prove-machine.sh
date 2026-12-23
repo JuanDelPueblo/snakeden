@@ -222,16 +222,21 @@ apply ups
 on 'systemctl status "nut-driver@ups" nut-server nut-monitor --no-pager; upsc ups@localhost' | tee "$answers/ups-on-power.txt" || { denials; on 'journalctl -b --no-pager | grep -iE "nut|ups" | tail -40'; fail "Nobody looks after the UPS"; }
 agent state | jq -c .ups | tee "$answers/ups-state.json"
 result "NUT runs, and the agent reads" "$(cat "$answers/ups-state.json")"
+# The file is there only for the last moments, so systemd looks for it.
+on 'systemd-run --quiet --unit file-for-ups --path-property=PathExists=/etc/killpower echo "The file for the UPS was written"'
 start=$SECONDS
 on 'sed -i "s/ups.status: OL/ups.status: OB/" /etc/ups/auto'
-pid="$(sudo cat "$WORK/pid")"; killpower=no
+pid="$(sudo cat "$WORK/pid")"
 while sudo kill -0 "$pid" 2> /dev/null; do
   [ $((SECONDS - start)) -lt 420 ] || { denials; on 'journalctl -b --no-pager | grep -iE "nut|ups|power" | tail -60'; fail "The machine stays on without power"; }
-  if on test -e /etc/killpower 2> /dev/null; then killpower=yes; fi
   sleep 1
 done
-result "On battery, the machine has switched itself off" "after $((SECONDS - start)) seconds, with /etc/killpower: $killpower"
+seconds=$((SECONDS - start))
 start_den
-on 'journalctl -b -1 -o short --no-pager | grep -iE "upsmon|upssched|killpower|nutshutdown|poweroff|power-off" | tail -30; ls -la /etc/killpower' | tee "$answers/ups-shutdown.txt" || true
+on 'journalctl -b -1 -o short-precise --no-pager | grep -E "nut-monitor|upsmon|upssched|file-for-ups|file for the UPS|nutshutdown|Power Off|docker.service|Stopping incus" | tail -40' | tee "$answers/ups-shutdown.txt"
+grep -qi 'on battery' "$answers/ups-shutdown.txt" || fail "The machine went off for another reason"
+grep -qiE 'automatic power-fail shutdown|forced shutdown' "$answers/ups-shutdown.txt" || fail "NUT did not switch the machine off"
+grep -q 'The file for the UPS was written' "$answers/ups-shutdown.txt" || fail "The UPS would not be told to cut the power"
+result "On battery, NUT has shut the machine down, and written the file that lets the UPS cut the power" "after $seconds seconds"
 denials
 vm_stop
