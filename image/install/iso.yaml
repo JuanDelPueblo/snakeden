@@ -5,5 +5,5 @@ grub2:
   timeout: 5
   entries:
     - name: "Install SnakeDen"
-      linux: "/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=SNAKEDEN enforcing=0"
+      linux: "/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=SNAKEDEN enforcing=0 audit=0 quiet loglevel=3"
       initrd: "/images/pxeboot/initrd.img"

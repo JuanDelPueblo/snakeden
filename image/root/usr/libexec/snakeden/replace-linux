@@ -50,7 +50,7 @@ mkdir "$memory/system" "$memory/changes" "$memory/work"
 echo "Making a small system in memory"
 mksquashfs / "$memory/system.squashfs" -quiet -no-progress -comp zstd -one-file-system -no-xattrs \
   -wildcards -e 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/containers/*' \
-  'usr/lib/firmware/*' 'usr/lib/modules/*' 'usr/share/doc/*' 'usr/share/man/*' 'usr/share/locale/*' \
+  'sysroot/*' 'usr/lib/firmware/*' 'usr/lib/modules/*' 'usr/share/doc/*' 'usr/share/man/*' 'usr/share/locale/*' \
   'usr/share/selinux/*' 'usr/libexec/incus/*' 'usr/libexec/qemu*' 'usr/bin/docker*' 'usr/bin/containerd*' > /dev/null
 echo "It takes $(($(stat --format %s "$memory/system.squashfs") / 1000000)) MB"
 
@@ -109,10 +109,11 @@ Wants=NetworkManager.service sshd.service snakeden-replace.service
 After=basic.target
 AllowIsolate=yes
 UNIT
-# The kernel of the old system knows nothing of SELinux.
-echo 'SELINUX=disabled' > "$root/etc/selinux/config"
+# The kernel of the old system may know nothing of SELinux, and then "enforcing"
+# would be the end. "disabled" is wrong too: "bootc install" wants the rules.
+sed -i 's/^SELINUX=.*/SELINUX=permissive/' "$root/etc/selinux/config"
 ln --symbolic --force /usr/lib/systemd/system/snakeden-replace.target "$root/etc/systemd/system/default.target"
-rm --force "$root/usr/lib/systemd/system-generators/systemd-gpt-auto-generator"
+rm --force "$root/usr/lib/systemd/system-generators/systemd-gpt-auto-generator" "$root/usr/lib/systemd/zram-generator.conf"
 
 echo "The machine goes on in memory now, writes SnakeDen on $disk and restarts. That takes some minutes."
 in_host systemd-run --quiet --collect --on-active=2 systemctl soft-reboot

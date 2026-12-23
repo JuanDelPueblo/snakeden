@@ -7,7 +7,7 @@ source=containers-storage:localhost/snakeden-os:install
 target="$(cat /usr/share/snakeden/target)"
 keys=/run/keys-to-install
 
-say() { printf '%s\n' "$*"; }
+say() { printf '%s\n' "$@"; }
 ask() { local answer; read -r -p "$1 " answer < /dev/tty; printf '%s' "$answer"; }
 stop() { say '' "$*" 'Press Enter to start again, or Ctrl+Alt+F2 for a command line.'; read -r < /dev/tty; exit 1; }
 
@@ -66,11 +66,17 @@ else
   name="$(ask 'Name of this machine, such as "server":')"
   options+=(--name "$name")
   say '' 'Nobody can log in with a password. Who may log in needs an SSH key.' \
-    'If your keys are on GitHub, this can fetch them from there.'
-  user="$(ask 'Your name on GitHub:')"
-  [[ "$user" =~ ^[A-Za-z0-9-]+$ ]] || stop 'This is no name on GitHub.'
-  curl --fail --silent --show-error --max-time 30 --output "$keys" "https://github.com/$user.keys" || stop 'GitHub does not answer. Is the network cable in?'
-  [ -s "$keys" ] || stop "There is no key of $user on GitHub."
+    'This fetches your public keys from GitHub, or from another web address.'
+  user="$(ask 'Your name on GitHub, or the address:')"
+  case "$user" in
+    http://* | https://*) address="$user" ;;
+    *)
+      [[ "$user" =~ ^[A-Za-z0-9-]+$ ]] || stop 'This is no name on GitHub.'
+      address="https://github.com/$user.keys"
+      ;;
+  esac
+  curl --fail --silent --show-error --location --max-time 30 --output "$keys" "$address" || stop 'There is no answer. Is the network cable in?'
+  ssh-keygen -l -f "$keys" 2> /dev/null || stop "There is no key at $address"
   options+=(--key "$keys")
   if [ -n "$(wipefs --noheadings "$disk")" ]; then
     say '' "Everything on this disk will be lost:" "$(lsblk --output NAME,SIZE,FSTYPE,LABEL "$disk")" ''

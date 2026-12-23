@@ -30,7 +30,10 @@ type_in() {
   local i key
   for ((i = 0; i < ${#1}; i++)); do
     key="${1:$i:1}"
-    case "$key" in [A-Z]) key="shift-${key,}" ;; -) key=minus ;; esac
+    case "$key" in
+      [A-Z]) key="shift-${key,}" ;;
+      -) key=minus ;; .) key=dot ;; /) key=slash ;; :) key=shift-semicolon ;;
+    esac
     monitor "sendkey $key"
   done
   monitor 'sendkey ret' 1
@@ -46,6 +49,7 @@ off() {
 pull_the_plug() { sudo kill "$(sudo cat "$WORK/pid")"; sleep 3; }
 
 say "Build the ISO"
+mkdir -p "$WORK/web"; cp "$WORK/key.pub" "$WORK/web/"
 mkdir -p "$WORK/iso"
 sudo podman pull --quiet --tls-verify=false "$REGISTRY/$NAME:first"
 start=$SECONDS
@@ -78,12 +82,16 @@ result "ISO without answers, two disks" "waits for a person and has changed neit
 # The empty disk is the first one in this machine.
 type_in 1; read_screen name 'Name of this machine' 20
 type_in den; read_screen github 'Your name on GitHub' 20
-type_in octocat; screen installing
+(cd "$WORK" && python3 -m http.server --directory "$WORK/web" 8000 > /dev/null 2>&1 &)
+type_in http://10.0.2.2:8000/key.pub; sleep 20; screen installing
 read_screen installed 'Take the stick out' 400
 pull_the_plug
-sudo sfdisk --dump "$WORK/system.raw" | tee "$answers/disk-by-hand.txt" | grep -q snakeden-system || fail "Nothing was installed by hand"
+vm_start by-hand $system $data
+vm_wait 150
+[ "$(on hostname)" = den ] || fail "The machine has another name"
+vm_stop
 [ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
-result "Installed by answering the questions on the screen, with keys from GitHub" yes
+result "Installed by answering the questions on the screen" yes
 
 # answers_for DISK DATA: a second stick with the file of answers for this machine.
 answers_for() {
