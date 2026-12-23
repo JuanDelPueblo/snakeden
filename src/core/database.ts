@@ -94,6 +94,17 @@ const migrations = [
     version TEXT PRIMARY KEY,
     failed_at INTEGER NOT NULL
   ) STRICT;`,
+
+  `CREATE TABLE command_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    rights TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    -- Stands for the password of the den at that time.
+    login TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    used_at INTEGER
+  ) STRICT;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */

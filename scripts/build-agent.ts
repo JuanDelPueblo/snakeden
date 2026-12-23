@@ -5,7 +5,7 @@
  * bun scripts/build-agent.ts [--only x64]
  * bun scripts/build-agent.ts new-key
  */
-import { mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -100,6 +100,10 @@ async function build(only: string | undefined): Promise<void> {
   );
   if (ready === script) fail("Couldn't find the place for the version.");
   await Bun.write(join(output, "install.sh"), ready);
+  await copyFile(
+    join(root, "src/agent/install-command.sh"),
+    join(output, "install-command.sh"),
+  );
   await Bun.write(
     join(output, "releases.json"),
     `${JSON.stringify({ version: agentVersion, programs }, null, 2)}\n`,

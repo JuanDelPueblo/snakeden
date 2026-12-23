@@ -183,6 +183,8 @@ export interface AppsDriver extends Driver {
     appId: string,
     lines: number,
     signal: AbortSignal,
+    /** The name of an `AppService`. Without it, the lines of all are mixed. */
+    service?: string,
   ): AsyncIterable<LogLine[]>;
   runAutomation(automationId: string, progress: Progress): Promise<void>;
   /** Asks Git for news. The result arrives through `Report`. */

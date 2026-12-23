@@ -32,7 +32,11 @@ export function OperationRow({
     <ExpandableRow
       icon={<OperationIcon status={status} />}
       title={isHere ? describeChangeHere(operation) : describeChange(operation)}
-      detail={running && step?.title}
+      detail={
+        running && step
+          ? step.title
+          : operation.from && `From ${operation.from}`
+      }
       trailing={<RowTime>{time}</RowTime>}
     >
       <div className="flex flex-col gap-3 pr-4 pb-4 pl-11">

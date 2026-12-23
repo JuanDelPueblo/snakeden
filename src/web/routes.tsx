@@ -9,6 +9,7 @@ import {
   MonitorIcon,
   ServerIcon,
   SettingsIcon,
+  TerminalIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { type ComponentType, lazy } from "react";
@@ -42,6 +43,7 @@ const screens: Record<string, Screen> = {
     import("@/features/notifications/notification-screen.tsx"),
   "/config": () => import("@/features/config/screen.tsx"),
   "/settings": () => import("@/web/settings.tsx"),
+  "/settings/command-line": () => import("@/features/command-line/screen.tsx"),
 };
 
 if (process.env.NODE_ENV !== "production") {
@@ -87,6 +89,13 @@ export const settingsSection: Section = {
   href: "/settings",
   label: "Settings",
   icon: SettingsIcon,
+};
+
+/** The settings lead there. The search does too. */
+export const commandLineSection: Section = {
+  href: "/settings/command-line",
+  label: "Command line",
+  icon: TerminalIcon,
 };
 
 /** The header leads there while there is something to apply. At other times the search does. */

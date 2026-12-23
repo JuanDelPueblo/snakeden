@@ -45,6 +45,7 @@ All other operations are interrupted when the den restarts, and it does not resu
 | `src/agent/backups`    | The part that makes [backups](backups.md)                                                                            |
 | `src/agent/machine`    | The part that makes the machine what its `machine.toml` says. See [Machines](machines.md#the-settings-of-a-machine). |
 | `src/agent/docker`     | All that the agent knows about Docker and Compose                                                                    |
+| `src/command`          | The [command line](command-line.md#from-another-computer) for other computers, which talks to the den                |
 | `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                                           |
 | `src/config`           | Reads and checks the [config repo](config-repo.md). The agent, the den and a command use it.                         |
 | `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                                           |
@@ -55,7 +56,7 @@ Features may import from `src/core`, `src/config` and `src/web`, never from each
 
 ## HTTP API
 
-Every path except the login and the app shell needs a session. A failed request answers with `{ "problem": "..." }`, a sentence written for people.
+Every path except the login and the app shell needs a session, and a few also take [a key](#keys-for-the-command-line). A failed request answers with `{ "problem": "..." }`, a sentence written for people.
 
 | Request                                            | What it does                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -96,6 +97,14 @@ Every path except the login and the app shell needs a session. A failed request 
 | `POST /api/machines/expel`                         | `{ id }`, removes a machine that can't be trusted anymore, whatever runs there. Answers 204.                                                                                                                                                                                                                                 |
 | `POST /api/profile`                                | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                                                                                        |
 | `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                                                                                      |
+| `GET /api/keys`                                    | The keys of the command line, as `{ keys, install, logIn }`. The other two are commands to show.                                                                                                                                                                                                                             |
+| `POST /api/keys/find`                              | `{ code }`, answers with `{ code, name, expiresAt }` of the computer that waits with it                                                                                                                                                                                                                                      |
+| `POST /api/keys/allow`                             | `{ code, rights }` with `look` or `change`, answers with the key, without what is secret in it                                                                                                                                                                                                                               |
+| `POST /api/keys/refuse`                            | `{ code }`, answers 204                                                                                                                                                                                                                                                                                                      |
+| `POST /api/keys/remove`                            | `{ id }`, answers 204                                                                                                                                                                                                                                                                                                        |
+| `POST /api/keys/ask`                               | `{ name }`, answers with `{ code, expiresAt }`, without a login. The key is in the header.                                                                                                                                                                                                                                   |
+| `GET /api/keys/own`                                | How it stands with the key of the request, as a `KeyAnswer`, without a login                                                                                                                                                                                                                                                 |
+| `POST /api/keys/end`                               | Removes the key of the request, and answers 204                                                                                                                                                                                                                                                                              |
 | `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                                                                                                          |
 
 Both streams close when the session ends, and after a day at the latest, so that the login is checked again. Both send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
@@ -134,12 +143,33 @@ Keep these things in mind:
 ## Security
 
 - The session is a signed token in a cookie that page scripts cannot read. The browser sends it only to the host of `DEN_URL`, never to the names below it, because other apps could live there. A second den with the same `DEN_PASSWORD` and `DEN_SESSION_KEY` accepts the token itself, but the browser doesn't bring it there yet. Sharing the login will get its own setting.
-- The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser. Only the answer of `/api/events` renews a session, because a slow answer could arrive after a log-out and bring the cookie back.
+- The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. This also ends every key of the command line. Logging out removes the cookie from that browser. Only the answer of `/api/events` renews a session, because a slow answer could arrive after a log-out and bring the cookie back.
 - A device that gets notifications keeps getting them after such a change, because it needs no session for that. If you lost a device or somebody else knew the password, also remove the devices that you don't trust under Notifications in Settings.
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
 - The tokens for GitHub and ntfy stay in the den. No reply to the browser contains them. Machines get only `GITHUB_MACHINES_TOKEN`, which can read and nothing else. Whoever ends the TLS connection to the den, such as a reverse proxy, can read it, and also the value of a secret or the password for backups while you save it.
+
+### Keys for the command line
+
+[Another computer](command-line.md#from-another-computer) uses the den with a key of its own. The code is in `src/core/keys.ts`.
+
+1. The computer makes a random key of 256 bits and sends it to the den with its name. The den remembers only the hash, and answers with a code.
+2. A person who is logged in enters the code, or opens an address that has it. Only now does the app show the name of the computer. The person chooses the rights and agrees.
+3. The den saves the name, the rights and the hash. The computer has asked with its key every two seconds, and hears that it is allowed.
+
+What this protects from, and what it doesn't:
+
+- **A stolen database.** It has only hashes, and nobody can find a random key by its hash.
+- **Guessing.** A code opens nothing by itself, because only a person who is logged in can use it. It ends after 10 minutes. After five wrong codes, the den makes everyone wait. The computer waits for the answer with its key, not with the code.
+- **A stranger who asks for a key.** Anyone can ask, but nothing that a stranger says appears in the app before somebody enters the code. The name has no invisible characters, so it can't look like another one through them. Each client can have five computers waiting, and all together 200. When it's full, a login has to wait a few minutes.
+- **A trick.** Somebody could send you an address with a code of their own computer. The den can't tell that. So the page says to agree only right after you have run the command yourself and see the same code there.
+- **Other websites.** A key only counts in the `Authorization` header, which no page of another site can send. A cookie next to it is ignored, so a key never gets the rights of a session, nor a session those of a key. What changes something must still come from the den's own origin, which the program names itself.
+- **A stolen key.** It opens only the paths that `src/core/keys.ts` lists, and a new path stays closed until somebody adds it there. With "Can only look", all of them are reads. With "Can also make changes", a thief can stop and restore apps, but not get another key, lock you out, see a secret, or install anything that isn't in Git or proposed there by the bot. Logs can hold secrets that an app has written. "Remove key" also ends open streams, and requests that haven't arrived completely.
+- **A wrong den.** The program sends its key only to the address that you have logged in to, never without HTTPS, and it follows no redirects.
+- **An app that writes to the terminal.** The program takes all control characters out of what it shows.
+
+The programs under `/command` need no login. There is nothing secret in them.
 
 ### Wrong passwords
 

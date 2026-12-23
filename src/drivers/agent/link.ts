@@ -245,6 +245,7 @@ export class Link {
     app: string,
     lines: number,
     signal: AbortSignal,
+    service?: string,
   ): AsyncGenerator<LogLine[]> {
     const { line } = this;
     if (!line || !this.isReady) throw this.silent();
@@ -269,7 +270,7 @@ export class Link {
     signal.addEventListener("abort", leave, { once: true });
     try {
       const after = line.received();
-      const request = { kind: "follow-logs" as const, app, lines };
+      const request = { kind: "follow-logs" as const, app, service, lines };
       line.send({ type: "request", id, after, request });
       while (!signal.aborted) {
         const batch = waiting;
