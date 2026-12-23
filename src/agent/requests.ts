@@ -262,6 +262,8 @@ const defaultTiming = {
   /** How long a process can be gone before its job counts as failed. */
   lostMs: 10_000,
 };
+/** The machine stays in the hands of the main den, and gets its program from there. */
+const onlyForMain: RequestKind[] = ["leave", "update-agent"];
 /** More at the same time only makes all of them slower. */
 const mostAppsAtOnce = 4;
 type Timing = typeof defaultTiming;
@@ -300,7 +302,7 @@ export class Requests {
   async receive(
     id: string,
     request: HandledRequest,
-    { fresh }: { fresh: boolean },
+    { fresh, den }: { fresh: boolean; den?: Job["den"] },
   ): Promise<boolean> {
     const { jobs, runner } = this.options;
     const { kind } = request;
@@ -315,6 +317,9 @@ export class Requests {
         this.tell(known);
         return false;
       }
+      if (den === "home" && onlyForMain.includes(kind)) {
+        return refuse("Only the main den can do this.");
+      }
       if (!fresh) {
         return refuse("This request took too long to arrive. Try again.");
       }
@@ -328,7 +333,7 @@ export class Requests {
       const problem = this.whyNot(request, stopsApps);
       if (problem) return refuse(problem);
       this.mine.add(id);
-      if (!jobs.add(id, request, handler.how !== "job")) return false;
+      if (!jobs.add(id, request, handler.how !== "job", den)) return false;
       if (changesAnApp(request)) this.apps.set(id, request);
       else if (isOwn(request)) this.own.set(id, { ...request, stopsApps });
       else if (isBackup(request)) this.backups.add(id);

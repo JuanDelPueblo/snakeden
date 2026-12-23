@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { placeOf, reachDen } from "./reach.ts";
+import { densToReach, MainLine, placeOf, reachDen } from "./reach.ts";
 
 const servers: Bun.Server<undefined>[] = [];
 afterEach(async () => {
@@ -42,4 +42,26 @@ test("the place of the config repo", () => {
   });
   expect(placeOf("https://git.example.com:3000/config")?.port).toBe(3000);
   expect(placeOf("not an address")).toBeUndefined();
+});
+
+test("the den at home alone doesn't prove the way to a main den that was there before", () => {
+  let now = 0;
+  const line = new MainLine(() => now);
+  const state = {
+    ...{ addresses: ["https://den.example.com"] },
+    ...{ given: "https://den.example.com", machineId: "garage" },
+    ...{ denKey: "k", keys: { publicKey: "p", privateKey: "s" } },
+    home: { url: "https://home.den.example.com", denKey: "h" },
+  };
+  const places = () => densToReach(state, line.isNeeded());
+  // It has been away for long, and the network may still have to change.
+  expect(places()).toHaveLength(2);
+  line.changed(true);
+  expect(places()).toEqual(["https://den.example.com"]);
+  // The change of the network itself has cut the line.
+  line.changed(false);
+  now += 2 * 60_000;
+  expect(places()).toEqual(["https://den.example.com"]);
+  now += 10 * 60_000;
+  expect(places()).toHaveLength(2);
 });

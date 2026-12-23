@@ -24,6 +24,8 @@ export type DenEvent = { event: string; data: string };
 const timing = {
   /** For a den that says nothing at all. */
   answerMs: 15_000,
+  /** Nobody should leave the main den for a slow moment. */
+  healthMs: 5000,
   /** Some answers come from a machine that has to ask Git first. */
   replyMs: 130_000,
   /** The den says something every 20 seconds. */
@@ -37,6 +39,18 @@ export class DenClient {
     readonly address: string,
     private readonly key: string,
   ) {}
+
+  /** Whether a den answers there at all, without waiting for long. */
+  async answers(): Promise<boolean> {
+    return await fetch(`${this.address}/api/health`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(timing.healthMs),
+    }).then(
+      async (response) =>
+        Object(await response.json().catch(() => undefined)).ok === true,
+      () => false,
+    );
+  }
 
   get<T>(path: string, query: Record<string, string> = {}): Promise<T> {
     const search = new URLSearchParams(query).toString();

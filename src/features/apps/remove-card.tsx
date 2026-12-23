@@ -10,6 +10,9 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
+import { TextLink } from "@/web/components/text-link.tsx";
+import { useDen } from "@/web/live.ts";
+import { machinePath } from "@/web/paths.ts";
 import { useAppChange } from "./actions.ts";
 
 type Choices = { keepData: boolean; keepInGit: boolean };
@@ -17,11 +20,26 @@ type Choices = { keepData: boolean; keepInGit: boolean };
 /** Takes an app off its machine and out of Git. One that is only in Git can go from there. */
 export function RemoveCard({ app, machine }: { app: App; machine: string }) {
   const { disabled } = useAppChange(app);
+  const dens = useDen("dens");
   const { id, name, installed, canRemove } = app;
   const [isAsking, setAsking] = useState(false);
   const isInGit = app.settingsInGit !== undefined;
   const isOnlyInGit = !installed && isInGit;
   if (!isOnlyInGit && (!canRemove || !installed)) return null;
+
+  if (dens?.role === "main" && dens.home?.appId === id) {
+    return (
+      <SectionCard title={`Remove from ${machine}`}>
+        <p className="text-muted-foreground">
+          This is the home den. Remove it on{" "}
+          <TextLink href={machinePath(app.machineId)}>
+            the page of {machine}
+          </TextLink>
+          .
+        </p>
+      </SectionCard>
+    );
+  }
 
   async function ask() {
     const query = new URLSearchParams({ id });

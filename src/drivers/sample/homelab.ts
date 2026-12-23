@@ -749,6 +749,15 @@ function apps(): App[] {
     app(garage, "Duplicati", "Files", "Backs up every computer", {
       duplicati: "duplicati/duplicati:2.2.0.1",
     }),
+    app(
+      home,
+      "Home den",
+      "System",
+      "Works at home while the main den is away",
+      {
+        "home-den": "ghcr.io/example/snakeden:1.0.0",
+      },
+    ),
   ];
 }
 

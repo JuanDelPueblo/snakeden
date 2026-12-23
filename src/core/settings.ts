@@ -6,6 +6,7 @@ import {
   readFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { type HomeKey, readHomeKey, tokenOf } from "./home-key.ts";
 import { parseValues } from "./values.ts";
 
 /** Which pretend homelab to show instead of the real one. */
@@ -19,6 +20,8 @@ export type Settings = {
   sessionKey: string;
   dataFolder: string;
   development: boolean;
+  /** Set for a den at home. The main den, without a path, and its key. Everything else comes from there. */
+  home?: { mainUrl: string; key: HomeKey };
   /** When set, everything below it is empty. */
   sample?: SampleKind;
   ntfy?: { url: string; token: string; topics: string[] };
@@ -98,6 +101,14 @@ export function readSettings(
       "DEN_URL must start with https://. Without it, anyone on the way can read the password.",
     );
   }
+  const home = readHome();
+  // The login of the main den is good for the home den too.
+  if (read("MAIN_DEN_URL")) {
+    environment = {
+      ...environment,
+      ...{ DEN_PASSWORD: "x".repeat(32), DEN_SESSION_KEY: "x".repeat(32) },
+    };
+  }
   need("DEN_PASSWORD", "Choose one with at least 12 characters.");
   // Spaces at the ends may be part of it.
   const password = environment.DEN_PASSWORD ?? "";
@@ -127,7 +138,12 @@ export function readSettings(
     sessionKey,
     dataFolder: read("DEN_DATA") ?? "/data",
     development,
+    ...(home && { home, password: "", sessionKey: "" }),
   };
+  if (home) {
+    if (mistakes.length > 0) throw new SettingsError(mistakes);
+    return settings;
+  }
   if (sample) {
     settings.sample = sample;
     // Nothing made up may end up in the database of a real homelab.
@@ -179,6 +195,25 @@ export function readSettings(
   if (mistakes.length > 0) throw new SettingsError(mistakes);
   return settings;
 
+  function readHome(): Settings["home"] {
+    if (!read("MAIN_DEN_URL")) return undefined;
+    const mainUrl = needUrl("MAIN_DEN_URL", "https://den.example.com");
+    const key = readHomeKey(
+      need("HOME_DEN_KEY", "The main den makes it. Add the home den there."),
+    );
+    if (!key && read("HOME_DEN_KEY")) {
+      mistakes.push(
+        "HOME_DEN_KEY isn't complete. Remove the home den in the main den, and add it again.",
+      );
+    }
+    if (isWebAddress(mainUrl) && !isPrivateLine(new URL(mainUrl))) {
+      mistakes.push("MAIN_DEN_URL must start with https://.");
+    }
+    return isWebAddress(mainUrl) && key
+      ? { mainUrl: new URL(mainUrl).origin, key }
+      : undefined;
+  }
+
   function readSecretsFile(): Environment {
     const path = environment.DEN_SECRETS?.trim();
     if (!path) return {};
@@ -219,7 +254,7 @@ export function checkFolders({
   } else {
     // Someone who restores a backup often does it as root. Copies that they keep next to it don't matter.
     const own =
-      /^(snakeden\.sqlite(-wal|-shm|-journal|\.unfinished)?|vapid\.json|den-key\.json|backup)$/;
+      /^(snakeden\.sqlite(-wal|-shm|-journal|\.unfinished)?|vapid\.json|den-key\.json|shared\.json|backup)$/;
     const locked = readdirSync(dataFolder)
       .filter((name) => own.test(name))
       .map((name) => join(dataFolder, name))
@@ -255,8 +290,10 @@ function isWritable(path: string): boolean {
 /** Everything that must never show up in the log. */
 export function secretsOf(settings: Settings): string[] {
   return [
-    settings.password,
-    settings.sessionKey,
+    settings.password || undefined,
+    settings.sessionKey || undefined,
+    settings.home?.key.privateKey,
+    settings.home && tokenOf(settings.home.key),
     settings.ntfy?.token,
     settings.github?.token,
     settings.github?.machinesToken,

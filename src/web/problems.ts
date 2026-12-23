@@ -17,6 +17,7 @@ export function useProblems(): FoundProblem[] {
   const automations = useDen("automations");
   const configSources = useDen("configSources");
   const connections = useDen("connections");
+  const dens = useDen("dens");
   const machines = useDen("machines");
   const operations = useDen("operations");
   const pools = useDen("pools");
@@ -30,6 +31,7 @@ export function useProblems(): FoundProblem[] {
         automations,
         configSources,
         connections,
+        dens,
         machines,
         operations,
         pools,
@@ -42,6 +44,7 @@ export function useProblems(): FoundProblem[] {
       automations,
       configSources,
       connections,
+      dens,
       machines,
       operations,
       pools,

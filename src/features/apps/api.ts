@@ -139,6 +139,13 @@ export function appsApi(den: Den): Api {
         if (typeof keepData !== "boolean" || typeof fromGit !== "boolean") {
           throw new Problem("The request isn't valid. Reload the page.", 400);
         }
+        // Otherwise its machines would go on listening to whoever has its key.
+        if (state.isHomeDen(app)) {
+          throw new Problem(
+            "This is the home den. Remove it on the page of its machine.",
+            409,
+          );
+        }
         const isOnMachine = app.installed !== undefined;
         // One that isn't installed can only go out of Git.
         const canGo = isOnMachine

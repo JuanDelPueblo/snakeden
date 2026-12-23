@@ -624,6 +624,45 @@ export type DenState = {
   operations: Operation[];
   notifications: NotificationCount;
   profile: Profile;
+  dens: Dens;
+};
+
+/** Which den this is, and what it knows about the other one. */
+export type Dens =
+  | {
+      role: "main";
+      home?: HomeDenState;
+      /** The id of the machine that it runs on, once that is known. */
+      ownMachine?: string;
+    }
+  | {
+      role: "home";
+      main: {
+        url: string;
+        answers: boolean;
+        /** When it last answered, as an ISO date. Missing when it never has. */
+        answeredAt?: string;
+      };
+    };
+
+export type HomeDenState = {
+  /** For example "https://home.den.example.com". */
+  url: string;
+  /** "<machine id>/<app name>" */
+  appId: string;
+  machineId: string;
+  connected: boolean;
+  /** ISO date */
+  answeredAt?: string;
+  /**
+   * Set when it has to be added again: it has never answered, or the login of the main den has changed since
+   * then.
+   */
+  addAgain?: "unanswered" | "login-changed";
+  /** Whether its name leads anywhere. Missing while that isn't known. */
+  isFound?: boolean;
+  /** The ids of the machines that it can use. */
+  machines: string[];
 };
 
 /** Who the den belongs to. It has one password, so there is one person. */
