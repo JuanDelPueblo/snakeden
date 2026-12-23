@@ -496,7 +496,11 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
     starts.push(restoreStep(client, target, missing, () => [...failed.keys()]));
   }
 
-  const steps: Step[] = [keyStep(root, key)];
+  // A new installation has none, and the times of backups and automations are in it.
+  const timeZone = await answers.need("SNAKEDEN_TIME_ZONE", {
+    suggestion: timeZoneOf(),
+  });
+  const steps: Step[] = [timeZoneStep(run, timeZone), keyStep(root, key)];
   if (den) {
     const { privateKey } = key;
     const secrets = new RepoSecrets({ run, temporary, machine, privateKey });
