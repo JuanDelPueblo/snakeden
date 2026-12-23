@@ -122,11 +122,14 @@ function AllowCard({ onAllow }: { onAllow: () => Promise<void> }) {
       setWaiting(await send<WaitingComputer>("/api/keys/find", { code }));
     } catch (error) {
       setProblem(messageOf(error));
-      field.current?.focus();
     } finally {
       setPending(false);
     }
   }, []);
+  useEffect(() => {
+    // Both the field and the question that had its place can end up with a problem.
+    if (problem) field.current?.focus();
+  }, [problem]);
   // The computer has shown an address with its code in it.
   useEffect(() => {
     if (given) void find(given);
@@ -145,8 +148,6 @@ function AllowCard({ onAllow }: { onAllow: () => Promise<void> }) {
         onLost={(problem) => {
           finish();
           setProblem(problem);
-          // The field is there after the next drawing.
-          setTimeout(() => field.current?.focus());
         }}
         onEnd={async (isAllowed) => {
           finish();
