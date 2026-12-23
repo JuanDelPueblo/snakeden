@@ -59,7 +59,7 @@ test("a machine says what takes its processor, memory and disks", async ({
   await expect(card.getByText("5 minutes ago", { exact: true })).toHaveCount(2);
   await expect(card.getByText("Highest 90%")).toBeVisible();
   await expect(
-    card.getByText("Between 10% and 90% since 5 minutes ago"),
+    card.getByText("In the last 5 minutes: between 10% and 90%"),
   ).toBeAttached();
   await expect(card.locator("svg").first().locator("polyline")).toHaveCount(2);
 

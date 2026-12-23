@@ -14,19 +14,25 @@ export class PastHour {
     this.minutes.set(minute, busy);
   }
 
-  /** Oldest first, and null where nobody has measured. Undefined when there is nothing. */
-  read():
+  /**
+   * The last hour before `now`, oldest first, and null where nobody has measured. Undefined when there is
+   * nothing. A minute or two that only haven't arrived yet are no gap.
+   */
+  read(now = Date.now()):
     | {
         newest: number;
         processor: (number | null)[];
         memory: (number | null)[];
       }
     | undefined {
-    if (this.minutes.size === 0) return undefined;
-    const newest = Math.max(...this.minutes.keys());
+    const newest = Math.max(
+      ...this.minutes.keys(),
+      Math.floor(now / minuteMs) - 3,
+    );
     for (const minute of this.minutes.keys()) {
       if (minute <= newest - mostMinutes) this.minutes.delete(minute);
     }
+    if (this.minutes.size === 0) return undefined;
     const oldest = Math.min(...this.minutes.keys());
     const all = Array.from({ length: newest - oldest + 1 }, (_, i) =>
       this.minutes.get(oldest + i),

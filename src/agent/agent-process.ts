@@ -487,7 +487,7 @@ export async function runAgent(
       .catch(report("tell how busy the machine is"));
   }
   function tellPast() {
-    const past = averages.past.read();
+    const past = averages.past.read(now());
     if (!past) return;
     const { newest, ...minutes } = past;
     const endedAt = new Date(newest * minuteMs).toISOString();

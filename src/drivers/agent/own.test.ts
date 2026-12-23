@@ -217,27 +217,27 @@ test("tells how busy a machine is, also with an agent that only knows its apps",
 
 test("the last hour stays over a restart of the machine, with a gap", () => {
   const past = new PastHour();
-  const usage = undefined;
+  const minute = Math.floor(Date.now() / 60_000);
   const minutesAgo = (minutes: number) =>
     // The clock of this machine is a day late.
-    new Date(Date.now() - 86_400_000 - minutes * 60_000).toISOString();
+    new Date((minute - minutes) * 60_000 - 86_400_000).toISOString();
+  const now = new Date(Date.now() - 86_400_000).toISOString();
   hearPast(past, {
-    ...{ now: minutesAgo(0), endedAt: minutesAgo(5) },
+    ...{ now, endedAt: minutesAgo(5) },
     ...{ processor: [0.1, null, 0.2], memory: [0.5, null, 0.6] },
   });
-  expect(loadsOf("shed", { usage, past }).pastLoads).toEqual([
-    {
-      machineId: "shed",
-      processor: [0.1, null, 0.2],
-      memory: [0.5, null, 0.6],
-    },
-  ]);
   hearPast(past, {
-    ...{ now: minutesAgo(0), endedAt: minutesAgo(1) },
-    ...{ processor: [0.9], memory: [0.1] },
+    ...{ now, endedAt: minutesAgo(1), processor: [0.9], memory: [0.1] },
   });
-  const [all] = loadsOf("shed", { usage, past }).pastLoads!;
-  expect(all!.processor).toEqual([0.1, null, 0.2, null, null, null, 0.9]);
+  expect(loadsOf("shed", { usage: undefined, past })).toEqual({
+    pastLoads: [
+      {
+        machineId: "shed",
+        processor: [0.1, null, 0.2, null, null, null, 0.9],
+        memory: [0.5, null, 0.6, null, null, null, 0.1],
+      },
+    ],
+  });
 });
 
 test("says what apps and VMs take of a file system", () => {

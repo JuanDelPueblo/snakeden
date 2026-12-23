@@ -18,14 +18,14 @@ export function UsageChart({
   const y = (value: number) => 100 - value * 100;
   const lines = connected([...past, now]);
   const [least, most] = [Math.min(...known), Math.max(...known)];
-  const since =
+  const span =
     minutes >= 60
-      ? "1 hour ago"
-      : `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
+      ? "hour"
+      : `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
   return (
     <div className="mt-2">
       <p className="sr-only">
-        {`Between ${formatPercent(least)} and ${formatPercent(most)} since ${since}`}
+        {`In the last ${span}: between ${formatPercent(least)} and ${formatPercent(most)}`}
       </p>
       <div
         aria-hidden
@@ -84,7 +84,7 @@ export function UsageChart({
           <span>0%</span>
         </span>
         <p className="col-span-2 mt-1.5 flex flex-wrap justify-between gap-x-3 text-[0.8125rem]">
-          <span>{since}</span>
+          <span>{minutes >= 60 ? "1 hour" : span} ago</span>
           <span>Highest {formatPercent(most)}</span>
           <span>Now</span>
         </p>
