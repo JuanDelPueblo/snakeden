@@ -13,7 +13,7 @@ import {
   type Progress,
 } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
-import type { Operation } from "../../core/types.ts";
+import type { App, Operation } from "../../core/types.ts";
 import { type AccessInfo, readAccess } from "./access.ts";
 import {
   isCompose,
@@ -64,8 +64,11 @@ type Wanted = {
   secrets: { name: string; value: string }[];
   /** The id of the other changes that the person has seen. */
   otherChanges?: unknown;
-  /** Called when Git has them, whatever becomes of the app then. */
-  onSaved?: () => void;
+  /**
+   * Called when the app has started with them. Until then, the machine may still go back to the ones from
+   * before.
+   */
+  onInstalled?: () => void;
   /** What Git has already is right too, and the app starts with it. Otherwise that's a mistake. */
   maySame?: true;
 };
@@ -170,10 +173,7 @@ export function appSettings({ state, operations }: Den) {
           );
         }
       }
-      const { otherChanges } = app.settingsInGit ?? {};
-      if (otherChanges && otherChanges.id !== wanted.otherChanges) {
-        throw moreChanges(app.name);
-      }
+      requireSeen(app, wanted);
 
       const values = git.files.find(({ file }) => isValues(file));
       const before = [
@@ -192,6 +192,11 @@ export function appSettings({ state, operations }: Den) {
         changes.push({ file, seen, text });
         if (!values) before.push({ file, version: "", text: "" });
       }
+      // The machine has looked at Git for the secrets, so it may know more by now. What was saved here
+      // before is no surprise, and gets installed along with the rest.
+      const now = findApp(id);
+      requireSeen(now.app, wanted);
+      const { undeployed } = now.git;
       const after = before.map((one) => {
         const change = changes.find(({ file }) => file === one.file);
         if (change && change.seen !== one.version) throw changedInGit();
@@ -226,12 +231,12 @@ export function appSettings({ state, operations }: Den) {
         if (!wanted.maySame) {
           throw new Problem("Git has exactly these settings already.", 409);
         }
-        wanted.onSaved?.();
-        // They were saved, and the app didn't get to start with them. The machine has just looked at Git.
-        const waits = state.findFiles(app)?.undeployed !== undefined;
-        return operations.start(about, (progress) =>
-          driver.changeApp(app.id, waits ? "update" : "restart", progress),
-        );
+        // They were saved, and the app didn't get to start with them.
+        return operations.start(about, async (progress) => {
+          const action = undeployed ? "update" : "restart";
+          await driver.changeApp(app.id, action, progress);
+          wanted.onInstalled?.();
+        });
       }
 
       const images = changedImages(
@@ -243,7 +248,7 @@ export function appSettings({ state, operations }: Den) {
       const install = (progress: Progress): NewVersion => ({
         files: files.map(({ file }) => file),
         images,
-        undeployed: git.undeployed,
+        undeployed,
         settings: {
           contents: Object.fromEntries(
             files.map(({ file, text }) => [file, contentId(text)]),
@@ -262,15 +267,23 @@ export function appSettings({ state, operations }: Den) {
             },
             progress,
           );
-          wanted.onSaved?.();
         },
         arrived: () => git.driver.updateArrived(saved),
       });
-      return operations.start(about, (progress) =>
-        driver.changeApp(app.id, "update", progress, install(progress)),
-      );
+      return operations.start(about, async (progress) => {
+        await driver.changeApp(app.id, "update", progress, install(progress));
+        wanted.onInstalled?.();
+      });
     },
   };
+}
+
+/** Throws when the machine would also install changes that nobody has looked at. */
+function requireSeen(app: App, wanted: Wanted): void {
+  const { otherChanges } = app.settingsInGit ?? {};
+  if (otherChanges && otherChanges.id !== wanted.otherChanges) {
+    throw moreChanges(app.name);
+  }
 }
 
 export function settingsApi(den: Den): Api {

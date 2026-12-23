@@ -184,11 +184,12 @@ export type ConnectionDetails = {
    * Tries new tokens, all of them before any is used, and throws a `Problem` when one can't take the place
    * of the one before. Where the old one is of no use anymore, the driver uses the new one from here on,
    * because nothing could be saved otherwise. The answer has everything that has to be saved then: also
-   * what was in use since an earlier try whose saving didn't work. Without any, it's only about those.
+   * what was in use since an earlier try that didn't end well. Without any, it's only about those.
+   * `installed` is for when a den that starts would use them.
    */
   tryTokens?(
     tokens: NewToken[],
-  ): Promise<{ toSave: NewToken[]; saved: () => void }>;
+  ): Promise<{ toSave: NewToken[]; installed: () => void }>;
 };
 
 export interface Driver {

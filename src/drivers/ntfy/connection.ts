@@ -186,7 +186,7 @@ export function ntfyDetails({
         await check(value, true);
       }
       // Saving doesn't need ntfy, so the old one stays until the restart.
-      return { toSave: tokens, saved() {} };
+      return { toSave: tokens, installed() {} };
     },
   };
 }

@@ -218,7 +218,6 @@ test("a save that fails says so, and works later with nothing new or the same ag
   await system.killAgent();
   await system.until(({ machines }) => !machines[0]!.online, "the machine off");
   const before = await secrets();
-  const both = { [writer]: next, [reader]: nextReader };
   expect(await problemOf(await replace(both))).toContain("doesn't answer");
   expect(await secrets()).toBe(before);
   expect(await unsavedOnPage()).toEqual([writer, reader]);
@@ -248,7 +247,6 @@ test("after a restart in the middle, the same tokens work again", async () => {
   await endBoth();
   await system.killAgent();
   await system.until(({ machines }) => !machines[0]!.online, "the machine off");
-  const both = { [writer]: next, [reader]: nextReader };
   expect(await problemOf(await replace(both))).toContain("doesn't answer");
   await system.stopDen();
   await system.startDen();
@@ -261,10 +259,41 @@ test("after a restart in the middle, the same tokens work again", async () => {
   await until("connected");
 }, 90_000);
 
-test("a restart right after saving loses nothing either", async () => {
+/** Waits until nothing goes on anymore and the den knows its own app again. */
+async function settle(): Promise<void> {
+  await system.until(
+    (all) =>
+      all.machines[0]?.online &&
+      system.app("snakeden")(all) &&
+      !all.operations.some(({ status }) => status === "running") &&
+      findGithub(all)?.state !== "connecting",
+    "the end of what was going on",
+    40_000,
+  );
+}
+/** What "Try again" does, with the changes that the dialog shows. */
+async function tryAgain(tokens: Tokens = {}): Promise<string> {
+  const all = await system.read();
+  const { otherChanges } = system.app("snakeden")(all)?.settingsInGit ?? {};
+  return await endOf(await replace(tokens, { otherChanges: otherChanges?.id }));
+}
+/** A den that starts now has the new tokens and gets through with them. */
+async function expectNewAfterRestart(): Promise<void> {
+  await system.stopDen();
+  await system.startDen();
+  await until("connected");
+  await settle();
+  expect(findGithub(await system.read())?.problem).toBeUndefined();
+  expect(await unsavedOnPage()).toEqual([]);
+  const file = join(system.agentFolder, "secrets/snakeden/.env");
+  expect(readFileSync(file, "utf8")).toContain(next);
+  expect(readFileSync(file, "utf8")).toContain(nextReader);
+}
+const both = { [writer]: next, [reader]: nextReader };
+
+test("a restart of the den right after saving loses nothing", async () => {
   await endBoth();
   const release = system.holdDocker();
-  const both = { [writer]: next, [reader]: nextReader };
   const before = await secrets();
   expect((await replace(both)).status).toBe(200);
   const end = Date.now() + 15_000;
@@ -272,29 +301,45 @@ test("a restart right after saving loses nothing either", async () => {
   await system.stopDen();
   release();
   await system.startDen();
-  await until("failed");
-  await system.until(
-    (all) =>
-      !all.operations.some(({ status }) => status === "running") &&
-      system.app("snakeden")(all),
-    "the end of what was going on",
-  );
-  // The machine can read Git only with the new token, so only then the den hears what it has saved itself.
-  // Until it knows that again, it may ask for another try.
-  let result = await endOf(await replace(both));
-  while (result.includes("has other changes") && Date.now() < end + 15_000) {
-    const app = await system.until(system.app("snakeden"), "the den as an app");
-    const otherChanges = app.settingsInGit?.otherChanges?.id;
-    result = await endOf(await replace({}, { otherChanges }));
+  await settle();
+  // It started before the machine had installed them, or after that.
+  if (findGithub(await system.read())?.state === "failed") {
+    let result = await tryAgain(both);
+    // The den hears of its own change only now, because the machine can read Git again.
+    while (result.includes("has other changes") && Date.now() < end + 15_000) {
+      result = await tryAgain();
+    }
+    expect(result).toBe("succeeded");
   }
-  expect(result).toBe("succeeded");
-  expect(await unsavedOnPage()).toEqual([]);
-  await system.until(
-    (all) => !system.app("snakeden")(all)?.updates,
-    "nothing that waits to be installed",
-  );
-  await until("connected");
+  await expectNewAfterRestart();
 }, 90_000);
+
+/** From before the first step to after the last one. */
+for (const ms of [0, 60, 150, 300, 450, 600, 800, 1000, 1300, 1700]) {
+  test(`the machine goes away ${ms} ms after the start, and trying again is enough`, async () => {
+    await endBoth();
+    const answer = replace(both).then(
+      async (response) => (await response.json()) as { id?: string },
+    );
+    await Bun.sleep(ms);
+    await system.killAgent();
+    const { id: started } = await answer;
+    await system.until(
+      ({ machines }) => !machines[0]!.online,
+      "the machine off",
+    );
+    system.startAgent();
+    await settle();
+    const { operations } = await system.read();
+    // The page never says that all is well before it is.
+    const isDone = operations.some(
+      ({ id, status }) => id === started && status === "succeeded",
+    );
+    expect(await unsavedOnPage()).toEqual(isDone ? [] : [writer, reader]);
+    if (!isDone) expect(await tryAgain()).toBe("succeeded");
+    await expectNewAfterRestart();
+  }, 120_000);
+}
 
 test("other changes in Git go along only after somebody has seen them", async () => {
   const more = { [`${id}/compose.yaml`]: `${compose}      TZ: UTC\n` };
@@ -305,7 +350,6 @@ test("other changes in Git go along only after somebody has seen them", async ()
     "the other changes",
   );
   await endBoth();
-  const both = { [writer]: next, [reader]: nextReader };
   expect(await problemOf(await replace(both))).toContain("has other changes");
   // Nothing is in use, because it was asked first.
   expect(findGithub(await system.read())?.state).toBe("failed");

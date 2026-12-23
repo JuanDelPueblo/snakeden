@@ -46,7 +46,7 @@ export function githubDetails({
   forMachines?: Client;
   /** Only tests change them. */
   hosts?: Hosts;
-  /** What is in use here by name, while Git still has a token that is worth nothing. */
+  /** What is in use here by name, while a den that starts would have a token that is worth nothing. */
   unsaved: Map<string, string>;
   /** Gives the machines another token right now. */
   onNewMachinesToken?: (token: string) => void;
@@ -81,7 +81,7 @@ export function githubDetails({
     [writer, client],
     ...(forMachines ? [[reader, forMachines] as const] : []),
   ]);
-  /** What Git has, by name. A den that starts now would use these. */
+  /** What a den that starts now would use, by name. Git may have others that no machine has installed. */
   const saved = new Map([...own].map(([name, one]) => [name, one.token()]));
   /** Those that were of no use at the last try. */
   let useless = new Set<string>();
@@ -216,7 +216,7 @@ export function githubDetails({
       );
       return {
         toSave,
-        saved() {
+        installed() {
           for (const { name, value } of toSave) {
             saved.set(name, value);
             if (unsaved.get(name) === value) unsaved.delete(name);

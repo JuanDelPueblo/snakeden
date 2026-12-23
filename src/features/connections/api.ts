@@ -28,7 +28,7 @@ type Options = {
         files: [];
         secrets: NewToken[];
         otherChanges: unknown;
-        onSaved: () => void;
+        onInstalled: () => void;
         maySame: true;
       },
     ): Promise<Operation>;
@@ -197,7 +197,7 @@ export const connectionsApi =
           }
           isReplacing = true;
           try {
-            const { toSave, saved } = await tryTokens(tokens);
+            const { toSave, installed } = await tryTokens(tokens);
             // Only now, because nothing can be read from Git after the old token has ended.
             const known = await secrets.secretNames(app.id);
             const unknown = toSave.find(({ name }) => !known.includes(name));
@@ -208,7 +208,7 @@ export const connectionsApi =
               );
             }
             const operation = await secrets.save(app.id, {
-              ...{ files: [], secrets: toSave, onSaved: saved },
+              ...{ files: [], secrets: toSave, onInstalled: installed },
               ...{ otherChanges: body.otherChanges, maySame: true },
             });
             return Response.json(operation);

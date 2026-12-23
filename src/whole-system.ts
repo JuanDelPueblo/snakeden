@@ -71,6 +71,13 @@ export async function wholeSystem(
       }),
       port: port!,
     };
+    /** Like the real one, it starts with the secrets that the machine has given to its app. */
+    const secrets = join(agentFolder, "secrets/snakeden/.env");
+    const given = existsSync(secrets) ? readFileSync(secrets, "utf8") : "";
+    const secret = (name: string) =>
+      new RegExp(`^${name}=["']?([^"'\\n]+)`, "m").exec(given)?.[1];
+    const ownToken = secret("GITHUB_TOKEN") ?? token;
+    const readToken = secret("GITHUB_MACHINES_TOKEN") ?? machinesToken;
     const connect = (database: Database) => {
       const machines = new MachineList();
       const looking = machineCare(
@@ -81,7 +88,7 @@ export async function wholeSystem(
           access: {
             repo: {
               url: `https://github.com/${repo}.git`,
-              ...(machinesToken && { token: machinesToken }),
+              ...(readToken && { token: readToken }),
             },
           },
         },
@@ -100,9 +107,9 @@ export async function wholeSystem(
         drivers: [
           githubDriver(
             {
-              ...{ repo, token, bot: "renovate[bot]" },
+              ...{ repo, token: ownToken, bot: "renovate[bot]" },
               ...{ database, api: github.api, git: github.git },
-              machinesToken,
+              machinesToken: readToken,
               onNewMachinesToken: (token) => looking.care.renewRepoToken(token),
             },
             ...([5, 500] as const),

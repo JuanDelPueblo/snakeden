@@ -27,7 +27,7 @@ export const sampleTokens = () =>
 async function tryTokens(wait: Wait, service: string, tokens: NewToken[]) {
   await wait(900);
   const wrong = tokens.find(({ value }) => isWrong(value));
-  if (!wrong) return { toSave: tokens, saved() {} };
+  if (!wrong) return { toSave: tokens, installed() {} };
   throw new Problem(
     `${service} doesn't accept this ${wrong.name}. Copy it again, or create a new one.`,
     422,
