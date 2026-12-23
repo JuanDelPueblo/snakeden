@@ -317,4 +317,190 @@ for (const isReal of [false, true]) {
       }, 120_000);
     },
   );
+
+  describe.skipIf(!isWanted)(
+    `an image from a folder of the app, ${isReal ? "with a real Docker" : "with a pretended Docker"}`,
+    () => {
+      const recipe = (version: string) => ({
+        [`${appId}/image/Containerfile`]: `FROM scratch
+COPY . /
+ENV PATH=/bin
+RUN ["/bin/busybox", "sh", "-c", "echo building ${version}; busybox mkdir -p /var/log; busybox date > /var/log/time"]
+ENTRYPOINT ["/bin/busybox", "sh", "/program"]
+`,
+        [`${appId}/image/program`]: program.replaceAll("$VERSION", version),
+      });
+      const settings = (updates: "ask" | "auto") => `updates = "${updates}"
+
+[[build]]
+name = "Build it"
+image = "local/${id}"
+folder = "image"
+memory = "512MiB"
+`;
+      let system: WholeSystem;
+      const runs = async () =>
+        system
+          .app(id)(await system.read())!
+          .services[0]!.image.split(":")[1]!;
+      const inGit = () => system.github.file(`${appId}/compose.yaml`);
+      /** Waits until Git names what runs, and answers with its version. */
+      const written = async () => {
+        for (let i = 0; i < 400; i++) {
+          const tag = await runs();
+          if (tag !== "0" && (await inGit()) === compose(tag)) return tag;
+          await Bun.sleep(50);
+        }
+        throw new Error("Git doesn't have the version that runs.");
+      };
+      const build = () => system.change("/api/automations/run", { id: jobId });
+      const log = async () =>
+        (
+          await system.get<AutomationLog>(
+            `/api/automations/log?id=${encodeURIComponent(jobId)}`,
+          )
+        ).lines
+          .map((line) => line.text)
+          .join("\n");
+
+      beforeAll(async () => {
+        if (isReal) removeAll();
+        system = await wholeSystem(
+          { [`${machineId}/machine.toml`]: "" },
+          {
+            environment: isReal ? { REAL_DOCKER: socket } : {},
+            patienceMs: isReal ? 90_000 : 15_000,
+          },
+        );
+        if (isReal) {
+          const bin = join(system.repoFolder(), appId, "image/bin");
+          mkdirSync(bin, { recursive: true });
+          const from = docker("create", "busybox:1.37.0-musl");
+          docker("cp", `${from}:/bin/busybox`, join(bin, "busybox"));
+          docker("rm", from);
+          chmodSync(join(bin, "busybox"), 0o755);
+          for (const name of ["echo", "sleep"]) {
+            copyFileSync(join(bin, "busybox"), join(bin, name));
+          }
+        }
+        await system.github.push("main", {
+          [`${appId}/compose.yaml`]: compose("0"),
+          [`${appId}/app.toml`]: settings("ask"),
+          ...recipe("one"),
+        });
+        await system.join();
+        system.startAgent();
+      }, 120_000);
+      afterAll(async () => {
+        await system?.stop();
+        if (isReal) removeAll();
+      });
+
+      test("the first image gets a version, and Git hears of it without a click", async () => {
+        await system.until(system.app(id), "the app in Git");
+        const { settingsInGit } = system.app(id)(await system.read())!;
+        const done = await system.change("/api/apps/action", {
+          ...{ id: appId, action: "start" },
+          otherChanges: settingsInGit?.otherChanges?.id,
+        });
+        expect(done).toMatchObject({ status: "succeeded" });
+        const tag = await written();
+        expect(tag).toMatch(/^\d{8}\.1$/);
+        expect(done.steps.map(({ title }) => title)).toContain(
+          `Building ${tag}`,
+        );
+        const [newest] = await system.github.log();
+        expect(newest).toBe(
+          `Use the image of Buildtest that was built again: ${tag}`,
+        );
+        const state = await system.read();
+        expect(state.automations).toMatchObject([
+          {
+            ...{ id: jobId, shortName: "Build it" },
+            builds: { newest: tag, folder: "image" },
+          },
+        ]);
+        expect(state.configSources[0]!.changes).toEqual([]);
+        expect(system.app(id)(state)!.updates ?? []).toEqual([]);
+      }, 120_000);
+
+      test("the same files bring no update, and others do", async () => {
+        const tag = await runs();
+        expect(await build()).toMatchObject({ status: "succeeded" });
+        expect(await log()).toContain(
+          `Nothing in the image is new, so ${tag} stays.`,
+        );
+        const before = system.app(id)(await system.read())!;
+        expect(before.updates ?? []).toEqual([]);
+
+        await system.github.push("main", recipe("two"));
+        await system.post("/api/config/check", { id: `agent:${machineId}` });
+        // Nobody has to run it, and only the image comes as something new.
+        const { updates, otherChanges } = await system.until((state) => {
+          const one = system.app(id)(state);
+          return one?.updates?.length === 1 && one;
+        }, "the version of the new files");
+        expect(otherChanges).toBeUndefined();
+        const next = updates![0]!.changes[0]!.to;
+        expect(updates![0]).toMatchObject({
+          ...{ major: false, changes: [{ service: "web", from: tag }] },
+        });
+        expect(await log()).toContain("/program is different");
+        const done = await system.change(
+          "/api/apps/action",
+          await system.update(id, next),
+        );
+        expect(done).toMatchObject({ status: "succeeded" });
+        expect(await runs()).toBe(next);
+        expect(await inGit()).toBe(compose(next));
+
+        const { earlier, installed } = system.app(id)(await system.read())!;
+        const back = await system.change("/api/apps/undo", {
+          ...{ id: appId, earlier: earlier![0]!.id, installed },
+        });
+        expect(back).toMatchObject({ status: "succeeded" });
+        expect(await runs()).toBe(tag);
+        // Git still has the newer one.
+        await system.change("/api/config/apply", await system.applyAll());
+        expect(await runs()).toBe(next);
+      }, 240_000);
+
+      test("an app that updates itself takes a new image without a click", async () => {
+        await system.github.push("main", {
+          [`${appId}/app.toml`]: settings("auto"),
+        });
+        await system.change("/api/config/apply", await system.applyAll());
+        const before = await runs();
+        await system.github.push("main", recipe("three"));
+        await system.post("/api/config/check", { id: `agent:${machineId}` });
+        await system.until((state) => {
+          const image = system.app(id)(state)?.services[0]?.image;
+          return image !== `local/${id}:${before}`;
+        }, "the version that comes by itself");
+        await written();
+      }, 240_000);
+
+      test.skipIf(!isReal)(
+        "an image that is gone comes back as a new one, and Git hears of that too",
+        async () => {
+          const before = await runs();
+          const label = `label=com.docker.compose.project=${id}`;
+          docker("rm", "--force", docker("ps", "-aq", "--filter", label));
+          const images = docker("images", "--quiet", `local/${id}`);
+          docker("image", "rm", "--force", ...new Set(images.split("\n")));
+          await system.until(
+            (state) => system.app(id)(state)?.state === "stopped",
+            "the app without containers",
+          );
+          const done = await system.change("/api/apps/action", {
+            ...{ id: appId, action: "start" },
+          });
+          expect(done).toMatchObject({ status: "succeeded" });
+          const tag = await written();
+          expect(tag).not.toBe(before);
+        },
+        240_000,
+      );
+    },
+  );
 }

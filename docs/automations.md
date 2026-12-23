@@ -21,7 +21,7 @@ Everyone with access to the config repo can read the command, so don't write a p
 
 ### Use another image
 
-Some work needs a program that the app doesn't have, or the app has no shell. Turn on "Use another image" under "More options", and write the image with its version. Each run then gets a new container from that image. It has the folders, networks, secrets, environment and user of the part that you choose, so it finds the data in the same places and can reach the app and its database. It also runs while that part is down. SnakeDen keeps the exact image in `compose.yaml`, and Renovate updates it like any other.
+Some work needs a program that the app doesn't have, or the app has no shell. Turn on "Use another image" under "More options", and write the image with its version. Each run then gets a new container from that image. It has the folders, networks, secrets, environment and user of the part that you choose, so it finds the data in the same places and can reach the app and its database. It also runs while that part is down. SnakeDen keeps the exact image in `compose.yaml`, and finds new versions of it like of any other.
 
 ### Schedules
 
@@ -107,7 +107,21 @@ schedule = "0 4 * * *"
 
 ## Build an image on the machine
 
-Use this for a project without finished images. If you can, let GitHub Actions or another service build the image instead: a small server needs a lot of time for that, and the image is then in a registry when the server is gone. SnakeDen finds its new versions there like those of any other app, also in a private registry. The image only needs a new tag for each release, such as `v1.4.0`.
+Use this for an image that nobody publishes. The machine builds it from one of two places:
+
+- **The repo of a project.** Each new version of the project becomes an image.
+- **A folder of the app in your config repo.** Use this for an image of your own, for example a program without a finished image, installed on top of Debian. The machine builds it again every week, so that it gets new packages.
+
+SnakeDen shows a new image as an update of the app, like any other.
+
+GitHub Actions can build an image too. Which one fits depends on the image:
+
+- **The machine** needs no workflow, no registry and no sign-in, and it takes no minutes from your GitHub account. The build uses memory and processor time next to your apps, and the image is only on this machine.
+- **GitHub Actions** fits a public repo, where it's free, an image that other people or several machines use, or a build that is too large for the machine. The image is in a registry, so a new machine downloads the same one. In a private repo, each build takes minutes from your account, and nothing runs when they're used up. SnakeDen finds new versions in the registry like those of any other app, if each one has a new tag, such as `v1.4.0`.
+
+A GitHub runner on your own server takes no minutes either. To build images, it needs full control of Docker, and that means full control of the machine: a workflow could then read the data and the secrets of every app. A build of SnakeDen can't do that. See [What a build may do](#what-a-build-may-do).
+
+### From the repo of a project
 
 The example builds an app named Notes.
 
@@ -140,19 +154,84 @@ The page of the app shows "Building v1.4.0", and then the app starts. The first 
 
 From then on, the machine looks for a new version every 15 minutes and builds it. Only a higher version counts, or a later commit of the branch. So nothing happens when a project takes a version back. SnakeDen then shows it as an update of the app, like any other. If you accept it, SnakeDen writes the new version into `compose.yaml`, and the machine installs it. With `updates = "auto"`, SnakeDen does that by itself. A version that doesn't work goes back, in Git too, and "Undo" works as well.
 
+### From a folder of the app
+
+The example builds an app named Browser, with Firefox on top of an image of LinuxServer.
+
+1. Put everything that the image needs into a folder of the app, for example `home/browser/image/`. The recipe is a file named `Dockerfile` or `Containerfile`:
+
+   ```dockerfile
+   FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie
+   RUN apt-get update \
+       && apt-get install --yes --no-install-recommends firefox-esr \
+       && rm --recursive /var/lib/apt/lists/*
+   COPY start /defaults/autostart
+   ```
+
+2. Name the folder in `home/browser/app.toml`:
+
+   ```toml
+   [[build]]
+   name = "Build Browser"
+   image = "local/browser"
+   folder = "image"
+   ```
+
+3. Write the version `0` into `home/browser/compose.yaml`. It stands for an image that was never built:
+
+   ```yaml
+   services:
+     browser:
+       image: local/browser:0
+       restart: unless-stopped
+       volumes:
+         - ${APP_DATA}/config:/config
+   ```
+
+4. Commit, and start the app in SnakeDen.
+
+The machine builds the image and starts the app with it. Then SnakeDen writes the version of the image into `compose.yaml`, such as `local/browser:20261224.1`. That's the day of the build in UTC, and a number for several builds on one day.
+
+The machine builds the image again after each commit that changes the folder, and at the time in `schedule`. Without a `schedule`, that's every Sunday at 5:00. Each of these builds downloads the newest base image and runs every step again. A step should therefore install the newest version of a program and not a fixed one, unless you want to raise it yourself.
+
+Only the folder gets into the build. The machine refuses a folder with a file named `secrets.env`, and one with a link that leads out of it. The folder of an app can have 500 files and 20 MB in total.
+
+#### When an image counts as new
+
+After a build, the machine compares the image with the last one. When nothing is new, the image goes away again, and nobody gets an update. "Show log" on the page Automations lists what is new, such as `firefox-esr 140.6.0esr-1 is 140.7.0esr-1 now`.
+
+The machine compares the content, the owner and the rights of all files, and how the image starts. It leaves out what differs after every build:
+
+- The times of files, and the labels of the image
+- Files in `/tmp`, `/run`, `/var/log`, `/var/cache` and folders named `.cache`, `.npm` and `__pycache__`
+- The package lists of `apt`, and the databases of `rpm`, `dnf` and `pacman`
+- Keys and ids that are made at random, such as those in `/etc/ssh` and `/etc/machine-id`
+
+So a build that only changes something there gives no new version. The other way round, a program that is compiled in the Dockerfile can differ after each build, although its code is the same. If you get an update each week without anything new in it, look into the log for the files, and remove them at the end of the step that makes them.
+
+#### On a new machine
+
+An image from a folder can't be built a second time in exactly the same way, because the packages have moved on. When the image that Git names isn't on the machine, for example after you set up a new one from a backup, the machine builds an image of today and starts the app with it. SnakeDen then writes the new version into `compose.yaml`. Nobody has to agree to that, also with `updates = "ask"`, because the old image is gone.
+
+This can bring a newer version of a program than the data in the backup is from. If an app can't deal with that, install a fixed version in the Dockerfile.
+
+As long as the machine is there, it keeps the images that the app can go back to, so "Undo" brings back exactly the image from before.
+
 ### Settings of a build
 
 | Key          | Meaning                                                                                                                                                                                                                                                             |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`       | What the page Automations calls it                                                                                                                                                                                                                                  |
 | `image`      | `local/` and the name of the app. For a second image, add a name of your own, such as `local/notes/worker`.                                                                                                                                                         |
+| `folder`     | The folder of the app to build from, in place of `repo` and `ref`. All of it is the context, so `context` and `token` don't go together with it.                                                                                                                    |
 | `repo`       | The address of the project, with `https://` and without a password. Any Git server works.                                                                                                                                                                           |
 | `ref`        | The name of a branch, or `"newest tag"`. Only tags that are versions count, such as `v1.4.0` or `2.1`, and the highest one is the newest. `v2.0.0-beta` isn't one of them. A date such as `20260131` or `2026-01-31` counts when the project has no other versions. |
-| `dockerfile` | Optional. Its path in the repo. Default `Dockerfile`.                                                                                                                                                                                                               |
-| `context`    | Optional. The folder in the repo to build from. Default the whole repo.                                                                                                                                                                                             |
-| `schedule`   | Optional. When to look for a new version, in place of every 15 minutes                                                                                                                                                                                              |
+| `dockerfile` | Optional. Its path in the repo or the folder. Default `Dockerfile`, or `Containerfile` when only that is there.                                                                                                                                                     |
+| `context`    | Optional, only with `repo`. The folder in the repo to build from. Default the whole repo.                                                                                                                                                                           |
+| `schedule`   | Optional. With `repo`, when to look for a new version, in place of every 15 minutes. With `folder`, when to build again, in place of every Sunday at 5:00.                                                                                                          |
 | `enabled`    | Optional. `false` turns it off, and the machine doesn't look by itself.                                                                                                                                                                                             |
-| `watch`      | Optional. With `false`, the machine only looks when you choose "Run now".                                                                                                                                                                                           |
+| `watch`      | Optional. With `false`, the machine only builds when you choose "Run now".                                                                                                                                                                                          |
+| `memory`     | Optional. The most memory that the build may use, such as `"3GiB"`. See [Memory](#memory).                                                                                                                                                                          |
 | `token`      | Optional. The name of a value in `secrets.env` that opens a private repo                                                                                                                                                                                            |
 | `secrets`    | Optional. Names of values in `secrets.env` that the Dockerfile asks for with `RUN --mount=type=secret,id=NAME`                                                                                                                                                      |
 | `registries` | Optional. Registries whose sign-in the build may use for the images that the Dockerfile begins with, such as `["ghcr.io"]`. Each one needs a `[[registry]]` in [`machine.toml`](config-repo.md#machinetoml).                                                        |
@@ -176,10 +255,24 @@ A build runs code of the project on your machine. Only name projects that you tr
 - The builder itself needs more rights on the machine than an app does. The steps of a Dockerfile don't get them.
 - It can't leave anything for the build of another project. Folders of `RUN --mount=type=cache` are empty at the beginning of each build.
 - It has network, because nearly every build downloads something. Like any app, it can also reach what listens in your home network.
-- It gets half of the memory of the machine, and at most 4 GB. Apps get eight times as much of a busy processor. It ends after 90 minutes, and one build runs at a time.
+- Apps get eight times as much of a busy processor. A build ends after 90 minutes, and one runs at a time. While it runs, nobody can change its app.
 - It needs 4 GB of free space. The two newest images of a build stay, and also those that the app runs or can go back to. What helps the next build, such as downloads, takes 3 GB at most. When no app has a build anymore, the builder goes away with all of that.
 - A build only starts for a repo that the config repo names, and only for its branch or its tags. A fork or a pull request can't start one.
-- Docker never looks for a `local/` image in a registry. If one is missing, for example on a new machine, the machine builds the same version again.
+- Docker never looks for a `local/` image in a registry. If one is missing, for example on a new machine, the machine builds the same version again, or an image of today for one [from a folder](#on-a-new-machine).
+
+### Memory
+
+A build gets half of the memory of the machine, but at least 1 GiB and at most 4 GiB. That's 2 GiB on a machine with 4 GB. If a build needs more, set it in `app.toml`:
+
+```toml
+[[build]]
+name = "Build Notes"
+memory = "3GiB"
+```
+
+The machine keeps an eighth of its memory for the system, and at least 640 MiB. A build never gets more than the rest, whatever `memory` says. On a machine with 4 GB, 3 GiB is possible.
+
+A build that needs more than its limit ends, and nothing else does. When the build and the apps together need more memory than the machine has, Linux moves some of their memory into swap. If that isn't enough either, Linux ends the build first, and no app. A build itself gets no swap, so that all of it is there for the apps. On the system image of SnakeDen, swap is [compressed memory](system-image.md#limits). On another system without swap, apps can get slow while a large build runs, because Linux then reads their files from the disk again and again.
 
 ## Troubleshooting
 
@@ -203,9 +296,13 @@ Check the address in `repo`. For a private repo, create a new token and replace 
 
 Open "Show log" on the page Automations. The last lines say which step of the Dockerfile went wrong. When the project has a new version, the machine tries that one. It tries the same one again only with a `schedule`, and once a day at most. To try it now, choose "Run now".
 
-**A build is stopped without an error in its log**
+**"The build ran out of memory"**
 
-It may have needed more memory than it got, or more than 90 minutes. Build the image with GitHub Actions instead.
+Raise the limit with `memory`. See [Memory](#memory). If the machine can't give the build enough, build the image on another machine or with GitHub Actions.
+
+**"… isn't on this machine anymore, and can't be made exactly the same again"**
+
+Git names an older image from a folder, and the machine has only newer ones. Write the version that the message names into `compose.yaml`.
 
 **"… is the newest version, and its image is here already"**
 

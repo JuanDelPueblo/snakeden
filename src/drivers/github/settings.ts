@@ -391,6 +391,10 @@ export function settingsFiles(
   };
 }
 
+/** Whether a rule of the repository has refused this, and not the rights of the token. */
+export const isByRule = ({ message }: RequestError): boolean =>
+  secretFound.test(message) || rules.test(message);
+
 /** Throws when it's a rule of the repository that has refused this. */
 export function refuseByRule(error: RequestError, branch: string): void {
   if (secretFound.test(error.message)) {

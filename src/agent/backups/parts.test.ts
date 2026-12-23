@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -220,11 +221,13 @@ test("what goes into a folder of somebody else is exactly the same", async () =>
   const odd = Buffer.concat([Buffer.from(`${from}/deep/`), Buffer.from([255])]);
   writeFileSync(odd, "odd", { mode: 0o640 });
   symlinkSync("/etc/passwd", join(from, "link"));
+  linkSync(odd, join(from, "deep/same"));
+  linkSync(odd, join(from, "same"));
   chmodSync(join(from, "deep"), 0o2750);
   utimesSync(join(from, "deep"), 1, 2);
   await copyInto(from, { path: to }, "all");
   const list = (path: string) =>
-    Bun.spawnSync(["find", ".", "-printf", "%P %y %m %U:%G %s %T@ %l\\n"], {
+    Bun.spawnSync(["find", ".", "-printf", "%P %y %m %U:%G %s %n %T@ %l\\n"], {
       cwd: path,
     })
       .stdout.toString()
@@ -233,6 +236,8 @@ test("what goes into a folder of somebody else is exactly the same", async () =>
       .split("\n")
       .sort();
   expect(list(join(to, "all"))).toEqual(list(from));
+  const copy = (name: string) => statSync(join(to, "all", name)).ino;
+  expect(copy("same")).toBe(copy("deep/same"));
   // It never writes to something that is there, nor through a link.
   symlinkSync(join(folder, "outside"), join(to, "trap"));
   await expect(copyInto(odd, { path: to }, "trap")).rejects.toThrow("EEXIST");

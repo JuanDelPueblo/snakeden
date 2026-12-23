@@ -49,6 +49,9 @@ export interface MachineCare {
    */
   expel(id: string): void;
 
+  /** Gives all machines another token for the config repo, at once and until the den ends. */
+  renewRepoToken(token: string): void;
+
   /** The machine that this den runs on, once that has said so. */
   ownMachine(): string | undefined;
   /** What the home den needs to know these machines too. */

@@ -6,18 +6,18 @@ This page explains what is in the system, how to install and update it, how it i
 
 ## What is in it
 
-| Part                 | Choice                                                                                                                |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Base                 | AlmaLinux 10.3 (`almalinux-bootc`), pinned by digest, in the variant for x86-64-v2                                    |
-| ZFS                  | OpenZFS 2.4.5, built from the released source for the kernel of the base                                              |
-| Apps                 | Docker 29 with Compose and Buildx                                                                                     |
-| Virtual machines     | Incus 7.0.2 (long-term support), built from the released source, with QEMU 10.1 and UEFI from AlmaLinux               |
-| Shares               | Samba 4.24 and the NFS server of the kernel. Both are off until a machine has shares.                                 |
-| Network              | Tailscale, and a firewall with one table of nftables rules                                                            |
-| Secrets and backups  | git, sops, age, restic and rclone                                                                                     |
-| Hardware             | smartmontools, NUT for a UPS on USB, and the QEMU guest agent for when the machine itself is a virtual one            |
-| Going back by itself | greenboot, with a check of ZFS, the pools, SSH, the firewall and Docker                                               |
-| SnakeDen             | The program `snakeden`, and `snakeden-agent.service`, which starts `snakeden agent` once the machine has joined a den |
+| Part                 | Choice                                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Base                 | AlmaLinux 10.3 (`almalinux-bootc`), pinned by digest, in the variant for x86-64-v2                                                      |
+| ZFS                  | OpenZFS 2.4.5, built from the released source for the kernel of the base                                                                |
+| Apps                 | Docker 29 with Compose and Buildx                                                                                                       |
+| Virtual machines     | Incus 7.0.2 (long-term support), built from the released source, with QEMU 10.1 and UEFI from AlmaLinux                                 |
+| Shares               | Samba 4.24 and the NFS server of the kernel. Both are off until a machine has shares.                                                   |
+| Network              | Tailscale, and a firewall with one table of nftables rules                                                                              |
+| Secrets and backups  | git, sops, age, restic and rclone                                                                                                       |
+| Hardware             | smartmontools, exfatprogs for disks on USB, NUT for a UPS on USB, and the QEMU guest agent for when the machine itself is a virtual one |
+| Going back by itself | greenboot, with a check of ZFS, the pools, SSH, the firewall and Docker                                                                 |
+| SnakeDen             | The program `snakeden`, and `snakeden-agent.service`, which starts `snakeden agent` once the machine has joined a den                   |
 
 The program can update itself without a restart of the machine. So the image brings it as `/usr/lib/snakeden/snakeden`, and the first start copies it to `/var/lib/snakeden/bin/snakeden`, where it runs from. A newer image leaves that copy alone. `/usr/bin/snakeden` links to it. `/usr/share/snakeden/release` has the name and version of the system, and `/etc/os-release` says the same. `ID_LIKE` there names AlmaLinux and what it comes from.
 
@@ -480,6 +480,7 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 | `broken`       | Going back by itself, from an update without ZFS, one without SSH, one that can't start and one that hangs. What the agent says about such a version                                                                                                                                               |
 | `vms`          | A virtual machine from the clone of a zvol, on a bridge, next to an app and shares, over a restart of the machine, with Docker's rules active for bridges                                                                                                                                          |
 | `shares`       | One folder that an app, SMB and NFS read and write, a wrong password, guests and SMB 1 refused, over a restart and an installation                                                                                                                                                                 |
+| `usb`          | A disk with exFAT on USB that has other files on it: offered and set up from the app, backups and restores, pulled out in the middle of a backup, with errors in its file system, which nothing may change, and full. A disk with NTFS, which is refused and stays as it is                        |
 | `machine`      | What the agent makes of `machine.toml`: users, shares, exports, snapshots, network, virtual machines, an encrypted dataset, a missing pool and a UPS                                                                                                                                               |
 | `new-vm`       | A new virtual machine from the image of Debian, as the app adds it: its user, address and console, a larger disk, an earlier state, and removing it                                                                                                                                                |
 | `truenas-pool` | A pool from an installed TrueNAS 25.10.10, with an encrypted dataset and access lists                                                                                                                                                                                                              |

@@ -74,7 +74,11 @@ export class MachineApps {
   private main: Main | undefined;
   private checkedAt: string | undefined;
   private isStarting = false;
+  /** Ends when the newest access has been taken over. */
+  private taking: Promise<unknown> | undefined;
   private isLooking = false;
+  /** The config repo may have had something new for a build while another look went on. */
+  private isLookDue = false;
   private readonly refreshing = new Queue();
   /** A look at the apps waits for its turn. */
   private isRefreshDue = false;
@@ -139,24 +143,43 @@ export class MachineApps {
     if (access) void this.look();
   }
 
-  /** Takes over how to reach Git and the registry. */
-  async setAccess(message: ConfigAccess): Promise<void> {
-    const { access } = this.options;
-    const result = access.update(message);
-    this.isOtherRepo = result === "other repo";
-    if (result === "changed") await this.use(access.repo()!);
+  /**
+   * Takes over how to reach Git and the registry, once `ready` is over. Whoever asks for a look at Git
+   * from here on gets it with the new access.
+   */
+  async setAccess(
+    message: ConfigAccess,
+    ready: Promise<unknown> = Promise.resolve(),
+  ): Promise<void> {
+    const taking = this.takeOver(message, Promise.all([ready, this.taking]));
+    this.taking = taking.catch(() => {});
+    await taking;
     // The token may be the one that was missing.
     if (!this.isOtherRepo && this.engine) await this.look();
     this.tellSoon();
   }
 
+  private async takeOver(
+    message: ConfigAccess,
+    before: Promise<unknown>,
+  ): Promise<void> {
+    await before;
+    const { access } = this.options;
+    const result = access.update(message);
+    this.isOtherRepo = result === "other repo";
+    if (result === "changed") await this.use(access.repo()!);
+  }
+
   async check(): Promise<void> {
+    // The engine before may have a token that is worth nothing anymore.
+    await this.taking;
     const engine = this.requireEngine();
     try {
       await engine.check();
       await this.refresh();
       this.checkedAt = new Date().toISOString();
       this.gitProblem = undefined;
+      void this.lookAtRepos({ onlyFolders: true });
     } catch (error) {
       this.gitProblem =
         error instanceof AppProblem
@@ -426,11 +449,15 @@ export class MachineApps {
   }
 
   /** Begins the automations whose project has a new version. */
-  private async lookAtRepos(): Promise<void> {
-    if (!this.engine || this.isLooking) return;
+  private async lookAtRepos({ onlyFolders = false } = {}): Promise<void> {
+    if (!this.engine) return;
+    if (this.isLooking) {
+      this.isLookDue ||= onlyFolders;
+      return;
+    }
     this.isLooking = true;
     try {
-      for (const { app, job } of await this.engine.findDue()) {
+      for (const { app, job } of await this.engine.findDue({ onlyFolders })) {
         this.schedules.add(app, job);
       }
       await this.schedules.run(this.apps);
@@ -439,6 +466,9 @@ export class MachineApps {
     } finally {
       this.isLooking = false;
     }
+    if (!this.isLookDue) return;
+    this.isLookDue = false;
+    await this.lookAtRepos({ onlyFolders: true });
   }
 
   /** One after the other, so that the apps and the commit that they are compared with fit together. */

@@ -11,12 +11,14 @@ import {
 import { aboutTokenEnd } from "../../config/token-end.ts";
 import type { Alert } from "../../core/types.ts";
 import { logError } from "../../core/log.ts";
+import { githubHosts } from "../../config/github-token.ts";
 import { readImage } from "../../config/image.ts";
 import { Accepted, type Proposal } from "./accepted.ts";
 import { connect, RequestError, requestProblem, silence } from "./api.ts";
+import { githubDetails, machinesTokenProblem, purpose } from "./connection.ts";
 import { configFolders } from "./folders.ts";
 import { describeReleases, repoOf } from "./notes.ts";
-import { settingsFiles } from "./settings.ts";
+import { isByRule, settingsFiles } from "./settings.ts";
 import {
   describeStep,
   imagesIn,
@@ -30,12 +32,14 @@ export type GithubOptions = {
   /** The one that every machine gets. The den only looks when it ends. */
   machinesToken?: string;
   database: Database;
-  /** Only tests change it. */
+  /** Only tests change them. */
   api?: string;
+  git?: string;
+  /** Gives the machines another token when GitHub doesn't accept the old one anymore. */
+  onNewMachinesToken?: (token: string) => void;
 };
 
-const newTokenTodo =
-  "Then save it in the settings of the app SnakeDen, under Secrets.";
+const newTokenTodo = "Then replace it under Connections in Settings.";
 const tokenInterval = 12 * 60 * 60_000;
 const readInterval = 5 * 60_000;
 const longestWait = 5 * 60_000;
@@ -61,8 +65,9 @@ export function githubDriver(
 ): UpdatesDriver {
   const { repo, api = "https://api.github.com" } = options;
   const client = connect(api, repo, options.token);
-  const forMachines =
-    options.machinesToken && connect(api, repo, options.machinesToken);
+  const forMachines = options.machinesToken
+    ? connect(api, repo, options.machinesToken)
+    : undefined;
   let askedAt = -Infinity;
   const accepted = new Accepted(options.database);
   const settings = settingsFiles(client, repo, accepted, pause);
@@ -89,20 +94,46 @@ export function githubDriver(
       }),
     );
 
-  /** Twice a day is enough, because nothing else is asked with it here. */
-  async function lookAtMachinesToken() {
-    if (!forMachines || performance.now() - askedAt < tokenInterval) return;
+  /** What is wrong with the token of the machines, and since when. */
+  let machinesTrouble: { problem: string; since: string } | undefined;
+  /** Twice a day is enough while it works, because nothing else is asked with it here. */
+  async function lookAtMachinesToken(isDue = false) {
+    const isFresh = performance.now() - askedAt < tokenInterval;
+    if (!forMachines || (isFresh && !machinesTrouble && !isDue)) return;
     askedAt = performance.now();
-    await forMachines.get("").catch((error: unknown) => {
+    let problem: string | undefined;
+    try {
+      await forMachines.get("");
+    } catch (error) {
       if (!(error instanceof RequestError)) throw error;
-      if (error.isLost) askedAt = -Infinity;
-    });
+      // It says nothing about the token.
+      if (error.isLost || error.isRateLimit) {
+        askedAt = -Infinity;
+        return;
+      }
+      problem = machinesTokenProblem(error.status, repo);
+    }
+    const { since = new Date().toISOString() } = machinesTrouble ?? {};
+    machinesTrouble = problem ? { problem, since } : undefined;
+  }
+  /** New tokens that a restart would lose. */
+  const unsaved = new Map<string, string>();
+  /** Only when the den itself gets through. Otherwise that says more. */
+  function connected() {
+    const names = [...unsaved.keys()].join(" and ");
+    const problem =
+      machinesTrouble?.problem ??
+      (names && `${names} ${unsaved.size > 1 ? "aren't" : "isn't"} saved yet.`);
+    return {
+      ...{ state: "connected" as const, ...tokens() },
+      ...(problem && { problem }),
+    };
   }
 
   function tokenEnds() {
     const ends = [
       ["GITHUB_TOKEN", client.tokenEnd()],
-      ["GITHUB_MACHINES_TOKEN", forMachines && forMachines.tokenEnd()],
+      ["GITHUB_MACHINES_TOKEN", forMachines?.tokenEnd()],
     ] as const;
     return ends.flatMap(([name, endsAt]) => (endsAt ? { name, endsAt } : []));
   }
@@ -112,13 +143,25 @@ export function githubDriver(
   };
   /** In the time before a token ends, somebody has to make a new one. */
   function tokenAlerts(): Alert[] {
-    return tokenEnds().flatMap((one) => {
+    const trouble: Alert[] = machinesTrouble
+      ? [
+          {
+            ...{ id: "github/machines", source: "github", level: "warning" },
+            title: "The machines can't read GitHub",
+            text: machinesTrouble.problem,
+            since: machinesTrouble.since,
+          },
+        ]
+      : [];
+    const ends = tokenEnds().flatMap((one) => {
       const found = aboutTokenEnd(one, newTokenTodo, new Date());
       if (!found) return [];
       return { ...found, id: `github/token/${one.name}`, source: "github" };
     });
+    return [...trouble, ...ends];
   }
 
+  /** The connection counts as good when GitHub shows the repository. */
   /** The connection counts as good when GitHub shows the repository. */
   async function read() {
     await client.get("");
@@ -343,7 +386,7 @@ export function githubDriver(
   ) {
     const proposal = offered().get(id);
     if (!proposal || proposal.update.commit !== commit) throw newerVersion();
-    const { update, images = [], app = "an app" } = proposal;
+    const { update, images = [] } = proposal;
     progress.step("Accepting the new version");
     writing.add(id);
     accepted.begin(proposal);
@@ -362,13 +405,9 @@ export function githubDriver(
           409,
         );
       };
-      const versions = update.changes.map(({ to }) => to);
       await settings.changeFiles(
         update.files.map((file) => ({ file, change })),
-        `Update ${app} to ${[...new Set(versions)].join(", ")}`.replace(
-          /\s+/g,
-          " ",
-        ),
+        titleOf(proposal),
       );
     } catch (error) {
       // Without an answer, the file itself tells at the next look.
@@ -381,9 +420,47 @@ export function githubDriver(
     accepted.merged(id);
   }
 
+  /**
+   * For whatever changes the repository. `message` is that of the commit, and says on the page of the
+   * connection what was saved.
+   */
+  async function saving<T>(
+    message: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await work();
+      report({ events: [{ kind: "saved", text: `Saved "${message}"` }] });
+      return result;
+    } catch (error) {
+      const cause = error instanceof Problem ? error.cause : error;
+      const isForbidden =
+        cause instanceof RequestError &&
+        [403, 404].includes(cause.status ?? 0) &&
+        !cause.isRateLimit &&
+        // A rule of the repository has refused it, whatever the token may do.
+        !isByRule(cause);
+      if (isForbidden) {
+        const text = "Couldn't save, because the token isn't allowed to";
+        report({ events: [{ kind: "refused", text }] });
+      }
+      throw requestProblem(error, repo);
+    }
+  }
+
   return {
     id: "github",
-    name: "Updates",
+    name: "GitHub",
+    purpose,
+    details: githubDetails({
+      ...{ repo, client, forMachines, unsaved, readSoon },
+      hosts: { api, git: options.git ?? githubHosts.git },
+      onNewMachinesToken: options.onNewMachinesToken,
+      async lookAtMachinesToken() {
+        await lookAtMachinesToken(true);
+        return machinesTrouble?.problem;
+      },
+    }),
 
     async run(send, signal) {
       report = send;
@@ -398,13 +475,15 @@ export function githubDriver(
           await lookAtMachinesToken();
           if (signal.aborted) return;
           report({
-            connection: { state: "connected", ...tokens() },
+            connection: connected(),
             alerts: tokenAlerts(),
           });
           reportUpdates();
           wait = 5000;
           void followNotes();
         } catch (error) {
+          // Both often end on the same day. Whoever replaces one has to know about the other.
+          await lookAtMachinesToken(client.isRefused()).catch(() => {});
           if (signal.aborted) return;
           report({
             connection: {
@@ -433,11 +512,12 @@ export function githubDriver(
         if (before.update.settings) await checkTakenBack(before);
         return;
       }
+      const offer = offered().get(id);
       try {
-        await write(update, progress);
+        await saving(offer ? titleOf(offer) : "", () =>
+          write(update, progress),
+        );
         forgetOlder(id);
-      } catch (error) {
-        throw requestProblem(error, repo);
       } finally {
         reportUpdates();
       }
@@ -466,10 +546,10 @@ export function githubDriver(
       accepted.rememberFailure(found.update.files, found.images);
       try {
         const { update, images } = found;
-        await settings.takeBack(update.files, images, message);
+        await saving(message, () =>
+          settings.takeBack(update.files, images, message),
+        );
         accepted.remove(id);
-      } catch (error) {
-        throw requestProblem(error, repo);
       } finally {
         reportUpdates();
         readSoon();
@@ -480,24 +560,23 @@ export function githubDriver(
 
     readFiles: (files) => settings.read(files),
 
-    async changeFiles(files, message) {
-      try {
-        await settings.changeFiles(files, message);
-      } catch (error) {
-        throw requestProblem(error, repo);
-      }
-    },
+    changeFiles: (files, message) =>
+      saving(message, () => settings.changeFiles(files, message)),
 
     ...folders,
+    addFolder: (folder) =>
+      saving(folder.message, () => folders.addFolder(folder)),
+    removeFolder: (folder, message, only) =>
+      saving(message, () => folders.removeFolder(folder, message, only)),
 
     async saveSettings(change, progress) {
       try {
-        const id = await settings.save(change, progress);
+        const id = await saving(change.message, () =>
+          settings.save(change, progress),
+        );
         // The text of the whole file can also name another version.
         forgetOlder(id);
         return id;
-      } catch (error) {
-        throw requestProblem(error, repo);
       } finally {
         reportUpdates();
         readSoon();
@@ -520,6 +599,12 @@ export function githubDriver(
       reportUpdates();
     },
   };
+}
+
+/** Of the commit, for example "Update Jellyfin to 10.11.5". A name can come from a label. */
+function titleOf({ update, app = "an app" }: Proposal): string {
+  const versions = new Set(update.changes.map(({ to }) => to));
+  return `Update ${app} to ${[...versions].join(", ")}`.replace(/\s+/g, " ");
 }
 
 /** Why GitHub can't be read. The advice is for when it only doesn't answer. */

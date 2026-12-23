@@ -36,6 +36,7 @@ export async function wholeSystem(
     patienceMs = 15_000,
     pace,
     isPushService,
+    machinesToken,
   }: {
     environment?: Record<string, string>;
     describeImage?: DescribeImage;
@@ -44,6 +45,8 @@ export async function wholeSystem(
     /** How long the den waits for its machines. */
     pace?: Partial<Pace>;
     isPushService?: (endpoint: string) => boolean;
+    /** With one, the machine reads Git over HTTP and has to sign in with it. */
+    machinesToken?: string;
   } = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "whole-"));
@@ -73,31 +76,46 @@ export async function wholeSystem(
       }),
       port: port!,
     };
+    /** Like the real one, it starts with the secrets that the machine has given to its app. */
+    const secrets = join(agentFolder, "secrets/snakeden/.env");
+    const given = existsSync(secrets) ? readFileSync(secrets, "utf8") : "";
+    const secret = (name: string) =>
+      new RegExp(`^${name}=["']?([^"'\\n]+)`, "m").exec(given)?.[1];
+    const ownToken = secret("GITHUB_TOKEN") ?? token;
+    const readToken = secret("GITHUB_MACHINES_TOKEN") ?? machinesToken;
     const connect = (database: Database) => {
       const machines = new MachineList();
-      return {
-        machines,
-        ...machineCare(
-          {
-            ...{ database, dataFolder: join(folder, "den") },
-            ...{ url: settings.url, machines, repo },
-            agentFolder: join(folder, "programs"),
-            access: { repo: { url: `https://github.com/${repo}.git` } },
-          },
-          {
-            pace: {
-              ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
-              // Everything here happens much more often.
-              mostMessages: 2000,
-              ...pace,
+      const looking = machineCare(
+        {
+          ...{ database, dataFolder: join(folder, "den") },
+          ...{ url: settings.url, machines, repo },
+          agentFolder: join(folder, "programs"),
+          access: {
+            repo: {
+              url: `https://github.com/${repo}.git`,
+              ...(readToken && { token: readToken }),
             },
           },
-        ),
+        },
+        {
+          pace: {
+            ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
+            // Everything here happens much more often.
+            mostMessages: 2000,
+            ...pace,
+          },
+        },
+      );
+      return {
+        machines,
+        ...looking,
         drivers: [
           githubDriver(
             {
-              ...{ repo, token },
-              ...{ database, api: github.api },
+              ...{ repo, token: ownToken },
+              ...{ database, api: github.api, git: github.git },
+              machinesToken: readToken,
+              onNewMachinesToken: (token) => looking.care.renewRepoToken(token),
             },
             ...([5, 500] as const),
           ),
@@ -208,6 +226,7 @@ export async function wholeSystem(
         stderr: "pipe",
         env: {
           ...{ ...process.env, REGISTRY_AT: registries.url },
+          ...(machinesToken && { GIT_AT: github.git }),
           ...environment,
         },
       },

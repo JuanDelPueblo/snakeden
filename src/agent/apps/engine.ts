@@ -943,7 +943,9 @@ class Engine implements AppEngine {
     this.keptLogs.save(app, `job-${job}`, lines);
   }
 
-  async findDue(): Promise<{ app: string; job: string }[]> {
+  async findDue({ onlyFolders = false } = {}): Promise<
+    { app: string; job: string }[]
+  > {
     const due: { app: string; job: string }[] = [];
     /** Several apps can wait for the same project. */
     const answers = new Map<string, Promise<string>>();
@@ -954,6 +956,7 @@ class Engine implements AppEngine {
         const { service: job, isOff } = about;
         const source = watchedBy(about);
         if (!source || isOff) continue;
+        if (onlyFolders && !isRecipe(source)) continue;
         const key = `${app} ${job}`;
         try {
           const now = await this.lookAt(app, deployed, job, source, answers);

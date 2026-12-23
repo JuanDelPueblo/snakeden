@@ -5,6 +5,7 @@ import {
   type TopicsDriver,
 } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
+import { ntfySample } from "./connections.ts";
 
 const hour = 60 * 60 * 1000;
 
@@ -22,8 +23,10 @@ export function messagesDriver(
   let followed: string[] = [];
   let tests = 0;
   return {
-    id: "sample-messages",
-    name: "Messages",
+    id: "ntfy",
+    name: "ntfy",
+    purpose: "Messages from your apps",
+    details: ntfySample(wait, () => followed),
     address: "https://ntfy.example.com",
     follow(topics) {
       followed = topics;
@@ -64,6 +67,7 @@ export function messagesDriver(
       if (signal.aborted) return;
       if (kind === "homelab" && followed.includes("doorbell")) {
         receive(visitor());
+        report({ events: [{ text: "Message on doorbell" }] });
       }
       await new Promise((resolve) => signal.addEventListener("abort", resolve));
     },

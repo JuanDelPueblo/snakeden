@@ -128,6 +128,23 @@ function compose(app: App, services: App["services"]): string {
 }
 
 const byHand: Record<string, string> = {
+  SnakeDen: `services:
+  snakeden:
+    image: ghcr.io/example/snakeden:1.0.0
+    restart: unless-stopped
+    environment:
+      DEN_URL: https://den.example.com
+      DEN_PASSWORD: \${DEN_PASSWORD}
+      DEN_SESSION_KEY: \${DEN_SESSION_KEY}
+      GITHUB_REPO: example/homelab
+      GITHUB_TOKEN: \${GITHUB_TOKEN}
+      GITHUB_MACHINES_TOKEN: \${GITHUB_MACHINES_TOKEN}
+      NTFY_URL: https://ntfy.example.com
+      NTFY_TOKEN: \${NTFY_TOKEN}
+    volumes:
+      - ./data:/data
+`,
+
   Jellyfin: `# Films, series and music
 services:
   jellyfin:

@@ -101,8 +101,13 @@ export interface AppEngine {
   ): Promise<AppResult>;
   /** Ends an automation early. Resolves when it's over, also when none runs. */
   stopJob(app: string, job: string): Promise<void>;
-  /** Asks the repos that automations wait for, and answers with those that have something new for one. */
-  findDue(): Promise<{ app: string; job: string }[]>;
+  /**
+   * Asks the repos that automations wait for, and answers with those that have something new for one. With
+   * `onlyFolders`, it asks nobody, and only looks at the folders of builds in what `check` has read.
+   */
+  findDue(options?: {
+    onlyFolders?: boolean;
+  }): Promise<{ app: string; job: string }[]>;
   /**
    * Asks the registries for newer versions of the images in Git. Without `again`, only about those that
    * nobody has asked about for some hours.
