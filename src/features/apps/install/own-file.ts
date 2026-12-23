@@ -1,24 +1,29 @@
 import { posix } from "node:path";
-import { isMap, isPair, isScalar, isSeq, Scalar, visit, YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, Scalar, visit, YAMLMap, YAMLSeq } from "yaml";
 import { isFreeName } from "../../../config/app.ts";
 import { variablesIn } from "../../../config/data.ts";
 import { readImage, whyNotExact } from "../../../config/image.ts";
 import { type DescribeImage, Problem } from "../../../core/drivers.ts";
 import { findMistakes, isSecret, passwordIn } from "../compose-check.ts";
 import {
-  type AnswerMistake,
-  type Change,
-  folderFor,
-  type OwnApp,
-  type Question,
-} from "./shared.ts";
+  isDevice,
+  isFile,
+  isSystem,
+  itemsOf,
+  pairsOf,
+  type Parts,
+  partsOf,
+  plainName,
+  portOf,
+  readEnv,
+  textOf,
+} from "./compose-parts.ts";
+import type { AnswerMistake, Change, OwnApp, Question } from "./shared.ts";
 import type { Secret, Template } from "./template.ts";
 import {
-  addLabels,
   collectionAt,
   escapeDollars,
   isFilled,
-  networksOf,
   parse,
   resolveAliases,
   setEntry,
@@ -84,15 +89,6 @@ export async function readOwnFile(
   return reading.result();
 }
 
-/** Text of a node, whatever kind it is. */
-const textOf = (node: unknown): string | undefined =>
-  isScalar(node) && node.value !== null ? String(node.value) : undefined;
-const itemsOf = (node: unknown): unknown[] => (isSeq(node) ? node.items : []);
-const pairsOf = (node: unknown): [string, unknown][] =>
-  isMap(node)
-    ? node.items.map(({ key, value }) => [textOf(key) ?? "", value])
-    : [];
-
 /** What the file asks for with a variable that nobody has given a value. */
 type Unknown = { name: string };
 type Resolved = { text: string; unknown?: Unknown };
@@ -128,7 +124,6 @@ class Reading {
   /** What the labels for Traefik say, by service. */
   private readonly routes = new Map<string, { host?: string; port?: number }>();
   private readonly listens = new Map<string, number[]>();
-  private readonly images = new Map<string, string>();
   private owner: string | undefined;
   /** The names of passwords that are asked for, by what stands for them in the file. */
   private readonly chosen = new Map<string, string>();
@@ -159,7 +154,10 @@ class Reading {
 
   async read(): Promise<void> {
     this.readTop();
-    for (const { service } of this.services) this.takeEnvFile(service);
+    for (const { service } of this.services) {
+      this.takeEnvFile(service);
+      this.takeOpenSettings(service);
+    }
     if (this.mistakes.length > 0) return;
     this.hideTypedSecrets();
     this.fillVariables();
@@ -173,6 +171,19 @@ class Reading {
     this.takePorts();
     if (this.mistakes.length > 0) return;
     await this.takeImages();
+    this.explainPasswords();
+  }
+
+  /** In an address, many characters would mean something else. */
+  private explainPasswords() {
+    const text = write(this.document);
+    for (const question of this.questions) {
+      const variable = `:\${${question.id.toUpperCase()}}@`;
+      if (question.kind === "password" && text.includes(variable)) {
+        question.hint =
+          "It's part of an address, so use only letters and digits.";
+      }
+    }
   }
 
   result(): OwnFile {
@@ -295,6 +306,24 @@ class Reading {
     }
   }
 
+  /** A setting without a value gets the one from ".env". */
+  private takeOpenSettings(service: YAMLMap) {
+    const node = service.get("environment", true) as unknown;
+    const isGiven = (name: string | undefined): name is string =>
+      name !== undefined && this.env.has(name);
+    if (isMap(node)) {
+      for (const pair of node.items) {
+        const name = textOf(pair.key);
+        const isOpen = pair.value === null || textOf(pair.value) === undefined;
+        if (isOpen && isGiven(name)) pair.value = textNode(`\${${name}}`);
+      }
+    }
+    for (const one of itemsOf(node)) {
+      const name = textOf(one);
+      if (isGiven(name)) setText(one as Scalar, `${name}=\${${name}}`);
+    }
+  }
+
   /** The environment of a service, which is a list or a map in the file. */
   private settingsOf(service: YAMLMap) {
     const node = service.get("environment", true) as unknown;
@@ -361,7 +390,8 @@ class Reading {
     for (const { name, value, set } of settings) {
       const password = passwordIn(value);
       if (!password || password.includes("$")) continue;
-      const kept = this.keep(`${name}_PASSWORD`, decode(password));
+      // As it is in the address, where some characters are written in another way.
+      const kept = this.keep(`${name}_PASSWORD`, password);
       set(value.replace(`:${password}@`, `:\${${kept}}@`));
       hidden.add(name);
     }
@@ -639,6 +669,10 @@ class Reading {
     if (source.includes("{{") || source === "" || /^~|\$/.test(source)) {
       return this.placeOnMachine(unknown ? `\${${unknown}}` : source, target);
     }
+    // Such as a file in /etc, which is another one on each machine.
+    if (/^\/(etc|root|home|opt|srv)\//.test(source) && isFile(source, target)) {
+      return this.fileFor(source);
+    }
     if (source.startsWith("/")) {
       const isKept =
         isDevice(source) ||
@@ -775,66 +809,56 @@ class Reading {
   }
 
   private async takeImages() {
-    const fixed: string[] = [];
-    const added: string[] = [];
-    await Promise.all(
-      this.services.map(async ({ name, service }) => {
-        const node = service.get("image", true) as unknown;
-        const image = textOf(node);
-        if (!isScalar(node) || !image) return;
-        const isFloating = whyNotExact(image) !== undefined;
-        let facts;
+    // All at once, but what follows from them in the order of the file.
+    const found = await Promise.all(
+      this.services.map(async ({ service }) => {
+        const image = textOf(service.get("image", true));
         try {
-          facts = await this.options.describe(image);
+          return image && (await this.options.describe(image));
         } catch (error) {
           if (!(error instanceof Problem)) throw error;
-          // An exact version from a private registry is fine. The machine has its password.
-          if (isFloating) this.wrong(error.message);
-          return;
-        }
-        if (isFloating) {
-          setText(node, facts.image);
-          const { name: whole, tag } = readImage(facts.image);
-          fixed.push(`${whole.split("/").at(-1)} ${tag}`);
-        }
-        this.images.set(name, facts.image);
-        if (!this.listens.has(name)) {
-          const ports = facts.ports.flatMap((port) => {
-            const [, number] = /^(\d+)(\/tcp)?$/.exec(port) ?? [];
-            return number ? [Number(number)] : [];
-          });
-          if (ports.length > 0) this.listens.set(name, ports);
-        }
-        const user = textOf(service.get("user", true)) ?? facts.user ?? "";
-        const [, uid, gid = uid] = /^(\d+)(?::(\d+))?$/.exec(user) ?? [];
-        if (uid && uid !== "0") this.owner ??= `${uid}:${gid}`;
-
-        const clean = (path: string) => path.replace(/(.)\/+$/, "$1");
-        const targets = [
-          ...itemsOf(service.get("volumes", true)).map(
-            (one) => partsOf(one)?.target ?? "",
-          ),
-          ...[service.get("tmpfs", true) as unknown]
-            .flatMap((one) => (isSeq(one) ? one.items : [one]))
-            .map((one) => (textOf(one) ?? "").split(":")[0]!),
-        ].map(clean);
-        for (const path of facts.volumes.map(clean)) {
-          if (!path.startsWith("/") || targets.includes(path)) continue;
-          const source = this.folderFor(
-            `${name} ${path}`,
-            `${name}-${posix.basename(path)}`,
-          );
-          const list = collectionAt(service, "volumes", () =>
-            this.document.createNode([]),
-          );
-          if (isSeq(list)) list.add(textNode(`${source}:${path}`));
-          added.push(`${path} of ${name}`);
+          return error;
         }
       }),
     );
+    const fixed: string[] = [];
+    const added: string[] = [];
+    for (const [i, { name, service }] of this.services.entries()) {
+      const facts = found[i];
+      const node = service.get("image", true) as unknown;
+      if (!facts || !isScalar(node)) continue;
+      const isFloating = whyNotExact(String(node.value)) !== undefined;
+      if (facts instanceof Problem) {
+        // An exact version from a private registry is fine. The machine has its password.
+        if (isFloating) this.wrong(facts.message);
+        continue;
+      }
+      if (isFloating) {
+        setText(node, facts.image);
+        const { name: whole, tag } = readImage(facts.image);
+        fixed.push(`${whole.split("/").at(-1)} ${tag}`);
+      }
+      if (!this.listens.has(name)) {
+        const ports = facts.ports.flatMap((port) => {
+          const [, number] = /^(\d+)(\/tcp)?$/.exec(port) ?? [];
+          return number ? [Number(number)] : [];
+        });
+        if (ports.length > 0) this.listens.set(name, ports);
+      }
+      const user = textOf(service.get("user", true)) ?? facts.user ?? "";
+      const [, uid, gid = uid] = /^(\d+)(?::(\d+))?$/.exec(user) ?? [];
+      if (uid && uid !== "0") this.owner ??= `${uid}:${gid}`;
+      for (const path of this.looseFolders(service, facts.volumes)) {
+        const wanted = `${name}-${posix.basename(path)}`;
+        const source = this.folderFor(`${name} ${path}`, wanted);
+        const list = collectionAt(service, "volumes", () => new YAMLSeq());
+        if (isSeq(list)) list.add(textNode(`${source}:${path}`));
+        added.push(`${path} of ${name}`);
+      }
+    }
     if (fixed.length > 0) {
       this.change(
-        `Each image stays at the version of today: ${fixed.sort().join(", ")}.`,
+        `Each image stays at the version of today: ${fixed.join(", ")}.`,
         "Otherwise nobody could go back to it when a new one doesn't work.",
       );
     }
@@ -845,6 +869,23 @@ class Reading {
       );
     }
   }
+
+  /** Folders that an image keeps data in, and that the file says nothing about. */
+  private looseFolders(service: YAMLMap, volumes: string[]): string[] {
+    const clean = (path: string) => path.replace(/(.)\/+$/, "$1");
+    const tmpfs = service.get("tmpfs", true) as unknown;
+    const targets = [
+      ...itemsOf(service.get("volumes", true)).map(
+        (one) => partsOf(one)?.target ?? "",
+      ),
+      ...(isSeq(tmpfs) ? tmpfs.items : [tmpfs]).map(
+        (one) => (textOf(one) ?? "").split(":")[0]!,
+      ),
+    ].map(clean);
+    return volumes
+      .map(clean)
+      .filter((path) => path.startsWith("/") && !targets.includes(path));
+  }
 }
 
 /** The names that the agent has a value for. */
@@ -853,126 +894,6 @@ const ownVariables = ["TZ"];
 /** `$$`, `$NAME` and `${NAME:-value}`, also with another variable in the value. */
 const variable =
   /\$(?:\$|([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(?:(:?[-+?])((?:[^{}]|\{[^{}]*\})*))?\})/g;
-
-type Parts = {
-  type: "volume" | "bind";
-  source?: string;
-  target: string;
-  /** What stands behind the target, such as "ro". */
-  options: string[];
-};
-
-/** Undefined for what isn't a folder on a disk. */
-function partsOf(entry: unknown): Parts | undefined {
-  if (isScalar(entry)) {
-    // A colon can also be in a variable, as in "${NAME:-value}".
-    const pieces =
-      String(entry.value).match(/(?:\$\{[^}]*\}|\{\{\w+\}\}|[^:])+/g) ?? [];
-    if (pieces.length < 2) {
-      return { type: "volume", target: pieces[0] ?? "", options: [] };
-    }
-    const [source = "", target = "", options = ""] = pieces;
-    return {
-      type: /^[./~$]|^\{\{/.test(source) ? "bind" : "volume",
-      ...{ source, target, options: options.split(",").filter(Boolean) },
-    };
-  }
-  if (!isMap(entry)) return undefined;
-  const type = textOf(entry.get("type", true));
-  if (type !== "volume" && type !== "bind") return undefined;
-  const source = textOf(entry.get("source", true) ?? entry.get("src", true));
-  const target = entry.get("target", true) ?? entry.get("dst", true);
-  return {
-    type,
-    ...(source !== undefined && { source }),
-    ...{ target: textOf(target) ?? "", options: [] },
-  };
-}
-
-/** Whether a mount is one file and not a folder, as far as the names tell. */
-function isFile(source: string, target: string): boolean {
-  const ending = /\.[a-z][a-z0-9]{0,9}$/i;
-  const [end] = ending.exec(source) ?? [];
-  return (
-    end !== undefined &&
-    !/\.d$/.test(end) &&
-    end.toLowerCase() === ending.exec(target)?.[0].toLowerCase()
-  );
-}
-
-const isDevice = (path: string) => /^\/dev\//.test(path);
-/** What an app here needs a permission for. The checks say which. */
-const isSystem = (path: string) =>
-  /^\/($|(boot|etc|proc|root|run|sys|usr|var)(\/|$))/.test(path);
-
-/** Where a port leads to, and whether the file says where it is on the machine. */
-export function portOf(entry: unknown): {
-  container?: number;
-  protocol: string;
-  /** The port of the machine. */
-  published?: string;
-} {
-  if (isMap(entry)) {
-    const container = Number(textOf(entry.get("target", true)));
-    const protocol = textOf(entry.get("protocol", true)) ?? "tcp";
-    return {
-      ...(container > 0 && { container }),
-      protocol,
-      ...(entry.has("published") && {
-        published: textOf(entry.get("published", true)),
-      }),
-    };
-  }
-  const text = textOf(entry) ?? "";
-  const [, place, number, protocol = "tcp"] =
-    /^(.*:)?(\d+)(?:\/(\w+))?$/.exec(text) ?? [];
-  return {
-    ...(number && { container: Number(number) }),
-    protocol: protocol.toLowerCase(),
-    ...(place && { published: place.slice(0, -1).split(":").at(-1) }),
-  };
-}
-
-/** Reads a ".env" as Compose does: with quotes, comments and other variables in it. */
-export function readEnv(text: string): Map<string, string> {
-  const values = new Map<string, string>();
-  for (const line of text.split(/\r?\n/)) {
-    const [, name, raw = ""] =
-      /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s?(.*)$/.exec(line) ?? [];
-    if (!name) continue;
-    const quoted = /^\s*(["'])(.*?)\1\s*(#.*)?$/.exec(raw);
-    const value = quoted ? quoted[2]! : raw.replace(/\s+#.*$|^#.*$/, "").trim();
-    const isLiteral = quoted?.[1] === "'";
-    values.set(
-      name,
-      isLiteral
-        ? value
-        : value.replace(
-            /\$(?:\{(\w+)\}|([A-Za-z_]\w*))/g,
-            (whole, braced?: string, plain?: string) =>
-              values.get((braced ?? plain)!) ?? whole,
-          ),
-    );
-  }
-  return values;
-}
-
-function plainName(text: string): string {
-  const name = text
-    .replace(/[^\w.-]+/g, "-")
-    .replace(/^[^a-z0-9]+/i, "")
-    .replace(/[^a-z0-9]+$/i, "")
-    .slice(0, 60);
-  return name || "data";
-}
-
-function decode(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
-}
 
 const mostNamed = 5;
 /** Long lists say nothing. */
@@ -987,68 +908,3 @@ const valuesOf = (names: string[]) =>
 
 const readable = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1).replace(/[-_]+/g, " ");
-
-/**
- * Makes the service that people open reachable for Traefik, and says how the app appears. Its port goes
- * away, because nobody needs it anymore.
- */
-export function exposeOwn(
-  compose: string,
-  { name, opens }: { name: string; opens?: Template["opens"] },
-): { compose: string; isInHostNetwork: boolean; changes: Change[] } {
-  const document = parse(compose);
-  const root = document.contents as unknown as YAMLMap;
-  const services = root.get("services", true) as unknown as YAMLMap;
-  const changes: Change[] = [];
-  const target = (opens?.service ?? textOf(services.items[0]?.key)) as string;
-  const service = services.get(target, true) as unknown as YAMLMap;
-  const isInHostNetwork = textOf(service.get("network_mode", true)) === "host";
-
-  const labels = service.get("labels", true) as unknown;
-  const hasName = [
-    ...pairsOf(labels).map(([key]) => key),
-    ...itemsOf(labels).map((one) => textOf(one) ?? ""),
-  ].some((one) => one.startsWith("homepage.name"));
-  if (!hasName) {
-    addLabels(service, {
-      "homepage.name": name,
-      // Most apps have a picture with their name there. The others get a letter.
-      "homepage.icon": `${folderFor(name)}.png`,
-    });
-  }
-  if (!opens || isInHostNetwork) {
-    return { compose: write(document), isInHostNetwork, changes };
-  }
-
-  const ports = service.get("ports", true) as unknown;
-  if (isSeq(ports)) {
-    const closed: string[] = [];
-    ports.items = ports.items.filter((entry) => {
-      const { container, protocol, published } = portOf(entry);
-      if (container !== opens.port || protocol !== "tcp") return true;
-      closed.push(published ?? String(container));
-      return false;
-    });
-    if (closed.length > 0) {
-      changes.push({
-        what: `The machine doesn't open port ${closed.join(", ")}.`,
-        why: "People open the app at its address instead.",
-      });
-    }
-    if (ports.items.length === 0) service.delete("ports");
-  }
-  const own = networksOf(service);
-  setEntry(own, "proxy", new Scalar(null));
-  const isPlain = own.items.every(
-    (one) => isPair(one) && isScalar(one.value) && one.value.value === null,
-  );
-  if (isPlain) {
-    const list = document.createNode(own.items.map(({ key }) => textOf(key)));
-    service.set("networks", list);
-  } else service.set("networks", own);
-  const networks = collectionAt(root, "networks", () => new YAMLMap());
-  const shared = new YAMLMap();
-  setEntry(shared, "external", new Scalar("true"));
-  if (isMap(networks)) setEntry(networks, "proxy", shared);
-  return { compose: write(document), isInHostNetwork, changes };
-}

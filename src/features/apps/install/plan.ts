@@ -26,7 +26,7 @@ import { type Files, isName } from "../../../config/files.ts";
 import { readImage } from "../../../config/image.ts";
 import { portText } from "../../../config/ports.ts";
 import { readSopsRules, recipientsFor } from "../../../config/sops.ts";
-import { exposeOwn } from "./own-file.ts";
+import { exposeOwn } from "./expose.ts";
 import {
   type AnswerMistake,
   type Change,

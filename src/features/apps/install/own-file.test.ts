@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import type { ImageFacts } from "../../../core/drivers.ts";
 import { Problem } from "../../../core/drivers.ts";
-import { exposeOwn, type OwnFile, readEnv, readOwnFile } from "./own-file.ts";
+import { readEnv } from "./compose-parts.ts";
+import { exposeOwn } from "./expose.ts";
+import { type OwnFile, readOwnFile } from "./own-file.ts";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const about: Record<string, Partial<ImageFacts>> = {
@@ -158,7 +160,7 @@ test("passwords leave the file, wherever they are in it", async () => {
     ["DB_PASSWORD", "hunter2"],
     ["APP_KEY", "it's $5"],
     ["SECRET", "a: b #c"],
-    ["OTHER_URL_PASSWORD", "s@cret"],
+    ["OTHER_URL_PASSWORD", "s%40cret"],
   ]);
   expect(template.compose).not.toContain("hunter2");
   expect(template.compose).not.toContain("cret@");
@@ -406,4 +408,40 @@ test("the app is called as people know it, and databases aren't what they open",
   expect(await nameFor("ghcr.io/server:1.0", "notes")).toBe("Notes");
   const named = await accept(`name: photos\n${service("")}`);
   expect(named.template.name).toBe("Photos");
+});
+
+test("a password in an address says which characters fit", async () => {
+  const { template } = await accept(
+    service('environment: ["URL=pg://app:${DB_PASS}@db", "KEY=${API_KEY}"]'),
+  );
+  expect(template.questions.map(({ id, hint }) => [id, hint])).toEqual([
+    ["DB_PASS", "It's part of an address, so use only letters and digits."],
+    ["API_KEY", undefined],
+  ]);
+});
+
+test("a setting without a value gets the one from .env", async () => {
+  const { template } = await accept(
+    service("environment: [A, B, TZ]"),
+    "A=1\nTZ=Europe/Rome",
+  );
+  expect(template.compose).toBe(service('environment: [A=1, B, "TZ=${TZ}"]'));
+});
+
+test("folders of the system stay, so that the checks can judge them", async () => {
+  const { template } = await accept(
+    service(`volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
+  - /etc/machine-id:/etc/machine-id:ro
+  - /etc/app/app.yml:/app.yml
+  - /var/data/app:/data
+devices: ["/dev/dri:/dev/dri"]`),
+  );
+  expect(template.compose).toContain("- /var/run/docker.sock:");
+  expect(template.compose).toContain("- /etc/machine-id:");
+  expect(template.compose).toContain("./files/app.yml:/app.yml:ro");
+  expect(template.questions.map(({ label }) => label)).toEqual([
+    "What is in app.yml",
+    "Folder for /data",
+  ]);
 });
