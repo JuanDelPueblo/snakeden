@@ -25,7 +25,10 @@ export function ChangesCard({
   onGoToMistake,
 }: {
   app: App;
-  review: Review;
+  review: Review & {
+    /** The names of the secrets that get a new value. */
+    secrets: string[];
+  };
   /** A change of this app that runs now. */
   operation?: Operation;
   /** Why the last try failed. */
@@ -35,7 +38,7 @@ export function ChangesCard({
   onSave: () => void;
   onGoToMistake: (mistake: Mistake) => void;
 }) {
-  const { changed, mistakes, missing, exposed, left } = review;
+  const { changed, mistakes, missing, exposed, left, secrets } = review;
   const lines = useMemo(
     () =>
       changed.flatMap(({ path, before, after }) => [
@@ -49,6 +52,7 @@ export function ChangesCard({
   const accepted = (app.updates ?? []).filter(
     (update) => update.accepted && !update.settings,
   );
+  const isNew = lines.length > 0 || secrets.length > 0;
   const isWrong = missing.length > 0 || mistakes.length > 0;
 
   if (operation) {
@@ -93,10 +97,17 @@ export function ChangesCard({
             {mistake.text}
           </ProblemNote>
         ))}
-        {lines.length === 0 ? (
-          !isWrong && <p className="text-muted-foreground">No changes yet</p>
-        ) : (
+        {!isNew && !isWrong && (
+          <p className="text-muted-foreground">No changes yet</p>
+        )}
+        {lines.length > 0 && (
           <DiffView lines={lines} columns={["Before", "After"]} />
+        )}
+        {secrets.length > 0 && (
+          <p>
+            {secrets.length === 1 ? "New value" : "New values"} for{" "}
+            {joinNames(secrets)}
+          </p>
         )}
         {exposed.length > 0 && (
           <ProblemNote>
@@ -109,7 +120,7 @@ export function ChangesCard({
             {left.length === 1 ? "folder" : "folders"}.
           </ProblemNote>
         )}
-        {lines.length > 0 &&
+        {isNew &&
           accepted.map((update) => (
             <ProblemNote
               key={update.id}
@@ -119,10 +130,10 @@ export function ChangesCard({
               <Versions update={update} />
             </ProblemNote>
           ))}
-        {lines.length > 0 && otherChanges && (
+        {isNew && otherChanges && (
           <OtherChangesNote changes={otherChanges} className="" />
         )}
-        {lines.length > 0 && (
+        {isNew && (
           <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3 border-t pt-4">
             <p className="min-w-0 grow basis-48 text-muted-foreground">
               {blocked ??

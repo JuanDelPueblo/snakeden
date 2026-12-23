@@ -16,7 +16,7 @@ type Entry = {
  * What the event daemon of ZFS and smartd have written to the journal since the last time. They see
  * things the moment they happen, such as a disk that is gone for a second.
  */
-export async function readNews(run: Run, memory: Memory): Promise<News[]> {
+export async function readNews(run: Run, memory: Memory): Promise<Fresh> {
   const { cursor } = memory.read();
   const { code, out } = await run(
     [
@@ -28,17 +28,55 @@ export async function readNews(run: Run, memory: Memory): Promise<News[]> {
   );
   if (code !== 0) {
     // The journal was deleted, and doesn't know the place any more.
-    if (cursor) memory.update({ cursor: undefined });
-    return [];
+    return { news: [], cursor: undefined };
   }
   const entries = lines(out).map((line) => JSON.parse(line) as Entry);
-  const last = entries.at(-1)?.__CURSOR;
-  if (last && last !== cursor) memory.update({ cursor: last });
   const news = entries.flatMap((entry) => translate(entry) ?? []);
   // Damage in one place is reported for every block.
-  return [
-    ...new Map(news.map((one) => [`${one.name} ${one.text}`, one])).values(),
-  ].toReversed();
+  const all = new Map(news.map((one) => [`${one.name} ${one.text}`, one]));
+  return {
+    news: [...all.values()].toReversed(),
+    cursor: entries.at(-1)?.__CURSOR ?? cursor,
+  };
+}
+
+/** What is new, newest first, and the place in the journal to go on from. */
+type Fresh = { news: News[]; cursor: string | undefined };
+
+const mostNews = 100;
+const keptMs = 24 * 60 * 60_000;
+
+/**
+ * Reads what is new, and remembers all of the last day. Both go to the disk together, or a restart could
+ * lose the only sign of a disk that is about to fail.
+ */
+export async function keepNews(
+  run: Run,
+  memory: Memory,
+  now: Date,
+): Promise<News[]> {
+  const { cursor: before, news: old = [] } = memory.read();
+  const { news: fresh, cursor } = await readNews(run, memory);
+  const isSame = (a: News, b: News) => a.name === b.name && a.text === b.text;
+  const news = [...fresh, ...(old as News[])]
+    .filter(({ at }) => Math.abs(now.getTime() - Date.parse(at)) < keptMs)
+    // Something that comes every minute must not push out what was said once.
+    .filter((one, i, all) => all.findIndex((two) => isSame(one, two)) === i)
+    .slice(0, mostNews);
+  if (cursor !== before || news.length !== old.length) {
+    memory.update({ cursor, news });
+  }
+  return news;
+}
+
+/** What was known before the start, so that no alert goes away because the agent begins anew. */
+export function rememberedNews(memory: Memory): News[] {
+  try {
+    return (memory.read().news ?? []) as News[];
+  } catch {
+    // It's damaged, and whoever needs the rest of it says so.
+    return [];
+  }
 }
 
 function translate(entry: Entry): News | undefined {
@@ -69,6 +107,7 @@ function aboutPool(message: string): Found | undefined {
   const say = (text: string, isUrgent = false): Found => ({
     ...{ about: "pool", name, text, isUrgent },
   });
+  const good = (text: string): Found => ({ ...say(text), isGood: true });
   switch (kind) {
     case "checksum":
       return say(`Found damaged data${on}`);
@@ -82,7 +121,7 @@ function aboutPool(message: string): Found | undefined {
     case "io_failure":
       return say("Stopped, because too many disks are gone", true);
     case "statechange":
-      if (state === "ONLINE") return say(`${disk ?? "A disk"} works again`);
+      if (state === "ONLINE") return good(`${disk ?? "A disk"} works again`);
       return state && disk
         ? say(`${disk} doesn't work any more (${state.toLowerCase()})`, true)
         : undefined;
@@ -91,7 +130,7 @@ function aboutPool(message: string): Found | undefined {
     case "resilver_start":
       return say("Began to rebuild a disk");
     case "resilver_finish":
-      return say("Finished rebuilding a disk");
+      return good("Finished rebuilding a disk");
     case "scrub_start":
       return say("Began to check all data");
     case "scrub_finish":

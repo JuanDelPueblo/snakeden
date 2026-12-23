@@ -1,4 +1,4 @@
-import type { Pool } from "@/core/types.ts";
+import type { MachineBackups, Pool, Share } from "@/core/types.ts";
 
 const numbers = ["no", "one", "two", "three"];
 
@@ -28,4 +28,33 @@ export function completeContents({ contents, usage }: Pool): Content[] {
   return rest > usage.usedBytes / 100
     ? [...contents, { label: "Everything else", bytes: rest }]
     : contents;
+}
+
+/** A folder without a name of its own is called like its last part. */
+export const shareName = ({ name, path }: Pick<Share, "name" | "path">) =>
+  name ?? path.split("/").at(-1)!;
+
+const together = new Intl.ListFormat("en-GB", { type: "conjunction" });
+
+/** For example "For sam and ada" or "For sam, read only". */
+export function whoCanOpen({
+  clients,
+  isWritable,
+}: Pick<Share, "clients" | "isWritable">): string {
+  if (clients.length === 0) return "For nobody";
+  return `For ${together.format(clients)}${isWritable ? "" : ", read only"}`;
+}
+
+/** The newest good copy of everything, on the machine that is the furthest behind. */
+export function lastBackup(all: MachineBackups[]): string | undefined {
+  const newest = all
+    .filter(({ targets }) => targets.length > 0)
+    .map(({ targets }) =>
+      targets
+        .flatMap(({ goodAt }) => goodAt ?? [])
+        .toSorted()
+        .at(-1),
+    );
+  if (newest.length === 0 || newest.includes(undefined)) return undefined;
+  return newest.toSorted()[0];
 }

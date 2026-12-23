@@ -89,7 +89,7 @@ test("a dataset is unlocked at the start, with a key that nobody else can read",
   });
   const path = keyPath("tank/private", machine.paths);
   expect((await look())[0]).toBe(
-    `The dataset tank/private is locked. Put its key into ${path} on the machine, readable only for root.`,
+    `The folder tank/private is locked. Put its key into ${path} on the machine, readable only for root.`,
   );
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, "0".repeat(64));
@@ -103,7 +103,7 @@ test("a dataset is unlocked at the start, with a key that nobody else can read",
   machine.reboot();
   machine.calls = [];
   expect((await machine.settings().recover()).done).toEqual([
-    "Unlock the dataset tank/private",
+    "Unlock the folder tank/private",
   ]);
   expect(machine.calls).toEqual([
     "zfs load-key -L file:///data/keys/tank/private.key tank/private",
@@ -179,14 +179,14 @@ test.each(["fails", "is interrupted"])(
       machine.reviveAfterKill();
     }
     expect((await machine.settings().recover()).done).toEqual([
-      "Mount the dataset tank/private",
-      "Mount the dataset tank/private/a",
+      "Open the folder tank/private",
+      "Open the folder tank/private/a",
     ]);
     expect(await look()).toEqual([]);
   },
 );
 
-test("what waits for a person or is below a locked dataset isn't mounted", async () => {
+test("what waits for a person or is below a locked dataset isn't open", async () => {
   machine.addPool("tank", {
     "tank/old": { isMounted: false, canMount: "noauto" },
     "tank/private": { ...locked, keyOf: "tank/private" },
@@ -194,5 +194,5 @@ test("what waits for a person or is below a locked dataset isn't mounted", async
   });
   const found = await look();
   expect(found).toHaveLength(1);
-  expect(found[0]).toContain("The dataset tank/private is locked.");
+  expect(found[0]).toContain("The folder tank/private is locked.");
 });

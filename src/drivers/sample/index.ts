@@ -8,10 +8,13 @@ import {
   type TopicEvent,
   type VmsDriver,
 } from "../../core/drivers.ts";
+import { contentId } from "../../core/content-id.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, Machine } from "../../core/types.ts";
+import { backupsDriver } from "./backups.ts";
+import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
   cleanUpProblem,
@@ -57,6 +60,7 @@ export function sampleHomelab(
     drivers: [
       apps,
       storageDriver(homelab, wait),
+      backupsDriver(homelab, wait, () => apps.publish()),
       ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
@@ -163,6 +167,11 @@ function appsDriver(
           );
         }
         setAppState(app, "running");
+        if (app.startInstalls) {
+          delete app.startInstalls;
+          app.installed = `installed-${Date.now()}`;
+          app.canRemove = true;
+        }
         homelab.alerts = homelab.alerts.filter(
           ({ id }) => !id.endsWith(`/unhealthy/${appId.split("/")[1]}`),
         );
@@ -225,6 +234,75 @@ function appsDriver(
       await run[action]();
     },
 
+    async undoApp(appId, earlier, installed, progress) {
+      const app = findApp(appId);
+      const state = app.earlier?.find(({ id }) => id === earlier);
+      if (!state || app.installed !== installed) {
+        throw new Problem("Another version of this app runs by now.", 409);
+      }
+      const now = app.services.map(({ name, image }) => ({
+        ...{ service: name, image },
+      }));
+      progress.step("Stopping the app");
+      await wait(1000);
+      setAppState(app, "stopped");
+      reportApps();
+      progress.step("Installing the version from that time");
+      await wait(1500);
+      for (const service of app.services) {
+        const before = state.images.find((one) => one.service === service.name);
+        if (before) service.image = before.image;
+      }
+      const at = new Date().toISOString();
+      app.installed = `installed-${at}`;
+      app.earlier = [
+        { id: `earlier-${at}`, at, before: "undo" as const, images: now },
+        ...(app.earlier ?? []),
+      ].slice(0, 5);
+      progress.step("Starting the app");
+      setAppState(app, "starting");
+      reportApps();
+      await wait(1500);
+      setAppState(app, "running");
+      reportApps();
+    },
+
+    async removeApp(appId, { keepData }, progress) {
+      const app = findApp(appId);
+      progress.step("Stopping the app");
+      await wait(1000);
+      setAppState(app, "stopped");
+      reportApps();
+      progress.step("Removing it");
+      await wait(1500);
+      // Git still has it, so it can come back.
+      for (const key of ["installed", "earlier", "canRemove"] as const) {
+        delete app[key];
+      }
+      if (!keepData) delete app.dataBytes;
+      app.startInstalls = true;
+      app.updateAvailable = false;
+      reportApps();
+      if (keepData) {
+        const name = appId.split("/")[1];
+        progress.step(
+          `Its data is in /var/lib/snakeden/removed/${name}-20261222 now.`,
+        );
+      }
+    },
+
+    async sealSecrets(appId, values) {
+      await wait(600);
+      const file = secretsOf(appId);
+      const before = homelab.files.get(appId)?.get(file);
+      const own = values.map(({ name, value }) => [name, value]);
+      return {
+        file,
+        seen: before === undefined ? "" : contentId(before),
+        text: seal(Object.fromEntries(own), before),
+      };
+    },
+
     async *appLogs(appId, lines, signal) {
       const app = findApp(appId);
       const machine = homelab.machines.find(({ id }) => id === app.machineId);
@@ -285,8 +363,9 @@ function appsDriver(
       if (source.commit?.id !== commit) throw newerChanges();
       source.checkedAt = new Date().toISOString();
       for (const change of [...source.changes]) {
+        const { kind, title } = change;
         const verb = { add: "Adding", change: "Changing", remove: "Removing" };
-        progress.step(`${verb[change.kind]} ${change.title}`);
+        progress.step(kind === "machine" ? title : `${verb[kind]} ${title}`);
         await wait(1500);
         source.changes = source.changes.filter((one) => one !== change);
         reportConfig();
@@ -318,7 +397,8 @@ function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
           const change = Math.round(Math.random() * 2 - 1);
           disk.temperatureC = clamp(disk.temperatureC + change, 33, 46);
         }
-        report({ pools: homelab.pools });
+        const { pools, shares, snapshots } = homelab;
+        report({ pools, shares, snapshots });
         await wait(15_000);
       }
     },

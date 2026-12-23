@@ -162,7 +162,9 @@ test("a restart right after the new settings were written keeps them", async () 
   expect(machine.calls.at(-1)).toBe("nmcli connection reload");
   machine.reviveAfterKill();
   machine.reboot();
-  await machine.settings().recover();
+  expect(await machine.settings().recover()).toEqual({
+    ...{ done: ["Change the network"], failed: [] },
+  });
   expect(filesIn("etc")).toHaveLength(2);
   expect(filesIn("etc")).not.toEqual(old);
   expect((await machine.settings().look()).changes).toEqual([]);
@@ -228,7 +230,10 @@ test("VMs are on the bridge again, whether the new settings stay or not", async 
   machine.reviveAfterKill();
   machine.goBackAlone();
   expect(bridge()).toBeUndefined();
-  await machine.settings().recover();
+  const { failed } = await machine.settings().recover();
+  expect(failed).toMatchObject([
+    { topic: "network", title: "Change the network" },
+  ]);
   expect(bridge()).toBe("br0");
 });
 

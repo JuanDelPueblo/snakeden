@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  ArchiveIcon,
   BoxesIcon,
   GitCompareArrowsIcon,
   HardDriveIcon,
@@ -30,6 +31,10 @@ const screens: Record<string, Screen> = {
   "/apps/:machine/:name/settings": () =>
     import("@/features/apps/settings-screen.tsx"),
   "/storage": () => import("@/features/storage/screen.tsx"),
+  "/storage/backups": () => import("@/features/backups/screen.tsx"),
+  "/storage/backups/add": () => import("@/features/backups/add-screen.tsx"),
+  "/storage/backups/restore": () =>
+    import("@/features/backups/restore-screen.tsx"),
   "/vms/:machine?/:name?": () => import("@/features/vms/screen.tsx"),
   "/automations": () => import("@/features/automations/screen.tsx"),
   "/activity/:view?": () => import("@/features/activity/screen.tsx"),
@@ -89,6 +94,13 @@ export const configSection: Section = {
   href: "/config",
   label: "Config changes",
   icon: GitCompareArrowsIcon,
+};
+
+/** The page of the storage leads there. The search does too. */
+export const backupsSection: Section = {
+  href: "/storage/backups",
+  label: "Backups",
+  icon: ArchiveIcon,
 };
 
 /** What a phone's bottom bar has room for. The rest is under "More". */

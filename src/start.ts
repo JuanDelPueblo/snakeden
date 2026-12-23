@@ -9,13 +9,16 @@ import type { Settings } from "./core/settings.ts";
 import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
+import { updateByItself } from "./features/apps/automatic.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
+import { resumeChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
 import { machinesApi } from "./features/machines/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
 import { profileApi } from "./features/profile/api.ts";
+import { backupsApi } from "./features/backups/api.ts";
 import { vmsApi } from "./features/vms/api.ts";
 
 const hour = 60 * 60 * 1000;
@@ -28,6 +31,8 @@ export function start(
     receive: (event: TopicEvent) => void,
   ) => Systems,
   app: App,
+  /** Only tests change these. */
+  forTests: { updates?: Parameters<typeof updateByItself>[2] } = {},
 ): { server: Server<undefined>; stop: () => Promise<void> } {
   const database = openDatabase(settings.dataFolder);
   const backUp = () => {
@@ -55,10 +60,14 @@ export function start(
   const den = startDen({ ...systems, database }, stopping.signal);
   notifications.start(den, topics, stopping.signal);
   care.start(den, stopping.signal);
+  resumeChanges(den);
+  den.operations.interruptRest();
+  updateByItself(den, stopping.signal, forTests.updates);
   const features = [
     appsApi,
     settingsApi,
     vmsApi,
+    backupsApi,
     automationsApi,
     configApi,
     activityApi,

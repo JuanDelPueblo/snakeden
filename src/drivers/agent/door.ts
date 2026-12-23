@@ -67,8 +67,8 @@ type Socket = ServerWebSocket<Visitor>;
 const mostWaiting = 256;
 const mostWaitingOfOne = 4;
 const countMs = 10_000;
-/** Reports, steps and signs of life together stay far below this. */
-const mostMessages = 100;
+/** Reports, steps, logs and signs of life together stay far below this. */
+const mostMessages = 200;
 
 const unknownMachine =
   "SnakeDen doesn't know this machine. Add it again in SnakeDen.";

@@ -1,19 +1,26 @@
-import { expect, test } from "bun:test";
-import { readAnswers, type Sources } from "./answers.ts";
-import { AgentProblem } from "../system.ts";
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AnswerName, Answers, type Sources } from "./answers.ts";
 
-const complete = {
-  SNAKEDEN_DOMAIN: "example.com",
-  SNAKEDEN_CLOUDFLARE_TOKEN: "cloudflare-token",
-  SNAKEDEN_REPO: "example/homelab",
-  SNAKEDEN_REPO_TOKEN: "repo-token",
-  SNAKEDEN_PASSWORD: "a long password ",
-};
-const read = (sources: Partial<Sources> = {}) =>
-  readAnswers({
+const folder = mkdtempSync(join(tmpdir(), "snakeden-answers-"));
+const path = join(folder, "setup.env");
+afterAll(() => rmSync(folder, { recursive: true }));
+beforeEach(() => rmSync(path, { force: true }));
+
+const said: string[] = [];
+const answersOf = (sources: Partial<Sources> = {}) =>
+  new Answers({
     environment: {},
-    hostName: "server.example",
-    hasTailscale: false,
+    path,
+    say: (line) => said.push(line),
     ...sources,
   });
 /** Answers in this order, and remembers the questions. */
@@ -27,117 +34,111 @@ function person(...answers: string[]) {
   };
   return { ask, questions };
 }
-async function mistakeIn(sources: Partial<Sources>): Promise<string> {
+
+test("the environment wins over the file, and the file over what is kept", async () => {
+  const first = answersOf({
+    environment: { SNAKEDEN_DOMAIN: "Example.com" },
+    file: "\uFEFFSNAKEDEN_DOMAIN=file.example.com\r\nSNAKEDEN_MACHINE=Home\r\n",
+  });
+  expect(await first.need("SNAKEDEN_DOMAIN")).toBe("example.com");
+  expect(await first.need("SNAKEDEN_MACHINE")).toBe("Home");
+  const second = answersOf({ file: "SNAKEDEN_MACHINE=Attic" });
+  expect(second.hasKept).toBe(true);
+  expect(await second.need("SNAKEDEN_DOMAIN")).toBe("example.com");
+  expect(await second.need("SNAKEDEN_MACHINE")).toBe("Attic");
+});
+
+test("what is kept is only for root, and goes away at the end", async () => {
+  const answers = answersOf({
+    environment: { SNAKEDEN_PASSWORD: " a long password = " },
+  });
+  await answers.need("SNAKEDEN_PASSWORD");
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(answersOf().find("SNAKEDEN_PASSWORD")).toBe(" a long password = ");
+  answers.forget();
+  expect(existsSync(path)).toBe(false);
+  expect(answersOf().hasKept).toBe(false);
+});
+
+test("everything that is wrong in the file is told at once, but never its text", () => {
+  const file =
+    "# Mine\n\n export SNAKEDEN_KEY=hunter2\nSNAKEDEN_DOMIAN=example.com\nSNAKEDEN_REPO=homelab\n";
+  let problem = "";
   try {
-    await read(sources);
+    answersOf({ file });
   } catch (error) {
-    if (error instanceof AgentProblem) return error.message;
-    throw error;
+    problem = (error as Error).message;
   }
-  return "";
-}
-
-test("the environment wins over the file, and the rest has defaults", async () => {
-  const { SNAKEDEN_PASSWORD: _, ...environment } = complete;
-  const values = await read({
-    environment: { ...environment, SNAKEDEN_DOMAIN: "Example.com" },
-    file: "\uFEFFSNAKEDEN_DOMAIN=file.example.com\r\nSNAKEDEN_LISTEN=tailscale\r\n",
-  });
-  expect(values).toEqual({
-    ...environment,
-    SNAKEDEN_MACHINE: "server.example",
-    SNAKEDEN_LISTEN: "tailscale",
-    // Setup makes one.
-    SNAKEDEN_PASSWORD: "",
-  });
+  expect(problem).toContain("Line 3 of the answers file");
+  expect(problem).toContain("SNAKEDEN_DOMIAN in the answers file isn't");
+  expect(problem).toContain("SNAKEDEN_REPO isn't a repository");
+  expect(problem).not.toContain("hunter2");
 });
 
-test("without a terminal, everything that is wrong or missing is told at once", async () => {
-  const text = await mistakeIn({
-    environment: { SNAKEDEN_DOMAIN: "no domain" },
-    file: "SNAKEDEN_DOMIAN=example.com",
-  });
-  for (const name of [
-    "SNAKEDEN_DOMIAN in the answers file",
-    "SNAKEDEN_DOMAIN isn't",
-    "SNAKEDEN_CLOUDFLARE_TOKEN: ",
-    "SNAKEDEN_REPO: ",
-    "SNAKEDEN_REPO_TOKEN: ",
-  ]) {
-    expect(text).toContain(name);
-  }
-  expect(text).not.toContain("SNAKEDEN_MACHINE");
-  expect(text).not.toContain("SNAKEDEN_PASSWORD");
+test("a person is asked again after a mistake, and Enter takes the suggestion", async () => {
+  const { ask, questions } = person("no domain", "", "example.com", "", "x y");
+  const answers = answersOf({ ask });
+  expect(await answers.need("SNAKEDEN_DOMAIN")).toBe("example.com");
+  expect(said.join("\n")).toContain("That isn't a domain");
+  expect(said.join("\n")).toContain("This needs an answer.");
+  const suggestion = "den.example.com";
+  const address = await answers.need("SNAKEDEN_ADDRESS", { suggestion });
+  expect(address).toBe(suggestion);
+  expect(questions.at(-1)!.text).toEndWith("[den.example.com]:");
+  await answers.need("SNAKEDEN_READ_TOKEN").catch(() => {});
+  expect(questions.at(-1)).toMatchObject({ secret: true });
 });
 
-test.each([
-  "SNAKEDEN_LISTEN = tailscale",
-  " SNAKEDEN_LISTEN=tailscale",
-  "export SNAKEDEN_LISTEN=tailscale",
-  "SNAKEDEN_LISTEN: tailscale",
-])(
-  "a line that can't be read is a mistake and not a default: %j",
-  async (line) => {
-    const file = `# Mine\n\n${line}\n`;
-    const text = await mistakeIn({ environment: complete, file });
-    expect(text).toContain("- Line 3 of the answers file");
-    expect(text).not.toContain("tailscale");
-  },
-);
-
-test("a person is asked for the rest, and again after a mistake", async () => {
-  const { ask, questions } = person(
-    "",
-    "no domain",
-    "example.com",
-    "",
-    "cloudflare-token",
-    "",
-    "example/homelab",
-    "repo-token",
-    "short",
-    "a long password ",
+test("an answer from before that doesn't work anymore is asked for again", async () => {
+  await answersOf({
+    environment: { SNAKEDEN_REPO_TOKEN: "old" },
+  }).need("SNAKEDEN_REPO_TOKEN");
+  const { ask } = person("new");
+  const check = (value: string) =>
+    value === "old" ? "It ran out." : undefined;
+  const answers = answersOf({ ask });
+  expect(await answers.need("SNAKEDEN_REPO_TOKEN", { check })).toBe("new");
+  expect(readFileSync(path, "utf8")).toBe("SNAKEDEN_REPO_TOKEN=new\n");
+  // Without a terminal, the sentence is all there is.
+  rmSync(path);
+  const alone = answersOf({ environment: { SNAKEDEN_REPO_TOKEN: "old" } });
+  await expect(alone.need("SNAKEDEN_REPO_TOKEN", { check })).rejects.toThrow(
+    "It ran out.",
   );
-  expect(await read({ ask })).toEqual({
-    ...complete,
-    SNAKEDEN_MACHINE: "server.example",
-    SNAKEDEN_LISTEN: "everyone",
-  });
-  expect(questions[0]!.text).toEndWith("[server.example]:");
-  expect(questions[2]!.text).toStartWith("That isn't a domain");
-  expect(questions[6]!.text).toStartWith("An answer is needed.");
-  const invisible = questions.map(({ text }) => text.includes("invisible"));
-  expect(invisible).toEqual(questions.map(({ secret }) => secret));
-  expect(invisible.filter(Boolean)).toHaveLength(4);
 });
 
-test("nobody is asked for a password that setup should make", async () => {
-  const environment = { ...complete, SNAKEDEN_PASSWORD: "" };
-  const { ask } = person("", "");
-  expect((await read({ environment, ask })).SNAKEDEN_PASSWORD).toBe("");
-});
-
-test.each([
+test.each<[AnswerName, string]>([
   ["SNAKEDEN_MACHINE", 'Home"server'],
-  ["SNAKEDEN_MACHINE", "Home\nserver"],
   ["SNAKEDEN_MACHINE", "..."],
+  ["SNAKEDEN_MACHINE", "a".repeat(41)],
   ["SNAKEDEN_DOMAIN", "localhost"],
   ["SNAKEDEN_DOMAIN", "https://example.com"],
-  ["SNAKEDEN_DOMAIN", "*.example.com"],
   ["SNAKEDEN_DOMAIN", "192.0.2.1"],
-  ["SNAKEDEN_REPO", "homelab"],
   ["SNAKEDEN_REPO", "example/.."],
   ["SNAKEDEN_REPO", "https://git.example.com/a/b"],
   ["SNAKEDEN_CLOUDFLARE_TOKEN", "two words"],
   ["SNAKEDEN_PASSWORD", "too short"],
-  ["SNAKEDEN_LISTEN", "nobody"],
-])("%s can't be %j", async (name, value) => {
-  const environment = { ...complete, [name]: value };
-  expect(await mistakeIn({ environment })).toContain(`- ${name} `);
+  ["SNAKEDEN_TIME_ZONE", "+02:00"],
+  ["SNAKEDEN_TIME_ZONE", "Europe/Nowhere"],
+  ["SNAKEDEN_KEY", "AGE-SECRET-KEY-1ABC"],
+  ["SNAKEDEN_CHANGE_DNS", "maybe"],
+  ["SNAKEDEN_COMMAND", "curl https://den.example.com"],
+])("%s can't be %j", (name, value) => {
+  expect(() => answersOf({ environment: { [name]: value } })).toThrow(
+    `- ${name} `,
+  );
 });
 
-test("the address of a repository on GitHub is read as its name", async () => {
-  const SNAKEDEN_REPO = "https://github.com/example/homelab.git";
-  const environment = { ...complete, SNAKEDEN_REPO };
-  expect((await read({ environment })).SNAKEDEN_REPO).toBe("example/homelab");
+test.each<[AnswerName, string, string]>([
+  [
+    "SNAKEDEN_REPO",
+    "https://github.com/example/homelab.git",
+    "example/homelab",
+  ],
+  ["SNAKEDEN_ADDRESS", "https://den.example.com", "den.example.com"],
+  ["SNAKEDEN_TIME_ZONE", "europe/berlin", "Europe/Berlin"],
+  ["SNAKEDEN_TIME_ZONE", "UTC", "Etc/UTC"],
+  ["SNAKEDEN_CHANGE_DNS", "Y", "yes"],
+])("%s takes %j", (name, value, read) => {
+  expect(answersOf({ environment: { [name]: value } }).find(name)).toBe(read);
 });

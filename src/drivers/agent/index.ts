@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import type { MachineCare } from "../../core/machine-care.ts";
 import type { MachineList } from "../../core/machine-list.ts";
 import type { MachineDoor } from "../../core/server.ts";
+import type { ConfigAccess } from "../../agent/protocol.ts";
 import { releaseKey } from "../../agent/release-key.ts";
 import type { KeyPair } from "../../agent/seal.ts";
 import { agentCare } from "./care.ts";
 import { machineDoor } from "./door.ts";
 import { denKeys } from "./keys.ts";
+import { admitOwnMachine } from "./own-machine.ts";
 import { type Pace, realPace } from "./pace.ts";
 import { readReleases } from "./releases.ts";
 import { MachineStore } from "./store.ts";
@@ -19,11 +21,14 @@ type Options = {
   machines: MachineList;
   /** Has the script that adds a machine, and the programs for it. */
   agentFolder: string;
+  /** As in `CareOptions`. */
+  repo?: string;
+  access?: ConfigAccess;
 };
 
 /** Looks after the machines, and lets them in. */
 export function machineCare(
-  { database, dataFolder, url, machines, agentFolder }: Options,
+  { database, dataFolder, url, machines, agentFolder, repo, access }: Options,
   /** Only tests change these. */
   forTests: {
     pace?: Partial<Pace>;
@@ -38,6 +43,7 @@ export function machineCare(
   const pace = { ...realPace, ...forTests.pace };
   let keys: KeyPair | undefined;
   const store = new MachineStore(database);
+  admitOwnMachine(dataFolder, store, (forTests.now ?? Date.now)());
   const { care, doorman } = agentCare({
     store,
     keys: () => (keys ??= denKeys(dataFolder, store)),
@@ -45,6 +51,8 @@ export function machineCare(
     machines,
     findRelease: readReleases(agentFolder, forTests.releaseKey ?? releaseKey),
     ownBootId: forTests.ownBootId ?? readBootId(),
+    repo,
+    access,
     pace,
     now: forTests.now ?? Date.now,
   });

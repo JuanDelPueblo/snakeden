@@ -34,4 +34,11 @@ export const realPace = {
   /** A browser waits for these, and its connection ends after two minutes. */
   quickMs: 100 * second,
   leaveMs: minute,
+  /** How long a machine may take to see what GitHub has just accepted. */
+  arrivalMs: 2 * minute,
+  /** How often to ask it until then. */
+  askMs: 2 * second,
 };
+
+/** For a first backup of everything over a slow line, and for a change that nobody knows more about. */
+export const longestMs = 14 * 24 * 60 * 60_000;

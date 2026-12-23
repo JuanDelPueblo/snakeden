@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Job, Request } from "./protocol.ts";
 import { type Machine, Requests, runJob } from "./requests.ts";
+import { NeedsAgreement } from "./machine-backups.ts";
 import { JobStore } from "./store.ts";
 import { AgentProblem, type SystemUpdater } from "./system.ts";
 import { until } from "./test-den.ts";
@@ -17,12 +18,17 @@ let jobs: JobStore;
 let done: string[];
 let updater: SystemUpdater;
 let machine: Machine;
+let held: string[];
+/** Apps whose change waits for the test. */
+let changing: Record<string, PromiseWithResolvers<void>>;
 const stops: (() => Promise<void>)[] = [];
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "agent-jobs-"));
   jobs = new JobStore(folder);
   done = [];
+  held = [];
+  changing = {};
   updater = {
     findUpdates: async () => ({}),
     async install(seen, step) {
@@ -41,6 +47,55 @@ beforeEach(() => {
     restart: async () => void done.push("restart"),
     replaceProgram: async () => void done.push("replace"),
     leave: async () => void done.push("leave"),
+    tellSealed: (id, text) => void done.push(`sealed ${id} ${text}`),
+    apps: {
+      check: async () => void done.push("check"),
+      change: async (request, step) => {
+        step(`Changing ${request.app}`);
+        done.push(`change ${request.app}`);
+        await changing[request.app]?.promise;
+        return `${request.app} is new`;
+      },
+      hold: async () => () => {},
+      seal: async ({ values }) => `${values[0]!.name}=ENC[]`,
+      endingOf: async ({ app }) =>
+        app === "wiki"
+          ? { status: "succeeded", note: "It went well." }
+          : { status: "failed", problem: "The version before runs again." },
+    },
+    tellListed: (id) => void done.push(`listed ${id}`),
+    tellEntries: (id) => void done.push(`entries ${id}`),
+    tellSealedBackup: (id) => void done.push(`sealed backup ${id}`),
+    backups: {
+      async work({ kind, target }, step) {
+        step(`Working on ${target}`);
+        done.push(`${kind} ${target}`);
+        await changing[target]?.promise;
+        return undefined;
+      },
+      stop: async (target) => void done.push(`stop ${target}`),
+      list: async () => ({ targets: [] }),
+      browse: async () => ({ entries: [] }),
+      seal: async () => ({}),
+      hold: async () => {
+        held.push("hold");
+        changing.drive?.reject(new AgentProblem("It was stopped."));
+        return () => void held.push("let go");
+      },
+    },
+    own: {
+      change: async (request, step) => {
+        const what = request.kind === "control-vm" ? request.vm : "machine";
+        step(`Changing ${what}`);
+        done.push(`change ${what}`);
+        await changing[what]?.promise;
+      },
+      changesNetwork: (seen) => seen === "network",
+      endingOf: async ({ kind }) =>
+        kind === "apply-machine"
+          ? { status: "succeeded" }
+          : { status: "failed", problem: "Look at the VM." },
+    },
   };
 });
 afterEach(async () => {
@@ -65,6 +120,7 @@ function service(
     finished: finished && (() => finished(told)),
     timing: { farewellMs: 30, watchMs: 2, lostMs: 40, reportMs: 100 },
   });
+  void requests.settle();
   const stopping = new AbortController();
   const watching = requests.watch(stopping.signal);
   const stop = async () => {
@@ -130,7 +186,7 @@ test("does nothing twice", async () => {
   await requests.receive("look", { kind: "report", findUpdates: true }, fresh);
   await requests.receive("look", { kind: "report", findUpdates: true }, fresh);
   expect(done).toEqual(["install next", "test a short", "report true"]);
-  expect(told.at(-1)).toEqual({
+  expect(told.findLast(({ id }) => id === "look")).toEqual({
     id: "look",
     kind: "report",
     status: "succeeded",
@@ -147,6 +203,7 @@ test("changes one thing at a time, and still reports meanwhile", async () => {
   expect(last("look")?.status).toBe("succeeded");
   await runJob("one", { jobs, machine });
   await requests.receive("three", { kind: "restart", bootId }, fresh);
+  await until(() => done.length === 3);
   expect(done).toEqual(["report false", "install next", "restart"]);
 });
 
@@ -173,6 +230,7 @@ test("tells the den before it restarts, and only restarts the start that was see
   await requests.receive("two", update, fresh);
   expect(last("two")?.status).toBe("failed");
   await ending;
+  await until(() => done.length > 0);
   expect(done).toEqual(["restart"]);
 
   const other = service();
@@ -206,7 +264,7 @@ test("a job whose process is gone has failed", async () => {
   expect(failed.problem).toContain("stopped before it was done");
   // Afterwards the next one can start.
   await requests.receive("two", update, fresh);
-  expect(running.has("two")).toBe(true);
+  await until(() => running.has("two"));
 });
 
 test("passes on why it failed, but no details of a surprise", async () => {
@@ -224,4 +282,233 @@ test("passes on why it failed, but no details of a surprise", async () => {
   await runJob("two", { jobs, machine });
   expect(jobs.read("two")?.problem).toContain("unexpected");
   error.mockRestore();
+});
+
+const change = (app: string): Request & { kind: "app-action" } => ({
+  ...{ kind: "app-action", app, action: "restart" },
+});
+
+test("several apps change at the same time, but each only once", async () => {
+  const { requests, last, told } = service();
+  for (const app of ["a", "b", "c", "d", "e"]) {
+    changing[app] = Promise.withResolvers();
+    await requests.receive(app, change(app), fresh);
+  }
+  await until(() => last("e")?.step === "Waiting until other apps are done");
+  expect(done).toEqual(["change a", "change b", "change c", "change d"]);
+  expect(await requests.receive("again", change("a"), fresh)).toBe(false);
+  expect(last("again")?.problem).toStartWith("This app is still busy");
+  expect(await requests.receive("system", update, fresh)).toBe(false);
+  expect(last("system")?.problem).toStartWith("Apps are being changed");
+
+  changing.b!.resolve();
+  await until(() => done.includes("change e"));
+  await until(() => last("b")?.status === "succeeded");
+  expect(last("b")).toMatchObject({ app: "b", note: "b is new" });
+  for (const app of ["a", "c", "d", "e"]) changing[app]!.resolve();
+  await until(() => last("e")?.status === "succeeded");
+  expect(told.filter(({ id }) => id === "again")).toHaveLength(1);
+});
+
+test("no app changes while the machine does, also after a restart of the service", async () => {
+  const first = service();
+  await first.requests.receive("one", update, fresh);
+  await until(() => first.running.has("one"));
+  await first.requests.receive("two", change("wiki"), fresh);
+  expect(first.last("two")?.problem).toStartWith("This machine is still busy");
+  expect(held).toEqual(["hold"]);
+  await first.stop();
+
+  const second = service(first.running);
+  await until(() => held.length === 2);
+  expect(held).toEqual(["hold", "hold"]);
+  await runJob("one", { jobs, machine });
+  second.running.delete("one");
+  await until(() => held.includes("let go"));
+  await second.requests.receive("three", change("wiki"), fresh);
+  await until(() => second.last("three")?.status === "succeeded");
+});
+
+test("tells how a change of an app ended that a restart has interrupted", async () => {
+  jobs.add("one", change("wiki"), true);
+  jobs.add("two", change("photos"), true);
+  const { last, requests } = service();
+  await until(() => last("two")?.status === "failed");
+  expect(last("one")).toMatchObject({
+    status: "succeeded",
+    note: "It went well.",
+  });
+  expect(last("two")?.problem).toBe("The version before runs again.");
+  expect(done).toEqual([]);
+  expect(requests.list().map(({ status }) => status)).toEqual([
+    "succeeded",
+    "failed",
+  ]);
+});
+
+test("a secret is in no record", async () => {
+  const { requests, told } = service();
+  const seal: Request = {
+    ...{ kind: "seal-secrets", app: "wiki", commit: "a".repeat(40) },
+    values: [{ name: "PASSWORD", value: "hunter2 hunter2" }],
+  };
+  await requests.receive("one", seal, fresh);
+  expect(done).toEqual(["sealed one PASSWORD=ENC[]"]);
+  expect(told.at(-1)?.status).toBe("succeeded");
+  expect(JSON.stringify([told, requests.list(), jobs.list()])).not.toContain(
+    "hunter2",
+  );
+});
+
+const apply = (seen = "look") => ({ kind: "apply-machine" as const, seen });
+const stopVm = (vm: string) => ({
+  ...{ kind: "control-vm" as const, vm, action: "stop" as const },
+});
+
+test("the machine changes next to its apps, but each VM only once at a time", async () => {
+  const { requests, last } = service();
+  changing.machine = Promise.withResolvers();
+  changing.dev = Promise.withResolvers();
+  await requests.receive("apply", apply(), fresh);
+  await requests.receive("vm", stopVm("dev"), fresh);
+  await requests.receive("other", stopVm("other"), fresh);
+  await requests.receive("app", change("wiki"), fresh);
+  await until(() => last("app")?.status === "succeeded");
+  await until(() => last("other")?.status === "succeeded");
+  expect(held).toEqual([]);
+  expect(last("apply")).toMatchObject({ step: "Changing machine" });
+
+  await requests.receive("again", apply(), fresh);
+  expect(last("again")?.problem).toContain("already being applied");
+  await requests.receive("same", stopVm("dev"), fresh);
+  expect(last("same")?.problem).toContain("This VM is still busy");
+  await requests.receive("update", update, fresh);
+  expect(last("update")?.problem).toContain("This machine is still busy");
+
+  changing.machine.resolve();
+  changing.dev.resolve();
+  await until(() => last("apply")?.status === "succeeded");
+  await until(() => last("vm")?.status === "succeeded");
+  await requests.receive("later", update, fresh);
+  expect(last("later")?.status).not.toBe("failed");
+});
+
+test("no app changes while the network does", async () => {
+  const { requests, last } = service();
+  changing.wiki = Promise.withResolvers();
+  await requests.receive("app", change("wiki"), fresh);
+  await requests.receive("early", apply("network"), fresh);
+  expect(last("early")?.problem).toContain("Apps are being changed");
+  changing.wiki.resolve();
+  await until(() => last("app")?.status === "succeeded");
+
+  changing.machine = Promise.withResolvers();
+  await requests.receive("apply", apply("network"), fresh);
+  await until(() => held.length === 1);
+  await requests.receive("late", change("wiki"), fresh);
+  expect(last("late")?.problem).toContain("This machine is still busy");
+  expect(held).toEqual(["hold"]);
+  changing.machine.resolve();
+  await until(() => last("apply")?.status === "succeeded");
+  await until(() => held.at(-1) === "let go");
+});
+
+test("a change of the machine that was interrupted ends with what became of it", async () => {
+  jobs.add("apply", apply(), true);
+  jobs.add("vm", stopVm("dev"), true);
+  const { last } = service();
+  await until(() => last("apply") && last("vm"));
+  expect(last("apply")).toMatchObject({ status: "succeeded" });
+  expect(last("vm")).toMatchObject({
+    ...{ status: "failed", problem: "Look at the VM." },
+  });
+});
+
+const backUp = { kind: "back-up" as const, target: "drive" };
+
+test("a backup ends when the system needs the machine, and nothing waits for it", async () => {
+  const { requests, last, running } = service();
+  changing.drive = Promise.withResolvers();
+  await requests.receive("backup", backUp, fresh);
+  await requests.receive("app", change("wiki"), fresh);
+  await until(() => last("app")?.status === "succeeded");
+  expect(last("backup")).toMatchObject({ step: "Working on drive" });
+  await requests.receive("update", update, fresh);
+  await until(() => running.has("update"));
+  await until(() => last("backup")?.status === "failed");
+  expect(last("backup")?.problem).toBe("It was stopped.");
+  await requests.receive("late", backUp, fresh);
+  expect(last("late")?.problem).toContain("still busy");
+});
+
+test("no update of the system interrupts somebody who restores files", async () => {
+  const { requests, last } = service();
+  changing.usb = Promise.withResolvers();
+  const files = { backup: "00000001", path: "a/b" };
+  const restore = { kind: "restore-files" as const, target: "usb", ...files };
+  await requests.receive("files", restore, fresh);
+  await requests.receive("update", update, fresh);
+  expect(last("update")?.problem).toContain("still busy");
+  await requests.receive("network", apply("network"), fresh);
+  expect(last("network")?.problem).toContain("being restored");
+  changing.usb.resolve();
+  await until(() => last("files")?.status === "succeeded");
+});
+
+test("a backup that a restart has ended says so, and a long one stays in the list", async () => {
+  jobs.add("lost", backUp, true);
+  const { requests, last } = service();
+  // The first report has it.
+  await until(() => jobs.read("lost")?.status === "failed");
+  expect(jobs.read("lost")?.problem).toContain("so this was stopped");
+
+  changing.drive = Promise.withResolvers();
+  await requests.receive("long", backUp, fresh);
+  for (let i = 0; i < 25; i++) {
+    await requests.receive(`app-${i}`, change(`wiki-${i}`), fresh);
+    await until(() => last(`app-${i}`)?.status === "succeeded");
+    await requests.receive(`read-${i}`, { kind: "check-apps" }, fresh);
+  }
+  const list = requests.list();
+  expect(list).toHaveLength(20);
+  expect(list.some(({ id }) => id === "long")).toBe(true);
+  changing.drive.resolve();
+});
+
+test("a backup that isn't whole asks before anything changes", async () => {
+  machine.apps.change = async () => {
+    throw new NeedsAgreement(
+      "One file is missing.",
+      "One file is missing. Hm.",
+    );
+  };
+  const { requests, last } = service();
+  const from = { target: "usb", backup: "00000001", version: "now" as const };
+  const request = { kind: "restore-app" as const, app: "wiki", ...from };
+  await requests.receive("one", request, fresh);
+  await until(() => last("one")?.status === "failed");
+  expect(last("one")).toMatchObject({
+    ...{ asks: "One file is missing.", problem: "One file is missing. Hm." },
+  });
+});
+
+test("a start that takes long doesn't lose what was interrupted", async () => {
+  jobs.add("app", change("wiki"), true);
+  jobs.add("own", apply(), true);
+  const requests = new Requests({
+    ...{ jobs, machine, tell() {}, timing: { watchMs: 2, lostMs: 10 } },
+    runner: { start: async () => {}, isRunning: async () => false },
+  });
+  const stopping = new AbortController();
+  const watching = requests.watch(stopping.signal);
+  stops.push(async () => {
+    stopping.abort();
+    await watching;
+  });
+  // The pools are unlocked and the apps recover first.
+  await Bun.sleep(60);
+  expect(jobs.list().every(({ status }) => status === "running")).toBe(true);
+  await requests.settle();
+  expect(jobs.read("app")).toMatchObject({ note: "It went well." });
+  expect(jobs.read("own")).toMatchObject({ status: "succeeded" });
 });

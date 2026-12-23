@@ -94,7 +94,7 @@ The list of pools that ZFS keeps is in `/etc`, which goes back together with the
 
 SSH waits until the pools are open. A pool that takes minutes to open keeps the machine away for that long.
 
-A scrub finds silent damage on the disks. The agent starts one each month for each pool in `machine.toml`, so the timers of OpenZFS for that stay off. smartd and the event daemon of ZFS write what they find into the journal, where the agent reads it.
+The image itself doesn't start a scrub, which finds silent damage on the disks. The agent does, once a month for each pool in `machine.toml`. It also reads what smartd and the event daemon of ZFS write to the journal, and tells the den about it. What they said in the last 24 hours stays known when the agent restarts.
 
 ## Installing
 
@@ -333,7 +333,7 @@ The image has these labels:
 
 ### Keys
 
-Publishing is off until the owner of the repository has made two keys. Whoever has the first can load code into the kernel of every machine that knows it. Whoever has the second, and can write to the registry, controls every machine. Make them on a computer that you trust, keep a copy offline, and never put the private halves into the repository.
+Publishing is off. It needs two keys, which the owner of the repository has to make. Whoever has the first can load code into the kernel of every machine that knows it. Whoever has the second, and can write to the registry, controls every machine. Make them on a computer that you trust, keep a copy offline, and never put the private halves into the repository.
 
 1. The key for the ZFS module, for Secure Boot:
 
@@ -350,9 +350,11 @@ Publishing is off until the owner of the repository has made two keys. Whoever h
    skopeo generate-sigstore-key --output-prefix image
    ```
 
-3. In the settings of the repository on GitHub, save them as secrets for Actions: `IMAGE_MODULE_KEY` (`module.key`), `IMAGE_MODULE_CERT` (`module.pem`), `IMAGE_SIGNING_KEY` (`image.private`) and `IMAGE_SIGNING_PASSWORD`.
+3. In the repository on GitHub, open "Settings", "Secrets and variables", "Actions", and save them as secrets: `IMAGE_MODULE_KEY` (`module.key`), `IMAGE_MODULE_CERT` (`module.pem`), `IMAGE_SIGNING_KEY` (`image.private`) and `IMAGE_SIGNING_PASSWORD`.
 4. Commit `image.pub` as `image/root/usr/share/snakeden/image-signing.pub`. From then on, the image contains a rule that accepts updates from `ghcr.io/juandelpueblo/snakeden-os` only with this signature.
-5. Add the variable `PUBLISH_IMAGE` with the value `true`.
+5. On the same page as the secrets, open "Variables" and add `PUBLISH_IMAGE` with the value `true`. Without it, the workflow only builds and tests.
+6. Start the workflow "System image" on `main`, or wait for the night. It takes about 45 minutes.
+7. After the first time, open the package `snakeden-os` on GitHub, and under "Package settings" change its visibility to "Public". Until then, no machine can download it.
 
 If the key for the image is lost, no machine takes an update any more until a person changes `/etc/containers/policy.json` on it. If the key for the module is lost, a person has to go to each machine with Secure Boot.
 
@@ -447,5 +449,5 @@ Not tested:
 - The screen of a virtual machine (`--type=vga`), and a USB device or a graphics card handed to one.
 - Tailscale with an account. Only its service and its network device were checked.
 - An update to a new minor release of AlmaLinux, months of updates, and a new version of Incus over an old one.
-- A registry on the internet. Nothing has been published yet.
+- A registry on the internet. Nothing has been published yet, so the label `org.snakeden.security` has never been compared with a published image either.
 - Loss of power while the system writes or updates.

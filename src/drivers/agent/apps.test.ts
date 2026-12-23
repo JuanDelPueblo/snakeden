@@ -1,0 +1,137 @@
+import { expect, test } from "bun:test";
+import type { AppsState, ReportedApp } from "../../agent/protocol.ts";
+import { alertsOf } from "./alerts.ts";
+import { describeApps, type Place } from "./apps.ts";
+import { reportOf } from "./fake-agent.ts";
+import { describeSchedule } from "../../config/schedule-words.ts";
+
+const place: Place = {
+  machine: { id: "home", name: "Home" },
+  repo: "Sam/config",
+  hasDen: true,
+};
+const commit = "a".repeat(40);
+const at = "2026-01-01T00:00:00.000Z";
+
+const app = (change: Partial<ReportedApp> = {}): ReportedApp => ({
+  id: "wiki",
+  about: { name: "Wiki", links: [], updates: "ask", jobs: [] },
+  state: "running",
+  services: [
+    {
+      ...{ name: "web", role: "service", image: "wiki:1.0.0" },
+      state: "running",
+    },
+  ],
+  deployed: { commit, folder: "before", at },
+  files: [{ path: "compose.yaml", id: "b".repeat(40) }],
+  ...{ snapshots: [], history: [] },
+  ...change,
+});
+const describe = (one: ReportedApp, state: Partial<AppsState> = {}) =>
+  describeApps(place, { now: at, nextRuns: [], ...state, apps: [one] }, []);
+const changes = (diff: string, more = {}): ReportedApp["changes"] => ({
+  ...{ id: "difference", commit, folder: "after", problems: [] },
+  images: [{ service: "web", from: "wiki:1.0.0", to: "wiki:1.1.0" }],
+  files: [{ path: "compose.yaml", kind: "changed", diff }],
+  ...more,
+});
+
+test("SnakeDen never offers to stop itself or what leads to it", () => {
+  const withImage = (image: string) => {
+    const [service] = app().services;
+    return describe(app({ services: [{ ...service!, image }] })).apps![0]!;
+  };
+  for (const image of [
+    "ghcr.io/juandelpueblo/snakeden:abc",
+    "traefik:v3.7.1@sha256:0",
+  ]) {
+    expect(withImage(image).actions).toEqual(["restart", "update"]);
+    expect(withImage(image).canRemove).toBeUndefined();
+  }
+  expect(withImage("wiki:1.0.0")).toMatchObject({
+    actions: ["stop", "restart", "update"],
+    canRemove: true,
+  });
+});
+
+test("a new version in Git is told apart from other changes", () => {
+  const version = "@@ -2 +2 @@\n-    image: wiki:1.0.0\n+    image: wiki:1.1.0";
+  const [files] = describe(app({ changes: changes(version) })).appFiles!;
+  const file = "sam/config@main:home/wiki/compose.yaml";
+  expect(files).toEqual({
+    ...{ appId: "home/wiki", files: [file], runs: commit },
+    images: { web: "wiki:1.0.0" },
+    undeployed: {
+      id: "difference",
+      files: [
+        {
+          path: "home/wiki/compose.yaml",
+          url: "https://github.com/Sam/config/blob/main/home/wiki/compose.yaml",
+          diff: version,
+        },
+      ],
+      contents: { [file]: "b".repeat(40) },
+      images: { web: "wiki:1.1.0" },
+    },
+  });
+  const more = `${version}\n+    privileged: true`;
+  const [others] = describe(app({ changes: changes(more) })).appFiles!;
+  expect(others!.undeployed!.images).toBeUndefined();
+});
+
+test("an app that only Git has can be started, unless something speaks against it", () => {
+  const missing = { state: "missing" as const, deployed: undefined };
+  const good = describe(app({ ...missing, changes: changes("") }));
+  expect(good.apps![0]).toMatchObject({
+    ...{ state: "stopped", startInstalls: true, actions: ["start"] },
+  });
+  expect(good.configSources![0]!.changes).toMatchObject([
+    { kind: "add", title: "Wiki on Home" },
+  ]);
+  const problems = ["compose.yaml, line 3: Mount a folder."];
+  const bad = describe(app({ ...missing, changes: changes("", { problems }) }));
+  expect(bad.apps![0]!.actions).toEqual([]);
+  expect(bad.configSources![0]!.changes[0]!.problem).toBe(problems[0]!);
+
+  const gone = describe(app({ goneFromGit: true, files: undefined }));
+  expect(gone.appFiles).toEqual([]);
+  expect(gone.configSources![0]!.changes).toMatchObject([{ kind: "remove" }]);
+});
+
+test("alerts name what is wrong, and leave out what somebody wanted", () => {
+  const find = alertsOf("agent:home", place.machine);
+  const about = (...apps: ReportedApp[]) =>
+    find(reportOf(), [], false, apps).map(({ title }) => title);
+  expect(about(app())).toEqual([]);
+  expect(about(app({ state: "stopped", stopped: true }))).toEqual([]);
+  expect(about(app({ state: "stopped" }))).toEqual(["Wiki is down"]);
+  expect(about(app({ state: "unhealthy" }))).toEqual(["Wiki isn't healthy"]);
+  const busy = { action: "deploy" as const, step: "", startedAt: at };
+  expect(about(app({ state: "stopped", busy }))).toEqual([]);
+  const problem = "Nothing is mounted at /mnt/tank, and this app needs it.";
+  expect(about(app({ state: "stopped", problem }))).toEqual([
+    "Wiki can't start, because /mnt/tank isn't there",
+  ]);
+  const docker = "Docker doesn't answer on this machine.";
+  const silent = app({ state: "unknown", problem: docker });
+  expect(about(silent, { ...silent, id: "other" })).toEqual([
+    "Docker doesn't run on Home",
+  ]);
+});
+
+test.each([
+  ["0 4 * * *", "Every day at 04:00"],
+  ["30 6,18 * * *", "Every day at 06:30 and 18:30"],
+  ["*/15 * * * *", "Every 15 minutes"],
+  ["0 */2 * * *", "Every 2 hours"],
+  ["5 * * * *", "Every hour, 5 minutes past"],
+  ["0 3 * * 1-5", "On weekdays at 03:00"],
+  ["0 3 * * SUN", "Every Sunday at 03:00"],
+  ["0 3 * * 6-0", "On weekends at 03:00"],
+  ["0 3 1 * *", "Every month on day 1 at 03:00"],
+  ["0 3 1 1 *", "On its own schedule (0 3 1 1 *)"],
+  ["0 3 * * nonsense", "On its own schedule (0 3 * * nonsense)"],
+])("%s is %s", (schedule, words) => {
+  expect(describeSchedule(schedule)).toBe(words);
+});

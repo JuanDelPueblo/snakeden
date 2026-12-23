@@ -210,3 +210,88 @@ test("an interrupted change is in the live state, however many newer ones there 
     "interrupted",
   );
 });
+
+test("the next den goes on with a change whose driver knows how, and nobody disturbs it", async () => {
+  const first = setUp();
+  const never = new Promise<void>(() => {});
+  const update = { ...restart(), context: { update: "12" } };
+  first.operations.start(update, (progress) => {
+    progress.step("Stopping");
+    progress.continues?.("job-1");
+    return never;
+  });
+  first.operations.start(restart("home/immich"), (progress) => {
+    progress.continues?.("job-2");
+    return never;
+  });
+  expect(JSON.stringify(first.latest())).not.toContain("job");
+
+  const { operations, latest, state } = setUp(first.database);
+  expect(state.read().operations.map(({ status }) => status)).toEqual([
+    "running",
+    "running",
+  ]);
+  expect(() => operations.start(restart(), async () => {})).toThrow("still");
+  const known = operations.listUnfinished();
+  expect(known).toMatchObject([
+    { job: "job-1", context: { update: "12" }, target: update.target },
+    { job: "job-2", context: {} },
+  ]);
+  operations.resume(
+    known[0]!.id,
+    async (progress) => progress.step("Starting"),
+    1000,
+  );
+  operations.interruptRest();
+  await Bun.sleep(5);
+  expect(latest()?.status).toBe("interrupted");
+  expect(state.read().operations[1]).toMatchObject({
+    status: "succeeded",
+    steps: [{ title: "Stopping" }, { title: "Starting" }],
+  });
+  expect(state.read().operations).toHaveLength(2);
+});
+
+test("a change that somebody has stopped is no failure", async () => {
+  const { operations, latest } = setUp();
+  const target = { kind: "backup" as const, id: "home/drive", name: "Drive" };
+  const run = (action: string) => {
+    const { promise, reject } = Promise.withResolvers<void>();
+    operations.start(
+      { title: "Something", action, target, timeoutMs: 1000 },
+      (progress) => (progress.step("Copying"), promise),
+    );
+    return async () => {
+      reject(new Problem("It ended."));
+      await Bun.sleep(1);
+      return latest();
+    };
+  };
+  const end = run("back-up");
+  operations.expectStop(target, ["back-up"]);
+  const stopped = await end();
+  expect(stopped).toMatchObject({
+    ...{ status: "stopped", steps: [{ title: "Copying", status: "stopped" }] },
+  });
+  expect(stopped).not.toHaveProperty("problem");
+
+  // What can't be stopped fails, and so does what somebody couldn't stop.
+  const restoring = run("restore-machine");
+  operations.expectStop(target, ["back-up"]);
+  expect(await restoring()).toMatchObject({ status: "failed" });
+  const going = run("back-up");
+  operations.expectStop(target, ["back-up"])();
+  expect(await going()).toMatchObject({
+    ...{ status: "failed", problem: "It ended." },
+  });
+});
+
+test("a step that the machine names again isn't shown twice", async () => {
+  const { operations, latest } = setUp();
+  operations.start(restart(), async (progress) => {
+    progress.step("Stopping");
+    progress.step("Stopping");
+  });
+  await Bun.sleep(1);
+  expect(latest()?.steps).toHaveLength(1);
+});

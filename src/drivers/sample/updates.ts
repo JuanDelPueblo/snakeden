@@ -10,6 +10,10 @@ import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
 /** The proposals of the pretend homelab. Accepting one takes a moment and always works. */
+const isOfMachine = (file: string) => file.endsWith("/machine.toml");
+/** What somebody has changed in the settings of machines, by the name of the file. */
+const ofMachines = new Map<string, string>();
+
 export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   let report: Report = () => {};
   const reportUpdates = () =>
@@ -19,11 +23,20 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
 
   const all = [...homelab.files.values()];
   function readFile(file: string) {
-    const text = all.find((files) => files.has(file))?.get(file) ?? "";
+    const text = all.find((files) => files.has(file))?.get(file);
+    if (text === undefined) return { file, version: "", text: "" };
     return { file, version: contentId(text), text };
   }
+  /** A new file belongs to the app whose folder it is in. */
   const write = (file: string, text: string) =>
-    all.find((files) => files.has(file))?.set(file, text);
+    (
+      all.find((files) => files.has(file)) ??
+      all.find((files) =>
+        [...files.keys()].some((one) =>
+          file.startsWith(one.slice(0, one.lastIndexOf("/") + 1)),
+        ),
+      )
+    )?.set(file, text);
   let tries = 0;
 
   return {
@@ -69,11 +82,40 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       reportUpdates();
     },
 
+    async takeBackUpdate(id) {
+      const proposal = find(id);
+      if (!proposal) return;
+      await wait(500);
+      const { accepted: _, ...update } = proposal.update;
+      proposal.update = { ...update, failedBefore: true };
+      reportUpdates();
+    },
+
     updateNotes: (id) => find(id)?.notes,
 
     async readFiles(files) {
       await wait(300);
-      return files.map(readFile);
+      return files.map((file) => {
+        const text = isOfMachine(file) && ofMachines.get(file);
+        if (text === false) return readFile(file);
+        const now = text ?? 'pools = ["fast", "tank"]\n';
+        return { file, version: contentId(now), text: now };
+      });
+    },
+
+    async changeFiles(files) {
+      await wait(500);
+      let text = "";
+      for (const { file, change } of files) {
+        const [now] = isOfMachine(file) ? await this.readFiles([file]) : [];
+        const next = change(now?.text ?? "");
+        if (isOfMachine(file)) ofMachines.set(file, next);
+        text += next;
+      }
+      for (const machine of homelab.machines) {
+        const { publicKey } = machine.missingKey ?? {};
+        if (publicKey && text.includes(publicKey)) delete machine.missingKey;
+      }
     },
 
     async saveSettings({ files, images, replaces }, progress) {

@@ -44,6 +44,14 @@ export function formatPercent(share: number): string {
   return new Intl.NumberFormat(locale, { style: "percent" }).format(share);
 }
 
+/** For example "0.4 cores". */
+export function formatCores(cores: number): string {
+  const text = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 1,
+  }).format(cores);
+  return `${text} ${text === "1" ? "core" : "cores"}`;
+}
+
 export function share({ usedBytes, totalBytes }: Usage): number {
   return totalBytes > 0 ? Math.min(usedBytes / totalBytes, 1) : 0;
 }

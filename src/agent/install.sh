@@ -2,20 +2,26 @@
 # Adds this machine to SnakeDen. "Add machine" in SnakeDen shows the command that runs this.
 #
 #   sh -s -- <address> <key>      join
+#   sh -s -- <address> <key> --key  the same, and ask for the key for secrets from before
 #   sh -s -- <address> --update   replace the program that is already here
 #
 # It puts one program into /var/lib/snakeden/bin, which the system then starts by itself.
 # "sudo snakeden leave" takes it away again.
 set -eu
 
+# Empty, or what the program that belongs to this script says as its version.
+# The build of the den fills it in.
+wanted=''
+shipped=/usr/lib/snakeden/snakeden
 folder=/var/lib/snakeden/bin
 program=$folder/snakeden
 
 main() {
-  address='' key='' update=''
+  address='' key='' update='' old_key=''
   for value in "$@"; do
     case $value in
       --update) update=1 ;;
+      --key) old_key=--key ;;
       http://* | https://*) address=${value%/} ;;
       -*) fail "Unknown option: $value" ;;
       *) key=$value ;;
@@ -45,7 +51,8 @@ main() {
   fi
 
   install_program
-  exec "$program" join "$address" "$key"
+  # shellcheck disable=SC2086 # Nothing is not an empty word here.
+  exec "$program" join "$address" "$key" $old_key
 }
 
 check_system() {
@@ -61,6 +68,16 @@ check_system() {
 }
 
 install_program() {
+  # The image of the system brings a program, which may be the right one.
+  for one in "$program" "$shipped"; do
+    [ "$wanted" ] && [ -x "$one" ] || continue
+    [ "$("$one" version </dev/null 2>/dev/null)" = "$wanted $processor" ] || continue
+    [ "$one" != "$program" ] || return 0
+    mkdir -p "$folder"
+    chmod 0700 /var/lib/snakeden "$folder"
+    cp "$one" "$folder/new.program" && chmod 0700 "$folder/new.program" &&
+      mv -f "$folder/new.program" "$program" && return 0
+  done
   echo "Downloading SnakeDen's program"
   mkdir -p "$folder"
   chmod 0700 /var/lib/snakeden "$folder"

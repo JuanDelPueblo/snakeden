@@ -9,7 +9,7 @@ import {
 } from "../../core/drivers.ts";
 import type { Accepted, Proposal } from "./accepted.ts";
 import { type Client, RequestError, requestProblem } from "./api.ts";
-import { imagesIn } from "./versions.ts";
+import { imagesIn, takeImagesBack } from "./versions.ts";
 
 /** Longer files aren't written by people. */
 const mostBytes = 200_000;
@@ -32,17 +32,26 @@ export function settingsFiles(
   /** Which commits have which settings, because the same question comes every few seconds. */
   const known = new Set<string>();
 
-  async function read(file: string): Promise<FileInGit> {
+  async function read(
+    file: string,
+    canBeNew = false,
+    /** Another commit than the newest one of the branch. */
+    commit?: string,
+  ): Promise<FileInGit> {
     const { path, branch } = placeOf(file);
-    const answer = await client.content(path, branch).catch((error) => {
-      if (error instanceof RequestError && error.status === 404) {
-        throw new Problem(
-          `Git has no file ${path} on the branch ${branch}, or the GitHub token can't see it.`,
-          404,
-        );
-      }
-      throw error;
-    });
+    const answer = await client
+      .content(path, commit ?? branch)
+      .catch((error) => {
+        if (error instanceof RequestError && error.status === 404) {
+          if (canBeNew) return undefined;
+          throw new Problem(
+            `Git has no file ${path} on the branch ${branch}, or the GitHub token can't see it.`,
+            404,
+          );
+        }
+        throw error;
+      });
+    if (!answer) return { file, version: "", text: "" };
     const bytes = Buffer.from(answer.content ?? "", "base64");
     if (answer.encoding !== "base64" || bytes.length > mostBytes) {
       throw new Problem(`${path} is too large to change here.`, 409);
@@ -121,22 +130,10 @@ export function settingsFiles(
         if (error.isRateLimit || ![403, 409, 422].includes(error.status!)) {
           throw error;
         }
-        if (secretFound.test(error.message)) {
-          throw new Problem(
-            "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",
-            409,
-            { cause: error },
-          );
+        refuseByRule(error, branch);
+        if ((await read(file, seen === "")).version !== seen) {
+          throw changedInGit();
         }
-        if (rules.test(error.message)) {
-          throw new Problem(
-            `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
-            409,
-            { cause: error },
-          );
-        }
-        const now = await client.content(path, branch);
-        if (now.sha !== seen) throw changedInGit();
         // Somebody else pushed to the same branch at the same moment.
         if (error.status !== 409 || tries === 5) throw error;
         await sleep(pause);
@@ -175,7 +172,7 @@ export function settingsFiles(
   return {
     async read(files: string[]): Promise<FileInGit[]> {
       try {
-        return await Promise.all(files.map(read));
+        return await Promise.all(files.map((file) => read(file)));
       } catch (error) {
         throw requestProblem(error, repo);
       }
@@ -187,7 +184,9 @@ export function settingsFiles(
     ): Promise<string> {
       progress.step("Saving the new settings");
       // All of them first, or one that somebody else has changed would leave the others half done.
-      const now = await Promise.all(files.map(({ file }) => read(file)));
+      const now = await Promise.all(
+        files.map(({ file, seen }) => read(file, seen === "")),
+      );
       if (files.some(({ seen }, i) => now[i]!.version !== seen)) {
         throw changedInGit();
       }
@@ -254,6 +253,74 @@ export function settingsFiles(
 
     check,
 
+    /** Changes files of one branch in one commit, so that nobody ever sees only a part of it. */
+    async changeFiles(
+      files: { file: string; change: (text: string) => string }[],
+      message: string,
+    ): Promise<void> {
+      const { branch } = placeOf(files[0]!.file);
+      for (let tries = 1; ; tries++) {
+        const onto = await client.head(branch);
+        const changed: { path: string; text: string }[] = [];
+        for (const { file, change } of files) {
+          const { text, version } = await read(file, true, onto);
+          const next = change(text);
+          if (next === text && version) continue;
+          changed.push({ path: placeOf(file).path, text: next });
+        }
+        if (changed.length === 0) return;
+        try {
+          const commit = await client.commit(onto, changed, message);
+          await client.moveBranch(branch, commit).catch(async (error) => {
+            if (!(error instanceof RequestError) || !error.isLost) throw error;
+            // Only the branch itself can tell whether it has moved.
+            await sleep(pause);
+            if ((await client.head(branch)) !== commit) throw error;
+          });
+          return;
+        } catch (error) {
+          if (!(error instanceof RequestError) || error.isRateLimit) {
+            throw error;
+          }
+          if ([403, 409, 422].includes(error.status ?? 0)) {
+            refuseByRule(error, branch);
+          }
+          // Somebody else has pushed at the same moment.
+          const hasMoved =
+            [409, 422].includes(error.status ?? 0) &&
+            (await client.head(branch)) !== onto;
+          if (!hasMoved || tries === 5) throw error;
+          await sleep(pause);
+        }
+      }
+    },
+
+    /** Puts the images from before an update back, in each file that has them. */
+    async takeBack(
+      files: string[],
+      images: NonNullable<Proposal["images"]>,
+      message: string,
+    ): Promise<void> {
+      const changed = [];
+      const missing = new Set(images);
+      for (const file of files) {
+        const { version, text } = await read(file);
+        const inFile = imagesIn(text);
+        const own = images.filter(({ service }) => service in inFile);
+        const left = own.filter(({ service, before }) => {
+          // Somebody was faster.
+          return inFile[service] !== before;
+        });
+        for (const one of own) missing.delete(one);
+        if (left.length === 0) continue;
+        const back = takeImagesBack(text, left);
+        if (back === undefined) throw changedSince();
+        changed.push({ file, seen: version, text: back });
+      }
+      if (missing.size > 0) throw changedSince();
+      for (const change of changed) await saveFile(change, message);
+    },
+
     /** Ends the wait for settings that Git doesn't have anymore. */
     async checkSaved(proposal: Proposal): Promise<void> {
       const { update, savedAt = 0, before } = proposal;
@@ -281,7 +348,7 @@ export function settingsFiles(
             if (error instanceof RequestError && error.status === 404) return;
             throw error;
           });
-        if (now?.sha !== before?.[file]) isTakenBack = false;
+        if ((now?.sha ?? "") !== before?.[file]) isTakenBack = false;
         const text = Buffer.from(now?.content ?? "", "base64").toString();
         images.push(imagesIn(text));
       }
@@ -323,6 +390,27 @@ export function settingsFiles(
     },
   };
 }
+
+/** Throws when it's a rule of the repository that has refused this. */
+function refuseByRule(error: RequestError, branch: string): void {
+  if (secretFound.test(error.message)) {
+    throw new Problem(
+      "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",
+      409,
+      { cause: error },
+    );
+  }
+  if (rules.test(error.message)) {
+    throw new Problem(
+      `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
+      409,
+      { cause: error },
+    );
+  }
+}
+
+const changedSince = () =>
+  new Problem("Somebody has changed the same lines in Git since then.", 409);
 
 function placeOf(file: string): { branch: string; path: string } {
   // A branch can't have a colon in its name.

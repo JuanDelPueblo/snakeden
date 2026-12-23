@@ -18,6 +18,7 @@ export function Card({
 /** One group of things on a screen, with its heading. `List` goes in it without padding. */
 export function SectionCard({
   title,
+  whose,
   description,
   action,
   id,
@@ -26,6 +27,8 @@ export function SectionCard({
   children,
 }: {
   title: string;
+  /** What tells it from another one with the same title on the page. Only screen readers get it. */
+  whose?: string;
   description?: ReactNode;
   /** A state, or a small button or link, next to the heading. */
   action?: ReactNode;
@@ -50,6 +53,7 @@ export function SectionCard({
             className="text-base font-semibold [overflow-wrap:anywhere]"
           >
             {title}
+            {whose && <span className="sr-only"> of {whose}</span>}
           </h2>
           {description && (
             <div className="text-muted-foreground">{description}</div>
