@@ -20,7 +20,7 @@ if (import.meta.main) {
   const die = () => process.kill(process.pid, "SIGKILL");
   const dying: Run = async (command, more) => {
     if (++count !== at) return await run(command, more);
-    console.log(command.slice(0, 12).join(" "));
+    console.log(command.slice(0, 24).join(" "));
     if (afterMs === 0) die();
     setTimeout(die, afterMs);
     return await run(command, more);

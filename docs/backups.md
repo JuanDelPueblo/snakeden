@@ -1,0 +1,201 @@
+# Backups
+
+Each machine backs itself up, also when the den isn't there. It copies the data of its apps, folders of its pools and the disks of its VMs to other places. The settings are in the config repo, in the `machine.toml` of the machine and in two encrypted files next to it. The code is in `src/agent/backups`.
+
+## What is in a backup
+
+| What                                           | When                                                                          |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- |
+| The data of an app (`APP_DATA`)                | Always, also for a new app. `backup = false` in its `app.toml` leaves it out. |
+| Folders of pools                               | The ones that you name under `[[backup.folder]]`                              |
+| Disks of VMs                                   | The ones that you name under `[[backup.vm]]`                                  |
+| The keys that connect the machine with the den | Always                                                                        |
+
+A backup never has the caches of apps (`APP_CACHE`), decrypted secrets, images, or the age key of the machine. Keep these two in your password manager, because no backup helps without them:
+
+- The age key of the machine. It opens the secrets in the config repo.
+- `BACKUP_PASSWORD`. It opens the backups. Nobody can replace it.
+
+## Settings
+
+```toml
+# home/machine.toml
+pools = ["tank", "vault"]
+
+[[backup.target]]
+name = "Vault"
+kind = "folder"
+path = "/mnt/vault/backups/home"
+schedule = "0 2 * * *"
+
+[[backup.target]]
+name = "Google Drive"
+kind = "rclone"
+path = "drive:backups/home"
+schedule = "0 3 * * *"
+upload_limit = 2000 # KiB per second
+keep = { daily = 7, weekly = 5, monthly = 12 }
+
+[[backup.target]]
+name = "USB disk"
+kind = "disk"
+uuid = "0b2a7a52-5d0c-4a5e-9f0e-0e6d3a3c1b7a"
+every = "30d"
+
+[[backup.folder]]
+path = "/mnt/tank/photos"
+to = ["Vault", "USB disk"]
+
+[[backup.vm]]
+name = "dev"
+to = "vault/vms"
+schedule = "30 3 * * *"
+keep = 7
+```
+
+A `[[backup.target]]` has these settings:
+
+| Setting        | Meaning                                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | What people call it. The machine remembers a target by its name.                                                                                                                    |
+| `kind`         | `folder` for a folder on another pool, `rclone` for a service such as Google Drive, `rest` for a server that speaks the REST protocol of restic, `disk` for a disk that you plug in |
+| `path`         | A folder below `/mnt`, a remote of rclone with a folder, or the address of the server. For a disk, a folder on it. Without it, that is `snakeden/<machine>`.                        |
+| `schedule`     | Five fields of cron, in the time zone of the machine. Not for a disk.                                                                                                               |
+| `uuid`         | Only for a disk: the UUID of its file system. `lsblk --fs` shows it.                                                                                                                |
+| `every`        | Only for a disk: after how many days it should come again. Default `30d`.                                                                                                           |
+| `keep`         | How many of the last days, weeks and months keep a backup. The one in the example is the default.                                                                                   |
+| `apps`         | A list of apps, when not all of them should go there                                                                                                                                |
+| `upload_limit` | In KiB per second                                                                                                                                                                   |
+
+A `[[backup.folder]]` names its targets in `to`, because a large folder would fill a small target. A `[[backup.vm]]` needs a VM whose disk is a ZFS volume, and a dataset in another pool.
+
+Give each machine its own path. Two machines must never share one.
+
+## Passwords
+
+Put `backup.env` next to `machine.toml`:
+
+```
+BACKUP_PASSWORD=...
+```
+
+Choose a long password, and save it in your password manager before the first backup. A target of the kind `rest` also takes `BACKUP_REST_USER` and `BACKUP_REST_PASSWORD`. Encrypt the file with `sops encrypt --in-place home/backup.env`. A rule in `.sops.yaml` has to fit `home/backup.env` and `home/backup/rclone.conf`, for example with this path:
+
+```yaml
+creation_rules:
+  - path_regex: ^home/(backup\.env|backup/rclone\.conf|([^/]+/)?secrets(\.env|/[^/]+))$
+    age: age1... # the public key of the machine
+```
+
+If you change the password later, the machine can't open its backups any more, and says so. Put the old one back, or add the new one on the machine with `restic key add`.
+
+## Google Drive
+
+rclone does the work for Google Drive, and for every other service that it knows.
+
+1. Create an OAuth client of your own in the Google Cloud console, and publish it. The one that all users of rclone share is slow, and the sign-in of an unpublished client ends after a week. The scope `drive.file` is enough. rclone then only sees what it has made itself.
+2. Sign in, as below. The result is a file `rclone.conf` with a section such as `[drive]`. This name is the part before the colon in `path`.
+3. Save the file as `home/backup/rclone.conf` and encrypt it as a whole: `sops encrypt --input-type binary --in-place home/backup/rclone.conf`.
+
+### Sign in
+
+Run `rclone config` on a computer with a browser, choose a new remote of the type `drive`, and follow its questions.
+
+<!-- Replace this section if you sign in another way. -->
+
+The service can give rclone a new sign-in from time to time. The machine keeps that one in `/var/lib/snakeden/backup/rclone.conf` and goes on with it. The file in Git is only the beginning. When you replace the file in Git, the machine begins with the new one.
+
+SnakeDen sends at most ten requests per second to Google Drive, and deletes old files there for good instead of moving them to the trash.
+
+## How a backup goes
+
+A backup of a target takes one thing after the other:
+
+1. It makes a snapshot of the data, which takes a moment. The app goes on to run. Databases handle this like a power failure. While an app is being updated, the backup waits.
+2. It writes down next to the data which version of the app it belongs to, how many files there are, and what is in some of them.
+3. restic saves the snapshot. It encrypts everything, and it only reads files that have changed since the last time. Then the snapshot goes away.
+4. At the end it checks that the target has every file that it should have. Only then does the backup count as good.
+
+Once a week, it also removes backups that are too old and reads a part of the data again. After about two months, it has read everything. The first good backup and then one each month is followed by a test: something chosen at random is restored to a place where nobody uses it, compared, and thrown away. When it's too large for the disk of the machine, only some files of it are.
+
+If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals, when a test or a check finds something wrong, and when a disk stays away for too long.
+
+An interruption is harmless at any moment. The next backup goes on with what has already arrived.
+
+### A disk that you plug in
+
+Prepare the disk once with a file system that Linux can read, for example `mkfs.ext4`. SnakeDen never formats a disk. Then plug it in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again.
+
+### Disks of VMs
+
+ZFS itself copies these to another pool, and only the blocks that have changed. On the first pool, a bookmark remembers what the copy has. If the connection between both is lost, the old copy stays next to a new one, as `<name>-before-<time>`. Delete it with `zfs destroy -r` when you don't need it.
+
+To use a copy, stop the VM, and send the copy back under a new name:
+
+```bash
+zfs list -t snapshot vault/vms/dev
+zfs send vault/vms/dev@snakeden-copy-20260105T033000Z | zfs receive tank/vms/dev-restored
+```
+
+Then write the new name into `disk` of the VM in `machine.toml`.
+
+## Restoring
+
+Nothing that you restore replaces something without a way back:
+
+- **A file or a folder** comes back next to where it was, as `<name>.restored-<date>`. If its folder is gone, it lands in the last one on the way that is still there.
+- **An app** stops, gets a snapshot, and starts with the old data. If it doesn't work with that, everything goes back to the state before. You can also undo a restore that worked. The version of the app stays the one of now.
+- **A whole machine** gets the newest backup of each app that the config repo has for it. Apps that run already stay as they are, so you can start it again after an interruption. Apps without a backup are only named.
+
+Folders of pools aren't part of the last one. Restore them one by one.
+
+## When a target is damaged
+
+A disk that fails or a file that somebody deleted can damage old backups. New backups refer to files that are there already, so they can't be trusted either, and SnakeDen doesn't count them as good until the target is repaired.
+
+First look for the cause, such as a disk with errors. If something was only missing for a while, put it back and check the target again. Otherwise let SnakeDen repair it: it reads everything, takes out what is damaged, and backs up again. Old backups lose the files that were damaged. All others stay.
+
+If the backups are gone altogether, SnakeDen doesn't make new ones in the same place without a word. Give the target a new name when you want to begin anew.
+
+## Restoring by hand
+
+You need nothing of SnakeDen for this. A computer with [restic](https://restic.net), the password, and access to the target are enough. For Google Drive, you also need rclone and the `rclone.conf`. Decrypt it with the age key, or sign in again:
+
+```bash
+SOPS_AGE_KEY_FILE=key.txt sops decrypt --output-type binary home/backup/rclone.conf > rclone.conf
+export RCLONE_CONFIG=$PWD/rclone.conf
+```
+
+1. Say where the backups are. restic asks for the password.
+
+   ```bash
+   export RESTIC_REPOSITORY=/media/disk/snakeden/home
+   export RESTIC_REPOSITORY=rclone:drive:backups/home # or this one
+   ```
+
+2. Look at what is there. The tags say what each backup is of: `app:<name>`, `folder:<path>` or `machine`. Leave out the ones with the tag `incomplete` when there are others.
+
+   ```bash
+   restic snapshots --group-by tags
+   restic ls latest --tag app:photos
+   ```
+
+3. Restore one of them into an empty folder. Run this as root, so that the files get their owners back.
+
+   ```bash
+   restic restore latest --tag app:photos --target /tmp/photos
+   ```
+
+   `data` has the files. `snakeden.json` says which version of the app they belong to, by its commit in the config repo and by its images.
+
+4. To run the app with them, copy `data` to the place that the Compose file calls `APP_DATA`. Set the other variables, and start it with that version:
+
+   ```bash
+   cp -a /tmp/photos/data /srv/photos
+   cd config-repo/home/photos
+   sops decrypt secrets.env > /tmp/photos.env
+   docker network create proxy
+   APP_DATA=/srv/photos APP_CACHE=/srv/photos-cache docker compose --env-file /tmp/photos.env up -d
+   ```
+
+If restic says that the repository is locked, and nothing uses it any more, run `restic unlock`. Don't run `restic prune` or `restic repair` before you have everything that you need.

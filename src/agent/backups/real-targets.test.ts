@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { run } from "../run.ts";
 import { Lab, password, sh, type TestDisk } from "./test-lab.ts";
 import type { BackupsReport } from "./types.ts";
 
@@ -358,6 +359,88 @@ every = "30d"
     rmSync(join(lab.pool, "other"));
     expect((await lab.backups.backUp("Vault")).succeeded).toBe(true);
     await lab.backups.check("Vault");
+  });
+
+  test("old backups go away, but never when the date is wrong", async () => {
+    lab.configure(lab.target("Vault", "keep = { daily = 3, monthly = 2 }"));
+    const vault = join(lab.pool, "vault");
+    await lab.backups.backUp("Vault");
+    const save = (time: string, tag = "app:wiki") =>
+      lab.restic(
+        vault,
+        ...["backup", "--host", "home", "--tag", tag, "--time", time],
+        lab.data("wiki"),
+      );
+    for (const day of [1, 2, 3, 4, 5]) save(`2020-01-0${day} 03:00:00`);
+    save("2019-12-31 03:00:00");
+    save("2019-11-30 03:00:00");
+    save("2020-01-01 03:00:00", "app:gone");
+    save("2020-01-01 03:00:00", "by-hand");
+    const halfWritten = join(vault, "data", "00", `${"a".repeat(64)}-tmp-123`);
+    writeFileSync(halfWritten, "half");
+
+    const aWeekLater = () => {
+      const path = join(lab.root, "backup", "state.json");
+      const state = JSON.parse(readFileSync(path, "utf8"));
+      delete state.targets[0].prunedAt;
+      writeFileSync(path, JSON.stringify(state));
+      lab.start();
+    };
+    const days = async (app: string) => {
+      const [list] = await lab.backups.list({ item: { kind: "app", app } });
+      return list!.backups.map(({ at }) => at.slice(0, 10));
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    aWeekLater();
+    await lab.backups.backUp("Vault");
+    expect(await days("wiki")).toEqual([today, "2020-01-05", "2020-01-04"]);
+    // An app that isn't here any more keeps its last ones.
+    expect(await days("gone")).toEqual(["2020-01-01"]);
+    expect(lab.restic(vault, "snapshots", "--tag", "by-hand")).toContain(
+      "1 snapshots",
+    );
+    expect(existsSync(halfWritten)).toBe(false);
+
+    save("2099-01-01 03:00:00");
+    for (const day of [6, 7, 8]) save(`2020-01-0${day} 03:00:00`);
+    aWeekLater();
+    await lab.backups.backUp("Vault");
+    expect(await days("wiki")).toHaveLength(8);
+    expect((await targetOf()).alerts).toEqual([
+      expect.objectContaining({ kind: "clock" }),
+    ]);
+  });
+
+  test("files that can't be read don't make a good backup", async () => {
+    lab.configure(lab.target());
+    await lab.backups.backUp("Vault");
+    // Something takes a file out of the snapshot after it was counted.
+    lab.start({
+      run: async (command, options) => {
+        const answer = await run(command, options);
+        const isSnapshot =
+          command[1] === "subvolume" && command[2] === "snapshot";
+        if (isSnapshot) {
+          const view = command.at(-1)!;
+          sh(["btrfs", "property", "set", view, "ro", "false"]);
+          setTimeout(() => rmSync(join(view, "db", "written-by")), 100);
+        }
+        return answer;
+      },
+    });
+    writeFileSync(lab.data("wiki", "more"), "more");
+    await expect(lab.backups.backUp("Vault")).rejects.toThrow(
+      /wiki: There are \d files, but \d were saved/,
+    );
+    const [list] = await lab.backups.list({
+      item: { kind: "app", app: "wiki" },
+    });
+    expect(
+      list!.backups.map(({ isIncomplete }) => isIncomplete === true),
+    ).toEqual([true, false]);
+    const { items } = await lab.backups.report();
+    const good = items[0]!.backups[0]!.at!;
+    expect(Date.parse(good)).toBeLessThan(Date.parse(list!.backups[0]!.at));
   });
 
   test("one at a time, and a restart of the system comes first", async () => {

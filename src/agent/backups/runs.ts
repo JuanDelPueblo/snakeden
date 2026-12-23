@@ -4,7 +4,7 @@ import { HelperProblem, type Step } from "../system.ts";
 import type { Freezer } from "./frozen.ts";
 import type { Gate } from "./gate.ts";
 import { dataFolder, isSame, manifestFile, nameOf, tagOf } from "./layout.ts";
-import type { OpenRepository } from "./repositories.ts";
+import { type OpenRepository, removeHalfWritten } from "./repositories.ts";
 import { type Backup, type Restic, TargetProblem } from "./restic.ts";
 import { isOld, partsFor } from "./schedule.ts";
 import type { BackupState, TargetState } from "./state.ts";
@@ -44,7 +44,7 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
   const items: ResultItem[] = [];
   const notes: string[] = [];
   let failure: unknown;
-  let good: TargetState["good"] = [];
+  const saved: TargetState["good"] = [];
   try {
     step("Opening the target");
     const opened = await options.open(signal);
@@ -52,13 +52,14 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
       const { restic } = opened;
       const known = await options.gate.share(async () => {
         const known = await restic.backups();
-        await saveAll(options, restic, known, items);
+        await saveAll(options, restic, known, items, saved);
         return known;
       });
-      good = await options.gate.alone(async () => {
-        const good = await confirm(options, restic, items);
-        await lookAfter(options, restic, known, notes);
-        return good;
+      await options.gate.alone(async () => {
+        await confirm(options, restic);
+        // A kill must not hide what is good, except on a disk, which can still lose it.
+        if (target.kind !== "disk") rememberGood(state, name, saved);
+        await lookAfter(options, opened, known, notes);
       });
     } finally {
       // Only then is everything on a disk that somebody is about to take away.
@@ -85,14 +86,11 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
     ...(message && { message: shorten(message, 1500) }),
     items: items.slice(0, 1000),
   };
+  if (!failure) rememberGood(state, name, saved);
   const before = state.target(name);
-  const others = before.good.filter(
-    (one) => !good.some(({ item }) => isSame(item, one.item)),
-  );
   state.updateTarget(name, {
     endedAt,
     results: [result, ...before.results],
-    good: failure ? before.good : [...good, ...others].slice(0, 1000),
     ...(succeeded && { goodAt: startedAt }),
     // To stop it says nothing about the target.
     ...((!stopped || stopped === "pulled") && {
@@ -102,11 +100,25 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
   return result;
 }
 
+function rememberGood(
+  state: BackupState,
+  name: string,
+  saved: TargetState["good"],
+): void {
+  const others = state
+    .target(name)
+    .good.filter((one) => !saved.some(({ item }) => isSame(item, one.item)));
+  const good = [...saved, ...others].slice(0, 1000);
+  state.updateTarget(name, { good });
+}
+
 async function saveAll(
   options: RunOptions,
   restic: Restic,
   known: Backup[],
   results: ResultItem[],
+  /** Gets the ones that are whole. */
+  good: TargetState["good"],
 ): Promise<void> {
   const { items, step, target } = options;
   let hasMadeSpace = false;
@@ -114,7 +126,11 @@ async function saveAll(
   const save = async (item: Item, isLast: boolean) => {
     try {
       const saved = await saveOne(options, restic, item, known);
-      if (saved) results.push(saved);
+      if (!saved) return;
+      const { at, ...result } = saved;
+      results.push(result);
+      const { bytes = 0, problem } = result;
+      if (!problem) good.push({ item, at, bytes });
     } catch (error) {
       if (error instanceof TargetProblem && error.kind !== "other") {
         if (error.kind !== "full" || hasMadeSpace) throw error;
@@ -138,7 +154,7 @@ async function saveOne(
   restic: Restic,
   item: Item,
   known: Backup[],
-): Promise<ResultItem | undefined> {
+): Promise<(ResultItem & { at: string }) | undefined> {
   const title = `Backing up ${nameOf(item)}`;
   step(title);
   try {
@@ -156,56 +172,56 @@ async function saveOne(
       last?.id,
       (part) => step(`${title}, ${Math.floor(part * 100)} %`),
     );
-    const { id: backup, bytes, addedBytes, files, problems } = saved;
-    known.unshift({
-      ...{ id: backup, at: manifest.at, item, bytes, files },
-      isIncomplete: problems.length > 0,
-    });
-    const result = { item, backup, bytes, addedBytes };
-    if (problems.length > 0) {
-      const text = shorten(problems.slice(0, 3).join(" "), 500);
-      return { ...result, problem: `Some files couldn't be read. ${text}` };
-    }
+    const { bytes, addedBytes, files, problems } = saved;
+    const { at } = manifest;
     // The manifest is one more.
     const wanted = manifest.content.files + 1;
-    if (files !== wanted) {
-      return {
-        ...result,
-        problem: `There are ${wanted} files, but ${files} were saved.`,
-      };
+    let problem: string | undefined;
+    if (problems.length > 0) {
+      const text = shorten(problems.slice(0, 3).join(" "), 500);
+      problem = `Some files couldn't be read. ${text}`;
+    } else if (files !== wanted) {
+      problem = `There are ${wanted} files, but ${files} were saved.`;
     }
+    const backup = problem ? await restic.markIncomplete(saved.id) : saved.id;
+    known.unshift({
+      ...{ id: backup, at, item, bytes, files },
+      isIncomplete: problem !== undefined,
+    });
     const isSmall =
       (last?.bytes ?? 0) > 100 * 1024 * 1024 && bytes < last!.bytes! / 10;
     const note = isSmall
       ? "It has less than a tenth of the data that it had the last time."
       : frozen.note;
-    return { ...result, ...(note && { note }) };
+    return {
+      ...{ item, at, backup, bytes, addedBytes },
+      ...(problem && { problem }),
+      ...(note && { note }),
+    };
   } finally {
     await freezer.thaw(item, slot);
   }
 }
 
-/** Compares the target with what it should have, and answers with the backups that can be trusted. */
+/** Compares the target with what it should have. When something is missing, nothing in it is good. */
 async function confirm(
   { target, state, step, signal }: RunOptions,
   restic: Restic,
-  items: ResultItem[],
-): Promise<TargetState["good"]> {
+): Promise<void> {
+  const { name } = target;
   step("Checking that everything is there");
   const damage = await findDamage(restic);
   signal.throwIfAborted();
+  const before = state.target(name);
   if (damage) {
-    state.updateTarget(target.name, { damage });
-    throw new BackupProblem(damagedWords(target.name));
+    state.updateTarget(name, { damage });
+  } else if (before.damage && !before.isDamagedInside) {
+    // What was missing is back, for example after a problem with a cable.
+    state.updateTarget(name, { damage: undefined });
   }
-  // Damage inside of files is only found by reading them, which this check doesn't do.
-  if (state.target(target.name).damage) {
-    throw new BackupProblem(damagedWords(target.name));
+  if (damage || before.isDamagedInside) {
+    throw new BackupProblem(damagedWords(name));
   }
-  const at = new Date().toISOString();
-  return items.flatMap(({ item, backup, bytes = 0, problem }) =>
-    backup && !problem ? [{ item, at, backup, bytes }] : [],
-  );
 }
 
 const damagedWords = (name: string) =>
@@ -227,7 +243,7 @@ export async function findDamage(
 /** Once a week: drops old backups, and reads a part of the data again. */
 async function lookAfter(
   { target, state, step, signal }: RunOptions,
-  restic: Restic,
+  { restic, folder }: OpenRepository,
   known: Backup[],
   notes: string[],
 ): Promise<void> {
@@ -240,6 +256,7 @@ async function lookAfter(
     // With a wrong clock, the newest backups could look like the oldest.
     if (!clock && isOld(prunedAt, now, week)) {
       step("Removing old backups");
+      if (folder) removeHalfWritten(folder);
       await restic.forget(tagsIn(known), keep);
       await restic.prune();
       state.updateTarget(name, { prunedAt: new Date().toISOString() });
@@ -261,7 +278,7 @@ async function lookAfter(
       state.updateTarget(name, {
         checkedAt: new Date().toISOString(),
         checkedPart: number,
-        ...(damage && { damage }),
+        ...(damage && { damage, isDamagedInside: true }),
       });
       if (damage) throw new DamageFound(damagedWords(name));
     }

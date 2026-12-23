@@ -94,7 +94,9 @@ export class Lab {
   readonly links = join(this.folder, "by-uuid");
   readonly places = join(this.folder, "places");
   readonly repo = new TestRepo(join(this.folder, "config"));
-  docker = new FakeDocker();
+  readonly docker = new FakeDocker();
+  /** The socket of a real Docker, for the tests that need one. */
+  private readonly socket: string | undefined;
   readonly folders = new CopiedFolders();
   readonly keyFile = join(this.folder, "key.txt");
   files: BackupFiles = {};
@@ -102,8 +104,11 @@ export class Lab {
   backups: Backups;
   private readonly disks: TestDisk[] = [];
 
-  constructor(options: { size?: string; poolSize?: string } = {}) {
+  constructor(
+    options: { size?: string; poolSize?: string; socket?: string } = {},
+  ) {
     const { size = "2G", poolSize = "2G" } = options;
+    this.socket = options.socket;
     this.addDisk("system", "btrfs", size).mount(this.system);
     this.addDisk("pool", "ext4", poolSize).mount(this.pool);
     mkdirSync(this.links);
@@ -144,10 +149,14 @@ export class Lab {
       keyFile: this.keyFile,
       readApp: readPlainly,
       root: this.root,
-      docker: this.docker,
       firewall: { open: async () => {} },
       traefik: { host: "127.0.0.1", port: 9 },
-      timing: { limitMs: 30, crashingMs: -1, everyMs: 5 },
+      ...(this.socket
+        ? { socket: this.socket }
+        : {
+            docker: this.docker,
+            timing: { limitMs: 30, crashingMs: -1, everyMs: 5 },
+          }),
       leastFreeBytes: 0,
       run: withFakeSops(),
     });

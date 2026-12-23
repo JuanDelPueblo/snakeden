@@ -74,7 +74,7 @@ test("what restic says becomes a sentence for people", () => {
 test("a small machine keeps most of its memory", () => {
   const gib = 1024 ** 3;
   expect(memoryLimit(0.5 * gib)).toBe("256MiB");
-  expect(memoryLimit(4 * gib)).toBe("1024MiB");
+  expect(memoryLimit(4 * gib)).toBe("683MiB");
   expect(memoryLimit(64 * gib)).toBe("2048MiB");
 });
 

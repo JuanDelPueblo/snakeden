@@ -234,7 +234,7 @@ export function checkBackup(
     }
   }
   for (const { path, to } of folders) {
-    needPool(`The folder ${path}`, poolOf(path));
+    needPool(`The backup of ${path}`, poolOf(path));
     for (const name of to) {
       if (targets.some((target) => target.name === name)) continue;
       report(

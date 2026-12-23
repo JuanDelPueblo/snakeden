@@ -50,16 +50,26 @@ export const putDataAsSnapshot =
     if (!deployed) {
       if (!commit) throw new BackupProblem("Git doesn't have this app now.");
       const { data: place } = layout.app(app);
+      const aside = join(layout.removed, `${app}-${Date.now()}`);
       await mkdir(dirname(place), { recursive: true, mode: 0o700 });
       if (existsSync(place)) {
         // Nobody has asked for it, but it could still be the only copy of something.
-        const aside = join(layout.removed, `${app}-${Date.now()}`);
         await mkdir(layout.removed, { recursive: true, mode: 0o700 });
         await rename(place, aside);
       }
       await rename(data, place);
       await volumes.sync(layout.root);
-      return await engine.deploy(app, commit, {}, step);
+      try {
+        return await engine.deploy(app, commit, {}, step);
+      } catch (error) {
+        // Whoever tries again brings the data again, and the disk could fill up with copies.
+        const { deployed, change } = states.read(app);
+        if (!deployed && !change && existsSync(place)) {
+          await rename(place, data);
+          if (existsSync(aside)) await rename(aside, place);
+        }
+        throw error;
+      }
     }
     if (commit && commit !== deployed.commit) {
       throw new BackupProblem(

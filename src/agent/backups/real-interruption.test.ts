@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { run, type Run } from "../run.ts";
+import { tagOf } from "./layout.ts";
 import { Lab, sh } from "./test-lab.ts";
 import type { Item } from "./types.ts";
 
@@ -86,11 +87,15 @@ to = ["Vault"]
       expect(targets[0]?.good ?? []).toEqual([]);
       return;
     }
-    const known: { id: string }[] = JSON.parse(
+    const known: { time: string; tags: string[] }[] = JSON.parse(
       lab.restic(vault, "snapshots", "--json", "--no-lock") || "[]",
     );
-    for (const { backup } of targets[0]?.good ?? []) {
-      expect(known.map(({ id }) => id)).toContain(backup);
+    for (const { item, at } of targets[0]?.good ?? []) {
+      const found = known.filter(
+        ({ time, tags }) =>
+          tags.join() === tagOf(item) && Date.parse(time) >= Date.parse(at),
+      );
+      expect(found.length, `${tagOf(item)} of ${at}`).toBeGreaterThan(0);
     }
   }
 
@@ -99,7 +104,19 @@ to = ["Vault"]
     ["while a program works", 150],
   ])("a kill %s", async (_, afterMs) => {
     const places: string[] = [];
-    for (let at = 1; ; at++) {
+    // The very first run makes the repository, and the later ones only open it.
+    const firstOnes = [1, 2, 3, 4, 5].map((at) => ({ at, isFirst: true }));
+    const laterOnes = Array.from({ length: 100 }, (_, i) => ({ at: i + 1 }));
+    for (const { at, isFirst } of [...firstOnes, ...laterOnes] as {
+      at: number;
+      isFirst?: true;
+    }[]) {
+      if (isFirst) {
+        rmSync(vault, { recursive: true, force: true });
+        rmSync(statePath, { force: true });
+      } else if (at === 1) {
+        await lab.start().backUp("Vault");
+      }
       if (existsSync(statePath)) aWeekLater();
       writeFileSync(lab.data("wiki", `page-${at}`), randomBytes(2_000_000));
       const place = await backUpAndDie([at, afterMs]);
@@ -112,15 +129,17 @@ to = ["Vault"]
       expect(out, where).not.toContain(vault);
       await requireGood();
       // Every few times, the next one gets to its end.
-      if (at % 6 === 0 || !place) {
+      if (isFirst || at % 5 === 0 || !place) {
         expect((await backups.backUp("Vault")).succeeded, where).toBe(true);
       }
-      if (!place) break;
+      if (!place && !isFirst) break;
     }
-    console.log(places.map((one) => one.replace(/.*restic /, "")).join("\n"));
     const all = places.join("\n");
     for (const step of ["init", "backup", "check", "forget", "prune"]) {
       expect(all).toContain(` ${step}`);
+    }
+    for (const step of ["snapshot -r", "delete"]) {
+      expect(all).toContain(`btrfs subvolume ${step}`);
     }
     await lab.backups.check("Vault");
     const [list] = await lab.backups.list({ item: wiki });

@@ -81,16 +81,15 @@ const parseTarget = object({
   failures: optional(whole()),
   /** Newest first. */
   results: list(parseResult),
-  /** The newest backup of each item that can be trusted. */
-  good: list(
-    object({ item: parseItem, at: word, backup: word, bytes: whole() }),
-    1000,
-  ),
+  /** From when the newest backup of each item is that can be trusted. */
+  good: list(object({ item: parseItem, at: word, bytes: whole() }), 1000),
   checkedAt: optional(word),
   /** Which part of the data was read last, counted from 1. */
   checkedPart: optional(whole()),
   /** What a check has found. */
   damage: optional(sentences),
+  /** It shows only when the data is read again, so an ordinary check doesn't see that it's gone. */
+  isDamagedInside: optional(flag),
   prunedAt: optional(word),
   bytes: optional(whole()),
   test: optional(parseTest),

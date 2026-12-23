@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { BackupTarget } from "../../config/backup.ts";
@@ -64,6 +64,7 @@ export class Repositories {
     state.updateTarget(target.name, {
       ...{ place, good: [], repository: undefined, isNew: undefined },
       ...{ goodAt: undefined, damage: undefined, test: undefined },
+      isDamagedInside: undefined,
       ...{ checkedAt: undefined, checkedPart: undefined, clock: undefined },
       ...{ prunedAt: undefined, bytes: undefined },
     });
@@ -135,5 +136,21 @@ export class Repositories {
     if (code !== 0 || !isEmpty(out.split("\n").filter(Boolean))) return false;
     const move = ["rclone", "moveto", `${place}/keys`, `${place}/${aside}`];
     return (await run(move, options)).code === 0;
+  }
+}
+
+/**
+ * Restic writes a file in a folder under another name first, and forgets it there when it's killed. Only
+ * while nobody else uses the repository.
+ */
+export function removeHalfWritten(folder: string): void {
+  for (const place of ["data", "index", "snapshots", "locks", "keys"]) {
+    const files = readdirSync(join(folder, place), {
+      ...{ recursive: true, withFileTypes: true },
+    });
+    for (const { parentPath, name } of files) {
+      if (!/^[\da-f]{64}-tmp-\d+$/.test(name)) continue;
+      rmSync(join(parentPath, name), { force: true });
+    }
   }
 }

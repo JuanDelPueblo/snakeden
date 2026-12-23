@@ -160,7 +160,10 @@ export class Restic {
       throw new Error("restic didn't say which backup it has made.");
     }
     const problems = errorsIn(messages).map(this.access.hide);
-    const saved = {
+    if (code !== 0 && problems.length === 0) {
+      problems.push("Nobody knows which files.");
+    }
+    return {
       id,
       bytes: count("total_bytes_processed"),
       addedBytes: count("data_added_packed"),
@@ -168,10 +171,18 @@ export class Restic {
       readFiles: count("files_new") + count("files_changed"),
       problems,
     };
-    if (code === 0 && problems.length === 0) return saved;
-    if (problems.length === 0) problems.push("Some files couldn't be read.");
-    await this.call(["tag", "--add", incompleteTag, id], { timeoutMs: hours });
-    return saved;
+  }
+
+  /** Answers with the id that it has from now on. */
+  async markIncomplete(id: string): Promise<string> {
+    const { messages } = await this.call(
+      ["tag", "--add", incompleteTag, requireId(id)],
+      { timeoutMs: hours },
+    );
+    const change = messages.find((one) => "new_snapshot_id" in one);
+    return typeof change?.new_snapshot_id === "string"
+      ? change.new_snapshot_id
+      : id;
   }
 
   /**
@@ -548,9 +559,9 @@ export function explain(
   return { kind: "other" };
 }
 
-/** Restic takes what it gets, and a small machine has other work to do. */
+/** Restic takes what it gets, and a small machine has other work to do. Rclone gets as much again. */
 export const memoryLimit = (total: number) =>
-  `${Math.round(Math.min(Math.max(total / 4, 256 * mib), 2048 * mib) / mib)}MiB`;
+  `${Math.round(Math.min(Math.max(total / 6, 256 * mib), 2048 * mib) / mib)}MiB`;
 const mib = 1024 * 1024;
 
 const requireId = (id: string) => {

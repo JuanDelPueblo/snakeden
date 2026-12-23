@@ -239,6 +239,28 @@ to = ["Vault"]
     await backUp();
   });
 
+  test("an app that can't be deployed leaves nothing behind", async () => {
+    await lab.install("broken");
+    await backUp();
+    await lab.engine.remove("broken", { keepData: false });
+    lab.repo.save("broken", {
+      "compose.yaml": "services: { web: { image: 'broken:2-crashes' } }",
+    });
+    await lab.engine.check();
+    const backup = await newest({ kind: "app", app: "broken" });
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        lab.backups.restoreApp({ target: "Vault", backup }),
+      ).rejects.toThrow("It isn't on this machine any more.");
+      expect(existsSync(lab.data("broken"))).toBe(false);
+      expect(existsSync(lab.layout.removed)).toBe(false);
+    }
+    lab.repo.write("home/broken", undefined);
+    lab.repo.commit();
+    await lab.engine.check();
+    expect(lab.leftovers()).toEqual([]);
+  });
+
   test("a test restores something and compares it", async () => {
     const steps: string[] = [];
     const tested = new Set<string>();

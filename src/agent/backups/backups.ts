@@ -59,7 +59,7 @@ export type BackupsOptions = {
   root?: string;
   /** Where disks get mounted that somebody plugs in. */
   disks?: string;
-  /** Files below `root` without which this machine isn't the one that the den knows. */
+  /** Files below `root` without which this machine isn't the one that the den knows. Its keys by default. */
   machineFiles?: string[];
   // The rest is for tests.
   putData?: PutData;
@@ -112,6 +112,9 @@ class Service implements Backups {
   /** The disks that were there at the last look. */
   private readonly seen = new Map<string, boolean>();
   private known?: { text: string; settings: Settings };
+  private lastError = "";
+  /** Targets whose last run couldn't even write down how it went, by the time when they may try again. */
+  private readonly waiting = new Map<string, number>();
   private wake: () => void = () => {};
 
   constructor(options: BackupsOptions) {
@@ -121,7 +124,8 @@ class Service implements Backups {
     this.layout = backupLayoutOf(this.root);
     this.run = withMark(options.run ?? runProgram, this.layout.top);
     const { run, layout, apps } = this;
-    const { machine, engine, machineFiles = [] } = options;
+    const { machine, engine } = options;
+    const { machineFiles = ["state.json", "state.copy.json"] } = options;
     const isMounted = options.isMounted ?? isMountPoint;
     const volumes = new Volumes(run);
     this.states = new AppStates(apps);
@@ -231,8 +235,13 @@ class Service implements Backups {
         const text = JSON.stringify(report);
         if (text !== last) tell(report);
         last = text;
+        this.lastError = "";
       } catch (error) {
-        console.error("Couldn't look after the backups:", error);
+        // It would fill the log if it came every time.
+        const text = String(error);
+        if (text !== this.lastError)
+          console.error("Couldn't look after the backups:", error);
+        this.lastError = text;
       }
       // At most once a second, however often something changes.
       await pause(Math.min(1_000, everyMs), signal);
@@ -287,7 +296,7 @@ class Service implements Backups {
       );
       this.state.updateTarget(name, {
         checkedAt: new Date().toISOString(),
-        damage,
+        ...{ damage, isDamagedInside: damage !== undefined },
       });
       if (damage) {
         throw new BackupProblem(
@@ -306,7 +315,7 @@ class Service implements Backups {
         const damage = await restic.check({ number: 1, of: 1 });
         this.state.updateTarget(name, {
           checkedAt: new Date().toISOString(),
-          damage,
+          ...{ damage, isDamagedInside: damage !== undefined },
         });
         if (damage) {
           throw new BackupProblem(
@@ -465,6 +474,7 @@ class Service implements Backups {
         this.state.updateTarget(name, { seenAt: now.toISOString() });
       }
       if (this.busy.has(name) || !isDue(target, state, now, disk)) continue;
+      if ((this.waiting.get(name) ?? 0) > performance.now()) continue;
       void this.doDue(target);
     }
     for (const { name, schedule } of vms) {
@@ -487,10 +497,10 @@ class Service implements Backups {
         await this.testRestore(name);
       }
     } catch (error) {
-      // The state has what a person needs to know.
-      if (!(error instanceof BackupProblem)) {
-        console.error(`The backup to ${name} went wrong:`, error);
-      }
+      // The state has what a person needs to know, unless the disk of the system is full, for example.
+      if (error instanceof BackupProblem) return;
+      console.error(`The backup to ${name} went wrong:`, error);
+      this.waiting.set(name, performance.now() + 10 * 60_000);
     }
   }
 
@@ -577,9 +587,14 @@ class Service implements Backups {
         await opened.close();
       }
     };
-    return await this.gateOf(name).share(() =>
-      this.watchingDisk(target, () => controller.abort(), go),
-    );
+    try {
+      return await this.gateOf(name).share(() =>
+        this.watchingDisk(target, () => controller.abort(), go),
+      );
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      throw new BackupProblem("The disk was pulled out before this was done.");
+    }
   }
 
   private async restore<T>(
