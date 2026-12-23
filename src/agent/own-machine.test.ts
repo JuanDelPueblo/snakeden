@@ -86,6 +86,19 @@ test("secrets that can't be read are a problem, and the rest still works", async
   expect(own.current().problem).toContain("machine.toml has a mistake");
 });
 
+test("asking Git again and again doesn't mean to look again and again", async () => {
+  machine.toml = 'pools = ["tank"]';
+  const own = start();
+  await own.lookAgain();
+  const { at } = own.current().look!;
+  await Bun.sleep(3);
+  await own.lookAgain();
+  expect(own.current().look!.at).toBe(at);
+  machine.toml = 'pools = ["tank", "usb"]';
+  await own.lookAgain();
+  expect(own.current().look!.at).not.toBe(at);
+});
+
 const state = (change: Partial<OwnState>): OwnState => ({
   ...{ now: "2026-01-01T00:00:00.000Z", missingPools: [], shares: [] },
   ...{ exports: [], snapshots: [], vms: [], news: [], ...change },

@@ -23,6 +23,9 @@ const parseFailed = object({
 });
 type Failed = ReturnType<typeof parseFailed>;
 
+/** For so long, a look counts when Git has nothing new. */
+const freshMs = 20_000;
+
 /** This machine itself: makes it what its machine.toml says, and tells how it is. */
 export class OwnMachine {
   private readonly options: OwnMachineOptions;
@@ -37,6 +40,9 @@ export class OwnMachine {
   private told = "";
   private failed: Failed | undefined;
   private readonly failedPath: string;
+  /** What Git had at the last look, and when that was. */
+  private lookedWith = "";
+  private lookedAt = -Infinity;
 
   constructor(options: OwnMachineOptions) {
     this.options = options;
@@ -78,8 +84,18 @@ export class OwnMachine {
     }, signal);
   }
 
+  /** After a look at Git. An update asks Git every few seconds, and a look at a whole machine takes longer. */
+  async lookAgain(): Promise<void> {
+    const files = await this.options.readFiles().then(JSON.stringify, () => "");
+    const age = performance.now() - this.lookedAt;
+    if (files === this.lookedWith && age < freshMs) return;
+    this.lookedWith = files;
+    await this.look();
+  }
+
   /** Compares the machine with what the copy of the config repo has now. */
   async look(): Promise<void> {
+    this.lookedAt = performance.now();
     try {
       const { id, changes, problems } = await this.settings.look();
       const at = new Date().toISOString();

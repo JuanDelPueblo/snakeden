@@ -111,7 +111,7 @@ export async function runAgent(
     restoreApp: (request, step) => backups.restoreApp(request, step),
     tell: (state) => connection.send({ type: "apps", apps: state }),
     // Git may have something else for the machine too.
-    checked: () => own.look(),
+    checked: () => own.lookAgain(),
     runByItself: (app, job) =>
       requests.receive(
         randomUUID(),
