@@ -25,6 +25,18 @@ jobs:
       - run: bun run check:lint
       - run: bun run check:format
       - run: bun test
+      - name: Get messages from a real ntfy
+        shell: bash
+        env:
+          NTFY_TEST: 1
+          NO_COLOR: 1
+        run: |
+          bun test src/drivers/ntfy/container.test.ts 2>&1 | tee "$RUNNER_TEMP/ntfy.txt"
+          # Tests that are skipped count as good otherwise.
+          if grep -E '^ *[1-9][0-9]* skip$' "$RUNNER_TEMP/ntfy.txt" || ! grep -qE '^ *[1-9][0-9]* pass$' "$RUNNER_TEMP/ntfy.txt"; then
+            echo "::error::Not all tests with the real ntfy have run."
+            exit 1
+          fi
 
   end-to-end:
     name: End to end

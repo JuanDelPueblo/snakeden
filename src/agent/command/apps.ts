@@ -269,8 +269,8 @@ export async function showJobs({
 }: Options): Promise<number> {
   const { apps } = await client.requireState();
   const jobs = apps.apps.flatMap((app) =>
-    app.about.jobs.map(({ name, service, schedule, source }) => ({
-      ...{ app: app.id, job: service, name, schedule, source },
+    app.about.jobs.map(({ name, service, schedule, source, isOff }) => ({
+      ...{ app: app.id, job: service, name, schedule, source, off: isOff },
       nextRunAt: apps.nextRuns.find(
         (one) => one.app === app.id && one.job === service,
       )?.at,
@@ -282,16 +282,18 @@ export async function showJobs({
   if (json) terminal.out(JSON.stringify(jobs));
   else if (jobs.length === 0) terminal.out("This machine has no automations.");
   else {
-    const rows = jobs.map(({ app, job, nextRunAt, lastRun, source }) => [
+    const rows = jobs.map(({ app, job, nextRunAt, lastRun, source, off }) => [
       ...[app, job],
       lastRun
         ? `${lastRun.succeeded ? "Worked" : lastRun.stopped ? "Stopped" : "Failed"} ${timeWords(lastRun.endedAt)}`
         : "Never",
       nextRunAt
         ? timeWords(nextRunAt)
-        : source
-          ? "With a new version"
-          : "Only by hand",
+        : off
+          ? "Off"
+          : source
+            ? "With a new version"
+            : "Only by hand",
     ]);
     terminal.out(table([["APP", "JOB", "LAST RUN", "NEXT RUN"], ...rows]));
   }

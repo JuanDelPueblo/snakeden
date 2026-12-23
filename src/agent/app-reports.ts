@@ -1,4 +1,4 @@
-import type { AppReport, AppResult } from "./apps/types.ts";
+import { type AppReport, newestOf } from "./apps/types.ts";
 import { type AppsState, parseApps } from "./protocol.ts";
 import type { Main } from "./read-main.ts";
 import { shorten } from "./store.ts";
@@ -52,7 +52,7 @@ function fitOne(
     ...(app.changes && { changes: { ...app.changes, files: changed! } }),
     files: own?.slice(0, 200),
     snapshots: app.snapshots.slice(0, 20),
-    history: newest(app.history, results),
+    history: newestOf(app.history, results),
   };
   try {
     return parseOne(fitting);
@@ -65,16 +65,6 @@ function fitOne(
 const parseOne = (app: unknown) =>
   parseApps({ now: new Date().toISOString(), apps: [app], nextRuns: [] })
     .apps[0]!;
-
-/** Also the last run of each automation, however long ago it was. */
-function newest(history: AppResult[], count: number): AppResult[] {
-  const seen = new Set<string>();
-  return history.filter(({ action, job }, i) => {
-    const isLastRun = action === "job" && job && !seen.has(job);
-    if (isLastRun) seen.add(job);
-    return i < count || isLastRun;
-  });
-}
 
 const briefly = ({ id, state, about, deployed }: AppReport) =>
   parseOne({

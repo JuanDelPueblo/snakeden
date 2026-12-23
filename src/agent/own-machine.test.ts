@@ -15,14 +15,14 @@ beforeEach(() => {
 });
 afterEach(() => machine.remove());
 
-const start = () =>
+const start = (more: { roundMs?: number } = {}) =>
   new OwnMachine({
     folder: machine.folder,
     readFiles: async () => ({
       ...{ toml: machine.toml, secrets: machine.secrets },
       problem: secretsProblem,
     }),
-    makeSettings: (readConfig) => machine.settings({ readConfig }),
+    makeSettings: (readConfig) => machine.settings({ readConfig, ...more }),
     tell: (state) => told.push(state),
   });
 const quiet = () => {};
@@ -140,4 +140,86 @@ test("one strange entry doesn't hide the others", () => {
   expect(shares).toEqual([share]);
   expect(ups).toMatchObject({ power: "outlet" });
   expect(ups?.problem).toContain("doesn't understand");
+});
+
+/** One whose answer to a program can be held back, as on a machine that is busy. */
+function startSlowly(program: string) {
+  const { run } = machine;
+  const held: (() => void)[] = [];
+  let isHeld = false;
+  machine.run = async (command, options) => {
+    const answer = await run(command, options);
+    if (isHeld && command.join(" ").startsWith(program)) {
+      isHeld = false;
+      await new Promise<void>((resolve) => void held.push(resolve));
+    }
+    return answer;
+  };
+  return {
+    hold: () => void (isHeld = true),
+    async release() {
+      held.shift()!();
+      await Bun.sleep(20);
+    },
+    async isWaiting() {
+      while (held.length === 0) await Bun.sleep(1);
+    },
+  };
+}
+const power = () => told.at(-1)?.ups?.power;
+
+test("a power failure stays known when a den connects in the same moment", async () => {
+  machine.toml = 'pools = ["tank"]\n\n[ups]\nshutdown_after = 300\n';
+  machine.ups = "ups.status: OL\n";
+  const slow = startSlowly("zfs list");
+  const own = start({ roundMs: 20 });
+  await own.look();
+  await own.change(
+    { kind: "apply-machine", seen: own.current().look!.id },
+    quiet,
+  );
+  const end = new AbortController();
+  const watching = own.watch(end.signal);
+  while (power() !== "outlet") await Bun.sleep(5);
+
+  slow.hold();
+  const connected = own.tellNow(true);
+  await slow.isWaiting();
+  machine.ups = "ups.status: OB DISCHRG\n";
+  while (power() !== "battery") await Bun.sleep(5);
+  const before = told.length;
+  await slow.release();
+  await connected;
+  expect(own.isOnBattery()).toBe(true);
+  expect(told.slice(before).map(({ ups }) => ups?.power)).not.toContain(
+    "outlet",
+  );
+
+  // The other way round, the power is back for the one that asks later.
+  slow.hold();
+  await slow.isWaiting();
+  machine.ups = "ups.status: OL\n";
+  await own.tellNow();
+  expect(power()).toBe("outlet");
+  await slow.release();
+  await Bun.sleep(100);
+  expect(power()).toBe("outlet");
+  end.abort();
+  await watching;
+});
+
+test("a look at Git that took longer doesn't bring back what was there before", async () => {
+  machine.toml = 'pools = ["tank"]\n\n[ups]\nshutdown_after = 300\n';
+  const slow = startSlowly("zfs list");
+  const own = start();
+  await own.recover();
+  slow.hold();
+  const older = own.look();
+  await slow.isWaiting();
+  machine.toml = "";
+  await own.look();
+  const { id } = own.current().look!;
+  await slow.release();
+  await older;
+  expect(own.current().look!.id).toBe(id);
 });

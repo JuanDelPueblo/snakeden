@@ -1,4 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { Docker } from "../docker/types.ts";
 import { writeSafely } from "../store.ts";
@@ -61,6 +67,21 @@ export class KeptLogs {
       if (lines.length > 0) this.save(app, name, lines);
     } catch (error) {
       console.error(`Couldn't keep the logs of ${app}:`, error);
+    }
+  }
+
+  /** Leaves only those of these automations. `renamed` has the names from before of some. */
+  keepJobs(app: string, jobs: string[], renamed: Map<string, string>): void {
+    const folder = this.layout.app(app).logs;
+    if (!existsSync(folder)) return;
+    for (const [from, to] of renamed) {
+      const path = this.path(app, `job-${from}`);
+      if (existsSync(path)) renameSync(path, this.path(app, `job-${to}`));
+    }
+    const kept = new Set(jobs.map((job) => `job-${job}.jsonl`));
+    for (const file of readdirSync(folder)) {
+      if (!file.startsWith("job-") || kept.has(file)) continue;
+      rmSync(join(folder, file), { force: true });
     }
   }
 

@@ -14,6 +14,11 @@ export class Schedules {
     string,
     { app: string; job: string; since: number }
   >();
+  /**
+   * When each one runs next, as it was known before that. A time that a change of the clocks leaves out
+   * comes later on that day, and nobody could tell any more once the clocks have changed.
+   */
+  private readonly times = new Map<string, { schedule: string; at?: number }>();
   private isBusy = false;
 
   constructor(
@@ -36,18 +41,26 @@ export class Schedules {
       const now = this.now();
       // The clock was corrected, or the machine has slept. What was missed long ago stays missed.
       const from = Math.min(now, Math.max(this.lookedAt, now - longestWaitMs));
+      if (this.lookedAt > now) this.times.clear();
       this.lookedAt = now;
       const known = new Set(
         running(apps).flatMap(({ id, about }) =>
-          about.jobs.map(({ service }) => `${id} ${service}`),
+          about.jobs.flatMap(({ service, isOff }) =>
+            isOff ? [] : [`${id} ${service}`],
+          ),
         ),
       );
       for (const { app, job, schedule } of schedulesOf(apps)) {
         const key = `${app} ${job}`;
-        const next = nextTime(schedule, from);
+        const before = this.times.get(key);
+        const isKnown =
+          before?.schedule === schedule && (before.at ?? 0) >= from;
+        let next = isKnown ? before.at : nextTime(schedule, from);
         if (next !== undefined && next <= now) {
           this.due.set(key, { app, job, since: now });
+          next = nextTime(schedule, now);
         }
+        this.times.set(key, { schedule, at: next });
       }
       for (const [key, { app, job, since }] of this.due) {
         const isOver = !known.has(key) || now - since > longestWaitMs;
@@ -73,8 +86,8 @@ const running = (apps: Scheduled[]) =>
 
 const schedulesOf = (apps: Scheduled[]) =>
   running(apps).flatMap(({ id: app, about }) =>
-    about.jobs.flatMap(({ service: job, schedule }) =>
-      schedule ? [{ app, job, schedule }] : [],
+    about.jobs.flatMap(({ service: job, schedule, isOff }) =>
+      schedule && !isOff ? [{ app, job, schedule }] : [],
     ),
   );
 

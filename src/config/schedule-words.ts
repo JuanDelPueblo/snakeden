@@ -19,10 +19,12 @@ export function describeSchedule(schedule: string): string {
   const everyDay = day === "*" && weekday === "*";
   const minuteStep = /^(?:\*|0)\/(\d+)$/.exec(minute)?.[1];
   if (minuteStep && hour === "*" && everyDay) {
-    return every(minuteStep, "minute");
+    // The steps begin anew with each hour, so others aren't equally long.
+    return 60 % Number(minuteStep) === 0 ? every(minuteStep, "minute") : other;
   }
   if (!/^\d+$/.test(minute)) return other;
   const hourStep = /^(?:\*|0)\/(\d+)$/.exec(hour)?.[1];
+  if (hourStep && 24 % Number(hourStep) !== 0) return other;
   if (everyDay && (hour === "*" || hourStep)) {
     const hours = every(hourStep ?? "1", "hour");
     if (minute === "0") return hours;
@@ -59,6 +61,7 @@ function weekdays(field: string): string | undefined {
   };
   const days: number[] = [];
   for (const part of field.split(",")) {
+    if (part === "0-7") return "Every day";
     const [from, to = from, ...more] = part.split("-").map(number);
     if (from === undefined || to === undefined || more.length > 0) {
       return undefined;
@@ -67,9 +70,10 @@ function weekdays(field: string): string | undefined {
     for (let day = from; day !== to;) days.push((day = (day + 1) % 7));
   }
   const list = [...new Set(days)].sort((a, b) => a - b).join();
+  if (list === "0,1,2,3,4,5,6") return "Every day";
   if (list === "1,2,3,4,5") return "On weekdays";
   if (list === "0,6") return "On weekends";
-  return `Every ${joinWords(days.map((day) => dayNames[day]!))}`;
+  return `Every ${joinWords([...new Set(days)].map((day) => dayNames[day]!))}`;
 }
 
 const joinWords = (words: string[]) =>
