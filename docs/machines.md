@@ -253,9 +253,15 @@ Shares and VMs can be added, changed and removed in the app. It changes the same
 
 A new folder for a share is made when a person has agreed to it, and only while its pool is open. New people get a user on the machine, with a number from 20000 on that owns no files yet, and their password goes encrypted into `secrets.env`.
 
+Each person of a share can change files or only read. Samba looks at that only when somebody opens the share, so the agent closes it for everybody whose rights have changed. Their computer opens it again by itself, but a copy that runs at that moment fails. The others go on without a break.
+
+The rights of the files count too. New files belong to the group of the person who makes them, and that group can change them. Nobody can write into a folder whose group can't, whatever the share says.
+
+An agent refuses a `machine.toml` that has something newer than it knows. `machineFormat` in `src/config/machine.ts` goes up with each such addition. The den then asks for an update of the agent before it changes anything there.
+
 ### New VMs
 
-A new VM gets a new ZFS volume, `<pool>/vms/<name>`. If there is no dataset `<pool>/vms`, the agent makes one that is never mounted, because it would hide the files of a folder with that name. The disk of a VM that was removed can still be there, so the new one then gets another name. The volume is called `…-unfinished` until everything is on it, so no VM starts from half of a system.
+A new VM gets a new ZFS volume, `<pool>/vms/<name>`. If there is no dataset `<pool>/vms`, the agent makes one that is never mounted, because it would hide the files of a folder with that name. The disk of a VM that was removed can still be there, so the new one then gets another name. Sizes are in GB, as on the label of a disk. ZFS only makes whole blocks, so the volume gets up to 1 MiB more, and never less. A disk that has its size in GiB keeps exactly that, until somebody makes it larger. The volume is called `…-unfinished` until everything is on it, so no VM starts from half of a system.
 
 The systems to choose from are in `src/config/vm-images.ts`. All are the official images for clouds. The agent downloads the newest one together with the list of checksums from the project itself, and keeps it for the next VM. At the first start, [cloud-init](https://cloud-init.io) in the image makes the user with your SSH key and the right to use `sudo`. It reads that from a small second disk, which `src/agent/machine/seed.ts` makes. Nobody can sign in with a password.
 

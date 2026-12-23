@@ -12,7 +12,11 @@ import {
   saveShare,
   type ShareRef,
 } from "../../config/change-machine.ts";
-import { type Machine, sharePasswordName } from "../../config/machine.ts";
+import {
+  type Machine,
+  sharePasswordName,
+  writersOf,
+} from "../../config/machine.ts";
 import type { ShareOptions } from "./share-options.ts";
 
 const minute = 60_000;
@@ -158,8 +162,8 @@ function describe(machine: Machine, ref: ShareRef): NewShare {
   const found = findShare(machine, ref);
   if (!found) throw new Problem("This share isn't in Git anymore.", 404);
   if ("users" in found) {
-    const { name, path, users, isWritable } = found;
-    return { kind: "smb", name, path, users, isWritable };
+    const { name, path, users } = found;
+    return { kind: "smb", name, path, users, writers: writersOf(found) };
   }
   const { path, client, user, isReadOnly } = found;
   return { kind: "nfs", path, client, user, isWritable: !isReadOnly };
@@ -167,22 +171,29 @@ function describe(machine: Machine, ref: ShareRef): NewShare {
 
 function readShare(body: Record<string, unknown>): NewShare {
   const path = textField(body, "path").replace(/\/+$/, "");
-  const isWritable = body.isWritable === true;
   if (body.kind === "nfs") {
+    const isWritable = body.isWritable === true;
     const client = textField(body, "client").trim();
     const user = textField(body, "user").trim();
     return { kind: "nfs", path, client, user, isWritable };
   }
-  const { users } = body;
-  const isList =
-    Array.isArray(users) &&
-    users.length <= 100 &&
-    users.every((one): one is string => typeof one === "string");
-  if (!isList || users.length === 0) {
+  const [users, writers] = [namesIn(body.users), namesIn(body.writers)];
+  if (!users || users.length === 0) {
     throw new Problem("Choose who may open it.", 400);
   }
+  if (!writers || writers.some((one) => !users.includes(one))) {
+    throw new Problem("The request isn't valid. Reload the page.", 400);
+  }
   const name = textField(body, "name").trim();
-  return { kind: "smb", name, path, users: [...new Set(users)], isWritable };
+  return { kind: "smb", name, path, users, writers };
+}
+
+function namesIn(value: unknown): string[] | undefined {
+  const isList =
+    Array.isArray(value) &&
+    value.length <= 100 &&
+    value.every((one): one is string => typeof one === "string");
+  return isList ? [...new Set(value)] : undefined;
 }
 
 /** SMB takes no more. */

@@ -14,7 +14,7 @@ test("the shares and earlier states of a machine are below its pools", async ({
   );
   await expect(scans.getByText("Off", { exact: true })).toBeVisible();
   await expect(
-    shares.getByText("For sam, ada and kids, read only"),
+    shares.getByText("For sam and ada, read only for kids"),
   ).toBeVisible();
 
   const states = page.getByRole("region", { name: "Earlier states" });
@@ -131,11 +131,16 @@ test("a folder is shared, changed and taken back", async ({
 
   await shares.getByRole("link", { name }).click();
   await expect(page.getByRole("checkbox", { name: person })).toBeChecked();
-  await page.getByRole("switch", { name: "They can change files" }).click();
+  const row = shares.getByRole("listitem").filter({ hasText: name });
+  await page.getByLabel(`What ${person} can do`).selectOption("Can only read");
   await saveWith(page, "Save share");
-  await expect(
-    shares.getByRole("listitem").filter({ hasText: name }),
-  ).toContainText("read only");
+  await expect(row).toContainText(`For sam, read only for ${person}`);
+
+  await shares.getByRole("link", { name }).click();
+  await expect(page.getByLabel(`What ${person} can do`)).toHaveValue("read");
+  await page.getByRole("checkbox", { name: "sam" }).uncheck();
+  await saveWith(page, "Save share");
+  await expect(row).toContainText(`For ${person}, read only`);
 
   await shares.getByRole("link", { name }).click();
   await page.getByRole("button", { name: "Remove share" }).click();

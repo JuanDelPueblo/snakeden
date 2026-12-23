@@ -1,7 +1,7 @@
 // These tests use the real Samba, NUT and nftables. They need root and a machine that nobody minds,
 // because they add users for a moment: MACHINE_TEST=1. On Debian and Ubuntu, the packages are
-// samba, samba-vfs-modules, smbclient, nut-server, nut-client, nftables, network-manager, dbus, iproute2
-// and iputils-ping.
+// samba, samba-vfs-modules, smbclient, nut-server, nut-client, nftables, nfs-kernel-server,
+// network-manager, dbus, iproute2 and iputils-ping.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -79,6 +79,7 @@ describe.skipIf(!process.env.MACHINE_TEST)("a real Samba", () => {
     pdbedit: "--configfile",
     smbpasswd: "-c",
     smbcontrol: "--configfile",
+    smbstatus: "--configfile",
   };
   const realRun: Run = async (command, options) => {
     const [program = "", ...rest] = command;
@@ -309,6 +310,97 @@ ${["private dir", "state directory", "cache directory", "lock directory", "pid d
     expect((await smb(me, "ls")).code).toBe(0);
   });
 
+  test("each person can write or only read, also when they have the share open while that changes", async () => {
+    const theirs = `${other}%${machine.secrets.SHARE_PASSWORD_SDOTHER}`;
+    const rights = (writer: string) =>
+      `${base}${share("Photos", `users = ["${user}", "${other}"]\nwritable = ["${writer}"]`)}`;
+    const note = join(machine.folder, "note.txt");
+    writeFileSync(note, "a note");
+    const canWrite = async (who: string, name: string) =>
+      (await smb(who, `put ${note} ${name}`)).code === 0;
+    await apply(rights(user));
+    expect(await canWrite(me, "one.txt")).toBe(true);
+    expect(await canWrite(theirs, "two.txt")).toBe(false);
+    expect((await smb(theirs, "get one.txt -")).text).toContain("a note");
+
+    /** Saves a file before and after the change, over one line that stays open. */
+    const keepOpen = (who: string, name: string) => {
+      const [isOpen, isGone] = ["open", "gone"].map((what) =>
+        join(machine.folder, `${name}-${what}`),
+      );
+      const script = `${isOpen}.sh`;
+      writeFileSync(
+        script,
+        `touch ${isOpen}; while ! [ -e ${isGone} ]; do sleep 0.1; done`,
+      );
+      const using = run(
+        ["smbclient", "//127.0.0.1/Photos", "-p", String(port), "-U", who],
+        {
+          input: `ls\n!sh ${script}\nput ${note} ${name}.txt\nls\n`,
+          timeoutMs: 30_000,
+        },
+      );
+      return { using, isOpen: isOpen!, isGone: isGone! };
+    };
+    const [mine, others] = [keepOpen(me, "mine"), keepOpen(theirs, "others")];
+    await until(
+      "both lists",
+      () => existsSync(mine.isOpen) && existsSync(others.isOpen),
+    );
+    await apply(rights(other));
+    for (const { isGone } of [mine, others]) writeFileSync(isGone, "");
+    // Both have to open it again, and nothing is saved over the old line of the one who lost that.
+    expect((await mine.using).out).toMatch(/NETWORK_NAME_DELETED|CONNECTION_/);
+    await others.using;
+    expect(existsSync(join(place, "photos/mine.txt"))).toBe(false);
+    expect(await canWrite(me, "three.txt")).toBe(false);
+    expect(await canWrite(theirs, "four.txt")).toBe(true);
+
+    // Somebody whose rights stay goes on without a break.
+    await apply(`${base}${share("Photos", both)}`);
+    const staying = keepOpen(me, "staying");
+    await until("the list", () => existsSync(staying.isOpen));
+    await apply(rights(user));
+    writeFileSync(staying.isGone, "");
+    expect((await staying.using).out).not.toContain("NT_STATUS");
+    expect(existsSync(join(place, "photos/staying.txt"))).toBe(true);
+    expect(await canWrite(theirs, "five.txt")).toBe(false);
+  });
+
+  test("somebody who lost the share loses the open one too, when Samba doesn't hear of that at first", async () => {
+    const theirs = `${other}%${machine.secrets.SHARE_PASSWORD_SDOTHER}`;
+    await apply(`${base}${share("Photos", both)}`);
+    const note = join(machine.folder, "note.txt");
+    const [isOpen, isGone] = ["late-open", "late-gone"].map((name) =>
+      join(machine.folder, name),
+    );
+    const script = join(machine.folder, "late.sh");
+    writeFileSync(
+      script,
+      `touch ${isOpen}; while ! [ -e ${isGone} ]; do sleep 0.1; done`,
+    );
+    const using = run(
+      ["smbclient", "//127.0.0.1/Photos", "-p", String(port), "-U", theirs],
+      { input: `ls\n!sh ${script}\nput ${note} late.txt\n`, timeoutMs: 30_000 },
+    );
+    await until("the list", () => existsSync(isOpen!));
+
+    machine.toml = `${base}${share("Photos", `users = ["${user}"]\nwritable = true`)}`;
+    const failing = machine.settings({
+      run: async (command, options) =>
+        command.includes("reload")
+          ? { code: 1, out: "", error: "It doesn't work." }
+          : await realRun(command, options),
+    });
+    const { failed } = await failing.apply((await failing.look()).id);
+    expect(failed.map(({ topic }) => topic)).toContain("shares");
+    // The agent does this by itself every few minutes.
+    expect((await settings().repair()).failed).toEqual([]);
+    writeFileSync(isGone!, "");
+    expect((await using).out).toMatch(/NETWORK_NAME_DELETED|CONNECTION_/);
+    expect(existsSync(join(place, "photos/late.txt"))).toBe(false);
+  });
+
   test("Samba's own check refuses what it doesn't understand", async () => {
     const main = readFileSync(conf, "utf8");
     writeFileSync(conf, main.replace("map to guest", "map to gest"));
@@ -377,6 +469,71 @@ user = "b"
     expect(out).toContain("ip saddr 192.0.2.20 tcp dport 2049 accept");
     expect(out).toContain("udp dport 5000-5010 accept");
     await machine.remove();
+  });
+});
+
+describe.skipIf(!process.env.MACHINE_TEST)("a real exportfs", () => {
+  const toml = (client: string) => `
+pools = ["tank"]
+[[group]]
+name = "a"
+gid = 1000
+[[user]]
+name = "b"
+uid = 1000
+groups = ["a"]
+[[export]]
+path = "/mnt/tank"
+client = ${JSON.stringify(client)}
+user = "b"
+`;
+  /** What NFS and the firewall make of the files, both in a place of their own. */
+  async function exported(client: string) {
+    const machine = new TestMachine();
+    try {
+      machine.addPool("tank");
+      machine.toml = toml(client);
+      const settings = machine.settings();
+      const { id } = await settings.look();
+      expect((await settings.apply(id)).failed).toEqual([]);
+      const etc = join(machine.paths.etc);
+      const script = `set -e
+mkdir -p /etc/exports.d; mount --bind "$1/exports.d" /etc/exports.d
+mount -t tmpfs none /var/lib/nfs; touch /var/lib/nfs/etab /var/lib/nfs/rmtab
+mkdir -p /mnt; mount -t tmpfs none /mnt; mkdir /mnt/tank; mount -t tmpfs none /mnt/tank
+exportfs -r -a >&2
+nft 'add table inet snakeden; add chain inet snakeden allowed' && nft -f "$1/snakeden/firewall.d/_machine.nft"
+cut -f1,2 /var/lib/nfs/etab | cut -d'(' -f1; nft list chain inet snakeden allowed | grep dport`;
+      return await run(
+        ["unshare", "--mount", "--net", "sh", "-c", script, "sh", etc],
+        { timeoutMs: 20_000 },
+      );
+    } finally {
+      await machine.remove();
+    }
+  }
+
+  test.each([
+    ["192.0.2.20", "192.0.2.20", "ip saddr 192.0.2.20"],
+    ["192.0.2.10/24", "192.0.2.0/24", "ip saddr 192.0.2.0/24"],
+    ["2001:db8::7/64", "2001:db8::/64", "ip6 saddr 2001:db8::/64"],
+    ["2001:db8::7", "2001:db8::7", "ip6 saddr 2001:db8::7"],
+  ])("%s gets the folder, and nobody else", async (client, nfs, nft) => {
+    const { code, out, error } = await exported(client);
+    expect([code, error]).toEqual([0, ""]);
+    expect(out.trim().split("\n")).toEqual([
+      `/mnt/tank\t${nfs}`,
+      expect.stringContaining(`${nft} tcp dport 2049 accept`),
+    ]);
+  });
+
+  test("nothing else gets as far as these files", async () => {
+    for (const client of [
+      '::1]?\n"\\057etc" *(rw,no_root_squash)\n#[',
+      ...["*", "192.0.2.010", "::1%lo", "192.0.2.0/24/8"],
+    ]) {
+      await expect(exported(client)).rejects.toThrow('"client"');
+    }
   });
 });
 

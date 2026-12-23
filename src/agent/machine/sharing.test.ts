@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, rmdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import type { Dataset } from "./datasets.ts";
+import { exportsFile } from "./exports.ts";
+import { networkProfiles } from "./network.ts";
+import { sharesFile } from "./shares.ts";
 import { TestMachine } from "./test-machine.ts";
 
 let machine: TestMachine;
@@ -65,6 +69,124 @@ test("a share is open for its users in the network of the machine", async () => 
   expect(ports()).toEndWith(
     "\nadd rule inet snakeden allowed ip saddr 192.0.2.0/24 tcp dport 445 accept\n",
   );
+});
+
+test("each person can write or only read, and whoever has other rights opens the share again", async () => {
+  machine.secrets = { ...machine.secrets, SHARE_PASSWORD_ADA: "other" };
+  const people = `${base.replace("[[user]]", '[[user]]\nname = "ada"\nuid = 1002\ngroups = ["family"]\n\n[[user]]')}${network}`;
+  const shared = (users: string, writable: string) =>
+    `${people}${share(`writable = ${writable}`).replace('["sam"]', users)}`;
+  const rights = () =>
+    / {2}valid users = .*\n {2}read only = .*\n( {2}write list = .*\n)?/.exec(
+      machine.file("etc/samba/shares.conf")!,
+    )![0];
+  const settings = await apply(shared('["sam", "ada"]', '["sam"]'));
+  expect(rights()).toBe(
+    "  valid users = sam ada\n  read only = yes\n  write list = sam\n",
+  );
+  expect((await settings.state()).shares).toMatchObject([
+    { users: ["sam", "ada"], writers: ["sam"], isWritable: false },
+  ]);
+  // Nobody had it open before.
+  expect(machine.closed).toEqual([]);
+
+  machine.sharesOpen.set("31", "sam").set("32", "ada").set("33", "kim");
+  machine.toml = shared('["sam", "ada"]', '["ada"]');
+  const { changes } = await machine.settings().look();
+  expect(changes).toMatchObject([
+    {
+      title: "Change the shares for computers",
+      details: ["Photos changes. sam can only read. ada can change files."],
+    },
+  ]);
+  await apply(machine.toml);
+  expect(rights()).toContain("write list = ada\n");
+  expect(machine.closed).toEqual(["Photos for 31", "Photos for 32"]);
+
+  machine.closed = [];
+  await apply(shared('["ada"]', "true"));
+  expect(rights()).toBe("  valid users = ada\n  read only = no\n");
+  expect(machine.closed).toEqual(["Photos for 31"]);
+});
+
+const withAda = (users: string, more = "", name = "Photos") =>
+  `${base.replace("[[user]]", '[[user]]\nname = "ada"\nuid = 1002\ngroups = ["family"]\n\n[[user]]')}${network}
+[[share]]
+name = "${name}"
+path = "/mnt/tank/photos/all"
+users = ${users}
+writable = true
+${more}`;
+const second = `[[share]]
+name = "Second"
+path = "/mnt/tank/photos"
+users = ["ada"]
+`;
+
+test.each([
+  ["Samba doesn't read the new file", "systemctl reload"],
+  ["Samba doesn't close it", "smbcontrol 32"],
+  ["nobody can be told", "smbcontrol smbd"],
+])(
+  "somebody who lost a share loses it at the next try, when at first %s",
+  async (_, broken) => {
+    machine.secrets = { ...machine.secrets, SHARE_PASSWORD_ADA: "other" };
+    await apply(withAda('["sam", "ada"]', second));
+    machine.sharesOpen.set("31", "sam").set("32", "ada");
+    const isClosed = (name: string) =>
+      machine.closed.includes(`${name} for smbd`) ||
+      machine.closed.includes(`${name} for 32`);
+
+    for (const next of ["apply", "repair", "recover"] as const) {
+      machine.toml = withAda('["sam", "ada"]', second);
+      await apply(machine.toml);
+      // Both a share that changes and one that goes away.
+      machine.toml = withAda('["sam"]');
+      machine.closed = [];
+      machine.broken.set(broken, "It doesn't work.");
+      const one = machine.settings();
+      const { failed } = await one.apply((await one.look()).id);
+      expect(failed.map(({ topic }) => topic)).toEqual(["shares"]);
+      // It doesn't count as done for as long as it doesn't work.
+      const { changes } = await machine.settings().look();
+      expect(changes.map(({ topic }) => topic)).toEqual(["shares"]);
+
+      machine.broken.clear();
+      machine.closed = [];
+      // The agent has begun anew in between.
+      const again = machine.settings();
+      const result = await (next === "apply"
+        ? again.apply((await again.look()).id)
+        : again[next]());
+      expect(result.failed).toEqual([]);
+      expect([isClosed("Photos"), isClosed("Second")]).toEqual([true, true]);
+      expect((await machine.settings().look()).changes).toEqual([]);
+    }
+  },
+);
+
+test("a process of Samba that has ended in the meantime keeps nothing open", async () => {
+  machine.secrets = { ...machine.secrets, SHARE_PASSWORD_ADA: "other" };
+  await apply(withAda('["sam", "ada"]'));
+  machine.sharesOpen.set("32", "ada");
+  machine.broken.set("smbcontrol 32", "Can't find pid for destination '32'");
+  const { run } = machine;
+  machine.run = async (command, options) => {
+    const reply = await run(command, options);
+    if (command[1] === "32") machine.sharesOpen.delete("32");
+    return reply;
+  };
+  await apply(withAda('["sam"]'));
+});
+
+test("a share without users is written as before", async () => {
+  await apply(withAda("[]"));
+  expect(machine.file("etc/samba/shares.conf")).toContain(
+    "  valid users = nobody\n  read only = no\n",
+  );
+  expect((await machine.settings().state()).shares).toMatchObject([
+    { writers: [], isWritable: false },
+  ]);
 });
 
 test("a share is open for whom it names, and without a network only over Tailscale", async () => {
@@ -228,4 +350,48 @@ test("a new folder never lands behind a link", async () => {
   const { changes, problems } = await machine.settings().look();
   expect(changes.map(({ title }) => title).join()).not.toContain("folder");
   expect(problems[0]?.text).toContain("would be behind a link to another one.");
+});
+
+test("a value that a check has let through still can't become a line of its own", () => {
+  const network = {
+    ...{ address: "192.0.2.10/24", gateway: "192.0.2.1", dns: [] },
+    nicOffload: true,
+  };
+  const user = { name: "sam", uid: 1000, groups: ["family"] };
+  const groups = [{ name: "family", gid: 1000 }];
+  const datasets = [{ name: "tank", mountpoint: "/mnt/tank" }] as Dataset[];
+  const exported = (path: string, client: string) =>
+    exportsFile(
+      {
+        ...{ users: [user], groups },
+        exports: [{ path, client, user: "sam" }],
+      },
+      ...([datasets, new Map()] as const),
+    );
+  expect(exported("/mnt/tank/a b", "2001:db8::7/64")).toContain(
+    '"/mnt/tank/a b" 2001:db8::/64(rw,',
+  );
+  for (const [path, client] of [
+    ["/mnt/tank", '::1]?\n"\\057etc" *(rw,no_root_squash)\n#['],
+    ["/mnt/tank", "*"],
+    ["/mnt/tank", "192.0.2.1(rw) *"],
+    ['/mnt/tank/" *(rw) "/mnt/tank', "192.0.2.1"],
+    ["/mnt/tank/a\n/etc", "192.0.2.1"],
+    ["/mnt/tank/\\057..", "192.0.2.1"],
+  ] as const) {
+    expect(() => exported(path, client)).toThrow("nothing was written");
+  }
+
+  const share = {
+    ...{ name: "Photos", path: "/mnt/tank", users: ["sam"] },
+    ...{ writable: true, clients: [] },
+  };
+  const shares = [{ ...share, path: "/mnt/tank/a\n  root preexec = reboot" }];
+  expect(() =>
+    sharesFile({ shares, network, snapshots: [] }, datasets, new Map()),
+  ).toThrow("nothing was written");
+  const gateway = "::1]?\n[proxy]\nmethod=1\n#[";
+  expect(() =>
+    networkProfiles({ ...network, gateway }, "02:00:00:00:00:01"),
+  ).toThrow("nothing was written");
 });

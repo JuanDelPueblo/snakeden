@@ -415,8 +415,8 @@ export type Share = {
   path: string;
   /** Those who can open it: users, or the address of a client. */
   clients: string[];
-  /** The clients can also change what is in it. */
-  isWritable: boolean;
+  /** Those of them who can also change what is in it. */
+  writers: string[];
   /** Why nobody can use it now. */
   problem?: string;
 };
