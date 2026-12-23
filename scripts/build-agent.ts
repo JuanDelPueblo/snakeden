@@ -92,10 +92,9 @@ async function build(only: string | undefined): Promise<void> {
       `Built the agent for ${architecture}, version ${agentVersion}, ${megabytes} MB, ${signer ? "signed" : "not signed"}`,
     );
   }
-  await copyFile(
-    join(root, "src/agent/install.sh"),
-    join(output, "install.sh"),
-  );
+  for (const name of ["install.sh", "install-command.sh"]) {
+    await copyFile(join(root, "src/agent", name), join(output, name));
+  }
   await Bun.write(
     join(output, "releases.json"),
     `${JSON.stringify({ version: agentVersion, programs }, null, 2)}\n`,

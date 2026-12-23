@@ -1,15 +1,25 @@
 /** What a line in a terminal holds at least. */
-const width = 80;
+const usualWidth = 80;
 
-/** Lines up columns. The last one gets the rest of the line, and others are cut when it's too short. */
-export function table(rows: string[][]): string {
+/**
+ * Lines up columns. When a line is too short for them, the widest are cut. With `keepsFirst`, the first
+ * one stays whole, because it holds what somebody has to type.
+ */
+export function table(
+  rows: string[][],
+  {
+    width = usualWidth,
+    keepsFirst = false,
+  }: { width?: number; keepsFirst?: boolean } = {},
+): string {
   const count = Math.max(0, ...rows.map((row) => row.length));
   const widths = Array.from({ length: count }, (_, column) =>
     Math.max(...rows.map((row) => Bun.stringWidth(row[column] ?? ""))),
   );
   const gaps = 2 * (count - 1);
-  while (sum(widths) + gaps > width) {
-    const widest = widths.indexOf(Math.max(...widths));
+  const start = keepsFirst ? 1 : 0;
+  while (sum(widths) + gaps > width && widths.length > start) {
+    const widest = widths.indexOf(Math.max(...widths.slice(start)), start);
     if (widths[widest]! <= 8) break;
     widths[widest]!--;
   }

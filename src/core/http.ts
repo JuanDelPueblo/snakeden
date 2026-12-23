@@ -41,6 +41,9 @@ export function textField(body: Record<string, unknown>, name: string): string {
 /** When the session of a request ends. The den fills it in before a feature gets the request. */
 export const sessionEnds = new WeakMap<Request, number>();
 
+/** Aborts when nobody may read on, for example because the key of the request was removed. */
+export const accessEnds = new WeakMap<Request, AbortSignal>();
+
 type Send = (event: string, json: string) => void;
 
 const heartbeatMs = 20_000;
@@ -65,6 +68,7 @@ export function eventStream(
       start(controller) {
         let finished = false;
         let cleanUp = () => {};
+        const access = accessEnds.get(request);
         const heartbeat = setInterval(
           () => send("heartbeat", "{}"),
           heartbeatMs,
@@ -80,6 +84,7 @@ export function eventStream(
           clearInterval(heartbeat);
           clearTimeout(end);
           request.signal.removeEventListener("abort", finish);
+          access?.removeEventListener("abort", finish);
           cleanUp();
           try {
             controller.close();
@@ -95,6 +100,7 @@ export function eventStream(
           if ((controller.desiredSize ?? 0) < -mostWaitingBytes) finish();
         };
         request.signal.addEventListener("abort", finish);
+        access?.addEventListener("abort", finish);
         cleanUp = open(send, finish);
         // `open` or the browser may have closed the stream already.
         if (finished) cleanUp();

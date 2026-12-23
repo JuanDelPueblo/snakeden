@@ -1,0 +1,500 @@
+import { describeChange } from "../core/change-words.ts";
+import type {
+  Backup,
+  ConfigSource,
+  DenState,
+  LogLine,
+  Operation,
+  RunState,
+} from "../core/types.ts";
+import type { KeyAnswer } from "../core/key-text.ts";
+import {
+  sizeWords,
+  table as tableOf,
+  timeWords,
+} from "../agent/command/table.ts";
+import { findProblems } from "../web/find-problems.ts";
+import { CommandProblem, exits } from "./den-client.ts";
+import {
+  findApp,
+  findMachine,
+  onMachine,
+  type Options,
+  readState,
+} from "./options.ts";
+import {
+  appShape,
+  backupShape,
+  backupsShape,
+  changeShape,
+  configShape,
+  jobShape,
+  machineShape,
+  statusShape,
+  vmShape,
+  withoutBackup,
+} from "./shapes.ts";
+
+const stateWords: Record<RunState, string> = {
+  running: "Running",
+  starting: "Starting",
+  stopped: "Stopped",
+  partial: "Partly running",
+  unhealthy: "Unhealthy",
+  unknown: "Unknown",
+};
+
+/** A script gets everything, and a person what fits. */
+const table = (rows: string[][]) =>
+  tableOf(rows, {
+    width: process.stdout.columns || Infinity,
+    keepsFirst: true,
+  });
+
+/** Prints the answer, in the way that somebody wants it. */
+function answer<T>(
+  { terminal, json }: Options,
+  value: T,
+  words: () => string,
+): number {
+  terminal.out(json ? JSON.stringify(value) : words());
+  return 0;
+}
+
+const listOr = (none: string, head: string[], rows: string[][]) =>
+  rows.length === 0 ? none : table([head, ...rows]);
+
+/** How the den is, and what is wrong. */
+export async function showStatus(options: Options): Promise<number> {
+  const { client } = options;
+  const own = await client.get<KeyAnswer>("/api/keys/own");
+  if (own.state !== "ready") throw notLoggedIn(client.address);
+  const state = await readState(options);
+  const problems = findProblems(state).filter(({ level }) => level !== "info");
+  const { rights, name } = own;
+  const den = { address: client.address, rights, name };
+  return answer(options, statusShape(den, state, problems), () => {
+    const { machines, apps } = state;
+    const offline = machines.filter(({ online }) => online === false).length;
+    const facts = [
+      ["Den", client.address],
+      [
+        "This computer",
+        `${name}, can ${rights === "look" ? "only look" : "also make changes"}`,
+      ],
+      [
+        "Machines",
+        `${machines.length}${offline > 0 ? `, ${offline} offline` : ""}`,
+      ],
+      ["Apps", String(apps.length)],
+    ];
+    const lines = facts.map(([label, value]) => `${label!.padEnd(15)}${value}`);
+    const wrong = problems.map(({ title, text }) =>
+      text ? `  ${title}\n    ${text}` : `  ${title}`,
+    );
+    return [
+      ...lines,
+      "",
+      ...(wrong.length > 0
+        ? ["Needs attention:", ...wrong]
+        : ["Nothing needs attention."]),
+    ].join("\n");
+  });
+}
+
+export const notLoggedIn = (address: string) =>
+  new CommandProblem(
+    `This computer can't use ${address} anymore. Run "snakeden login ${address}".`,
+    exits.notAllowed,
+  );
+
+export async function showMachines(options: Options): Promise<number> {
+  const { machines, apps } = await readState(options);
+  const all = machines.map((machine) => machineShape(machine, apps));
+  return answer(options, all, () =>
+    listOr(
+      "There are no machines yet.",
+      ["MACHINE", "STATE", "SYSTEM", "APPS", ""],
+      all.map((one) => [
+        ...[one.id, one.state === "online" ? "Online" : offlineWords(one)],
+        ...[one.system ?? "", String(one.apps)],
+        one.restartNeeded
+          ? "Needs a restart"
+          : one.updateAvailable
+            ? "Update ready"
+            : "",
+      ]),
+    ),
+  );
+}
+
+function offlineWords({
+  state,
+  offlineSince,
+}: ReturnType<typeof machineShape>): string {
+  if (state === "unknown") return "Unknown";
+  return offlineSince ? `Offline ${timeWords(offlineSince)}` : "Offline";
+}
+
+export async function showApps(
+  options: Options,
+  machine?: string,
+): Promise<number> {
+  const state = await readState(options);
+  const all = onMachine(state, state.apps, machine);
+  return answer(options, all.map(appShape), () =>
+    listOr(
+      "There are no apps.",
+      ["APP", "STATE", "VERSION", "MEMORY", "DATA", ""],
+      all.map((app) => [
+        app.id,
+        app.isBusy ? "Changing" : stateWords[app.state],
+        /:([^:/@]+)(@|$)/.exec(app.services[0]?.image ?? "")?.[1] ?? "",
+        app.usage ? sizeWords(app.usage.memoryBytes) : "",
+        app.dataBytes === undefined ? "" : sizeWords(app.dataBytes),
+        app.updateAvailable
+          ? "Update ready"
+          : app.updates?.length
+            ? "Update on hold"
+            : "",
+      ]),
+    ),
+  );
+}
+
+export async function showVms(
+  options: Options,
+  machine?: string,
+): Promise<number> {
+  const state = await readState(options);
+  const all = onMachine(state, state.vms, machine);
+  return answer(options, all.map(vmShape), () =>
+    listOr(
+      "There are no VMs.",
+      ["VM", "STATE", "CPUS", "MEMORY", ""],
+      all.map((vm) => [
+        ...[vm.id, stateWords[vm.state], String(vm.cpus)],
+        `${Number((vm.memoryBytes / 1024 ** 3).toFixed(1))} GiB`,
+        vm.problem ?? "",
+      ]),
+    ),
+  );
+}
+
+export async function showJobs(options: Options): Promise<number> {
+  const { automations } = await readState(options);
+  return answer(options, automations.map(jobShape), () =>
+    listOr(
+      "There are no automations.",
+      ["AUTOMATION", "LAST RUN", "NEXT RUN"],
+      automations.map(({ id, running, lastRun, nextRunAt }) => [
+        id,
+        running
+          ? "Running now"
+          : lastRun
+            ? `${lastRun.succeeded ? "Worked" : "Failed"} ${timeWords(lastRun.at)}`
+            : "Never",
+        nextRunAt ? timeWords(nextRunAt) : "Only by hand",
+      ]),
+    ),
+  );
+}
+
+export async function showEarlier(
+  options: Options,
+  name: string,
+): Promise<number> {
+  const app = findApp(await readState(options), name);
+  const earlier = app.earlier ?? [];
+  const all = earlier.map(({ id, at, before, images }) => ({
+    ...{ id, at, before, images },
+  }));
+  return answer(options, all, () => {
+    if (all.length === 0) {
+      return `${app.name} has no earlier state to go back to.`;
+    }
+    const rows = all.map(({ id, at, images }) => [
+      ...[id, timeWords(at)],
+      images
+        .map(({ image }) => image.split("@")[0]!.split("/").at(-1))
+        .join(", "),
+    ]);
+    return `${table([["ID", "FROM", "VERSION"], ...rows])}\n\nTo go back: snakeden undo ${app.id} <id>`;
+  });
+}
+
+/** The backups of an app in all places, newest first. The app itself can be gone. */
+export async function readBackups(options: Options, name: string) {
+  const state = await readState(options);
+  const [machineName = "", appName] = name.split("/");
+  const app =
+    appName === undefined || state.apps.some(({ id }) => id === name)
+      ? findApp(state, name)
+      : undefined;
+  const machine = app?.machineId ?? findMachine(state.machines, machineName).id;
+  const folder = app ? app.id.slice(app.machineId.length + 1) : appName!;
+  const { backups, problems } = await options.client.get<{
+    backups: Backup[];
+    problems: { target: string; text: string }[];
+  }>("/api/backups/list", { machine, item: `app:${folder}` });
+  for (const { target, text } of problems) {
+    options.terminal.error(`${target}: ${text}`);
+  }
+  return {
+    ...{ app: folder, machine },
+    backups: backups.toSorted((a, b) => b.at.localeCompare(a.at)),
+  };
+}
+
+export async function showBackupsOf(
+  options: Options,
+  name: string,
+): Promise<number> {
+  const { app, machine, backups } = await readBackups(options, name);
+  return answer(options, backups.map(backupShape), () => {
+    if (backups.length === 0) return `${app} has no backups.`;
+    const rows = backups.map(({ id, at, target, bytes, isIncomplete }) => [
+      ...[id.slice(0, 8), timeWords(at), target],
+      bytes === undefined ? "" : sizeWords(bytes),
+      isIncomplete ? "Some files are missing" : "",
+    ]);
+    return `${table([["ID", "FROM", "TARGET", "SIZE", ""], ...rows])}\n\nTo restore one: snakeden restore ${machine}/${app} <id>`;
+  });
+}
+
+export async function showBackups(
+  options: Options,
+  name?: string,
+): Promise<number> {
+  const state = await readState(options);
+  const isMachine = (one: string) =>
+    state.machines.some(
+      (machine) =>
+        machine.id === one || machine.name.toLowerCase() === one.toLowerCase(),
+    );
+  if (name !== undefined && !isMachine(name)) {
+    return await showBackupsOf(options, name);
+  }
+  const all = onMachine(state, state.backups, name);
+  return answer(options, all.map(backupsShape), () => {
+    const targets = all.flatMap(({ targets }) => targets);
+    const without = all.flatMap(({ machineId, items }) =>
+      withoutBackup(items).map(
+        (item) => item.appId ?? `${machineId}: ${item.name}`,
+      ),
+    );
+    const problems = targets.flatMap(({ id, problems }) =>
+      problems.map(({ text }) => `${id}: ${text}`),
+    );
+    return [
+      listOr(
+        "Nothing is backed up. Set it up in SnakeDen.",
+        ["TARGET", "NOW", "LAST GOOD", "NEXT", "SIZE"],
+        targets.map(({ id, kind, busy, last, goodAt, nextAt, bytes }) => [
+          id,
+          busy ? busy.step : last && !last.succeeded ? "Failed" : "",
+          goodAt ? timeWords(goodAt) : "Never",
+          nextAt ? timeWords(nextAt) : kind === "disk" ? "When plugged in" : "",
+          bytes === undefined ? "" : sizeWords(bytes),
+        ]),
+      ),
+      without.length > 0 && `Without a backup: ${without.join(", ")}`,
+      problems.join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  });
+}
+
+/** The config of one machine. Its name can stay out while there is only one. */
+export function findConfig(
+  { machines, configSources }: DenState,
+  name: string | undefined,
+): ConfigSource {
+  const [only, second] = configSources;
+  if (!only) {
+    throw new CommandProblem(
+      "There is no config repo, or no machine reads it.",
+    );
+  }
+  if (name === undefined) {
+    if (!second) return only;
+    const names = configSources.map(({ id }) => id.replace(/^agent:/, ""));
+    throw new CommandProblem(
+      `Name one of these: ${names.join(", ")}.`,
+      exits.wrongCommand,
+    );
+  }
+  const own = configSources.find(({ id }) => id === name);
+  if (own) return own;
+  const machine = findMachine(machines, name);
+  const found = configSources.find(({ id }) => id === `agent:${machine.id}`);
+  if (found) return found;
+  throw new CommandProblem(`${machine.name} doesn't read a config repo.`);
+}
+
+export function describeConfig(source: ConfigSource): string {
+  const { name, checkedAt, changes, problem, open = [] } = source;
+  const asked = checkedAt ? `, asked ${timeWords(checkedAt)}` : "";
+  return [
+    `${name}${asked}`,
+    ...(problem ? [`  ${problem}`] : []),
+    ...(changes.length === 0 && !problem
+      ? ["  Everything runs as Git has it."]
+      : []),
+    ...changes.flatMap(({ kind, title, details = [], warning, problem }) => [
+      `  ${kind === "machine" ? "" : `${{ add: "Add", change: "Change", remove: "Remove" }[kind]} `}${title}`,
+      ...details.map((line) => `    ${line}`),
+      ...(warning ? [`    Careful: ${warning}`] : []),
+      ...(problem ? [`    Problem: ${problem}`] : []),
+    ]),
+    ...open.map((line) => `  To do by hand: ${line}`),
+  ].join("\n");
+}
+
+export async function showConfig(
+  options: Options,
+  name?: string,
+): Promise<number> {
+  const state = await readState(options);
+  const all =
+    name === undefined ? state.configSources : [findConfig(state, name)];
+  return answer(options, all.map(configShape), () =>
+    all.length === 0
+      ? "There is no config repo, or no machine reads it."
+      : all.map(describeConfig).join("\n\n"),
+  );
+}
+
+/** Lets the machines ask Git now, and shows what they have found. */
+export async function checkConfig(
+  options: Options,
+  name?: string,
+): Promise<number> {
+  const state = await readState(options);
+  const all =
+    name === undefined ? state.configSources : [findConfig(state, name)];
+  let isFailed = false;
+  await Promise.all(
+    all.map(async ({ id, name }) => {
+      try {
+        await options.client.post("/api/config/check", { id });
+      } catch (error) {
+        const isOwn =
+          error instanceof CommandProblem && error.exitCode === exits.failed;
+        if (!isOwn) throw error;
+        isFailed = true;
+        options.terminal.error(`${name}: ${error.message}`);
+      }
+    }),
+  );
+  await showConfig(options, name);
+  return isFailed ? exits.failed : 0;
+}
+
+export async function showActivity(
+  options: Options,
+  name: string | undefined,
+  { failed, count }: { failed: boolean; count: number },
+): Promise<number> {
+  const app = name && findApp(await readState(options), name);
+  const all: Operation[] = [];
+  let before: string | undefined;
+  while (all.length < count) {
+    const page = await options.client.get<{
+      operations: Operation[];
+      more: boolean;
+    }>("/api/operations", {
+      ...(app && { kind: "app", target: app.id }),
+      ...(failed && { failed: "1" }),
+      ...(before && { before }),
+    });
+    all.push(...page.operations);
+    before = page.operations.at(-1)?.id;
+    if (!page.more || !before) break;
+  }
+  const shown = all.slice(0, count);
+  return answer(options, shown.map(changeShape), () =>
+    listOr(
+      failed ? "No failed changes." : "No changes yet.",
+      ["WHEN", "WHAT", "FROM", ""],
+      shown.map((one) => [
+        ...[timeWords(one.startedAt), describeChange(one)],
+        one.automatic ? "By itself" : (one.from ?? ""),
+        one.status === "running" ? "" : (one.problem ?? ""),
+      ]),
+    ),
+  );
+}
+
+/** After this long without a new line, what was there is complete. */
+const quietMs = 1200;
+const firstMs = 6000;
+
+export async function showLogs(
+  options: Options,
+  name: string,
+  service: string | undefined,
+  { follow, count }: { follow: boolean; count: number },
+): Promise<number> {
+  const { client, terminal, json } = options;
+  const app = findApp(await readState(options), name);
+  if (service && !app.services.some((one) => one.name === service)) {
+    const names = app.services.map(({ name }) => name).join(", ");
+    throw new CommandProblem(
+      `${app.name} has no part called ${service}. It has ${names}.`,
+    );
+  }
+  const isSingle = service !== undefined || app.services.length < 2;
+  const print = (line: LogLine) => {
+    if (json) return terminal.out(JSON.stringify(line));
+    const { at, service, text } = line;
+    const start = [at?.slice(0, 19).replace("T", " "), isSingle ? "" : service];
+    terminal.out([...start.filter(Boolean), text].join("  "));
+  };
+  // The lines of the other parts are among them.
+  const asked = service ? 5000 : count;
+  const query = new URLSearchParams({ id: app.id, lines: String(asked) });
+  const leaving = new AbortController();
+  let timer: Timer | undefined;
+  const leaveAfter = (ms: number) => {
+    clearTimeout(timer);
+    if (!follow) timer = setTimeout(() => leaving.abort(), ms);
+  };
+  let waiting: LogLine[] = [];
+  let isEarly = true;
+  const flush = () => {
+    isEarly = false;
+    for (const line of waiting.slice(-count)) print(line);
+    waiting = [];
+  };
+  const early = follow ? setTimeout(flush, quietMs) : undefined;
+  try {
+    leaveAfter(firstMs);
+    for await (const { event, data } of client.events(
+      `/api/apps/logs?${query}`,
+      leaving.signal,
+    )) {
+      if (event === "problem") {
+        const { problem } = JSON.parse(data) as { problem: string };
+        throw new CommandProblem(problem);
+      }
+      if (event === "end") break;
+      if (event !== "lines") continue;
+      const lines = (JSON.parse(data) as LogLine[]).filter(
+        (line) => !service || line.service === service,
+      );
+      leaveAfter(quietMs);
+      if (isEarly) waiting.push(...lines);
+      else lines.forEach(print);
+    }
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(early);
+    flush();
+  }
+  if (follow) {
+    throw new CommandProblem("The logs have ended.", exits.noAnswer);
+  }
+  return 0;
+}
