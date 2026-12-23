@@ -154,6 +154,7 @@ function SetUpMachine({ id }: { id: string }) {
       ) : invitation ? (
         <Command
           invitation={invitation}
+          isAgain
           renew={() => invite({ id })}
           problem={problem}
           pending={pending}
@@ -231,12 +232,15 @@ function Command({
   problem,
   pending,
   action,
+  isAgain = false,
 }: {
   invitation: Invitation;
   renew: () => void;
   problem?: string;
   pending: boolean;
   action?: ReactNode;
+  /** The machine was in SnakeDen before. */
+  isAgain?: boolean;
 }) {
   const isOver = useNow() >= Date.parse(expiresAt);
   const copyButton = useRef<HTMLButtonElement>(null);
@@ -296,6 +300,17 @@ function Command({
               </p>
             </div>
           </div>
+          <p className="text-muted-foreground">
+            {isAgain ? (
+              <>
+                If you have installed the machine anew, put{" "}
+                <code className="font-mono text-[0.8125rem]">--key</code> at the
+                end. It then asks for the key that you saved.
+              </>
+            ) : (
+              "It shows a key for the secrets of this machine. Save it in your password manager."
+            )}
+          </p>
           <p
             role="status"
             className="flex items-center gap-2 border-t pt-4 text-muted-foreground"

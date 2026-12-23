@@ -231,6 +231,12 @@ export interface UpdatesDriver extends Driver {
   updateNotes(id: string): string | undefined;
   /** In the same order. */
   readFiles(files: string[]): Promise<FileInGit[]>;
+  /** Changes one file that belongs to no app. `change` gets its text, or nothing when it isn't there. */
+  changeFile(
+    file: string,
+    change: (text: string) => string,
+    message: string,
+  ): Promise<void>;
   /**
    * Refuses when Git has another version of a file than the person saw. Afterwards the change is
    * reported as accepted until it has arrived, also by the next den. Resolves to its id.

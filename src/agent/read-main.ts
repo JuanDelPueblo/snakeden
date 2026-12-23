@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { layoutOf } from "./apps/layout.ts";
+import { readSopsRules, recipientsFor } from "../config/sops.ts";
+import { layoutOf, secretsFile } from "./apps/layout.ts";
 import type { AppsState } from "./protocol.ts";
 import type { Run } from "./run.ts";
 import { shorten } from "./store.ts";
@@ -9,6 +10,8 @@ export type Main = {
   commit: NonNullable<AppsState["commit"]>;
   /** The files of each app, with Git's id of what each one holds. */
   files: Map<string, { path: string; id: string }[]>;
+  /** The keys that new secrets of this machine get encrypted for. Empty when no rule is about it. */
+  recipients: string[];
 };
 
 /** Reads the copy on this machine. Undefined when there is none yet. */
@@ -40,5 +43,14 @@ export async function readMain(
     const own = files.get(app) ?? [];
     files.set(app, [...own, { path: rest.join("/"), id: blob }]);
   }
-  return { commit: { id, message: shorten(message, 300) }, files };
+  const read = readSopsRules(await git("show", `${id}:.sops.yaml`));
+  const recipients =
+    "rules" in read
+      ? recipientsFor(read.rules, `${machine}/any-app/${secretsFile}`)
+      : undefined;
+  return {
+    recipients: recipients ?? [],
+    commit: { id, message: shorten(message, 300) },
+    files,
+  };
 }

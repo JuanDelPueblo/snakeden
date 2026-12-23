@@ -49,7 +49,7 @@ sudo snakeden repo https://github.com/new-owner/config.git
 
 ### The key for secrets
 
-While it joins, the machine makes a key for [age](https://age-encryption.org) and shows it once, so that you can save it. Its public half goes into `.sops.yaml`. The machine tells it to the den in each report about its apps, and `sudo snakeden key` shows it. The private half never leaves the machine. [The command line](command-line.md#the-key-for-secrets) explains how to give a machine its old key back.
+While it joins, the machine makes a key for [age](https://age-encryption.org) and shows it once, so that you can save it. Its public half goes into `.sops.yaml`. The machine tells it to the den in each report about its apps, and says whether Git names it. If not, the page of the machine offers to save it there. `sudo snakeden key` shows it too. The private half never leaves the machine. [The command line](command-line.md#the-key-for-secrets) explains how to give a machine its old key back.
 
 ## The connection
 

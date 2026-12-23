@@ -27,7 +27,7 @@ import { readLive, useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath } from "@/web/paths.ts";
-import { useAppsOutdated } from "@/web/problems.ts";
+import { findSilent, useAppsOutdated } from "@/web/problems.ts";
 import type { Mistake } from "./compose-check.ts";
 import {
   type Draft,
@@ -58,7 +58,10 @@ export default function SettingsScreen() {
   const { machine, name } = useParams<{ machine: string; name: string }>();
   const id = `${machine}/${name}`;
   const apps = useDen("apps");
-  const outdated = useAppsOutdated();
+  const isSilent = findSilent(useDen("connections")).some(
+    (one) => one.id === `agent:${machine}`,
+  );
+  const outdated = useAppsOutdated() !== undefined || isSilent;
   const now = apps?.find((one) => one.id === id);
   // What someone types must not go away because the app does for a moment.
   const [last, setLast] = useState(now);

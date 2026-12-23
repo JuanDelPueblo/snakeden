@@ -259,6 +259,17 @@ export function settingsFiles(
 
     check,
 
+    async changeFile(
+      file: string,
+      change: (text: string) => string,
+      message: string,
+    ): Promise<void> {
+      const { version, text } = await read(file, true);
+      const next = change(text);
+      if (next === text) return;
+      await saveFile({ file, seen: version, text: next }, message);
+    },
+
     /** Puts the images from before an update back, in each file that has them. */
     async takeBack(
       files: string[],

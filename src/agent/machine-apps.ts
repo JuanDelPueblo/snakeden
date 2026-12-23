@@ -146,12 +146,22 @@ export class MachineApps {
         ? "This machine doesn't know the config repo yet."
         : this.gitProblem;
     const secretsKey = this.options.seal().publicKey;
+    const recipients = this.main?.recipients;
+    const keyInGit =
+      secretsKey &&
+      recipients &&
+      (recipients.includes(secretsKey)
+        ? "yes"
+        : recipients.length === 0
+          ? "no"
+          : "other");
     return fitApps({
       now: new Date().toISOString(),
       ...(this.main && { commit: this.main.commit }),
       ...(this.checkedAt && { checkedAt: this.checkedAt }),
       ...(problem && { problem }),
       ...(secretsKey && { secretsKey }),
+      ...(keyInGit && { keyInGit }),
       apps: this.apps,
       files: this.main?.files ?? new Map(),
       nextRuns: this.schedules.next(this.apps),

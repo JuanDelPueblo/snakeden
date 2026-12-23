@@ -23,6 +23,14 @@ export type Machine = {
   offlineSince?: string;
   /** What the agent on it says. Missing until the first report. */
   system?: MachineSystem;
+  /** The public key that opens its secrets in Git, set while Git doesn't name it. */
+  missingKey?: {
+    /** The file that has to name it, as `gitFile` writes it. */
+    file: string;
+    publicKey: string;
+    /** Git names another key for this machine, so its secrets have to be encrypted again. */
+    hasOther: boolean;
+  };
   /** Its agent doesn't answer or lost its key, so another command can set it up again. */
   canSetUpAgain?: true;
 };

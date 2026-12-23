@@ -294,6 +294,15 @@ export function findAppsOutdated(
   );
 }
 
+/**
+ * The machines that haven't said anything since the den has started. Nobody can tell yet what they have,
+ * so an empty list isn't the truth.
+ */
+export const findSilent = (connections: Connection[] = []): Connection[] =>
+  connections.filter(
+    ({ id, answeredAt }) => id.startsWith("agent:") && !answeredAt,
+  );
+
 /** What reads a machine has an id such as "agent:home-server". */
 function machineOf({ id }: Connection): string | undefined {
   return id.split(":")[1];

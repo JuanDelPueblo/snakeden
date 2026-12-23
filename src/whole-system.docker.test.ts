@@ -102,12 +102,19 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
     const before = await system.until(system.app(app), "the app in Git");
     // Nothing gives it a password yet, so the checks refuse it.
     expect(before.actions).toEqual([]);
-    const key = /public key: (\S+)/.exec(
-      readFileSync(join(system.agentFolder, "age.key"), "utf8"),
-    )![1];
-    await system.github.push("main", {
-      ".sops.yaml": `creation_rules: [{ path_regex: ^${machineId}/, age: ${key} }]\n`,
+    // Git has to know the key of the machine before anybody can give it a secret.
+    const { publicKey } = await system.until(
+      ({ machines }) => machines[0]!.missingKey,
+      "the key that Git doesn't have",
+    );
+    const known = await system.post("/api/machines/save-key", {
+      ...{ id: machineId, publicKey },
     });
+    expect(known.status).toBe(204);
+    await system.until(
+      ({ machines }) => !machines[0]!.missingKey,
+      "the key in Git",
+    );
     const value = "  a $HOME, 'quoted' \"password\"";
     const saved = await system.change("/api/apps/settings", {
       ...{ id: appId, files: [], secrets: [{ name: "PASSWORD", value }] },

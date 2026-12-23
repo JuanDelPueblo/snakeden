@@ -425,6 +425,8 @@ const apps = object({
   problem: optional(words),
   /** The public half of the key that opens the secrets of this machine. */
   secretsKey: optional(text(100, /^age1[a-z0-9]+$/)),
+  /** Whether `.sops.yaml` names it for this machine. "other" means that it names only others. */
+  keyInGit: optional(oneOf("yes", "no", "other")),
   apps: list(appReport, 300),
   /** When automations run next. */
   nextRuns: list(object({ app: appName, job: service, at: date }), 500),

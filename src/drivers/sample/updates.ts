@@ -94,6 +94,15 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       return files.map(readFile);
     },
 
+    async changeFile(_, change) {
+      await wait(500);
+      const text = change("");
+      for (const machine of homelab.machines) {
+        const { publicKey } = machine.missingKey ?? {};
+        if (publicKey && text.includes(publicKey)) delete machine.missingKey;
+      }
+    },
+
     async saveSettings({ files, images, replaces }, progress) {
       progress.step("Saving the new settings");
       await wait(1200);

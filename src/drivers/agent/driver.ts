@@ -1,7 +1,8 @@
-import type {
-  AppsDriver,
-  DriverUpdate,
-  Report as Tell,
+import {
+  type AppsDriver,
+  type DriverUpdate,
+  gitFile,
+  type Report as Tell,
 } from "../../core/drivers.ts";
 import { alertsOf, copiedProblem, withLevels } from "./alerts.ts";
 import { agentApps } from "./apps-driver.ts";
@@ -44,8 +45,18 @@ export function agentDriver(
     place.hasDen = report.bootId === config.ownBootId;
     const pools = poolsOf(machineId, report);
     const alerts = findAlerts(report, pools, isCopied, link.apps?.apps);
+    const { secretsKey, keyInGit } = link.apps ?? {};
     last = {
       id: machineId,
+      ...(config.repo &&
+        secretsKey &&
+        (keyInGit === "no" || keyInGit === "other") && {
+          missingKey: {
+            file: gitFile(config.repo, "main", ".sops.yaml"),
+            publicKey: secretsKey,
+            hasOther: keyInGit === "other",
+          },
+        }),
       startedAt: report.startedAt,
       capabilities: [
         ...(link.apps ? (["apps"] as const) : []),

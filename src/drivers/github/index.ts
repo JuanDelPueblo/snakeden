@@ -464,6 +464,14 @@ export function githubDriver(
 
     readFiles: (files) => settings.read(files),
 
+    async changeFile(file, change, message) {
+      try {
+        await settings.changeFile(file, change, message);
+      } catch (error) {
+        throw requestProblem(error, repo);
+      }
+    },
+
     async saveSettings(change, progress) {
       try {
         const id = await settings.save(change, progress);

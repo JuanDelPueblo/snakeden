@@ -5,6 +5,7 @@ import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { useDen } from "@/web/live.ts";
 import {
   findOutdated,
+  findSilent,
   type Outdated,
   useAppsOutdated,
 } from "@/web/problems.ts";
@@ -58,6 +59,16 @@ export function NoneLoaded({
   children: ReactNode;
 }) {
   const outdated = useAppsOutdated();
+  const [silent] = findSilent(useDen("connections"));
+  if (!outdated && silent) {
+    return silent.state === "connecting" ? (
+      <ProblemNote level="info">SnakeDen is still connecting.</ProblemNote>
+    ) : (
+      <ProblemNote title={`Couldn't load ${what}`}>
+        {silent.problem}
+      </ProblemNote>
+    );
+  }
   if (!outdated) return children;
   return (
     <ProblemNote title={`Couldn't load ${what}`}>

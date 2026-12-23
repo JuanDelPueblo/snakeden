@@ -495,3 +495,32 @@ test("the pages of machines fit a small phone, with long names", async ({
   await expect(page.getByText(`Waiting for ${long}`)).toBeVisible();
   expect(await extra()).toBeLessThanOrEqual(0);
 });
+
+test("a machine whose key Git doesn't know offers to save it there", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/machines/home-server");
+  const publicKey = `age1${"q".repeat(58)}`;
+  const show = (hasOther: boolean) =>
+    say("/api/events", "state", {
+      machines: [
+        {
+          ...{ id: "home-server", name: "Home server", online: true },
+          ...{ capabilities: ["apps"], missingKey: { publicKey, hasOther } },
+        },
+      ],
+    });
+  await show(false);
+  await page.route("**/api/machines/save-key", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  const sent = page.waitForRequest("**/api/machines/save-key");
+  await page.getByRole("button", { name: "Save key in Git" }).click();
+  expect((await sent).postDataJSON()).toEqual({ id: "home-server", publicKey });
+  await show(true);
+  await expect(page.getByText(publicKey)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save key in Git" }),
+  ).toBeHidden();
+});

@@ -28,7 +28,7 @@ import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
-import { useAppsOutdated } from "@/web/problems.ts";
+import { findSilent, useAppsOutdated } from "@/web/problems.ts";
 import {
   actionsOf,
   actionWords,
@@ -48,7 +48,10 @@ export default function AppScreen() {
   const id = `${machine}/${name}`;
   const app = useDen("apps")?.find((one) => one.id === id);
   const known = useDen("apps") !== undefined;
-  const outdated = useAppsOutdated();
+  const isSilent = findSilent(useDen("connections")).some(
+    (one) => one.id === `agent:${machine}`,
+  );
+  const outdated = useAppsOutdated() !== undefined || isSilent;
   const [lastName, setLastName] = useState({ id, name: "" });
   if (app && (lastName.id !== id || lastName.name !== app.name)) {
     setLastName({ id, name: app.name });

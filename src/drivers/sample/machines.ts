@@ -88,6 +88,11 @@ export function sampleCare(
         cpuUse: 0.05,
         memory: { usedBytes: 1.4 * GiB, totalBytes: 16 * GiB },
         startedAt: new Date(Date.now() - 20 * minute).toISOString(),
+        missingKey: {
+          file: "example/homelab@main:.sops.yaml",
+          publicKey: `age1${id.replace(/[^a-z0-9]/g, "").padEnd(58, "q")}`,
+          hasOther: false,
+        },
       });
       list.add({ id, name });
     }
