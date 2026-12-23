@@ -3,7 +3,6 @@ import {
   findReadFault,
   findWriteFault,
   githubHosts,
-  hasEnded,
   type Hosts,
   readTokenPage,
   type TokenFault,
@@ -41,6 +40,8 @@ export function githubDetails({
   readSoon: () => void;
 }): ConnectionDetails {
   let account: string | undefined;
+  /** Those that were good, by name. Until the den restarts with them, only Git has them. */
+  const accepted = new Map<string, string>();
   async function readAccount(): Promise<string | undefined> {
     const token = client.token();
     account ??= await askGithub({ token, hosts }, "/user").then(
@@ -122,23 +123,33 @@ export function githubDetails({
         throw new Problem(`SnakeDen uses this token already.`, 409);
       }
       // The den wouldn't start with the same one twice.
-      if (value === other?.token()) {
+      const otherName = isForMachines
+        ? "GITHUB_TOKEN"
+        : "GITHUB_MACHINES_TOKEN";
+      if ([other?.token(), accepted.get(otherName)].includes(value)) {
         throw new Problem(
-          `${isForMachines ? "GITHUB_TOKEN" : "GITHUB_MACHINES_TOKEN"} is the same token. Create another one.`,
+          `${otherName} is the same token. Create another one.`,
           409,
         );
       }
-      const wanted = { name: repo, token: value, hosts };
+      const findFault = (token: string) =>
+        (isForMachines ? findReadFault : findWriteFault)({
+          ...{ name: repo, token, hosts },
+        });
+      let before: TokenFault | undefined;
       try {
-        const fault = await (isForMachines ? findReadFault : findWriteFault)(
-          wanted,
-        );
+        const fault = await findFault(value);
         if (fault) throw new Problem(wordsFor(fault, repo), 422);
+        before = await findFault(own.token());
       } catch (error) {
         if (error instanceof Unreachable) throw new Problem(silent, 502);
         throw error;
       }
-      if (!(await hasEnded({ token: own.token(), hosts }))) return;
+      accepted.set(name, value);
+      // The old one saves the new one as long as it can.
+      if (!before || !["refused", "unseen", "lacks"].includes(before.kind)) {
+        return;
+      }
       own.useToken(value);
       if (isForMachines) onNewMachinesToken?.(value);
       account = undefined;

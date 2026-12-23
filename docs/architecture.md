@@ -413,7 +413,7 @@ The browser sends the id of a connection and nothing else. The den asks the addr
 The tokens of the den are in the secrets of its own app, encrypted for its machine. The den replaces one in this order, so that it can always save again:
 
 1. It tests the new token without keeping it. `GITHUB_TOKEN` must be able to do everything that the den does, also to push, which Git tells without pushing. `GITHUB_MACHINES_TOKEN` may only read, and the two can't be the same, because the den wouldn't start then. `NTFY_TOKEN` must be able to read every topic.
-2. It asks whether GitHub still accepts the old token. If so, the change goes through the old one. If not, the den uses the new one from here on, because it couldn't save anything otherwise. The machines get theirs at once too.
+2. It asks whether the old token can still save. If so, the change goes through the old one. If it has ended or lost its rights, the den uses the new one from here on, because it couldn't save anything otherwise. The machines get theirs at once too.
 3. The machine encrypts the token, Git gets it as every change of settings, and the machine restarts the den with it.
 
 The value is in no operation, event, log or notification. `hideInLog` knows it before the test begins, in case that a service repeats it in an error.

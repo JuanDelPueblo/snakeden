@@ -120,6 +120,12 @@ test("a good token is saved through the old one, encrypted, and shows up nowhere
   }
 }, 30_000);
 
+test("the two tokens can't become the same one, also before the den has restarted", async () => {
+  // Git has it since the last test, and this den still runs with the one before.
+  expect(await problemOf(await replace(next, "GITHUB_MACHINES_TOKEN"))) //
+    .toContain("GITHUB_TOKEN is the same token");
+}, 30_000);
+
 test("when GitHub refuses the old token, the new one saves itself", async () => {
   system.github.allow("github_pat_only_for_tests", undefined);
   system.github.allow(last, "write");
@@ -140,11 +146,20 @@ test("when GitHub refuses the old token, the new one saves itself", async () => 
   );
 }, 30_000);
 
+test("a token that lost its rights doesn't stand in the way of a new one", async () => {
+  system.github.allow(last, "read");
+  const again = "github_pat_after_the_last_one";
+  system.github.allow(again, "write");
+  const done = await endOf(await replace(again));
+  expect(done.status).toBe("succeeded");
+}, 30_000);
+
 test("the machines may only read, and get another token when the old one has ended", async () => {
   const name = "GITHUB_MACHINES_TOKEN";
-  expect(await problemOf(await replace(next, name))).toContain(
-    "Every machine gets it",
-  );
+  system.github.allow("github_pat_that_can_also_write", "write");
+  expect(
+    await problemOf(await replace("github_pat_that_can_also_write", name)),
+  ).toContain("Every machine gets it");
   system.github.allow(reader, undefined);
   system.github.allow(nextReader, "read");
   const done = await endOf(await replace(nextReader, name));
