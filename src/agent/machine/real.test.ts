@@ -498,7 +498,7 @@ user = "b"
       expect((await settings.apply(id)).failed).toEqual([]);
       const etc = join(machine.paths.etc);
       const script = `set -e
-mount --bind "$1/exports.d" /etc/exports.d
+mkdir -p /etc/exports.d; mount --bind "$1/exports.d" /etc/exports.d
 mount -t tmpfs none /var/lib/nfs; touch /var/lib/nfs/etab /var/lib/nfs/rmtab
 mkdir -p /mnt; mount -t tmpfs none /mnt; mkdir /mnt/tank; mount -t tmpfs none /mnt/tank
 exportfs -r -a >&2
