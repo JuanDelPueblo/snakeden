@@ -60,6 +60,7 @@ export class Builder {
     const { onLine, signal, timeoutMs } = options;
     await this.prepare();
     try {
+      await this.forgetCacheFolders();
       this.writeSettings(auths);
       const { code, error } = await this.start(
         [
@@ -160,6 +161,40 @@ export class Builder {
       {},
     );
     if (code !== 0) throw new DockerError(lastWords(error));
+  }
+
+  /**
+   * A Dockerfile can ask for folders that stay from one build to the next, with `RUN --mount=type=cache`.
+   * They go by a name, which two projects can share, and then one could leave programs there for the other.
+   * So every build begins without any, also when the one before was killed. Layers stay: what is in them
+   * follows from the steps that made them.
+   */
+  private async forgetCacheFolders(): Promise<void> {
+    const name = this.name;
+    const forget = async () => {
+      // A build that nobody ended could still use one, and what is in use can't be removed.
+      await this.start(["stop", name], { timeoutMs: 2 * minute });
+      // Only one that runs can look for them.
+      const started = await this.start(["inspect", "--bootstrap", name], {
+        timeoutMs: 15 * minute,
+      });
+      if (started.code !== 0) return started.error;
+      const { code, error } = await this.start(
+        [
+          ...["prune", "--builder", name, "--force", "--all"],
+          ...["--filter", "type=exec.cachemount"],
+        ],
+        { timeoutMs: 5 * minute },
+      );
+      return code === 0 ? undefined : error;
+    };
+    if ((await forget()) === undefined) return;
+    await this.start(["rm", "--force", name], { timeoutMs: 5 * minute });
+    await this.prepare();
+    const problem = await forget();
+    if (problem !== undefined) {
+      throw new DockerError(lastWords(problem) || "The builder doesn't start.");
+    }
   }
 
   /** Nobody waits for a build most of the time, so its container ends, and its disk space has a limit. */
