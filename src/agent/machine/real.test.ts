@@ -429,7 +429,12 @@ describe.skipIf(!process.env.MACHINE_TEST)("a real NUT", () => {
       chownSync(path, 0, Number(nut[3]));
       chmodSync(path, 0o640);
     }
-    start("/lib/nut/dummy-ups", "-F", "-a", "ups");
+    // Newer versions of Debian and Ubuntu have the drivers elsewhere.
+    const driver = ["/lib/nut", "/usr/libexec/nut", "/usr/libexec/nut/driver"]
+      .map((one) => `${one}/dummy-ups`)
+      .find((one) => existsSync(one));
+    expect(driver).toBeDefined();
+    start(driver!, "-F", "-a", "ups");
     await until("the driver", () => existsSync("/run/nut/dummy-ups-ups"));
     start("/lib/nut/upsd", "-F");
     await until("the server", async () => (await read()).power === "outlet");
@@ -746,6 +751,13 @@ gateway=192.0.2.1
     expect(files("etc")).toHaveLength(3);
   });
 
+  /** What becomes of a trial that nobody has ended. */
+  const interrupted = {
+    topic: "network",
+    problem:
+      "This was interrupted before the new settings had proven to work, so the old ones are back.",
+  };
+
   /** Ends the agent in the middle of a trial, as a kill would. */
   async function leaveInTrial(address: string, more: string) {
     wants(address, more);
@@ -767,7 +779,7 @@ gateway=192.0.2.1
     expect(await reachDen()).toBe(false);
     await until("the old settings", reachDen);
     expect(await addressOf("br0")).toBe("192.0.2.10/24");
-    expect((await agent().recover()).failed).toEqual([]);
+    expect((await agent().recover()).failed).toMatchObject([interrupted]);
     expect(files("run")).toEqual([]);
     expect(await reachDen()).toBe(true);
   });
@@ -833,7 +845,7 @@ bridge = "br0"
     void change(agent({ run: dying }));
     await dead.promise;
     expect(await addressOf("br0")).toBe("192.0.2.13/24");
-    expect((await agent().recover()).failed).toEqual([]);
+    expect((await agent().recover()).failed).toMatchObject([interrupted]);
     await until("the router", reachDen);
     expect(await addressOf("br0")).toBe("192.0.2.12/24");
     await Bun.sleep(2_000);

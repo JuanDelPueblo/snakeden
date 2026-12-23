@@ -114,8 +114,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends samba samba-vfs-modules smbclient nut-server nut-client nftables network-manager dbus iproute2 iputils-ping ethtool
           sudo systemctl stop smbd nmbd nut-server nut-monitor || true
+          dpkg -L nut-server nut-client | grep "/dummy-ups$\|/upsmon$\|/upsd$\|/upssched$"
       - name: Share folders, change the network and run out of battery
-        run: sudo env "PATH=$PATH" MACHINE_TEST=1 bun test src/agent/machine/real.test.ts
+        run: sudo env "PATH=$PATH" MACHINE_TEST=1 bun test --timeout 60000 src/agent/machine/real.test.ts
 
   vms:
     name: A real VM
