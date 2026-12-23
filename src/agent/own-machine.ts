@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { machineFormat } from "../config/machine.ts";
 import type { MachineFiles } from "./machine-files.ts";
 import {
   type MachineLook,
@@ -222,6 +223,7 @@ export class OwnMachine {
         look: {
           id: found.id,
           file: found.file,
+          format: machineFormat,
           at: found.at,
           changes: found.changes,
           problems: [

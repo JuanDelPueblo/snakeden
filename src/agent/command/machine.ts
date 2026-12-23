@@ -32,10 +32,9 @@ export async function showMachine(options: Options): Promise<number> {
     section(
       ["SHARE", "FOLDER", "FOR", ""],
       [
-        ...shares.map(({ name, path, users, isWritable, problem }) => [
-          ...[name, path],
-          `${users.join(", ")}${isWritable ? "" : " (read only)"}`,
-          problem ? "Off" : "On",
+        ...shares.map((share) => [
+          ...[share.name, share.path, describeUsers(share)],
+          share.problem ? "Off" : "On",
         ]),
         ...exports.map(({ path, client, problem }) => [
           ...["NFS", path, client],
@@ -58,6 +57,21 @@ export async function showMachine(options: Options): Promise<number> {
   ];
   terminal.out(parts.filter(Boolean).join("\n\n"));
   return 0;
+}
+
+/** Such as "sam, ada; only reads: kids". */
+function describeUsers({
+  users,
+  writers = [],
+}: OwnState["shares"][number]): string {
+  const readers = users.filter((user) => !writers.includes(user));
+  const words = readers.length === 1 ? "only reads" : "only read";
+  return [
+    writers.join(", "),
+    readers.length > 0 && `${words}: ${readers.join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join("; ");
 }
 
 const section = (head: string[], rows: string[][]) =>
