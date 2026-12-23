@@ -8,6 +8,8 @@ import { Queue } from "../../agent/apps/queue.ts";
 import { contentId } from "../../core/content-id.ts";
 import type { Share, Vm } from "../../core/types.ts";
 import { read } from "../../config/change-machine.ts";
+import { describeDiskSize } from "../../config/disk-size.ts";
+import { writersOf } from "../../config/machine.ts";
 import { findImage } from "../../config/vm-images.ts";
 import { seal } from "./files.ts";
 import { home, type Homelab } from "./homelab.ts";
@@ -58,6 +60,7 @@ writable = true
 name = "Films"
 path = "/mnt/tank/media/films"
 users = ["sam", "ada", "kids"]
+writable = ["sam", "ada"]
 
 # The scanner in the hall
 [[share]]
@@ -92,7 +95,7 @@ name = "linux-test"
 cpus = 2
 memory = "2GiB"
 disk = "fast/vms/linux-test"
-size = "16GiB"
+size = "16GB"
 iso = "/mnt/tank/isos/debian-13-netinst.iso"
 mac = "02:00:00:00:00:03"
 autostart = false
@@ -102,7 +105,7 @@ name = "old-accounting"
 cpus = 1
 memory = "2GiB"
 disk = "fast/vms/old-accounting"
-size = "20GiB"
+size = "20GB"
 mac = "02:00:00:00:00:04"
 autostart = false
 `;
@@ -156,7 +159,7 @@ export function sampleMachine(
         progress.step(`Downloading ${image.name}`);
         await wait(3000);
       }
-      progress.step(`Making a disk with ${vm.size} GiB`);
+      progress.step(`Making a disk with ${describeDiskSize(vm.size ?? 0)}`);
       await wait(1500);
       const added: Vm = {
         ...{ id: idOf(vm.name), machineId: home, name: vm.name },
@@ -180,13 +183,13 @@ export function sampleMachine(
     homelab.vms = homelab.vms.filter(({ id }) => names.has(id));
 
     const all: Share[] = [
-      ...shares.map(({ name, path, users, isWritable }) => ({
+      ...shares.map(({ name, path, users, writable }) => ({
         ...{ id: idOf(`share ${name}`), machineId: home, name, path },
-        ...{ clients: users, isWritable },
+        ...{ clients: users, writers: writersOf({ users, writable }) },
       })),
       ...exports.map(({ path, client, isReadOnly }) => ({
         ...{ id: idOf(`export ${path} ${client}`), machineId: home, path },
-        ...{ clients: [client], isWritable: !isReadOnly },
+        ...{ clients: [client], writers: isReadOnly ? [] : [client] },
       })),
     ];
     const old = new Map(homelab.shares.map((one) => [one.id, one]));

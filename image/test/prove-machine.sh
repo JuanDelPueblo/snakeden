@@ -22,9 +22,9 @@ allow_test_registry
 say "What is on the machine before"
 make_pool_and_app
 key="$(openssl rand -hex 32)"
-password="$(openssl rand -hex 12)"
+password="$(openssl rand -hex 12)"; other_password="$(openssl rand -hex 12)"
 on "set -e
-  zfs create tank/media; zfs create tank/media/films; echo 'a film' > /mnt/tank/media/films/film.txt; chown -R 1000:1000 /mnt/tank/media
+  zfs create tank/media; zfs create tank/media/films; echo 'a film' > /mnt/tank/media/films/film.txt; chown -R 1000:1000 /mnt/tank/media; chmod g+w /mnt/tank/media
   mkdir -p -m 700 /var/lib/snakeden/machine/keys/tank; cd /var/lib/snakeden/machine/keys/tank; (umask 077; echo $key > private.key)
   zfs create -o encryption=on -o keyformat=hex -o keylocation=file://\$PWD/private.key tank/private; zfs set keylocation=prompt tank/private
   echo 'nobody else reads this' > /mnt/tank/private/letter.txt; chown -R 1000:1000 /mnt/tank/private
@@ -33,7 +33,7 @@ on 'cat > /var/tmp/guest.qcow2' < "$WORK/guest.qcow2"
 on 'set -e; for disk in old/dev private/vm; do qemu-img convert -n -O raw /var/tmp/guest.qcow2 "/dev/zvol/tank/$disk"; done; rm /var/tmp/guest.qcow2; sync; zpool sync tank
   zfs snapshot tank/old/dev@move; sha256sum /dev/zvol/tank/old/dev > /var/tmp/old-disk; mkdir -p /root/config'
 put_agent
-echo "SHARE_PASSWORD_SAM=$password" | on 'umask 077; cat > /root/config/secrets.env'
+printf 'SHARE_PASSWORD_SAM=%s\nSHARE_PASSWORD_ADA=%s\n' "$password" "$other_password" | on 'umask 077; cat > /root/config/secrets.env'
 
 nothing_differs() {
   local found; found="$(agent look)"
@@ -49,6 +49,7 @@ apply() {
 }
 toml() { on 'cat > /root/config/machine.toml' <<< "$1"; }
 smb() { smbclient --user "sam%$password" "//$VM_HOST/$1" --command "$2"; }
+smb_as_ada() { smbclient --user "ada%$other_password" "//$VM_HOST/$1" --command "$2"; }
 config='ports = ["22/tcp"]
 pools = ["tank"]
 
@@ -67,6 +68,11 @@ name = "sam"
 uid = 1000
 groups = ["family"]
 
+[[user]]
+name = "ada"
+uid = 1001
+groups = ["family"]
+
 [[snapshots]]
 dataset = "tank/media"
 schedule = "* * * * *"
@@ -75,8 +81,8 @@ keep = 1
 [[share]]
 name = "Media"
 path = "/mnt/tank/media"
-users = ["sam"]
-writable = true
+users = ["sam", "ada"]
+writable = ["sam"]
 
 [[share]]
 name = "Private"
@@ -123,6 +129,32 @@ shares_work() {
 shares_work "The first time"
 [ "$(on getenforce)" = Enforcing ] || fail "SELinux is not on"
 result "Shares over SMB and NFS 4.2 with SELinux, a dataset below included" yes
+
+say "One person can write, the other can only read, and then the other way round"
+echo 'a note' > "$WORK/note.txt"
+smb Media "put $WORK/note.txt from-sam.txt" || { denials; fail "sam cannot write"; }
+smb_as_ada Media 'get films\film.txt -' 2> /dev/null | grep -q 'a film' || fail "ada cannot read"
+if smb_as_ada Media "put $WORK/note.txt from-ada.txt"; then fail "ada can write"; fi
+# sam has the share open while his right to write goes away.
+mkfifo "$WORK/typed"
+smbclient --user "sam%$password" "//$VM_HOST/Media" < "$WORK/typed" > "$answers/open-share.txt" 2>&1 & typing=$!
+exec 7> "$WORK/typed"
+echo "put $WORK/note.txt open-before.txt" >&7
+limit=$((SECONDS + 60))
+until on test -e /mnt/tank/media/open-before.txt; do [ "$SECONDS" -lt "$limit" ] || { cat "$answers/open-share.txt"; fail "The open share does not take a file"; }; sleep 1; done
+old='writable = ["sam"]'; new='writable = ["ada"]'
+config="${config/"$old"/"$new"}"
+toml "$config"
+apply rights
+jq -r '.changes[].details[]?' "$answers/before-rights.json" | grep 'sam can only read. ada can change files.' || fail "Nothing says whose rights change"
+echo "put $WORK/note.txt open-after.txt" >&7
+exec 7>&-; wait "$typing" || true
+if on test -e /mnt/tank/media/open-after.txt; then fail "sam can still write over the share that he had open"; fi
+if smb Media "put $WORK/note.txt again.txt"; then fail "sam can still write"; fi
+smb Media 'get films\film.txt -' 2> /dev/null | grep -q 'a film' || fail "sam cannot read anymore"
+smb_as_ada Media "put $WORK/note.txt from-ada.txt" || { denials; fail "ada cannot write"; }
+[ "$(on stat -c %U:%G /mnt/tank/media/from-ada.txt)" = ada:family ] || fail "A file of ada has the wrong owner"
+result "Who can write in a share is changed, also for somebody who has it open" yes
 guest_answers "The first time"
 on 'sha256sum --check /var/tmp/old-disk' || fail "The old disk has changed"
 result "A virtual machine from the clone of a snapshot answers, and the old disk is untouched" yes

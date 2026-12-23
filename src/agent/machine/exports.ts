@@ -5,6 +5,7 @@ import { networkOf } from "./addresses.ts";
 import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
 import {
   header,
+  inOneLine,
   isAsWanted,
   isFree,
   isOurs,
@@ -15,7 +16,7 @@ import {
 } from "./files.ts";
 import type { Memory } from "./memory.ts";
 import { must, Service } from "./programs.ts";
-import type { Findings } from "./types.ts";
+import { type Findings, MachineProblem } from "./types.ts";
 
 /** exports(5). Everything that a client does counts as done by one user, so its own users don't matter. */
 export function exportsFile(
@@ -40,7 +41,14 @@ export function exportsFile(
         // Off again as soon as the dataset is gone.
         ...(/[\s,()]/.test(home) ? [] : [`mountpoint=${home}`]),
       ];
-      return `"${path}" ${networkOf(client)}(${options.join(",")})\n`;
+      const who = networkOf(client);
+      // A second client in the same text would be one with rights that nobody has given.
+      if (!/^[\da-f.:]+(\/\d+)?$/i.test(who) || /["\\]/.test(path)) {
+        throw new MachineProblem(
+          `NFS can't share ${JSON.stringify(path)} with ${JSON.stringify(client)}, so nothing was written.`,
+        );
+      }
+      return `${inOneLine(`"${path}" ${who}(${options.join(",")})`)}\n`;
     });
   return header + lines.join("");
 }

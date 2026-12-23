@@ -28,20 +28,21 @@ export function sampleShares(machineId: string): Share[] {
   return [
     shared({
       ...{ name: "Photos", path: "/mnt/tank/photos" },
-      ...{ clients: ["sam", "ada"], isWritable: true },
+      ...{ clients: ["sam", "ada"], writers: ["sam", "ada"] },
     }),
     shared({
       ...{ name: "Films", path: "/mnt/tank/media/films" },
-      ...{ clients: ["sam", "ada", "kids"], isWritable: false },
+      clients: ["sam", "ada", "kids"],
+      writers: ["sam", "ada"],
     }),
     shared({
       ...{ name: "Scans", path: "/mnt/tank/scans" },
-      ...{ clients: ["sam"], isWritable: true },
+      ...{ clients: ["sam"], writers: ["sam"] },
       problem: "The folder /mnt/tank/scans doesn't exist.",
     }),
     shared({
       ...{ path: "/mnt/fast/projects", clients: ["192.0.2.20"] },
-      isWritable: true,
+      writers: ["192.0.2.20"],
     }),
   ];
 }

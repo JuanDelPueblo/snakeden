@@ -63,12 +63,12 @@ test("an app from the catalog is installed, and says what to do first", async ({
   );
   await page.getByRole("link", { name: "Show app" }).click();
   await expect(title(page, name)).toBeVisible();
-  await expect(page.getByText("What to do first")).toBeVisible();
+  await expect(page.getByText("First step")).toBeVisible();
   await button(page, "Done").click();
-  await expect(page.getByText("What to do first")).toBeHidden();
+  await expect(page.getByText("First step")).toBeHidden();
   await page.reload();
   await expect(page.getByText("Installed by themselves")).toBeVisible();
-  await expect(page.getByText("What to do first")).toBeHidden();
+  await expect(page.getByText("First step")).toBeHidden();
 
   // Removing it takes it out of Git too, so nothing of it is left.
   await button(page, "Remove app").click();
@@ -157,12 +157,12 @@ test("a pasted Compose file is changed to fit, with a reason for each change", a
   // The other variable may stay empty.
   await expect(page.getByText("This can't be empty.")).toHaveCount(3);
   await page
-    .getByLabel("What Pagefile is")
+    .getByLabel("Type of Pagefile")
     .selectOption({ label: "An empty folder" });
   await expect(page.getByText("This can't be empty.")).toHaveCount(2);
-  await expect(field(page, "What is in Pagefile")).toBeHidden();
+  await expect(field(page, "Content of Pagefile")).toBeHidden();
   await field(page, "SITE").fill("My site");
-  await field(page, "What is in notes.conf").fill("a = 1\n");
+  await field(page, "Content of notes.conf").fill("a = 1\n");
   await button(page, "Review install").click();
 
   const review = page.getByRole("group", { name: "Review install" });
@@ -253,7 +253,7 @@ test("a machine that can't be used says why, and without one there is a way to a
   await expect(button(page, "Review install")).toBeHidden();
 
   await say("/api/events", "state", { machines: [], apps: [] });
-  await expect(page.getByText("There's no machine for apps yet")).toBeVisible();
+  await expect(page.getByText("No machine for apps yet")).toBeVisible();
   await expect(page.getByRole("link", { name: "Add machine" })).toBeVisible();
 });
 
@@ -269,15 +269,15 @@ test("Back leads from the answers to the file, and from the review to the answer
     environment: { KEY: "\${KEY}" }
 `;
   await text.fill(compose);
-  await field(page, "What is in .env (optional)").fill('KEY="x');
+  await field(page, "Content of .env (optional)").fill('KEY="x');
   await button(page, "Read file").click();
   await expect(
     page.getByText("Line 1: The value of KEY has a quote that never ends."),
   ).toBeVisible();
-  await field(page, "What is in .env (optional)").fill("");
+  await field(page, "Content of .env (optional)").fill("");
   await button(page, "Read file").click();
   await expect(page.getByLabel("KEY (optional)")).toHaveValue("");
-  await page.getByLabel("What people open").selectOption("");
+  await page.getByLabel("Service that people open").selectOption("");
   await button(page, "Review install").click();
   await expect(
     page.getByRole("group", { name: "Review install" }),

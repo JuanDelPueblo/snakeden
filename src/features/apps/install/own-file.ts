@@ -90,7 +90,7 @@ export async function readOwnFile(
   }
   if (/-----BEGIN [A-Z ]*PRIVATE KEY/.test(text)) {
     return wrong(
-      "There is a private key in the file, and everybody who can open the repository could read it there. Take it out.",
+      "Everybody who can open the repository could read the private key in the file. Take it out.",
     );
   }
   const env = readEnv(options.env);
@@ -209,7 +209,7 @@ class Reading {
     for (const question of this.questions) {
       const variable = `:\${${question.id.toUpperCase()}}@`;
       if (question.kind === "password" && text.includes(variable)) {
-        question.hint = `It's part of an address, so use only letters and digits.${question.canBeEmpty ? ` ${emptyHint}` : ""}`;
+        question.hint = `Part of an address, so use only letters and digits.${question.canBeEmpty ? ` ${emptyHint}` : ""}`;
       }
     }
   }
@@ -596,7 +596,7 @@ class Reading {
     if (filled.size > 0) {
       this.change(
         `${valuesOf([...filled])} in the Compose file itself.`,
-        "There is no .env file here. You can change them in the settings of the app.",
+        "The machine has no .env file. You can change them in the settings of the app.",
       );
     }
     if (kept.size > 0) {
@@ -818,7 +818,7 @@ class Reading {
     }
     this.change(
       `The app isn't in the network ${outside.join(", ")}.`,
-      "This machine doesn't have it. What people open is in the network of Traefik instead.",
+      "The machine doesn't have it. The service that people open is in the network of Traefik instead.",
     );
   }
 

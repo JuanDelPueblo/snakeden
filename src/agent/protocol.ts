@@ -724,6 +724,8 @@ const ownState = object({
       id,
       /** What Git calls the content of the machine.toml that this is about. */
       file: optional(commit),
+      /** The newest format of machine.toml that it can read. See `machineFormat`. */
+      format: optional(whole()),
       at: date,
       changes: list(
         object({
@@ -750,6 +752,8 @@ const ownState = object({
       name: text(200),
       path: text(1000),
       users: list(text(100)),
+      /** Those of them who can change files. An older agent only says whether all can. */
+      writers: optional(list(text(100))),
       isWritable: flag,
       problem: optional(words),
     }),

@@ -118,6 +118,9 @@ export type MachineState = {
     name: string;
     path: string;
     users: string[];
+    /** Those of them who can change files. */
+    writers: string[];
+    /** All of them can. An older den only knows this. */
     isWritable: boolean;
     /** Why nobody can use it now. */
     problem?: string;

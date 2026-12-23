@@ -257,7 +257,7 @@ function DiskRow({ disk }: { disk: Disk }) {
           )}
         >
           <LevelIcon level={condition === "failed" ? "critical" : "warning"} />
-          {condition === "failed" ? "Failed" : "Unknown"}
+          {condition === "failed" ? "Failed" : "Has errors"}
         </span>
       )}
     </li>
