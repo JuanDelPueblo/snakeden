@@ -170,26 +170,28 @@ inventory='
   cd /mnt; find ignis terra -type f -print0 | sort -z | xargs -0 sha256sum
   find ignis terra -printf "%s %U:%G %m %p\n" | sort -k4
 '
-# leave_truenas: what the owner does in TrueNAS on the day, before the installation.
+# leave_truenas: what the owner does in TrueNAS on the day, before the installation, in this order.
 leave_truenas() {
-  say "Before the wipe: plain permissions, snapshots, and the file with the settings"
+  truenas_works "On the day, before anything"
+  say "Before the wipe: the VM stops, the file with the settings, snapshots, and plain permissions"
+  in_vm poweroff || true
+  tnw '
+    for _ in $(seq 60); do api vm.query | show status | grep -q RUNNING || break; sleep 2; done
+    api vm.query | show name status' | tee "$answers/truenas-last.txt"
+  grep -q RUNNING "$answers/truenas-last.txt" && fail "The virtual machine does not stop"
+  save_settings "$WORK/truenas-settings.tar"
   tn '
-    zfs snapshot -r terra@before-permissions
+    zfs snapshot -r ignis@move; zfs snapshot -r terra@move; zfs list -t snapshot -o name,used
     for name in media projects home; do
       job filesystem.setperm "{\"path\": \"/mnt/terra/$name\", \"mode\": \"775\", \"uid\": 1000, \"gid\": 100, \"options\": {\"stripacl\": true, \"recursive\": true, \"traverse\": true}}" > /dev/null
     done
     nfs4xdr_getfacl /mnt/terra/media/films/film.mkv; stat -c "%A %u:%g %n" /mnt/terra/* /mnt/terra/media/films/film.mkv /mnt/terra/projects/den/*
   ' 2>&1 | tee "$answers/truenas-plain.txt"
-  truenas_works "After the change of permissions"
-  in_vm poweroff || true
-  tnw '
-    for _ in $(seq 60); do api vm.query | show status | grep -q RUNNING || break; sleep 2; done
-    api vm.query | show name status
-    zfs snapshot -r ignis@move; zfs snapshot -r terra@move; zfs list -t snapshot -o name,used
+  pc Media 'ls films/*' | grep -q film.mkv || fail "The shares do not work with plain permissions"
+  tn '
     zpool get -H compatibility,feature@block_cloning_endian ignis terra 2>&1 | head
-    zpool scrub -w ignis; zpool scrub -w terra; zpool status ignis terra' 2>&1 | tee "$answers/truenas-last.txt"
+    zpool scrub -w ignis; zpool scrub -w terra; zpool status ignis terra' 2>&1 | tee -a "$answers/truenas-last.txt"
   [ "$(grep -c 'errors: No known data errors' "$answers/truenas-last.txt")" = 2 ] || fail "A pool has errors before the move"
-  save_settings "$WORK/truenas-settings.tar"
   tn "$inventory" > "$answers/inventory-before.txt"
   tn_stop
 }
