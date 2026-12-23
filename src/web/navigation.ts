@@ -61,13 +61,15 @@ export function usePlace(isReady: boolean): { id: string; visit: number } {
     visit: 0,
   }));
   useEffect(() => {
-    const page = location.pathname;
-    const onLink = () => {
-      if (location.pathname !== page) return;
+    const onLink = () =>
       setPlace(({ visit }) => ({ id: placeInAddress(), visit: visit + 1 }));
-    };
+    // The first leads to another page, which can be of the same kind, and the second stays on this one.
+    addEventListener("pushState", onLink);
     addEventListener("replaceState", onLink);
-    return () => removeEventListener("replaceState", onLink);
+    return () => {
+      removeEventListener("pushState", onLink);
+      removeEventListener("replaceState", onLink);
+    };
   }, []);
   useEffect(() => {
     const { id, visit } = place;

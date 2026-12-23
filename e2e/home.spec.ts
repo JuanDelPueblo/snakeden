@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import type { App, DenState, Machine, Pool } from "../src/core/types.ts";
+import type { Alert, App, DenState, Machine, Pool } from "../src/core/types.ts";
 import {
   expect,
   finger,
@@ -524,12 +524,29 @@ test("a machine leads from the list of all to its own page", async ({
   await expect(title(page, "Machines")).toBeVisible();
 });
 
-test("the settings say when the tokens for Git end", async ({ page }) => {
+test("the settings say when the tokens for Git end, and what to do then", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
   await logIn(page, "/settings");
   await expect(page.getByText(/^GITHUB_TOKEN ends on .*20\d\d/)).toBeVisible();
   await expect(
     page.getByText(/^GITHUB_MACHINES_TOKEN ends on .*20\d\d/),
   ).toBeVisible();
+  const alert: Alert = {
+    ...{ id: "github/token/GITHUB_TOKEN", source: "github", level: "warning" },
+    title: "GITHUB_TOKEN ends on 3 January 2027",
+    text: "Create a new token on GitHub.",
+    since: new Date().toISOString(),
+  };
+  const token = { name: "GITHUB_TOKEN", endsAt: "2027-01-03T12:00:00Z" };
+  await say("/api/events", "state", {
+    alerts: [alert],
+    connections: [
+      { id: "github", name: "GitHub", state: "connected", tokens: [token] },
+    ],
+  });
+  await expect(page.getByText(alert.text!)).toBeVisible();
 });
 
 test("without any apps, Home offers to install one", async ({ page }) => {
