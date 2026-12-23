@@ -1,6 +1,7 @@
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { writeSafely } from "../store.ts";
+import { MachineProblem } from "./types.ts";
 
 /** Where things are on the machine. Tests have their own places. */
 export const systemPaths = {
@@ -28,6 +29,17 @@ export type WantedFile = {
   /** Root, unless something else is said. */
   group?: number;
 };
+
+/**
+ * For a value that goes into a file of the system. Whoever reads machine.toml has checked it already. This
+ * is for the day when a check has a hole, because a new line would be a new setting for root.
+ */
+export function inOneLine(value: string): string {
+  if (!/[\p{Cc}\u2028\u2029]/u.test(value)) return value;
+  throw new MachineProblem(
+    "machine.toml has a value with a line break or another character that can't be seen, so nothing was written.",
+  );
+}
 
 /** Undefined when it isn't there. */
 export function readOptional(path: string): string | undefined {

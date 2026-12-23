@@ -36,13 +36,20 @@ export const shareName = ({ name, path }: Pick<Share, "name" | "path">) =>
 
 const together = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
-/** For example "For sam and ada" or "For sam, read only". */
+/** For example "For sam and ada", "For sam, read only" or "For sam and ada, read only for kids". */
 export function whoCanOpen({
   clients,
-  isWritable,
-}: Pick<Share, "clients" | "isWritable">): string {
+  writers,
+}: Pick<Share, "clients" | "writers">): string {
   if (clients.length === 0) return "For nobody";
-  return `For ${together.format(clients)}${isWritable ? "" : ", read only"}`;
+  const [can, cannot] = [true, false].map((is) =>
+    clients.filter((one) => writers.includes(one) === is),
+  ) as [string[], string[]];
+  if (can.length === 0) return `For ${together.format(clients)}, read only`;
+  const all = `For ${together.format(can)}`;
+  return cannot.length === 0
+    ? all
+    : `${all}, read only for ${together.format(cannot)}`;
 }
 
 /** The newest good copy of everything, on the machine that is the furthest behind. */
