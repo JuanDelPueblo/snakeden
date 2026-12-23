@@ -274,7 +274,7 @@ systemctl enable --now smb nfs-server
 - Samba checks a password. NFS doesn't: whoever has an address in that network can read and write everything in the folder. `all_squash` makes every client the user with the number `anonuid`.
 - Use the same number for the user in an app, so that all of them can change each other's files.
 - The paths for NFS begin in `/var`, where `/mnt` is too, because a client begins at the root and the kernel can't share the one of this system. `/mnt/tank/media` works as it is written, for clients as well.
-- Samba offers SMB 2.1 and newer on port 445 only, and never opens a share to a guest. NFS offers version 4 only.
+- Samba offers SMB 2.1 and newer on port 445 only, and never opens a share to a guest. The shares of `machine.toml` need SMB 3.0, which Windows 8 and everything newer has. NFS offers version 4 only.
 - Machines don't show up by themselves in Windows Explorer or Finder. Type the address, such as `\\server\media`.
 
 ## Pools from TrueNAS

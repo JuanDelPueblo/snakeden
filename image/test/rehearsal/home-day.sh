@@ -161,11 +161,12 @@ apply_settings() {
   done
 }
 
-# move_app NAME [RSYNC OPTIONS...]: the data of one app, from the pool to a subvolume of its own.
+# move_app NAME [RSYNC OPTIONS...]: the data of one app, from the pool to a subvolume of its own. The files
+# come without a label of SELinux, and rsync would try to take away the new ones.
 move_app() {
   local app="$1"; shift
   on "set -e; mkdir -p -m 700 /var/lib/snakeden/apps; btrfs subvolume create /var/lib/snakeden/apps/$app > /dev/null
-    rsync -aHAX $* /mnt/ignis/apps/$app/ /var/lib/snakeden/apps/$app/
+    rsync -aHAX --filter='-x security.selinux' $* /mnt/ignis/apps/$app/ /var/lib/snakeden/apps/$app/
     stat -c '%u:%g %n' /var/lib/snakeden/apps/$app"
 }
 install_names() {
@@ -193,7 +194,7 @@ broken=()
 try() {
   local code
   set +e; (set -e; "$@"); code=$?; set -e
-  if [ "$code" != 0 ]; then broken+=("$*"); result "BROKEN" "$*"; fi
+  if [ "$code" != 0 ]; then broken+=("$*"); result "BROKEN" "$*"; say "BROKEN: $*"; fi
 }
 all_fine() { [ "${#broken[@]}" = 0 ] || fail "$1: ${broken[*]}"; }
 
@@ -215,7 +216,7 @@ films_at_home() {
 }
 # Each writes a file into the same folder, and all others see it with the right owner.
 shares_at_home() {
-  for dialect in SMB2_10 SMB3_00 SMB3_11; do
+  for dialect in SMB3_00 SMB3_11; do
     DIALECT="$dialect" pc Media 'ls films/*' 2> /dev/null | grep -q film.mkv || { DIALECT="$dialect" pc Media 'ls films/*' || true; on 'systemctl status smb --no-pager; tail -20 /var/log/samba/log.smbd; ls -laZ /mnt/terra/media'; denials; fail "$1: a PC does not see the films with $dialect"; }
   done
   echo "$1" > "$WORK/pc/now.txt"
@@ -252,6 +253,7 @@ everything_at_home_works() {
   for part in apps names films shares files vm folder owners den; do try "${part}_at_home" "$1"; done
   denials > /dev/null
   [ "${#broken[@]}" != "$before" ] || result "$1: names, web addresses, apps, shares, the export and the virtual machine work" yes
+  say "$1: ${#broken[@]} things are broken so far"
 }
 
 power_cut() {

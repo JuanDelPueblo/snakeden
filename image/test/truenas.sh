@@ -56,7 +56,8 @@ tn_install() {
       -drive "if=none,id=cd,media=cdrom,readonly=on,file=$WORK/truenas.iso" -device ide-cd,drive=cd,bootindex=1
     if python3 "$HERE/truenas-call.py" install "$password"; then break; fi
     [ "$try" -lt 3 ] || fail "TrueNAS cannot be installed"
-    sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")"; sleep 3
+    # The machine itself can be gone too, when this computer had no memory left.
+    sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")" || true; sleep 3
   done
   # The installer has closed its pool, so nothing is lost by switching it off.
   sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")"; sleep 3
