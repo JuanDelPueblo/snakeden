@@ -190,11 +190,6 @@ install_from_rescue() {
 # shellcheck disable=SC2046
 start_server() { vm_start server -smp 2 $(disk "$WORK/system.raw" system); }
 look_at_system() {
-  # Until the image has it: the visitors of an app keep their own address, also over Tailscale.
-  on 'mkdir -p /etc/snakeden/firewall.d; cat > /etc/snakeden/firewall.d/tailscale.nft; systemctl reload snakeden-firewall; nft list table inet snakeden | tail -8' <<'NFT'
-add chain inet snakeden postrouting { type filter hook postrouting priority srcnat - 10; policy accept; }
-add rule inet snakeden postrouting iifname "tailscale0" ct status dnat meta mark set meta mark & 0xff00ffff
-NFT
   on '. /etc/os-release; echo "$PRETTY_NAME"; uname -r; hostname; getenforce; lsblk; findmnt /var/lib/snakeden; ip -brief address; systemctl --failed --no-pager' | tee "$answers/system.txt"
   grep -q '^SnakeDen' "$answers/system.txt" || fail "This is another system"
   grep -qx Enforcing "$answers/system.txt" || fail "SELinux is not on"
