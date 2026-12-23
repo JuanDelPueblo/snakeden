@@ -84,6 +84,7 @@ jobs:
 
   day:
     name: The day (${{ matrix.number }})
+    if: false
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 180

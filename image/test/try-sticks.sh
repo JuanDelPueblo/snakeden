@@ -1,6 +1,7 @@
 #!/bin/bash
 # For now only: how often does the firmware start the stick, and what makes it fail?
 cd "$(dirname "$0")"; . ./lib.sh
+trap 'echo "stopped in line $LINENO: $BASH_COMMAND"' ERR; set -E
 iso="$(realpath ../../artifacts/iso/snakeden-os.iso)"
 truncate -s 20G "$WORK/a.raw" "$WORK/b.raw"
 sha="$(sha256sum < "$iso")"
@@ -19,7 +20,7 @@ one() {
   cp /usr/share/OVMF/OVMF_VARS_4M.fd "$WORK/$name.vars"
   mkdir "$WORK/$name"; python3 "$WORK/slowest.py" "$iso" "$WORK/$name/stop" > "$WORK/$name/slowest" & local reader=$!
   vm_start "$name" -nodefaults -vga std $(disk "$WORK/boot.raw" system) -device qemu-xhci -drive "if=none,id=iso,format=raw,readonly=on,file=$file" \
-    -device usb-storage,drive=iso,removable=on,bootindex=0 "$@"
+    -device usb-storage,drive=iso,removable=on,bootindex=0 "$@" || { sudo cat "$WORK/$name.trace"; fail "QEMU does not start"; }
   for i in $(seq 180); do
     if sudo grep -qa 'Install SnakeDen' "$WORK/$name.log"; then verdict=fine; break; fi
     if sudo grep -qaE 'returned|failed to|Shell' "$WORK/$name.log"; then verdict=BAD; break; fi
