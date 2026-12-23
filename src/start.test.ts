@@ -469,10 +469,11 @@ test("logs start with the last lines and then go on", async () => {
 
 test("logging out ends the session in this browser", async () => {
   const response = await post("/api/logout", {});
-  expect(response.headers.getSetCookie().length).toBeGreaterThan(0);
-  for (const value of response.headers.getSetCookie()) {
-    expect(value).toContain("snakeden_session=; Max-Age=0");
-  }
+  // The second one can be left from a home den.
+  const [own, shared, ...rest] = response.headers.getSetCookie();
+  expect(own).toStartWith("snakeden_session=; Max-Age=0");
+  expect(shared).toStartWith("snakeden_shared=; Max-Age=0");
+  expect(rest).toEqual([]);
 });
 
 test("only the state stream renews a session, so a slow answer can't undo a log-out", async () => {
