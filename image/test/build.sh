@@ -25,16 +25,22 @@ echo "- $version: built in $((SECONDS - start)) seconds" >> "$summary"
 
 # The layers of the build are new every time. This packs the same files anew, with
 # the packages that change together in one layer, so that a machine downloads only
-# what is different.
+# what is different. What isn't from a package gets a layer by its name.
 start=$SECONDS
 labels=()
 for label in org.opencontainers.image.{title,description,source,version}; do
   labels+=(--label "$label=$(sudo podman inspect --format "{{index .Config.Labels \"$label\"}}" localhost/built)")
 done
+# shellcheck disable=SC2016
+pack='set -eu; cd /target
+  layer() { name="$1"; shift; setfattr --name user.component --value "$name" "$@"; }
+  layer incus usr/libexec/incus/incusd usr/bin/incus
+  layer snakeden usr/lib/snakeden/snakeden
+  layer zfs usr/lib/modules/*/extra/*
+  exec rpm-ostree compose build-chunked-oci --bootc --format-version=2 --max-layers=90 --rootfs=/target "$@"'
 sudo podman run --rm --privileged --volume /var/lib/containers:/var/lib/containers \
   --mount type=image,source=localhost/built,destination=/target,rw=true localhost/built \
-  rpm-ostree compose build-chunked-oci --bootc --format-version=2 --max-layers=90 "${labels[@]}" \
-  --rootfs=/target --output "containers-storage:$name:$version"
+  bash -c "$pack" pack "${labels[@]}" --output "containers-storage:$name:$version"
 sudo podman rmi --force localhost/built > /dev/null
 echo "- $version: packed in $((SECONDS - start)) seconds" >> "$summary"
 sudo podman push --quiet --tls-verify=false "$name:$version"
