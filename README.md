@@ -32,5 +32,6 @@ Open http://localhost:4400 and log in with the password `snakeden`. It shows a p
 
 - [Set up SnakeDen](docs/setup.md): every step, updates and troubleshooting.
 - [Example machine list](machines.example.toml): how you tell SnakeDen about your machines.
+- [Backups](docs/backups.md): where they go, how to restore, and what to do when nothing of SnakeDen works.
 - [Architecture](docs/architecture.md): how it works, and every setting.
 - [License](LICENSE): GPL-3.0-or-later.

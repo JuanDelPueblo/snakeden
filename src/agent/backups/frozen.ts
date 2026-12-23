@@ -148,12 +148,13 @@ export class Freezer {
         }
         await volumes.remove(data);
       }
-      if (Date.now() > deadline) {
+      if (before.change?.stuck) {
         throw new BackupProblem(
-          before.change?.stuck
-            ? "A change of this app got stuck, so its data isn't in order. Look at the app first."
-            : "This app was being changed the whole time.",
+          "A change of this app got stuck, so its data isn't in order. Look at the app first.",
         );
+      }
+      if (Date.now() > deadline) {
+        throw new BackupProblem("This app was being changed the whole time.");
       }
       signal?.throwIfAborted();
       await Bun.sleep(Math.min(5_000, patienceMs / 10));

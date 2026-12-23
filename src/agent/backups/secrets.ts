@@ -45,7 +45,15 @@ export async function readSecrets(
   const json = await decrypt("backup.env", secrets, [
     ...["--input-type", "dotenv", "--output-type", "json"],
   ]);
-  const values = JSON.parse(json) as Record<string, unknown>;
+  let values: Record<string, unknown>;
+  try {
+    values = JSON.parse(json) as Record<string, unknown>;
+  } catch {
+    // The error could show a part of a password.
+    throw new BackupProblem(
+      "backup.env can't be read. Write NAME=value lines.",
+    );
+  }
   const text = (name: string) =>
     typeof values[name] === "string" ? values[name].trim() : "";
   const password = text("BACKUP_PASSWORD");

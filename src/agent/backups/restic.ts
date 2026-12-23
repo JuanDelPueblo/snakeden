@@ -111,10 +111,9 @@ export class Restic {
   }
 
   /** The id of the repository. A problem of the kind "missing" when nothing is there. */
-  async id(): Promise<string> {
-    const { out } = await this.call(["cat", "config", "--no-lock"], {
-      timeoutMs: 20 * minutes,
-    });
+  async id(timeoutMs = 20 * minutes): Promise<string> {
+    const command = ["cat", "config", "--no-lock"];
+    const { out } = await this.call(command, { timeoutMs });
     const { id } = JSON.parse(out) as { id?: unknown };
     if (typeof id !== "string") throw new Error("The repository has no id.");
     return id;

@@ -580,7 +580,9 @@ class Service implements Backups {
     const { signal } = controller;
     const go = async () => {
       const secrets = await this.secrets();
-      const opened = await this.repositories.open(target, secrets, { signal });
+      const opened = await this.repositories.open(target, secrets, {
+        ...{ signal, isUrgent: true },
+      });
       try {
         return await work(opened);
       } finally {

@@ -33,10 +33,15 @@ export class Repositories {
   async open(
     target: BackupTarget,
     secrets: BackupSecrets,
-    options: { mayCreate?: boolean; signal?: AbortSignal } = {},
+    options: {
+      mayCreate?: boolean;
+      signal?: AbortSignal;
+      /** Somebody waits for the answer. */
+      isUrgent?: boolean;
+    } = {},
   ): Promise<OpenRepository> {
     const { run, machine } = this.options;
-    const { mayCreate, signal } = options;
+    const { mayCreate = false, signal, isUrgent = false } = options;
     this.forgetOtherPlace(target);
     const way = await openWay(target, secrets, this.options);
     const { access, folder, close } = way;
@@ -45,7 +50,7 @@ export class Repositories {
         ...{ run, access, machine, hostname: hostname() },
         ...(signal && { signal }),
       });
-      await this.identify(target, way, restic, mayCreate === true);
+      await this.identify(target, way, restic, mayCreate, isUrgent);
       return { restic, close, ...(folder && { folder }) };
     } catch (error) {
       await close();
@@ -75,12 +80,14 @@ export class Repositories {
     way: Way,
     restic: Restic,
     mayCreate: boolean,
+    isUrgent: boolean,
   ): Promise<void> {
     const { state } = this.options;
     const { repository: known, isNew } = state.target(name);
     let id: string;
     try {
-      id = await restic.id();
+      // Without a connection, restic tries again for a quarter of an hour.
+      id = await restic.id(isUrgent ? 90_000 : undefined);
     } catch (error) {
       if (!(error instanceof TargetProblem) || error.kind !== "missing")
         throw error;

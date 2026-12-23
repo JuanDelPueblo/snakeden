@@ -242,6 +242,26 @@ schedule = "0 3 1 1 *"
     }
   });
 
+  test("without a network, nobody waits for long", async () => {
+    lab.configure(`
+[[backup.target]]
+name = "Server"
+kind = "rest"
+path = "http://127.0.0.1:9/home/"
+schedule = "0 3 1 1 *"
+`);
+    const [list] = await lab.backups.list();
+    expect(list!.backups).toEqual([]);
+    expect(list!.problem).toMatch(
+      /"Server" (stopped answering|can't be reach)/,
+    );
+    // A backup has more patience, but a restart doesn't wait for that.
+    const going = lab.backups.backUp("Server").catch(String);
+    await Bun.sleep(2_000);
+    await lab.backups.hold();
+    expect(await going).toContain("It starts again by itself.");
+  });
+
   describe("a disk", () => {
     let usb: TestDisk;
     const toml = () => `

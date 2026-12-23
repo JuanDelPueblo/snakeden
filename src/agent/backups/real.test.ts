@@ -264,7 +264,8 @@ to = ["Vault"]
   test("a test restores something and compares it", async () => {
     const steps: string[] = [];
     const tested = new Set<string>();
-    for (let i = 0; i < 2; i++) {
+    // It chooses one at random, but never the same one twice in a row.
+    for (let i = 0; i < 30 && tested.size < 2; i++) {
       const result = await lab.backups.testRestore("Vault", (step) =>
         steps.push(step),
       );

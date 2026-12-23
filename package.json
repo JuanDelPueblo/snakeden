@@ -16,6 +16,7 @@
     "check:private": "bun scripts/check-private.ts",
     "deploy": "bun scripts/deploy.ts",
     "test": "bun test",
+    "test:backups": "BACKUP_TEST=1 bun test src/agent/backups",
     "test:komodo": "KOMODO_TEST=1 bun test src/drivers/komodo/komodo.test.ts",
     "test:e2e": "playwright test"
   },
