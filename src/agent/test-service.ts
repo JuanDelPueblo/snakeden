@@ -219,7 +219,7 @@ await runAgent(
         ...{ everyMs: 100, patienceMs: 300, nameServers: () => [] },
         // Pi-hole that knows only what the agent has written for it.
         async resolve(_, name) {
-          const file = inFolder("apps/pihole/data/hosts/snakeden.list");
+          const file = inFolder("apps/pihole/hosts/snakeden.list");
           if (existsSync(inFolder("dns-is-silent"))) return undefined;
           if (!existsSync(file)) return [];
           return readFileSync(file, "utf8")
