@@ -80,8 +80,8 @@ test("a typical pool becomes a short list in which every byte counts once", () =
     ["Disk of windows-disk", "vms"],
     ["App images and system files", "system"],
     ["Snapshots", "snapshots"],
-    ["Other app data", "apps"],
     ["Disk of unused-disk", "vms"],
+    ["Other app data", "apps"],
   ]);
   const list = contents(root);
   expect(list).toEqual({
