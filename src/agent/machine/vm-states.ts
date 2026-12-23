@@ -12,6 +12,8 @@ import { sizeOf } from "./vm-disks.ts";
 
 /** On a snapshot: why it was saved. Without it, nothing here touches one. */
 const property = "snakeden:saved";
+/** On a disk while it's half of what it was and half of what it will be. No backup may copy that. */
+export const halfProperty = "snakeden:half";
 const prefix = "snakeden-saved-";
 const ours = /^snakeden-saved-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/;
 /** What the den shows at most. */
@@ -116,6 +118,7 @@ export async function copyBack(
   const snapshot = await find(vm, disk, id, run);
   const sentence = `Couldn't read the earlier state of ${vm}.`;
   const size = await sizeOf(disk, run);
+  await must(run, ["zfs", "set", `${halfProperty}=yes`, disk], sentence);
   await must(run, ["zfs", "set", "snapdev=visible", disk], sentence);
   try {
     const from = join(dev, "zvol", `${disk}@${snapshot}`);
@@ -130,6 +133,11 @@ export async function copyBack(
         step(`Putting the earlier state back, ${percent} %`);
       }
     });
+    await must(
+      run,
+      ["zfs", "inherit", halfProperty, disk],
+      `The disk of ${vm} is what it was, but ZFS doesn't answer.`,
+    );
   } finally {
     await run(["zfs", "inherit", "snapdev", disk]).catch(() => {});
   }

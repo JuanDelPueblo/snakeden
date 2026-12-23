@@ -427,6 +427,8 @@ test("a VM whose way back was interrupted stays off until it's done", async () =
   expect(dev).toMatchObject({
     ...{ status: "Stopped", config: { "boot.autostart": "false" } },
   });
+  // Backups leave it out until then.
+  expect(machine.datasets.get("tank/vms/dev")?.isHalf).toBe(true);
   const { changes, problems } = await next.look();
   expect(changes).toEqual([]);
   expect(problems[0]?.text).toContain("was interrupted");
@@ -440,6 +442,7 @@ test("a VM whose way back was interrupted stays off until it's done", async () =
   await next.undoVm("dev", first!.id);
   expect(readFileSync(volume(), "utf8")).toBe("a whole system");
   expect(dev.status).toBe("Running");
+  expect(machine.datasets.get("tank/vms/dev")).not.toHaveProperty("isHalf");
   // The state from before the first try is the one to come back to, and there is no half one.
   expect((await next.state()).vms[0]!.states).toHaveLength(2);
 });

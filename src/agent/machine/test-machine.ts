@@ -36,6 +36,8 @@ export type FakeDataset = {
   size?: number;
   /** Until it's complete, as the agent says. */
   isUnfinished?: boolean;
+  /** It's being made what it was. */
+  isHalf?: boolean;
 };
 type FakeSnapshot = {
   /** Of the disk of a VM, with the reason. */
@@ -575,6 +577,10 @@ export class TestMachine {
         return good();
       }
       case "set":
+        if (rest[0] === "snakeden:half=yes") {
+          this.datasets.get(last)!.isHalf = true;
+          return good();
+        }
         if (rest[0] === "snapdev=visible") {
           for (const name of this.snapshots.keys()) {
             const place = this.placeOf(name);
@@ -590,6 +596,10 @@ export class TestMachine {
         return good();
       case "inherit":
         if (rest[0] === "snapdev") return good();
+        if (rest[0] === "snakeden:half") {
+          delete this.datasets.get(last)!.isHalf;
+          return good();
+        }
         delete this.datasets.get(last)!.isUnfinished;
         return good();
       case "rename": {
