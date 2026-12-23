@@ -30,6 +30,10 @@ const screens: Record<string, Screen> = {
   "/apps/:machine/:name/settings": () =>
     import("@/features/apps/settings-screen.tsx"),
   "/storage": () => import("@/features/storage/screen.tsx"),
+  "/storage/backups": () => import("@/features/backups/screen.tsx"),
+  "/storage/backups/add": () => import("@/features/backups/add-screen.tsx"),
+  "/storage/backups/restore": () =>
+    import("@/features/backups/restore-screen.tsx"),
   "/vms/:machine?/:name?": () => import("@/features/vms/screen.tsx"),
   "/automations": () => import("@/features/automations/screen.tsx"),
   "/activity/:view?": () => import("@/features/activity/screen.tsx"),

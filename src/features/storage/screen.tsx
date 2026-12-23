@@ -1,16 +1,20 @@
-import { HardDriveIcon } from "lucide-react";
+import { ArchiveIcon, HardDriveIcon } from "lucide-react";
 import { useEffect } from "react";
 import { EarlierStatesCard } from "./earlier-states-card.tsx";
 import { PoolCard } from "./pool-card.tsx";
 import { SharesCard } from "./shares-card.tsx";
+import { lastBackup } from "./words.ts";
 import type { Machine } from "@/core/types.ts";
-import { EmptyState } from "@/web/components/notes.tsx";
+import { List, ListRow } from "@/web/components/list.tsx";
+import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
+import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useDen } from "@/web/live.ts";
-import { poolLevel, useOutdated } from "@/web/problems.ts";
+import { backupsPath } from "@/web/paths.ts";
+import { poolLevel, useOutdated, useProblems } from "@/web/problems.ts";
 
 export default function StorageScreen() {
   const pools = useDen("pools");
@@ -37,6 +41,7 @@ export default function StorageScreen() {
   return (
     <>
       <PageHeader title="Storage" />
+      <BackupsLink />
       {!pools && <CardSkeleton />}
       {isEmpty && (
         <NothingFrom capability="storage">
@@ -78,6 +83,49 @@ export default function StorageScreen() {
           ))}
       </div>
     </>
+  );
+}
+
+/** The way to the backups, with what is most important about them. */
+function BackupsLink() {
+  const backups = useDen("backups");
+  const problems = useProblems().filter(({ href }) => href === backupsPath);
+  if (!backups || backups.length === 0) return null;
+  const [problem] = problems;
+  const last = lastBackup(backups);
+  const isStarted = backups.some(({ targets }) => targets.length > 0);
+  return (
+    <Card className="mb-4">
+      <List>
+        <ListRow
+          href={backupsPath}
+          icon={
+            problem ? (
+              <LevelIcon level={problem.level} className="size-5" />
+            ) : (
+              <ArchiveIcon
+                aria-hidden
+                className="size-5 shrink-0 text-muted-foreground"
+              />
+            )
+          }
+          title="Backups"
+          detail={
+            problem ? (
+              problem.title
+            ) : last ? (
+              <>
+                Last one <RelativeTime at={last} />
+              </>
+            ) : isStarted ? (
+              "The first one isn't done yet"
+            ) : (
+              "Nothing is backed up yet"
+            )
+          }
+        />
+      </List>
+    </Card>
   );
 }
 

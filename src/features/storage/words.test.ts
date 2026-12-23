@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import type { Disk, Pool } from "@/core/types.ts";
+import type { Disk, MachineBackups, Pool } from "@/core/types.ts";
 import {
   completeContents,
   describeSafety,
+  lastBackup,
   shareName,
   whoCanOpen,
 } from "./words.ts";
@@ -48,4 +49,14 @@ test("a share says what it's called and who can open it", () => {
   expect(whoCanOpen({ clients: ["sam"], isWritable: false })).toBe(
     "For sam, read only",
   );
+});
+
+test("the last backup is that of the machine that is the furthest behind", () => {
+  const machine = (...times: (string | undefined)[]) =>
+    ({
+      targets: times.map((goodAt) => ({ goodAt })),
+    }) as MachineBackups;
+  expect(lastBackup([machine("3", "2"), machine("1"), machine()])).toBe("1");
+  expect(lastBackup([machine("3"), machine(undefined)])).toBeUndefined();
+  expect(lastBackup([])).toBeUndefined();
 });

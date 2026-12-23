@@ -14,6 +14,7 @@ import { lastResult } from "@/web/last-result.ts";
 import { readDen, subscribe, useDen } from "@/web/live.ts";
 import {
   appPath,
+  backupsPath,
   machinePath,
   poolPath,
   targetPath,
@@ -143,11 +144,13 @@ export function findProblems({
           ? poolPath(pool.id)
           : vm
             ? vmPath(vm.id)
-            : alert.isAboutStorage && !alert.diskId
-              ? "/storage"
-              : machineId && machines.some((one) => one.id === machineId)
-                ? machinePath(machineId)
-                : "/activity",
+            : alert.isAboutBackups
+              ? backupsPath
+              : alert.isAboutStorage && !alert.diskId
+                ? "/storage"
+                : machineId && machines.some((one) => one.id === machineId)
+                  ? machinePath(machineId)
+                  : "/activity",
     });
   }
   for (const app of apps) {
