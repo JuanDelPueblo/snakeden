@@ -19,6 +19,7 @@ Open http://localhost:4400 and log in with the password `snakeden`.
 
 ## More
 
+- [Backups](docs/backups.md): where they go, how to restore, and what to do when nothing of SnakeDen works.
 - [Architecture](docs/architecture.md): how it works, and every setting.
 - [Installing apps](docs/installing.md): from the catalog, or from a Compose file.
 - [Writing a template](docs/templates.md): how an app gets into the catalog.

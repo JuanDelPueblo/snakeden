@@ -78,7 +78,7 @@ export const fakeValues = (values: Record<string, string>) =>
 export const fakeFile = (text: string) =>
   JSON.stringify({ data: hide(text), sops: {} });
 
-const withFakeSops =
+export const withFakeSops =
   (run: Run): Run =>
   async (command, options) => {
     if (command[0] !== "sops") return await run(command, options);

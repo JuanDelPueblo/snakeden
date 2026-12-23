@@ -21,6 +21,8 @@ export type AppSettings = {
   /** Without these mount points it must not start. */
   needs: string[];
   jobs: Job[];
+  /** Whether its data is in the backups of the machine. */
+  backup: boolean;
   /** Who owns the folders for data and cache when the agent makes them. Missing for root. */
   owner?: Owner;
   /** Who owns a file from secrets/ on the machine, by the name of the file. */
@@ -35,6 +37,7 @@ export const defaultSettings = (): AppSettings => ({
   ports: [],
   needs: [],
   jobs: [],
+  backup: true,
   secretFiles: {},
 });
 
@@ -69,6 +72,7 @@ export function readAppSettings(text: string, report: Report): AppSettings {
     .texts("ports", openPortRule)
     .map((port) => readOpenPort(port)!);
   settings.needs = file.texts("needs", pathRule);
+  settings.backup = file.boolean("backup") ?? true;
   const owner = file.text("owner", ownerRule);
   if (owner) settings.owner = readOwner(owner);
 
