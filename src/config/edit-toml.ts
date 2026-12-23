@@ -5,7 +5,10 @@ export type Value = string | number | boolean | string[];
 export type Values = Record<string, Value | undefined>;
 
 /** One `[[key]]` of a file, found by one of its values, such as the VM with the name "dev". */
-export type Place = { key: string; by: Record<string, string | string[]> };
+export type Place<Value = string | string[]> = {
+  key: string;
+  by: Record<string, Value>;
+};
 
 /**
  * Changes a file of TOML the way a careful person does: only the lines that have to change. Comments, the
