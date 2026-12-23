@@ -97,10 +97,10 @@ test("a change shows each step once and goes on over a broken line", async () =>
   const identity = await joinDen(den);
   const first = await agentOf(den, identity, { updates: waiting });
   const operation = change(den, "install", (progress) =>
-    den.care.installUpdate(id, "next", progress),
+    den.care.downloadUpdate(id, "next", progress),
   );
   const request = await first.request();
-  expect(request.request).toEqual({ kind: "install-update", seen: "next" });
+  expect(request.request).toEqual({ kind: "download-update", seen: "next" });
   first.job(request, { status: "running", step: "Downloading" });
   first.job(request, { status: "running", step: "Downloading" });
   await until(() => titles(operation.current()).includes("Downloading"));
@@ -111,7 +111,7 @@ test("a change shows each step once and goes on over a broken line", async () =>
     jobs: [
       {
         id: request.id,
-        kind: "install-update",
+        kind: "download-update",
         status: "running",
         step: "Preparing the new version",
       },
@@ -132,7 +132,7 @@ test("a change shows each step once and goes on over a broken line", async () =>
 test("a change fails when its request got lost, failed, or the machine stays away", async () => {
   const den = start({ pace: { awayMs: 100 } });
   const identity = await joinDen(den);
-  const install = () => problemOf(den.care.installUpdate(id, "next", nobody));
+  const install = () => problemOf(den.care.downloadUpdate(id, "next", nobody));
 
   let line = await agentOf(den, identity, { updates: waiting });
   let ended = install();
@@ -161,7 +161,7 @@ test("each request names the last message that has arrived", async () => {
   line.send({ type: "alive" });
   line.tell({ updates: waiting, system: "AlmaLinux 11" });
   await until(() => den.machine(id)?.system?.name === "AlmaLinux 11");
-  const ended = problemOf(den.care.installUpdate(id, "next", nobody));
+  const ended = problemOf(den.care.downloadUpdate(id, "next", nobody));
   const request = await line.request();
   expect(request.after).toBe(line.sent());
 
@@ -191,7 +191,7 @@ test("nothing is sent when the person saw something else", async () => {
   const wiki = `${id}/wiki`;
   const { care } = den;
   const refused = {
-    updates: care.installUpdate(id, "other", nobody),
+    updates: care.downloadUpdate(id, "other", nobody),
     "a restart since then": care.restart(id, bootB, [wiki], nobody),
     "one app more": care.restart(id, bootA, [], nobody),
     "one app fewer": care.restart(id, bootA, [wiki, `${id}/old`], nobody),
@@ -226,10 +226,20 @@ test("nothing is sent when the person saw something else", async () => {
     jobs: [{ id: "x", kind: "install-update", status: "running" }],
   });
   await Bun.sleep(20);
-  expect(await problemOf(care.installUpdate(id, "next", nobody))).toStartWith(
+  expect(await problemOf(care.downloadUpdate(id, "next", nobody))).toStartWith(
     "Cloud server is still busy",
   );
   expect(line.requests).toEqual([]);
+
+  // The machine ends its download by itself when something else needs it.
+  line.tell({
+    updates: waiting,
+    jobs: [{ id: "x", kind: "download-update", status: "running" }],
+  });
+  await Bun.sleep(20);
+  void problemOf(care.downloadUpdate(id, "next", nobody));
+  await Bun.sleep(20);
+  expect(line.requests).toHaveLength(1);
 });
 
 test("looking for updates and testing a disk end with the answer", async () => {
@@ -301,6 +311,62 @@ test("a restart ends when the apps run again, not when old news says so", async 
   tellApps(den, appOn(id, "Wiki"), appOn(id, "Photos"));
   expect((await operation.end()).status).toBe("succeeded");
   expect(new MachineStore(den.database).machines()[0]?.restarting).toBeNull();
+});
+
+test("a restart brings the update that the person saw, and nothing stops when it can't", async () => {
+  const den = start();
+  const line = await agentOf(den, await joinDen(den), { updates: waiting });
+  const restart = (update: string) =>
+    den.care.restart(id, bootA, [], nobody, update);
+  expect(await problemOf(restart("other"))).toStartWith(
+    "There is another update by now.",
+  );
+  const failing = problemOf(restart("next"));
+  const refused = await line.request();
+  expect(refused.request).toEqual({ kind: "install-update", seen: "next" });
+  line.job(refused, { status: "failed", problem: "No space." });
+  expect(await failing).toBe("No space.");
+
+  const working = restart("next");
+  const install = await line.request();
+  line.job(install, { status: "succeeded" });
+  const next = await line.request();
+  expect(next.request).toEqual({ kind: "restart", bootId: bootA });
+  line.job(next, { status: "failed", problem: "It stays." });
+  expect(await problemOf(working)).toBe("It stays.");
+  expect(line.requests).toEqual([]);
+});
+
+test("a machine goes to a version by its date, and shows what was changed on it", async () => {
+  const den = start();
+  const changedFiles = {
+    files: [{ id: "a", path: "/etc/hosts", kind: "changed" as const }],
+  };
+  const line = await agentOf(den, await joinDen(den), {
+    ...{ updates: { versions: ["20261212"] }, changedFiles },
+  });
+  expect(await problemOf(den.care.switchTo(id, "20261213", nobody))).toBe(
+    "The version of 13 December 2026 isn't there anymore. Choose another one.",
+  );
+  const going = den.care.switchTo(id, "20261212", nobody);
+  const request = await line.request();
+  expect(request.request).toEqual({
+    ...{ kind: "switch-system", version: "20261212" },
+  });
+  line.job(request, { status: "succeeded" });
+  await going;
+
+  expect(await problemOf(den.care.showFile(id, "b"))).toContain("as before");
+  const showing = den.care.showFile(id, "a");
+  const show = await line.request();
+  expect(show.request).toEqual({ kind: "show-file", file: "a" });
+  line.send({
+    type: "file-change",
+    id: show.id,
+    diff: "@@ -1 +1 @@\n-a\n+b\n",
+  });
+  line.job(show, { status: "succeeded" });
+  expect(await showing).toContain("+b");
 });
 
 test("a restart names the apps that don't come back", async () => {
@@ -381,20 +447,20 @@ test("a den that starts in the middle of an update shows how it ends", async () 
   const den = testDen();
   const identity = await joinDen(den);
   const before = await agentOf(den, identity, { updates: waiting });
-  change(den, "install-update", (progress) =>
-    den.care.installUpdate(id, "next", progress),
+  change(den, "download-update", (progress) =>
+    den.care.downloadUpdate(id, "next", progress),
   );
   const { id: jobId } = await before.request();
   await den.stop({ keepFolder: true });
   const next = start({ folder: den.folder });
-  const job = { id: jobId, kind: "install-update" } as const;
+  const job = { id: jobId, kind: "download-update" } as const;
   const line = await agentOf(next, identity, {
     jobs: [{ ...job, status: "running", step: "Preparing the new version" }],
   });
   const [found] = next.den.state.read().operations;
   expect(found).toMatchObject({
-    title: "Install the update on Cloud server",
-    action: "install-update",
+    title: "Download the update for Cloud server",
+    action: "download-update",
     status: "running",
   });
   line.send({ type: "job", job: { ...job, status: "succeeded" } });
@@ -427,7 +493,7 @@ test("a copied machine is found by its processes, and nothing changes meanwhile"
       machineId: id,
     },
   ]);
-  expect(await problemOf(den.care.installUpdate(id, "next", nobody))).toBe(
+  expect(await problemOf(den.care.downloadUpdate(id, "next", nobody))).toBe(
     "Nothing can be changed while two copies of Cloud server are running. Add the copy as a new machine, with another name.",
   );
   expect(line.requests).toEqual([]);
@@ -469,6 +535,8 @@ test("a wrong clock and impossible values do no harm", async () => {
         contents: [],
       },
     ],
+    // This date comes from the build, and not from the clock of the machine.
+    updates: { runs: { name: "20261222", builtAt: "2020-01-01T04:00:00Z" } },
     // @ts-expect-error The den takes the id from the key.
     machineId: "home-server",
   });
@@ -477,6 +545,7 @@ test("a wrong clock and impossible values do no harm", async () => {
   expect(ago(startedAt)).toBeWithin(59_000, 63_000);
   expect(ago(system?.disks[0]?.selfTest?.at)).toBeWithin(29_000, 33_000);
   expect(ago(system?.restartNeededSince)).toBeWithin(0, 3000);
+  expect(system?.updates?.runs?.builtAt).toBe("2020-01-01T04:00:00.000Z");
   expect(system?.disks.map(({ name }) => name)).toEqual(["sda"]);
   expect(system?.fileSystems[0]?.usage.usedBytes).toBe(5);
   expect(capabilities).toEqual(["storage"]);
@@ -662,7 +731,7 @@ test("a new program is offered only with a signature that fits", async () => {
 
 const running = {
   id: "made-up",
-  kind: "install-update",
+  kind: "download-update",
   status: "running",
 } as const;
 
@@ -686,8 +755,8 @@ test("an expelled machine is gone at once, whatever runs there", async () => {
   const identity = await joinDen(den);
   const line = await agentOf(den, identity, { updates: waiting });
   tellApps(den, appOn(id, "Evil"));
-  const operation = change(den, "install-update", (progress) =>
-    den.care.installUpdate(id, "next", progress),
+  const operation = change(den, "download-update", (progress) =>
+    den.care.downloadUpdate(id, "next", progress),
   );
   await line.request();
   den.care.expel(id);
@@ -744,8 +813,8 @@ test("a machine whose program is gone can be set up again, and its old key works
 test("steps and jobs of a machine have a limit", async () => {
   const den = start();
   const line = await agentOf(den, await joinDen(den), { updates: waiting });
-  const operation = change(den, "install-update", (progress) =>
-    den.care.installUpdate(id, "next", progress),
+  const operation = change(den, "download-update", (progress) =>
+    den.care.downloadUpdate(id, "next", progress),
   );
   const request = await line.request();
   for (let i = 0; i < 80; i++) {

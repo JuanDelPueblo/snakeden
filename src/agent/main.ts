@@ -21,6 +21,7 @@ import { createFirewall } from "./apps/firewall.ts";
 import { Queue } from "./apps/queue.ts";
 import { createBackups } from "./backups/backups.ts";
 import { bootcUpdater } from "./bootc.ts";
+import { ChangedFiles } from "./changed-files.ts";
 import { countStates } from "./command/apps.ts";
 import { describeUps } from "./command/machine.ts";
 import { Client } from "./command/client.ts";
@@ -100,6 +101,7 @@ Backups
 
 Machine
   status                     Show how this machine is
+  changes                    Show which files of the system somebody has changed
   setup                      Make this the first machine, or bring it back after
                              it was installed again. --again: the second one
   machine                    Show what differs from its machine.toml, and its
@@ -145,6 +147,9 @@ const machine: Machine = {
   tellListed: onlyInService,
   tellEntries: onlyInService,
   tellSealedBackup: onlyInService,
+  tellFileChange: onlyInService,
+  showFile: onlyInService,
+  downloads: { run: onlyInService, hold: onlyInService },
   backups: {
     ...{ work: onlyInService, stop: onlyInService, list: onlyInService },
     ...{ browse: onlyInService, seal: onlyInService, hold: onlyInService },
@@ -198,6 +203,7 @@ async function runService(): Promise<number> {
         ...{ store, jobs, access, machine, run, runner: jobRunner },
         ...{ architecture: architecture!, folder: dataFolder, runtimeFolder },
         reporter: createReporter(updater),
+        makeChangedFiles: (options) => new ChangedFiles(options),
         ageKey: () => readAgeKey(dataFolder),
         makeEngine: (machine) => (repo) =>
           createAppEngine({

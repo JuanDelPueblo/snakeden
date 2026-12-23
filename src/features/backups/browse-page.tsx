@@ -21,7 +21,7 @@ import { formatBytes, formatDate } from "@/web/format.ts";
 import { useRunningOperation } from "@/web/live.ts";
 import { restorePath } from "@/web/paths.ts";
 import type { Shown } from "./restore-screen.tsx";
-import { useLoaded } from "./use-loaded.ts";
+import { useLoaded } from "@/web/use-loaded.ts";
 import { targetName } from "./words.ts";
 
 /** What is in one folder of a backup. Each file and folder can be restored by itself. */
