@@ -16,11 +16,13 @@ import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
 import { updateByItself } from "./features/apps/automatic.ts";
 import { installApi } from "./features/apps/install/api.ts";
-import { settingsApi } from "./features/apps/settings-api.ts";
+import { appSettings, settingsApi } from "./features/apps/settings-api.ts";
 import { resumeChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { editAutomationsApi } from "./features/automations/edit-api.ts";
 import { commandLineApi } from "./features/command-line/api.ts";
+import { connectionsApi } from "./features/connections/api.ts";
+import { ConnectionHistory } from "./features/connections/history.ts";
 import { commandPrograms } from "./features/command-line/programs.ts";
 import { configApi } from "./features/config/api.ts";
 import { homeDenApi } from "./features/home-den/api.ts";
@@ -31,6 +33,7 @@ import { keepHomeUpdated } from "./features/home-den/keep-up.ts";
 import { MainSide, type MainTiming } from "./features/home-den/main-side.ts";
 import { isOutsideThere } from "./features/home-den/outside.ts";
 import {
+  ownApp,
   type SetUpTiming,
   defaultTiming as setUpTiming,
 } from "./features/home-den/set-up.ts";
@@ -127,10 +130,18 @@ export function start(
     (event) => notifications.receive(event),
     () => homeSide?.repo,
   );
-  const den = startDen({ ...systems, database }, signal);
+  const history = new ConnectionHistory(database);
+  const den = startDen(
+    {
+      ...{ ...systems, database },
+      onEvents: (id, events) => history.happened(id, events),
+    },
+    signal,
+  );
   // Everything that a den does by itself is for the main one. Otherwise it would be done twice.
   notifications.start(den, signal, { isWatching: !homeSide, messages });
   care.start(den, signal);
+  history.start(den, signal);
   const secret = settings.home ? undefined : loginSecret(settings);
   const login = () => homeSide?.login() ?? secret;
   const keys = new Keys(database, login);
@@ -178,6 +189,11 @@ export function start(
     profileApi(database),
     machinesApi(care),
     commandLineApi(keys, settings.url),
+    connectionsApi({
+      history,
+      findOwnApp: () => ownApp({ den, care }),
+      secrets: appSettings(den),
+    }),
   ];
   const sessions = new Sessions(
     settings.url,
