@@ -35,6 +35,9 @@ services:
       proxy:
         # Notes trusts only this address as its proxy.
         ipv4_address: 172.30.255.2
+      # Only SnakeDen is in there with it, so no other app can pose as the den.
+      den:
+        ipv4_address: 172.30.254.2
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 30s
@@ -47,4 +50,6 @@ services:
 
 networks:
   proxy:
+    external: true
+  den:
     external: true
