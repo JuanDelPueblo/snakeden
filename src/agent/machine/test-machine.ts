@@ -32,7 +32,7 @@ export type FakeDataset = {
   canMount?: "noauto" | "off";
   /** The disk that it's a copy of. */
   copyOf?: string;
-  /** Of a volume, in GiB. */
+  /** Of a volume, in bytes. */
   size?: number;
   /** Until it's complete, as the agent says. */
   isUnfinished?: boolean;
@@ -51,6 +51,11 @@ type FakeSnapshot = {
 /** The programs that change nothing. A kill in one of them leaves nothing behind. */
 const readers =
   /^(realpath|getent|upsc|journalctl|testparm|ip -json|ping|find|qemu-img info|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
+
+/** What ZFS makes when nobody says something else. */
+const volumeBlock = 16 * 1024;
+const oddSize = (name: string) =>
+  `cannot create '${name}': volume size must be a multiple of volume block size`;
 
 /** A machine whose programs exist only in memory. Its files are in a folder. */
 export class TestMachine {
@@ -73,6 +78,10 @@ export class TestMachine {
   datasets = new Map<string, FakeDataset>();
   snapshots = new Map<string, FakeSnapshot>();
   scrubbed: string[] = [];
+  /** Who has shares open, by the process of Samba that serves them. */
+  readonly sharesOpen = new Map<string, string>();
+  /** The shares that had to be opened again, with the process. */
+  closed: string[] = [];
   journal: Record<string, unknown>[] = [];
   ups = "";
   /** The names of the programs that fail, with what they say. */
@@ -334,7 +343,24 @@ export class TestMachine {
       case "/usr/libexec/snakeden/let-bridge-through":
       case "nft":
       case "smbcontrol":
+        if (rest[1] === "close-share") {
+          this.closed.push(`${rest[2]} for ${rest[0]}`);
+        }
         return good();
+      case "smbstatus": {
+        const user = last.replace("--user=", "");
+        const rows = [...this.sharesOpen].filter(([, one]) => one === user);
+        return good(
+          [
+            "\nSamba version 4.21.3",
+            "PID     Username     Group        Machine            Protocol Version",
+            "-".repeat(80),
+            ...rows.map(
+              ([id, one]) => `${id}    ${one}    family    192.0.2.30`,
+            ),
+          ].join("\n"),
+        );
+      }
       case "testparm":
         return good(
           readFileSync(
@@ -527,7 +553,7 @@ export class TestMachine {
         }
         if (rest.includes("volsize")) {
           const { size } = this.datasets.get(last) ?? {};
-          return good(`${(size ?? 32) * 2 ** 30}\n`);
+          return good(`${size ?? 32 * 2 ** 30}\n`);
         }
         if (rest.includes("snakeden:unfinished")) {
           return good(this.datasets.get(last)?.isUnfinished ? "yes\n" : "-\n");
@@ -590,9 +616,11 @@ export class TestMachine {
           }
           return good();
         }
-        this.datasets.get(last)!.size = Number.parseInt(
-          rest[0]!.split("=")[1]!,
-        );
+        {
+          const size = Number(rest[0]!.split("=")[1]);
+          if (!(size % volumeBlock === 0)) return bad(oddSize(last));
+          this.datasets.get(last)!.size = size;
+        }
         return good();
       case "inherit":
         if (rest[0] === "snapdev") return good();
@@ -652,9 +680,11 @@ export class TestMachine {
           this.datasets.set(parent, { isMounted: true });
         }
         if (rest.includes("-V")) {
+          const size = Number(rest[rest.indexOf("-V") + 1]);
+          if (!(size % volumeBlock === 0)) return bad(oddSize(last));
           this.datasets.set(last, {
             type: "volume",
-            size: Number.parseInt(rest[rest.indexOf("-V") + 1]!),
+            size,
             isUnfinished: rest.includes("snakeden:unfinished=yes"),
           });
           this.makeVolume(last);

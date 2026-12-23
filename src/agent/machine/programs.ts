@@ -58,6 +58,11 @@ export class Service {
 
   /** Everything runs, and starts with the machine. */
   isOn = async () => (await this.states()).every((on) => on === "both");
+  /** Whether somebody could use it now, also when it doesn't start with the machine. */
+  isRunning = async () =>
+    (await Promise.all(this.units.map((unit) => this.look(unit)))).some(
+      ({ runs }) => runs,
+    );
   isOff = async () => (await this.states()).every((on) => on === "none");
 
   async turnOn(): Promise<void> {
@@ -73,18 +78,24 @@ export class Service {
   restart = () => this.call("restart", ["restart"]);
 
   private states(): Promise<("both" | "one" | "none")[]> {
-    const command = ["systemctl", "show"];
-    const properties = "--property=ActiveState,UnitFileState";
     return Promise.all(
       this.units.map(async (unit) => {
-        const state = await ask(this.run, [...command, properties, unit]);
-        const runs = /^ActiveState=(active|activating|reloading)$/m.test(
-          state ?? "",
-        );
-        const starts = /^UnitFileState=enabled$/m.test(state ?? "");
+        const { runs, starts } = await this.look(unit);
         return runs && starts ? "both" : runs || starts ? "one" : "none";
       }),
     );
+  }
+
+  private async look(
+    unit: string,
+  ): Promise<{ runs: boolean; starts: boolean }> {
+    const properties = "--property=ActiveState,UnitFileState";
+    const command = ["systemctl", "show", properties, unit];
+    const state = (await ask(this.run, command)) ?? "";
+    return {
+      runs: /^ActiveState=(active|activating|reloading)$/m.test(state),
+      starts: /^UnitFileState=enabled$/m.test(state),
+    };
   }
 
   private get all() {

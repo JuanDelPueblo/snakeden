@@ -60,6 +60,10 @@ export class Table {
     return this.data[key] !== undefined;
   }
 
+  isList(key: string): boolean {
+    return Array.isArray(this.data[key]);
+  }
+
   text(key: string, rule?: Rule<string>): string | undefined {
     return this.read(
       key,
@@ -73,12 +77,8 @@ export class Table {
     return this.read(key, Number.isInteger, "a whole number", rule);
   }
 
-  boolean(key: string): boolean | undefined {
-    return this.read(
-      key,
-      (value) => typeof value === "boolean",
-      "true or false",
-    );
+  boolean(key: string, wanted = "true or false"): boolean | undefined {
+    return this.read(key, (value) => typeof value === "boolean", wanted);
   }
 
   /** Reports the ones that break the rule and returns the others. */

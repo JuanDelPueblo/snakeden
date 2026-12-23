@@ -22,13 +22,17 @@ export function describeOwn(
   return {
     vms: vms.map((vm) => describeVm(machineId, vm)),
     shares: [
-      ...shares.map(({ name, path, users, isWritable, problem }) => ({
+      ...shares.map(({ name, path, users, writers, isWritable, problem }) => ({
         ...{ id: idOf(`share ${name}`), machineId, name, path },
-        ...{ clients: users, isWritable, ...(problem && { problem }) },
+        ...{ clients: users, writers: writers ?? (isWritable ? users : []) },
+        ...(problem && { problem }),
       })),
       ...exports.map((one) => ({
         ...{ id: idOf(`export ${exportId(one)}`), machineId, path: one.path },
-        ...{ clients: [one.client], isWritable: !one.isReadOnly },
+        ...{
+          clients: [one.client],
+          writers: one.isReadOnly ? [] : [one.client],
+        },
         ...(one.problem && { problem: one.problem }),
       })),
     ],

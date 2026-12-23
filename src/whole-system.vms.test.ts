@@ -77,7 +77,7 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
     { name: "tank", freeBytes: expect.any(Number) },
   ]);
   expect(options.images[0]).toEqual({
-    ...{ id: "debian-13", name: "Debian 13", minSize: 3 },
+    ...{ id: "debian-13", name: "Debian 13", minSize: 4 },
   });
   expect(options).not.toHaveProperty("problem");
 
@@ -85,7 +85,9 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
     [{ keys: "" }, "It needs an SSH key"],
     [{ keys: "-----BEGIN PRIVATE KEY-----" }, "This is a private key."],
     [{ name: "Web Server" }, "name"],
-    [{ size: 0 }, "Use whole numbers above zero."],
+    [{ size: 0 }, "in whole GB."],
+    [{ size: 20.5 }, "in whole GB."],
+    [{ cpus: 0 }, "Use whole numbers above zero."],
     [{ image: "other" }, "These are known"],
     [{ pool: "nowhere/../tank" }, "has no pool"],
   ] as const) {
@@ -100,7 +102,7 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
   expect(steps(added)).toEqual([
     ...["Saving it in Git", "Waiting until Home server has it"],
     ...["Downloading Debian 13", "Add the VM web"],
-    ...["Making a disk with 20 GiB", "Writing Debian 13 to it", "Adding web"],
+    ...["Making a disk with 20 GB", "Writing Debian 13 to it", "Adding web"],
     "Starting web",
   ]);
   const text = await inGit();
@@ -155,11 +157,12 @@ test("a VM gets other settings, and its disk only grows", async () => {
   const query = new URLSearchParams({ id: vm });
   const now = await system.get<VmSettings>(`/api/vms/settings?${query}`);
   expect(now).toEqual({
-    ...{ cpus: 2, memory: 1.5, size: 20, autostart: true, canGrow: true },
+    ...{ cpus: 2, memory: 1.5, diskBytes: 20e9, autostart: true },
+    canGrow: true,
   });
   const smaller = { id: vm, cpus: 2, memory: 2, size: 10, autostart: true };
   expect(await problemOf(system.post("/api/vms/settings", smaller))).toBe(
-    "Its disk has 20 GiB, and a disk can't get smaller.",
+    "Its disk has 20 GB, and a disk can't get smaller.",
   );
   const before = await inGit();
   const changed = await system.change("/api/vms/settings", {
@@ -169,7 +172,7 @@ test("a VM gets other settings, and its disk only grows", async () => {
   expect(await inGit()).toBe(
     before
       .replace('"1536MiB"', '"2GiB"')
-      .replace('"20GiB"', '"40GiB"')
+      .replace('"20GB"', '"40GB"')
       .replace(/(mac = .*\n)/, "$1autostart = false\n"),
   );
   // Saving the same again is done at once.
@@ -307,7 +310,7 @@ testWithSops(
   async () => {
     const photos = {
       ...{ machine: machineId, kind: "smb", name: "Photos", users: ["sam"] },
-      ...{ path: "/mnt/tank/photos/new", isWritable: true },
+      ...{ path: "/mnt/tank/photos/new", writers: ["sam"] },
     };
     const missing = await system.post("/api/shares/save", photos);
     expect(await problemOf(missing)).toBe("sam needs a password first.");
@@ -319,7 +322,7 @@ testWithSops(
     expect(steps(added)).toContain("Make the folder /mnt/tank/photos/new");
     const id = `${machineId}/share Photos`;
     expect((await system.read()).shares).toMatchObject([
-      { id, clients: ["sam"], isWritable: true },
+      { id, clients: ["sam"], writers: ["sam"] },
     ]);
     const secrets = await system.github.file(`${machineId}/secrets.env`);
     expect(secrets).toContain("SHARE_PASSWORD_SAM=ENC[");
@@ -343,6 +346,35 @@ testWithSops(
     expect(changed).toMatchObject({ status: "succeeded" });
     expect(steps(changed)).toContain("Change the password of sam for shares");
 
+    // Somebody new who can only read, and then the other way round.
+    const both = { ...photos, id, users: ["sam", "kim"] };
+    expect(await problemOf(system.post("/api/shares/save", both))).toBe(
+      "kim needs a password first.",
+    );
+    const kim = [{ name: "kim", password: "purple monkey" }];
+    expect(
+      await system.change("/api/shares/save", { ...both, passwords: kim }),
+    ).toMatchObject({ status: "succeeded" });
+    expect((await system.read()).shares).toMatchObject([
+      { id, clients: ["sam", "kim"], writers: ["sam"] },
+    ]);
+    const turned = await system.change("/api/shares/save", {
+      ...{ ...both, writers: ["kim"] },
+    });
+    expect(turned).toMatchObject({ status: "succeeded" });
+    expect((await system.read()).shares).toMatchObject([
+      { id, clients: ["sam", "kim"], writers: ["kim"] },
+    ]);
+    expect(await inGit()).toContain(
+      'users = ["sam", "kim"]\nwritable = ["kim"]\n',
+    );
+    // A page from before an update doesn't say who can write.
+    const { writers: _, ...old } = both;
+    const refused = await system.post("/api/shares/save", old);
+    expect(refused.status).toBe(400);
+    const strangers = { ...both, writers: ["max"] };
+    expect((await system.post("/api/shares/save", strangers)).status).toBe(400);
+
     const nfs = {
       ...{ machine: machineId, kind: "nfs", path: "/mnt/tank/photos" },
       ...{ client: "192.0.2.20", user: "sam", isWritable: false },
@@ -354,7 +386,7 @@ testWithSops(
       status: "succeeded",
     });
     expect((await system.read()).shares).toMatchObject([
-      { path: "/mnt/tank/photos", clients: ["192.0.2.20"], isWritable: false },
+      { path: "/mnt/tank/photos", clients: ["192.0.2.20"], writers: [] },
     ]);
   },
   60_000,
