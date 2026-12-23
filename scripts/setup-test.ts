@@ -6,6 +6,9 @@
 // Small scripts stand in for systemd and Tailscale. The internet is setup-world.ts, so nothing reaches
 // GitHub, Cloudflare or Let's Encrypt. Only Docker downloads the image of Traefik from the real one.
 //
+// Nobody has run it from its start to its end yet. It deletes containers and folders, but only inside of
+// that machine. Even so, run it on a computer that is only for tests, such as a runner of GitHub Actions.
+//
 // It needs docker, sops, btrfs-progs, iproute2, git and python3. It works in a new folder below
 // FOLDER. KEEP=1 leaves everything running. DEN_IMAGE is an image of the den that is there already.
 import { $ } from "bun";

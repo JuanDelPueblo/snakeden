@@ -14,7 +14,7 @@ import { AgentProblem } from "../system.ts";
 import { asData, readYaml } from "../../config/data.ts";
 import { type Files, foldersIn } from "../../config/files.ts";
 import { Answers, invitationIn } from "./answers.ts";
-import { appStep, installApp, readApp } from "./apps.ts";
+import { appStep, installApp, readApp, restartApp } from "./apps.ts";
 import { certificateStep, type IsTrusted } from "./certificate.ts";
 import { checkDisk, checkDocker, checkInternet, checkPorts } from "./checks.ts";
 import { Cloudflare } from "./cloudflare.ts";
@@ -80,9 +80,10 @@ export type SetupOptions = {
 /** Makes this the first machine with a den, or brings it back after an installation. Returns the exit code. */
 export async function setUp(options: SetupOptions): Promise<number> {
   const { run, root, say, service } = options;
+  const answersFile = join(root, "setup.env");
   const answers = new Answers({
     ...{ environment: options.environment, file: options.file, say },
-    ...{ ask: options.ask, path: join(root, "setup.env") },
+    ...{ ask: options.ask, path: answersFile },
   });
   const isJoined = options.store.read() !== undefined;
   if (isJoined && !answers.hasKept) {
@@ -127,7 +128,7 @@ are kept in a file that only root can read, and deleted at the end.`,
       const answer = await options.ask("\nBegin? [yes]:");
       if (!/^(y(es)?)?$/i.test(answer.trim())) {
         say(
-          'Nothing has changed. Run "snakeden setup" again when you are ready.',
+          `Nothing has changed. Run "snakeden setup" again when you are ready. To answer everything anew, delete ${answersFile} first.`,
         );
         return 1;
       }
@@ -250,7 +251,11 @@ function ownDen(
     accessStep(options, access),
     serviceStep(options),
     appStep(client, proxyApp, "Traefik"),
-    certificateStep(new URL(url).hostname, isTrusted),
+    certificateStep(
+      new URL(url).hostname,
+      () => restartApp(client, proxyApp),
+      isTrusted,
+    ),
     appStep(client, app, "SnakeDen", () => hasNote(data)),
     {
       title: "Connect this machine to SnakeDen",
@@ -259,6 +264,8 @@ function ownDen(
           ? []
           : ["Connect this machine to SnakeDen"],
       async apply() {
+        // It began to ask before the den was there, and waits longer after each time.
+        await service.restart();
         const end = performance.now() + 3 * 60_000;
         while (!(await service.isConnected())) {
           if (performance.now() > end) {

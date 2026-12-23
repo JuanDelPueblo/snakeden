@@ -3,11 +3,7 @@ import { addKey } from "../../config/add-key.ts";
 import { checkRepo } from "../../config/check-repo.ts";
 import { asData, readYaml } from "../../config/data.ts";
 import { type Files, foldersIn, has } from "../../config/files.ts";
-import {
-  readEncryptedValues,
-  readSopsRules,
-  recipientsFor,
-} from "../../config/sops.ts";
+import { readSopsRules, recipientsFor } from "../../config/sops.ts";
 import { AgentProblem } from "../system.ts";
 import type { NewFiles } from "./repo.ts";
 import { traefikFiles } from "./traefik.ts";
@@ -164,7 +160,7 @@ function requireRight(
     ({ level, file }) =>
       level === "error" &&
       // Those of other machines are nobody's business here.
-      (file.startsWith(`${machine}/`) || !file.includes("/")),
+      (file.startsWith(`${machine}/`) || file === ".sops.yaml"),
   );
   if (mistakes.length === 0) return;
   throw new AgentProblem(
@@ -175,11 +171,6 @@ function requireRight(
 /** Whether an app has something of its own that a new installation wouldn't have. */
 export const keepsData = (files: Files, machine: string, app: string) =>
   (files.get(`${machine}/${app}/compose.yaml`) ?? "").includes("APP_DATA");
-
-/** Which secrets of an app the repo has a value for. */
-export const secretsIn = (files: Files, machine: string, app: string) =>
-  readEncryptedValues(files.get(`${machine}/${app}/secrets.env`) ?? "")
-    ?.names ?? [];
 
 const sopsStart = `# Each machine opens only its own secrets. The keys here are the public halves, which nobody has to hide.
 `;

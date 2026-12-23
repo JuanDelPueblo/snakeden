@@ -2,7 +2,7 @@ import { connect } from "node:tls";
 import { AgentProblem } from "../system.ts";
 import type { Step } from "./steps.ts";
 
-const waitMs = 5 * 60_000;
+const waitMs = 3 * 60_000;
 
 export type IsTrusted = (name: string) => Promise<boolean>;
 
@@ -29,6 +29,8 @@ export function hasTrustedCertificate(
 
 export function certificateStep(
   name: string,
+  /** Traefik asks once when it starts, and then not again for a long time. */
+  askAgain: () => Promise<void>,
   isTrusted: IsTrusted = hasTrustedCertificate,
 ): Step {
   return {
@@ -37,15 +39,20 @@ export function certificateStep(
       (await isTrusted(name)) ? [] : [`Get a certificate for ${name}`],
     async apply(say) {
       say("This takes a minute or two");
-      const end = performance.now() + waitMs;
-      while (!(await isTrusted(name))) {
-        if (performance.now() > end) {
-          throw new AgentProblem(
-            `There is still no certificate for ${name}. "snakeden logs traefik" says why. Traefik goes on trying, so run setup again in a few minutes.`,
-          );
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+          say("Asking once more");
+          await askAgain();
         }
-        await Bun.sleep(2000);
+        const end = performance.now() + waitMs;
+        while (performance.now() < end) {
+          if (await isTrusted(name)) return;
+          await Bun.sleep(2000);
+        }
       }
+      throw new AgentProblem(
+        `There is still no certificate for ${name}. "snakeden logs traefik" says why. Run setup again to try once more.`,
+      );
     },
   };
 }

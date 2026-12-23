@@ -53,10 +53,7 @@ export function appStep(
     },
     async apply(say) {
       await installApp(client, app, say);
-      if (needsRestart()) {
-        const request = { kind: "app-action", app, action: "restart" } as const;
-        await carryOut(client, request, say);
-      }
+      if (needsRestart()) await restartApp(client, app, say);
     },
   };
 }
@@ -87,6 +84,9 @@ export async function installApp(
     await carryOut(client, { kind: "app-action", app, action: "start" }, say);
   }
 }
+
+export const restartApp = (client: Client, app: string, say: Say = () => {}) =>
+  carryOut(client, { kind: "app-action", app, action: "restart" }, say);
 
 async function carryOut(
   client: Client,

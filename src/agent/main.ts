@@ -84,7 +84,7 @@ Machine
   address <address>          Use another address of the same den
   repo [address]             Show the config repo, or use another one
   key                        Show the public key for secrets
-  leave                      Leave the den and remove this program
+  leave                      Leave the den
   version                    Show the version of this program
 
 --json gives an answer for programs.`;

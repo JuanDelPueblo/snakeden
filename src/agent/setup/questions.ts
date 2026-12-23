@@ -184,7 +184,11 @@ Under "Zone Resources", choose ${domain}. Go on until you see the token, and cop
   const cloudflare = new Cloudflare(cloudflareToken, asking.cloudflareApi);
   const denAddress = await askAddress(asking, domain, cloudflare);
 
-  const password = await askPassword(asking);
+  // A den that is in the repo already has its password there.
+  const isThere =
+    denOn(files, machineIdOf(name)) &&
+    answers.find("SNAKEDEN_PASSWORD") === undefined;
+  const password = isThere ? "" : await askPassword(asking);
   const key = asking.ageKey ?? (await askNewKey(asking));
   return {
     ...{ repo, files, readToken, name, timeZone, domain, denAddress },

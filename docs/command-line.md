@@ -54,12 +54,13 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | Command                         | What it does                                                                                                                            |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `snakeden status`               | Shows whether the machine is connected, how many apps run, and what is being changed                                                    |
+| `snakeden setup`                | Makes this the first machine, or brings it back after a new installation. [Setting up SnakeDen](setup.md) is the guide.                 |
 | `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before. |
 | `snakeden address <address>`    | Uses another address of the same den                                                                                                    |
 | `snakeden repo`                 | Shows the address of the config repo                                                                                                    |
 | `snakeden repo <address>`       | Uses another config repo. [Machines](machines.md#the-config-repo-of-a-machine) explains why only this command can do that.              |
 | `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                       |
-| `snakeden leave`                | Leaves the den, and deletes the program, its passwords and its keys, except the one for secrets. Apps and their data stay.              |
+| `snakeden leave`                | Leaves the den, and deletes its passwords and keys, except the one for secrets. Apps and their data stay.                               |
 | `snakeden version`              | Shows the version of the program                                                                                                        |
 
 ### The key for secrets
