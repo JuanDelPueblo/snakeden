@@ -1,7 +1,8 @@
 /**
- * Which tag of an image comes after another one. Every project names its versions in its own way, and an
- * app may install what this finds without asking. So a tag only counts as the next one when all of it is
- * understood. Anything else is for a person to decide, or left out when even the order isn't clear.
+ * Which tag of an image comes after another one. Every project names its versions in its own way, so a tag
+ * only counts as a small step when all of it is understood. Anything else is for a person to decide, or left
+ * out when even the order isn't clear. A name alone never decides what is installed without asking: see
+ * `src/agent/apps/version-proof.ts`.
  */
 
 type Version = {
@@ -22,6 +23,8 @@ type Version = {
   base: string;
   /** Numbers without a word, which can be the number of a build, or the version of something below. */
   bare: string;
+  /** How long the version is as it is written. */
+  length: number;
   /** The first number of a second version, for example 1 in "4.6.7_v1.2.19". */
   inner?: string;
   /** For example "04", which only versions with a year have. */
@@ -38,7 +41,12 @@ const counting =
 /** The id of a commit. Some have no letter, and those only count behind a version. */
 const commit =
   /(?<=^|[-_.])(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{7,40}(?=[-_.]|$)|(?<=\d[-_])(?!20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))\d{7,40}(?=[-_.]|$)/gi;
-/** For example "arm64v8-" or "pg16-". A version has more numbers, or only a letter in front. */
+/** Another kind of processor is never the next version, so its numbers don't count as such. */
+const processor =
+  /(?<=^|[-_.])(amd64|x86[-_]64|i?386|aarch64|arm64|arm64v8|arm32v[5-7]|armv?[5-8](hf|l)?|ppc64(le|el)?|s390x|riscv64|mips64(le)?)(?=[-_.]|$)/gi;
+/** Real tags have fewer. Many numbers take long to compare, and an answer can hold anything. */
+const mostNumbers = 8;
+/** For example "pg16-". A version has more numbers, or only a letter in front. */
 const variant = /^([a-z]+)\d+(\.\d+)?(?!\.?\d)[a-z\d]*([-_]|$)/i;
 
 const month = "(?:0[1-9]|1[0-2])";
@@ -64,7 +72,15 @@ function readDate(text: string) {
 }
 
 function readVersion(tag: string): Version | undefined {
-  let left = tag.replace(commit, "@");
+  let left = tag
+    .replace(processor, (name) =>
+      name.replace(/\d/g, (digit) => "ABCDEFGHIJ"[Number(digit)]!),
+    )
+    .replace(commit, "@");
+  const all = left.match(/\d+/g) ?? [];
+  if (all.length > mostNumbers || all.some(({ length }) => length > 14)) {
+    return undefined;
+  }
   let start = "";
   for (;;) {
     const [own, word = ""] = variant.exec(left) ?? [];
@@ -90,7 +106,7 @@ function readVersion(tag: string): Version | undefined {
     }));
   return {
     ...{ start, date: found.date, core: found.core },
-    end: end.replace(/\d+/g, "#"),
+    ...{ length: found.length, end: end.replace(/\d+/g, "#") },
     rest: (end.match(/\d+/g) ?? []).map(BigInt),
     base: parts
       .filter(({ word }) => word && word !== "v" && !counting.test(word))
@@ -123,6 +139,16 @@ const hasYear = ({ date, core: [first = 0n] }: Version) =>
 const hasMonth = (version: Version) =>
   hasYear(version) && version.core[1]! >= 1n && version.core[1]! <= 12n;
 
+const isDay = (number: bigint) => /^20\d{6}$/.test(`${number}`);
+/** Whether each number can come from counting on. A date or a very long one is something else. */
+const countsOn = (now: Version, next: Version) =>
+  now.core.every((number, i) => {
+    const other = next.core[i];
+    if (i === 0 || other === undefined) return true;
+    const more = `${other}`.length - `${number}`.length;
+    return isDay(number) === isDay(other) && more < 4;
+  });
+
 /** Whether the words are the same, and the numbers are of the same sort. */
 function isSameKind(now: Version, next: Version): boolean {
   if (now.start !== next.start || now.date !== next.date) return false;
@@ -131,6 +157,7 @@ function isSameKind(now: Version, next: Version): boolean {
   const isOut = isTry(now) && next.end === "";
   if (now.end !== next.end && !isOut) return false;
   if (now.date) return true;
+  if (!countsOn(now, next)) return false;
   // For example 20.04.1 or 2026.12 next to 4.6.7, which are left from another way to count.
   if (hasYear(now) !== hasYear(next)) return false;
   if (next.hasZeros && !hasYear(now) && !now.hasZeros) return false;
@@ -158,12 +185,33 @@ function isTooSoon(now: Version, next: Version): boolean {
   return to - from < 7 * dayMs;
 }
 
+const named = (...names: string[]) =>
+  new RegExp(`(^|/)(${names.join("|")})(-[\\w.-]+)?$`);
 /**
  * Their second number names a series too. The data of a database doesn't go back from one to the one before,
- * and a program can need changes for another one of its language.
+ * a program can need changes for another one of its language, and some projects have a stable and a new series
+ * next to each other.
  */
-const withSeries =
-  /(^|\/)(mysql|mariadb|mongo|mongodb|percona|cassandra|scylla|clickhouse|cockroach|python|python3|pypy|php|ruby|jruby|golang|elixir|erlang|perl)(-[\w.-]+)?$/;
+const withSeries = named(
+  ...["mysql", "mariadb", "mongo", "mongodb", "percona", "cassandra", "scylla"],
+  ...[
+    "clickhouse",
+    "cockroach",
+    "arangodb",
+    "redis",
+    "valkey",
+    "neo4j",
+    "etcd",
+  ],
+  ...["pgvecto-rs", "vectorchord", "vchord-postgres", "rabbitmq"],
+  ...["python", "python3", "pypy", "php", "ruby", "jruby", "golang", "elixir"],
+  ...["erlang", "perl", "nginx", "haproxy", "gitlab"],
+);
+/** Until 9.6, their second number did that. */
+const postgres = named("postgres", "postgresql", "postgis");
+/** GitLab has versions that nobody may leave out, and nothing tells which ones. */
+export const needsEachStep = (image: string): boolean =>
+  named("gitlab").test(image);
 
 /**
  * Old tags can have a high number that comes from somewhere else, such as 14.3.9 next to 4.6.7 and 5.3.1. A
@@ -178,8 +226,10 @@ function connectedTo(first: bigint, all: bigint[]) {
 }
 
 export type NewerTags = {
-  /** The highest one that is surely only a small step. */
+  /** The highest one with only another number after the second. */
   next?: string;
+  /** The highest one with another second number, or for a date, with another date. */
+  minor?: string;
   /** One after that within the same major version, whose name doesn't tell enough. */
   unsure?: string;
   /** The highest one of the major version that comes next. Many projects don't let anybody leave one out. */
@@ -208,15 +258,33 @@ export function newerTags(
       core.slice(0, -1).map((_, i) => core.slice(0, i + 1).join(".")),
     ),
   );
-  /** Builds begin with 0 or 1. Others, such as the 18, 20 and 22 of Node.js, are what is below. */
-  const counted = new Set(
-    [now, ...same.map(({ version }) => version)].flatMap((version) =>
-      /^[01](\.|$)/.test(version.bare) ? coreOf(version) : [],
+  const numbersOf = ({ bare }: Version) => bare.split(/[ .]/).map(Number);
+  const builds = new Set(
+    same.map(({ version }) => `${coreOf(version)} ${numbersOf(version)}`),
+  );
+  /**
+   * Builds are counted from 0 or 1, one after the other. Others, such as the 18, 20 and 22 of Node.js, are
+   * what is below.
+   */
+  const isCounted = (version: Version) => {
+    const numbers = numbersOf(version);
+    return numbers.every(
+      (number, i) =>
+        number < 2 ||
+        builds.has(`${coreOf(version)} ${numbers.with(i, number - 1)}`),
+    );
+  };
+  /** Versions that have a first build. Some of those after it can be gone. */
+  const withBuilds = new Set(
+    same.flatMap(({ version }) =>
+      version.bare && numbersOf(version).every((number) => number < 2)
+        ? coreOf(version)
+        : [],
     ),
   );
   const isOnSameBase = (version: Version) =>
     version.base === now.base &&
-    (version.bare === now.bare || counted.has(coreOf(version)));
+    (version.bare === now.bare || (isCounted(version) && isCounted(now)));
   /** The versions that are there for what `tag` is built on. */
   const onSameBase = new Set(
     same.flatMap(({ version }) =>
@@ -226,13 +294,17 @@ export function newerTags(
   onSameBase.add(coreOf(now));
   /** Such as "b4719". There is no version behind it, so nothing tells how large a step is. */
   const isBuild =
+    !now.date &&
     now.core.length === 1 &&
     counting.test(/[a-z]*(?=[-_.]?$)/i.exec(now.start)![0]);
   /** What stays the same within a major version. A year says nothing about that, and neither does a date. */
-  const seriesIn = (version: Version): bigint[] =>
-    version.date || isBuild || hasMonth(version)
-      ? []
-      : version.core.slice(0, withSeries.test(image) ? 2 : 1);
+  const seriesIn = (version: Version): bigint[] => {
+    const { date, core } = version;
+    if (date || isBuild) return [];
+    if (withSeries.test(image)) return core.slice(0, 2);
+    if (postgres.test(image) && core[0]! < 10n) return core.slice(0, 2);
+    return hasMonth(version) ? [] : core.slice(0, 1);
+  };
   const seriesOf = (version: Version) => seriesIn(version).join(".");
   const isInSeries = (version: Version) => seriesOf(version) === seriesOf(now);
   const isAsLong = ({ core }: Version) => core.length === now.core.length;
@@ -277,7 +349,13 @@ export function newerTags(
       if (!isInSeries(version) && !isUsual) return false;
     }
     // The same version for something else below it is no step at all.
-    if (!isOnSameBase(version) && onSameBase.has(core)) return false;
+    if (
+      !isOnSameBase(version) &&
+      onSameBase.has(core) &&
+      !(version.base === now.base && withBuilds.has(core))
+    ) {
+      return false;
+    }
     const step = compareNumbers(version.core, now.core);
     if (step !== 0) return step > 0 && !isTooSoon(now, version);
     if (version.end !== now.end) return true;
@@ -289,12 +367,26 @@ export function newerTags(
     !isInSeries(version) || !isOnSameKindOfBase(version);
   const isSure = (version: Version) =>
     !isBuild &&
+    !needsEachStep(image) &&
     isAsLong(version) &&
     isOnSameBase(version) &&
-    version.end === now.end;
+    version.end === now.end &&
+    // Before 1.0, the second number often changes as much as the first one does later.
+    (now.date !== "" ||
+      now.core[0] !== 0n ||
+      version.core[1] === now.core[1]) &&
+    (!isTry(now) || coreOf(version) === coreOf(now));
+  /** The first two numbers, or a whole date. */
+  const isSmall = ({ core, date }: Version) =>
+    compareNumbers(
+      core.slice(0, date ? 1 : 2),
+      now.core.slice(0, date ? 1 : 2),
+    ) === 0;
   /** The nearest one comes first, such as "pg17" before "pg18" after "pg16". */
   const compareBases = (a: Version, b: Version) => {
     if (isOnSameBase(a) && isOnSameBase(b)) return 0;
+    // These are builds, so a higher one is newer.
+    if (a.base === b.base && withBuilds.has(coreOf(a))) return 0;
     const [own, one, other] = [now, a, b].map(({ base, bare }) =>
       (`${base} ${bare}`.match(/\d+/g) ?? []).map(BigInt),
     );
@@ -314,7 +406,9 @@ export function newerTags(
         b.core.length - a.core.length,
     );
   const small = found.filter(({ version }) => !isMajor(version));
-  const next = small.find(({ version }) => isSure(version))?.name;
+  const sure = small.filter(({ version }) => isSure(version));
+  const next = sure.find(({ version }) => isSmall(version))?.name;
+  const minor = sure[0]?.name;
   // Only one that is higher than what is sure.
   const unsure = small[0]?.name;
   const majors = found.filter(({ version }) => isMajor(version));
@@ -340,11 +434,90 @@ export function newerTags(
   const hasMore = major && top && compareFirsts(top.version, major.version) > 0;
   return {
     ...(next && { next }),
-    ...(unsure && unsure !== next && { unsure }),
+    ...(minor && minor !== next && { minor }),
+    ...(unsure && unsure !== minor && { unsure }),
     ...(major && { major: major.name }),
     ...(hasMore && { highest: top.name }),
   };
 }
+
+/** How much a tag leaves open, when it leads to one version after the other. Undefined for a whole version. */
+export function floats(
+  tag: string,
+  all: string[],
+  image = "",
+): "all" | "minor" | "small" | undefined {
+  const now = readVersion(tag);
+  if (!now) return "all";
+  const { core, date, start } = now;
+  if (date || counting.test(/[a-z]*(?=[-_.]?$)/i.exec(start)![0])) {
+    return undefined;
+  }
+  if (core.length === 1) {
+    return withSeries.test(image) || core[0] === 0n ? "all" : "minor";
+  }
+  const others = all.flatMap((name) => {
+    const version = isTag(name) ? readVersion(name) : undefined;
+    return version && isSameKind(now, version) ? [version] : [];
+  });
+  const hasMore = ({ core }: Version) =>
+    others.some(
+      (one) =>
+        one.core.length > core.length &&
+        compareNumbers(one.core.slice(0, core.length), core) === 0,
+    );
+  // As in `newerTags`: others of this length and with the same first number are versions of their own.
+  const areVersions = others.some(
+    (one) =>
+      one.core.length === core.length &&
+      one.core[0] === core[0] &&
+      !hasMore(one),
+  );
+  return hasMore(now) && !areVersions ? "small" : undefined;
+}
+
+/**
+ * The tags that a project moves to the version of now when it means everybody. They have the same words as
+ * `tag`, such as "latest-alpine" and "3-alpine" for "3.1.4-alpine".
+ */
+export function currentTags(tag: string): string[] {
+  const version = readVersion(tag);
+  if (!version) return [];
+  const { date, core } = version;
+  const start = tag.slice(0, version.start.length);
+  const suffix = tag.slice(version.start.length + version.length);
+  const words = start.replace(/[-_.]?v?$/, "");
+  const own = suffix.replace(/^[-_.]/, "");
+  const first = core.length > 1 && core[0]! > 0n && !date;
+  const names = ["latest", "stable", "release"].flatMap((name) => [
+    name,
+    `${name}${suffix}`,
+    `${words}-${name}${suffix}`,
+  ]);
+  return [
+    ...new Set([
+      ...names,
+      ...[words, own],
+      ...(first ? [`${start}${core[0]}${suffix}`] : []),
+    ]),
+  ].filter((name) => isTag(name) && name !== tag);
+}
+
+/** All tags that only have another commit in them. A project can have several versions of one day. */
+export function siblingsOf(tag: string, all: string[]): string[] {
+  const own = tag.replace(commit, "@");
+  if (own === tag) return [tag];
+  return all.filter((one) => isTag(one) && one.replace(commit, "@") === own);
+}
+
+/** Whether it has three numbers and nothing else, apart from a "v". */
+export const isPlain = (tag: string): boolean =>
+  /^v?\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(tag);
+/** Before 1.0. */
+export const isEarly = (tag: string): boolean => {
+  const { core, date } = readVersion(tag) ?? {};
+  return !date && core?.[0] === 0n;
+};
 
 /** The numbers of the version in a tag. Undefined for a date and for a tag that isn't a version. */
 export function versionOf(tag: string): bigint[] | undefined {

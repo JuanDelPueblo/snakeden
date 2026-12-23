@@ -1,4 +1,4 @@
-import { describeChange } from "../core/change-words.ts";
+import { aboutUnsure, describeChange } from "../core/change-words.ts";
 import { toJson } from "./json.ts";
 import { alsoInstalled } from "../core/drivers.ts";
 import type {
@@ -159,7 +159,7 @@ export async function updateApp(
       );
     }
     if (next?.unsure) {
-      terminal.error("SnakeDen can't tell how much this version changes.");
+      terminal.error(aboutUnsure(next.why));
     }
     sayOthers(options, app.otherChanges);
   }

@@ -212,7 +212,11 @@ class Engine implements AppEngine {
     this.newerImages = new NewerImages({
       ...{ folder: root, ...options.registries },
       signIns: () => allSignIns(this.preparing),
-      sourceOf: async (image) => (await this.docker.image(image))?.source,
+      local: async (reference) => {
+        const image = await this.docker.image(reference);
+        const source = image?.labels?.["org.opencontainers.image.source"];
+        return image && { ...image, source };
+      },
     });
     this.reports = new Reports({
       ...this.preparing,
@@ -732,7 +736,11 @@ class Engine implements AppEngine {
   }
 
   async findNewer(options: { again?: boolean } = {}): Promise<NewerLook> {
-    return await this.newerImages.look(await this.reports.images(), options);
+    const images = await this.reports.images();
+    return await this.newerImages.look([...images.keys()], {
+      ...options,
+      appOf: (image) => images.get(image)!,
+    });
   }
 
   private lookAt(

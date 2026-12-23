@@ -5,7 +5,14 @@ type Published = {
   architectures?: string[];
   /** For an image that somebody has built on one computer, for whatever that is. */
   only?: string;
+  /** When it was made. Without this one, each image is a day younger than the one before. */
+  created?: string;
+  labels?: Record<string, string>;
+  /** Other tags that lead to the same image, such as "latest". */
+  also?: string[];
 };
+
+const firstDay = Date.parse("2026-01-01");
 
 /** For tests: registries that keep their images in memory. */
 export class FakeRegistry {
@@ -29,15 +36,22 @@ export class FakeRegistry {
   /** Puts an image there, also in the place of an older one with the same tag. Answers with its digest. */
   publish(
     image: string,
-    { architectures = ["amd64", "arm64"], only }: Published = {},
+    {
+      architectures = ["amd64", "arm64"],
+      only,
+      created = new Date(firstDay + ++this.builds * 86_400_000).toISOString(),
+      labels = {},
+      also = [],
+    }: Published = {},
   ): string {
     const { name, tag = "latest" } = readImage(image);
     const { host, path } = placeOf(name);
-    const Labels = { build: `${++this.builds}` };
+    const Labels = { ...labels, build: `${++this.builds}` };
     const own = this.keep({
       config: {
         digest: this.keep({
-          ...{ architecture: only ?? architectures[0], config: { Labels } },
+          ...{ architecture: only ?? architectures[0], created },
+          config: { Labels },
         }),
       },
     });
@@ -50,7 +64,8 @@ export class FakeRegistry {
             })),
           });
     const all = this.images.get(`${host}/${path}`) ?? new Map();
-    this.images.set(`${host}/${path}`, all.set(tag, digest));
+    for (const one of [tag, ...also]) all.set(one, digest);
+    this.images.set(`${host}/${path}`, all);
     return digest;
   }
 

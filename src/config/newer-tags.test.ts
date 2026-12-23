@@ -1,17 +1,24 @@
 import { expect, test } from "bun:test";
-import { isTag, newerTags } from "./newer-tags.ts";
+import { currentTags, floats, isTag, newerTags } from "./newer-tags.ts";
 
 const next = (tag: string, ...all: string[]) => newerTags(tag, all).next;
 
 test("the highest version of the same kind comes next", () => {
-  expect(next("v3.8.3", "v3.8.4", "v3.10.0", "v3.9.9")).toBe("v3.10.0");
+  expect(newerTags("v3.8.3", ["v3.8.4", "v3.10.0", "v3.9.9"])).toEqual({
+    ...{ next: "v3.8.4", minor: "v3.10.0" },
+  });
   expect(next("0.1.99", "0.1.100", "0.1.213", "0.1.21")).toBe("0.1.213");
   expect(next("1.8.1.3", "1.8.1.10", "1.8.1.4")).toBe("1.8.1.10");
   expect(next("2.1.1-stable", "2.1.2-stable", "2.2.0", "2.2.0-beta")).toBe(
     "2.1.2-stable",
   );
   // The number of a build.
-  expect(next("0.1.1-1", "0.1.1-12", "0.1.1-2")).toBe("0.1.1-12");
+  const builds = ["0.1.1-1", "0.1.1-2", "0.1.1-3"];
+  expect(newerTags("0.1.1-1", builds)).toEqual({ next: "0.1.1-3" });
+  // Some in between are gone, so this could also be what is below.
+  expect(newerTags("0.1.1-1", [...builds, "0.1.1-12"])).toEqual({
+    ...{ next: "0.1.1-3", unsure: "0.1.1-12" },
+  });
 });
 
 test("versions with a word in front are compared with their own kind", () => {
@@ -48,12 +55,12 @@ test("another count of numbers is for a person to decide", () => {
   // Others such as 12.3 have nothing below them, so these are versions.
   const all = ["12.3", "12.4", "12.4.1"];
   expect(newerTags("12.4", all)).toEqual({ unsure: "12.4.1" });
-  expect(newerTags("12.4", [...all, "12.5"])).toEqual({ next: "12.5" });
+  expect(newerTags("12.4", [...all, "12.5"])).toEqual({ minor: "12.5" });
   expect(newerTags("12.4.1", ["12.3", "12.5"])).toEqual({ unsure: "12.5" });
   // Here "1.28" is whatever is newest of 1.28.
   const moving = ["1.27", "1.27.3", "1.28", "1.28.0", "1.28.1"];
-  expect(newerTags("1.27.3", moving)).toEqual({ next: "1.28.1" });
-  expect(newerTags("1.27", moving)).toEqual({ next: "1.28" });
+  expect(newerTags("1.27.3", moving)).toEqual({ minor: "1.28.1" });
+  expect(newerTags("1.27", moving)).toEqual({ minor: "1.28" });
   expect(newerTags("17", ["18", "17.2", "18.1"])).toEqual({ major: "18" });
 });
 
@@ -74,7 +81,7 @@ test("the series of a database is a major version", () => {
     });
   }
   expect(newerTags("8.0.40", all, "team/mysqladmin")).toEqual({
-    next: "8.4.3",
+    ...{ next: "8.0.41", minor: "8.4.3" },
   });
 });
 
@@ -91,7 +98,7 @@ test("major versions come one after the other", () => {
   // What the data needs comes before a higher number.
   const bases = ["2.1.0-pg16", "3.0.0-pg16", "3.1.0-pg17"];
   expect(newerTags("2.0.0-pg16", bases)).toEqual({
-    ...{ next: "2.1.0-pg16", major: "3.0.0-pg16" },
+    ...{ minor: "2.1.0-pg16", major: "3.0.0-pg16" },
   });
 });
 
@@ -103,14 +110,18 @@ test("the second number of a language is a major version", () => {
     });
   }
   expect(newerTags("8.3.1-fpm", all, "team/phpmyadmin")).toEqual({
-    next: "8.4.2-fpm",
+    ...{ next: "8.3.20-fpm", minor: "8.4.2-fpm" },
   });
 });
 
 test("the turn of a year is a small step", () => {
   const year = new Date().getFullYear();
-  expect(next(`${year}.12.1`, `${year + 1}.1.0`)).toBe(`${year + 1}.1.0`);
-  expect(next(`${year}.12`, `${year + 1}.1`)).toBe(`${year + 1}.1`);
+  expect(newerTags(`${year}.12.1`, [`${year + 1}.1.0`])).toEqual({
+    minor: `${year + 1}.1.0`,
+  });
+  expect(newerTags(`${year}.12`, [`${year + 1}.1`])).toEqual({
+    minor: `${year + 1}.1`,
+  });
   // Nobody has a version from the year after that.
   expect(newerTags(`${year}.12.1`, [`${year + 2}.1.0`])).toEqual({});
   // Without a month, the first number may be anything.
@@ -120,14 +131,16 @@ test("the turn of a year is a small step", () => {
 });
 
 test("a date is higher or lower than another one, and that is all", () => {
-  expect(next("240915", "261223")).toBe("261223");
-  expect(next("2026-01-31", "2027-01-01", "20280101")).toBe("2027-01-01");
+  expect(newerTags("240915", ["261223"])).toEqual({ minor: "261223" });
+  expect(newerTags("2026-01-31", ["2027-01-01", "20280101"])).toEqual({
+    minor: "2027-01-01",
+  });
   expect(next("20261223.1", "20261223.2")).toBe("20261223.2");
   const minio = (time: string) => `RELEASE.${time}Z`;
   const now = minio("2025-04-22T22-12-26");
   const later = minio("2025-09-07T16-13-09");
   expect(newerTags(now, [minio("2025-04-03T14-56-28"), later])).toEqual({
-    next: later,
+    minor: later,
   });
 });
 
@@ -169,14 +182,14 @@ test("what an image is built on stays the same", () => {
   );
   // Node.js 18 and 20, and not the number of a build.
   const nodes = ["4.1.0-18", "4.1.0-20", "4.0.8-20"];
-  expect(newerTags("4.0.8-18", nodes)).toEqual({ next: "4.1.0-18" });
+  expect(newerTags("4.0.8-18", nodes)).toEqual({ minor: "4.1.0-18" });
   expect(newerTags("4.1.0-18", nodes)).toEqual({});
   expect(newerTags("4.1.0-18", ["4.2.0-20"])).toEqual({ unsure: "4.2.0-20" });
   expect(next("5.1.2-r1-ls99", "5.1.2-r2-ls100")).toBe("5.1.2-r2-ls100");
   // Here the version itself comes last.
-  const all = ["pg16-v0.4.0", "pg16-v1.0.0"];
-  expect(newerTags("pg16-v0.3.0", all)).toEqual({
-    ...{ next: "pg16-v0.4.0", major: "pg16-v1.0.0" },
+  const all = ["pg16-v1.4.1", "pg16-v2.0.0", "pg17-v1.4.1"];
+  expect(newerTags("pg16-v1.4.0", all)).toEqual({
+    ...{ next: "pg16-v1.4.1", major: "pg16-v2.0.0" },
   });
 });
 
@@ -227,4 +240,73 @@ test("a registry can't put anything but a tag into a file", () => {
   expect(isTag(5)).toBeFalse();
   // Longer than any number that a computer counts exactly.
   expect(next("1.0.9007199254740993", "1.0.9007199254740992")).toBeUndefined();
+});
+
+test("a number from another way to count never comes next, however high it is", () => {
+  for (const [now, ...others] of [
+    ["26.12.1", "26.12.20261215"],
+    ["1.19.0", "1.120.20221218"],
+    ["1.2.3", "1.2.99999", "1.2.20260101", `1.2.${"9".repeat(30)}`],
+    ["26.12.20261215", "26.12.2"],
+  ]) {
+    expect(newerTags(now!, others)).toEqual({});
+  }
+  // The number of a build can grow a lot.
+  expect(next("5.28.0.9999", "5.28.0.10274")).toBe("5.28.0.10274");
+});
+
+test("another processor is never the next version", () => {
+  const all = [
+    ...["1.3.5-arm32v7", "2.0.0-arm64v8", "1.3.6-amd64", "1.3.6-arm64"],
+    ...["1.3.6-x86-64", "arm32v7-1.3.6", "1.3.6-armhf"],
+  ];
+  expect(newerTags("1.3.5-arm32v6", all)).toEqual({});
+  expect(newerTags("1.3.5-arm32v6", ["1.3.6-arm32v6", ...all])).toEqual({
+    next: "1.3.6-arm32v6",
+  });
+  expect(newerTags("arm32v7-1.3.5", all)).toEqual({ next: "arm32v7-1.3.6" });
+});
+
+test("a long list of odd tags doesn't keep a machine busy", () => {
+  const odd = Array.from({ length: 50_000 }, (_, i) =>
+    Array.from({ length: 60 }, (_, j) => (i + j) % 10).join("."),
+  );
+  const start = performance.now();
+  expect(newerTags("1.2.3", odd)).toEqual({});
+  expect(newerTags("1".repeat(128), odd)).toEqual({});
+  expect(performance.now() - start).toBeLessThan(3000);
+});
+
+test("a tag that leads to one version after the other says how far", () => {
+  const all = [
+    "1.27.0",
+    "1.27.1",
+    "1.27",
+    "1.28.0",
+    "1.28",
+    "12.3",
+    "12.4",
+    "12.4.1",
+  ];
+  expect(floats("latest", all)).toBe("all");
+  expect(floats("php8.3-apache", all)).toBe("all");
+  expect(floats("16-alpine", all)).toBe("minor");
+  expect(floats("8", all, "mysql")).toBe("all");
+  expect(floats("0", all)).toBe("all");
+  expect(floats("1.27", all)).toBe("small");
+  // Others such as 12.3 are versions of their own.
+  expect(floats("12.4", all)).toBeUndefined();
+  for (const whole of ["1.27.1", "20261223", "server-b4719"]) {
+    expect(floats(whole, all)).toBeUndefined();
+  }
+});
+
+test("the tags for everybody have the same words", () => {
+  expect(currentTags("3.1.4-alpine")).toEqual([
+    ...["latest", "latest-alpine", "stable", "stable-alpine"],
+    ...["release", "release-alpine", "alpine", "3-alpine"],
+  ]);
+  expect(currentTags("pr-plugins-3.1.2.4913")).toContain("pr-plugins");
+  expect(currentTags("arm64v8-4.0.20")).toContain("arm64v8-latest");
+  expect(currentTags("v0.5.4")).not.toContain("v0");
 });

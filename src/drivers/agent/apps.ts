@@ -251,19 +251,21 @@ function newerOf(place: Place, app: ReportedApp): FoundVersion[] {
     );
     const [first] = images;
     if (!first) return [];
-    const highest = newer.flatMap((one) =>
-      one.step === kind &&
-      isTag(one.highest) &&
-      images.some(({ before }) => before === one.image)
-        ? one.highest
-        : [],
+    const offered = newer.filter(
+      (one) =>
+        one.step === kind && images.some(({ image }) => image === one.to),
     );
+    const highest = new Set(
+      offered.flatMap(({ highest: one }) => (isTag(one) ? one : [])),
+    );
+    const why = new Set(offered.flatMap((one) => one.why ?? []));
     return [
       {
         ...{ app: app.id, file: fileOf(place, app, "compose.yaml") },
         ...{ url: pageOfImage(first), major: kind === "major", images },
         ...(kind === "unsure" && { unsure: true as const }),
-        ...(highest.length > 0 && { highest: [...new Set(highest)] }),
+        ...(why.size > 0 && { why: [...why] }),
+        ...(highest.size > 0 && { highest: [...highest] }),
       },
     ];
   });

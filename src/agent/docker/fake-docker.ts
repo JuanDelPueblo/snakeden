@@ -69,7 +69,8 @@ export class FakeDocker implements Docker {
 
   async image(reference: string): Promise<Image | undefined> {
     if (!this.images.has(reference)) return undefined;
-    return this.facts.get(reference) ?? { volumes: [], user: "" };
+    const created = "2026-01-01T00:00:00Z";
+    return { volumes: [], user: "", created, ...this.facts.get(reference) };
   }
 
   async copyFromImage(image: string, place: string, folder: string) {

@@ -245,7 +245,8 @@ export async function wholeSystem(
         const file = join(agentFolder, "behaviours.json");
         writeFileSync(file, JSON.stringify([...behaviours]));
       }
-      return registry.publish(image);
+      // As most projects do it, so that people know which one to use.
+      return registry.publish(image, { also: ["latest"] });
     },
     folder,
     agentFolder,

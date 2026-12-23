@@ -91,6 +91,7 @@ class RealDocker implements Docker {
   async image(reference: string): Promise<Image | undefined> {
     const image = (await this.api.get(`/images/${reference}/json`)) as
       | {
+          Created?: string;
           Config?: {
             Volumes?: object | null;
             User?: string;
@@ -98,12 +99,12 @@ class RealDocker implements Docker {
           } | null;
         }
       | undefined;
-    const source = image?.Config?.Labels?.["org.opencontainers.image.source"];
     return (
       image && {
         volumes: Object.keys(image.Config?.Volumes ?? {}),
         user: image.Config?.User ?? "",
-        ...(source && { source }),
+        ...(image.Created && { created: image.Created }),
+        labels: image.Config?.Labels ?? {},
       }
     );
   }

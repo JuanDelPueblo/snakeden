@@ -285,11 +285,17 @@ export class Reports {
     };
   }
 
-  /** The images of all apps that run here, as Git has them now. */
-  async images(): Promise<string[]> {
-    return (await this.list()).flatMap(({ deployed, services, changes }) =>
-      deployed ? imagesInGit({ services }, changes?.images) : [],
+  /** The images of all apps that run here, as Git has them now, each one with its app. */
+  async images(): Promise<Map<string, string>> {
+    const all = (await this.list()).flatMap(
+      ({ id, deployed, services, changes }) =>
+        deployed
+          ? imagesInGit({ services }, changes?.images).map(
+              (image) => [image, id] as const,
+            )
+          : [],
     );
+    return new Map(all);
   }
 
   private async builtOf(

@@ -76,17 +76,21 @@ export function isInside(address: string): boolean {
 /** Where a registry is, by the name that is in front of its images. */
 const hosts: Record<string, string> = { "docker.io": "registry-1.docker.io" };
 
-/** The name of the registry of an image, as people write it. */
+/** The name of the registry of an image, as people write it. Docker Hub has several. */
 export function registryOf(image: string): string {
   const [first = "", ...rest] = image.split("/");
-  return rest.length > 0 && /[.:]|^localhost$/.test(first)
-    ? first
-    : "docker.io";
+  if (rest.length === 0 || !/[.:]|^localhost$/.test(first)) return "docker.io";
+  return dockerHub.test(first) ? "docker.io" : first;
 }
+const dockerHub =
+  /^((index|registry|registry-1)\.)?docker\.io$|^(registry\.)?hub\.docker\.com$/;
 
 export function placeOf(name: string): { host: string; path: string } {
   const host = registryOf(name);
-  const path = name.startsWith(`${host}/`) ? name.slice(host.length + 1) : name;
+  const [first = "", ...rest] = name.split("/");
+  const hasHost = rest.length > 0 && registryOf(`${first}/x`) === host;
+  const isNamed = hasHost && /[.:]|^localhost$/.test(first);
+  const path = isNamed ? rest.join("/") : name;
   const isOfficial = host === "docker.io" && !path.includes("/");
   return {
     host: hosts[host] ?? host,
@@ -110,6 +114,7 @@ export type Manifest = {
 };
 export type ImageConfig = {
   architecture?: string;
+  created?: string;
   config?: {
     Volumes?: Record<string, unknown> | null;
     ExposedPorts?: Record<string, unknown> | null;

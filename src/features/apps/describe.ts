@@ -1,3 +1,4 @@
+import { aboutUnsure } from "../../core/change-words.ts";
 import type { App, AppAction, AppService, AppUpdate } from "@/core/types.ts";
 import { joinNames, type Part, partsOf } from "@/web/apps.ts";
 
@@ -59,7 +60,7 @@ function describeHeld(app: App): string | undefined {
 }
 
 function describeUpdate(update: AppUpdate): string | undefined {
-  const { changes, major, unsure, settings } = update;
+  const { changes, major, unsure, why, settings } = update;
   // The title of the question says it all.
   if (settings) return undefined;
   const [change, ...others] = changes;
@@ -71,14 +72,12 @@ function describeUpdate(update: AppUpdate): string | undefined {
   if (major) {
     return `${step} This is a major version, so it can change how the app works.`;
   }
-  return unsure ? `${step} ${unsureText}` : step;
+  return unsure ? `${step} ${aboutUnsure(why)}` : step;
 }
 
 /** For example "35.0.4 is out too." */
 export const aboutHighest = (highest: string[]) =>
   `${joinNames(highest)} ${highest.length === 1 ? "is" : "are"} out too. Go through the major versions one by one.`;
-
-export const unsureText = "SnakeDen can't tell how much this version changes.";
 
 /** An app that someone stopped on purpose is fine. */
 export function needsAttention({ state }: App): boolean {

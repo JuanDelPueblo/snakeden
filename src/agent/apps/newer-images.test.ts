@@ -16,7 +16,7 @@ const start = (more: Partial<NewerImagesOptions> = {}) =>
   new NewerImages({
     ...{ folder, registry: registry.options, now: () => now },
     signIns: async () => new Map(),
-    sourceOf: async () => undefined,
+    local: async () => undefined,
     ...more,
   });
 beforeEach(() => {
@@ -29,16 +29,16 @@ afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 test("the digest follows the version, where Git has one", async () => {
   const old = registry.publish(`${wiki}:v1.0.0`);
-  const digest = registry.publish(`${wiki}:v1.1.0`);
+  const digest = registry.publish(`${wiki}:v1.0.1`);
   const major = registry.publish(`${wiki}:v2.0.0`);
   const [plain, exact] = [`${wiki}:v1.0.0`, `${wiki}:v1.0.0@${old}`];
   await images.look([plain, exact]);
   expect(images.of(plain)).toEqual([
-    { image: plain, to: `${wiki}:v1.1.0` },
+    { image: plain, to: `${wiki}:v1.0.1` },
     { image: plain, to: `${wiki}:v2.0.0`, step: "major" },
   ]);
   expect(images.of(exact)).toEqual([
-    { image: exact, to: `${wiki}:v1.1.0@${digest}` },
+    { image: exact, to: `${wiki}:v1.0.1@${digest}` },
     { image: exact, to: `${wiki}:v2.0.0@${major}`, step: "major" },
   ]);
 });
@@ -56,32 +56,20 @@ test("a version that was built again counts where Git has the digest", async () 
   expect(images.of(`${wiki}:version-1.0`)).toEqual([]);
 });
 
-test("a tag that only moves on is followed by its digest, without reading all versions", async () => {
-  const old = registry.publish(`${wiki}:stable`);
-  const image = `${wiki}:stable@${old}`;
-  const digest = registry.publish(`${wiki}:stable`);
-  registry.publish(`${wiki}:1.0.0`);
-  await images.look([image]);
-  expect(images.of(image)).toEqual([{ image, to: `${wiki}:stable@${digest}` }]);
-  expect(
-    registry.requests.some(({ what }) => what.includes("tags")),
-  ).toBeFalse();
-});
-
 test("a version without an image for this machine waits", async () => {
-  registry.publish(`${wiki}:1.0`);
-  registry.publish(`${wiki}:1.1`, { architectures: ["riscv64"] });
-  await images.look([`${wiki}:1.0`]);
-  expect(images.of(`${wiki}:1.0`)).toEqual([]);
+  registry.publish(`${wiki}:1.0.0`);
+  registry.publish(`${wiki}:1.0.1`, { architectures: ["riscv64"] });
+  await images.look([`${wiki}:1.0.0`]);
+  expect(images.of(`${wiki}:1.0.0`)).toEqual([]);
   // Somebody who builds at home often has only one kind.
-  registry.publish(`${wiki}:1.1`, { only: "riscv64" });
-  await images.look([`${wiki}:1.0`], { again: true });
-  expect(images.of(`${wiki}:1.0`)).toEqual([]);
-  registry.publish(`${wiki}:1.1`, {
+  registry.publish(`${wiki}:1.0.1`, { only: "riscv64" });
+  await images.look([`${wiki}:1.0.0`], { again: true });
+  expect(images.of(`${wiki}:1.0.0`)).toEqual([]);
+  registry.publish(`${wiki}:1.0.1`, {
     only: process.arch === "arm64" ? "arm64" : "amd64",
   });
-  await images.look([`${wiki}:1.0`], { again: true });
-  expect(images.of(`${wiki}:1.0`)).toMatchObject([{ to: `${wiki}:1.1` }]);
+  await images.look([`${wiki}:1.0.0`], { again: true });
+  expect(images.of(`${wiki}:1.0.0`)).toMatchObject([{ to: `${wiki}:1.0.1` }]);
 });
 
 test("nobody asks again for some hours, also after a restart", async () => {
@@ -229,62 +217,154 @@ test("a version that its project has deleted still gets a newer one", async () =
 test("an odd address on an image is written in the usual way or left out", async () => {
   registry.publish(`${wiki}:1.0`);
   registry.publish(`${wiki}:1.1`);
-  const sourceOf = async (source: string | undefined) => {
+  const pageOf = async (source: string | undefined) => {
     rmSync(join(folder, "newer-images.json"), { force: true });
-    const own = start({ sourceOf: async () => source });
+    const own = start({ local: async () => ({ source }) });
     await own.look([`${wiki}:1.0`]);
     return own.of(`${wiki}:1.0`)[0]!.source;
   };
-  expect(await sourceOf(" https:github.com/team/wiki")).toBe(
+  expect(await pageOf(" https:github.com/team/wiki")).toBe(
     "https://github.com/team/wiki",
   );
-  expect(await sourceOf("javascript:alert(1)")).toBeUndefined();
-  expect(await sourceOf("team/wiki")).toBeUndefined();
-  expect(await sourceOf(undefined)).toBeUndefined();
+  expect(await pageOf("javascript:alert(1)")).toBeUndefined();
+  expect(await pageOf("team/wiki")).toBeUndefined();
+  expect(await pageOf(undefined)).toBeUndefined();
 });
 
 const downloads = () =>
   registry.requests.filter(({ what }) => /^GET .*\/manifests\//.test(what))
     .length;
 
+/** What the machine knows without asking anybody. */
+const local = async () => ({ created: "2026-01-01T00:00:00Z" });
+
 test("most downloads of a registry stay for the apps", async () => {
+  images = start({ local });
   const all = Array.from({ length: 40 }, (_, i) => `app${i}:1.0.0`);
   for (const image of all) {
-    registry.publish(image);
-    registry.publish(image.replace("1.0.0", "1.1.0"));
-    registry.publish(image.replace("1.0.0", "2.0.0"));
+    for (const tag of ["1.0.0", "1.0.1", "2.0.0"]) {
+      registry.publish(image.replace("1.0.0", tag));
+    }
   }
   const small = () =>
     all.filter((image) => images.of(image).some(({ step }) => !step)).length;
   const { problems } = await images.look(all, { again: true });
+  // One for the list of processors, and one for the image of this one.
   expect(downloads()).toBe(30);
-  expect(small()).toBe(30);
+  expect(small()).toBe(15);
   // A person looks at those first, so nobody needs to know more.
   expect(
     all.every((image) => images.of(image).at(-1)?.step === "major"),
   ).toBeTrue();
-  expect(problems).toHaveLength(10);
+  expect(problems).toHaveLength(25);
   expect(problems[0]).toStartWith("Many apps have new versions, and docker.io");
 
-  // The next process counts on.
+  // The next process counts on, also when this one ends in the middle.
   now += 2 * hour;
-  images = start();
+  images = start({ local });
   await images.look(all);
   expect(downloads()).toBe(30);
-  now += 5 * hour;
-  await images.look(all);
-  expect(downloads()).toBe(40);
+  for (const count of [60, 80]) {
+    now += 6 * hour;
+    await images.look(all);
+    expect(downloads()).toBe(count);
+  }
   expect(small()).toBe(40);
   // Nothing new costs nothing, however often somebody asks.
   await images.look(all, { again: true });
-  expect(downloads()).toBe(40);
+  expect(downloads()).toBe(80);
+});
+
+test("each image has its turn, also when all of them are built again all the time", async () => {
+  images = start({ local });
+  const digests = new Map<string, string>();
+  const all = Array.from({ length: 40 }, (_, i) => {
+    const digest = registry.publish(`app${i}:1.0.0`);
+    return `app${i}:1.0.0@${digest}`;
+  });
+  const seen = new Set<string>();
+  for (let day = 0; day < 4; day++) {
+    for (let look = 0; look < 4; look++) {
+      for (let i = 0; i < 40; i++) registry.publish(`app${i}:1.0.0`);
+      // Each hour in between, those that had no turn are tried again.
+      for (let i = 0; i < 6; i++) {
+        now += hour;
+        await images.look(all);
+      }
+      for (const image of all) {
+        const [found] = images.of(image);
+        if (found && digests.get(image) !== found.to) seen.add(image);
+        if (found) digests.set(image, found.to);
+      }
+    }
+  }
+  expect(seen.size).toBe(40);
+});
+
+test("one app with many images leaves something for the others", async () => {
+  images = start({ local });
+  const all = Array.from({ length: 12 }, (_, i) => `app${i}:1.0.0`);
+  for (const image of all) {
+    registry.publish(image);
+    registry.publish(image.replace("1.0.0", "1.0.1"));
+  }
+  const appOf = (image: string) => (image === "app11:1.0.0" ? "small" : "big");
+  await images.look(all, { appOf });
+  expect(downloads()).toBe(12);
+  expect(images.of("app11:1.0.0")).toHaveLength(1);
+});
+
+test("a process that ends in the middle has spent its downloads", async () => {
+  registry.publish("a:1.0.0");
+  registry.publish("a:1.0.1");
+  let saved = "";
+  const fetch: typeof registry.options.fetch = async (url, init) => {
+    if (url.includes("/blobs/")) {
+      saved = readFileSync(join(folder, "newer-images.json"), "utf8");
+    }
+    return registry.answer(url, init);
+  };
+  images = start({ local, registry: { ...registry.options, fetch } });
+  await images.look(["a:1.0.0"]);
+  expect(JSON.parse(saved).downloads).toHaveLength(2);
+});
+
+test("all names of Docker Hub share one count", async () => {
+  images = start({ local });
+  const names = ["a/x", "docker.io/b/x", "index.docker.io/c/x"];
+  const all = [...names, "registry-1.docker.io/d/x"];
+  for (const name of all) {
+    registry.publish(`${name}:1.0.0`);
+    registry.publish(`${name}:1.0.1`);
+  }
+  await images.look(all.map((name) => `${name}:1.0.0`));
+  const { downloads: spent } = JSON.parse(
+    readFileSync(join(folder, "newer-images.json"), "utf8"),
+  );
+  expect(new Set(spent.map(({ host }: { host: string }) => host))).toEqual(
+    new Set(["docker.io"]),
+  );
+  expect(spent).toHaveLength(8);
+});
+
+test("a clock that was wrong doesn't make a registry wait for long", async () => {
+  registry.publish("a:1.0.0");
+  registry.publish("a:1.0.1");
+  registry.busy.set("registry-1.docker.io", "7200");
+  now += 30 * 24 * hour;
+  await images.look(["a:1.0.0"]);
+  registry.busy.clear();
+  now -= 30 * 24 * hour;
+  await images.look(["a:1.0.0"]);
+  expect(images.of("a:1.0.0")).toHaveLength(1);
 });
 
 test("a version for other machines is only looked at once", async () => {
-  registry.publish(`${wiki}:1.0`);
-  registry.publish(`${wiki}:1.1`, { architectures: ["riscv64"] });
-  await images.look([`${wiki}:1.0`]);
-  await images.look([`${wiki}:1.0`], { again: true });
+  images = start({ local });
+  registry.publish(`${wiki}:1.0.0`);
+  registry.publish(`${wiki}:1.0.1`, { architectures: ["riscv64"] });
+  await images.look([`${wiki}:1.0.0`]);
+  await images.look([`${wiki}:1.0.0`], { again: true });
   expect(downloads()).toBe(1);
 });
 

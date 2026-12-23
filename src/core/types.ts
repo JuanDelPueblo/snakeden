@@ -304,8 +304,10 @@ export type AppUpdate = {
   changes: { service: string; from: string; to: string }[];
   /** The first number of a version goes up, so the app may work differently afterwards. */
   major: boolean;
-  /** Its name doesn't tell enough, so only a person may choose it. */
+  /** Nothing proves that it's only a small step, so a person has to choose it. */
   unsure?: true;
+  /** What is known about that, in sentences. */
+  why?: string[];
   /** Versions that are out already, but only after major ones that come in between. */
   highest?: string[];
   hasNotes: boolean;

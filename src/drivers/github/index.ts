@@ -217,6 +217,7 @@ export function githubDriver(
       update: {
         ...{ id, major, files, images },
         ...(rest.unsure && { unsure: true as const }),
+        ...(rest.why && { why: rest.why }),
         ...(rest.highest && { highest: rest.highest }),
         // A version without a commit still needs a name for what was looked at.
         commit: rest.commit ?? hash,
