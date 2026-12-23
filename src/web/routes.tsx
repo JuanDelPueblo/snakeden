@@ -55,6 +55,8 @@ const screens: Record<string, Screen> = {
     import("@/features/notifications/notification-screen.tsx"),
   "/config": () => import("@/features/config/screen.tsx"),
   "/settings": () => import("@/web/settings.tsx"),
+  "/settings/connections/:kind?/:machine?/:name?": () =>
+    import("@/features/connections/screen.tsx"),
   "/settings/command-line": () => import("@/features/command-line/screen.tsx"),
 };
 

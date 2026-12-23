@@ -95,6 +95,17 @@ export function checkNewFiles(
   if (tooClose) throw new Problem(tooClose, 422);
 }
 
+export type SaveOptions = {
+  leavesStopped?: true;
+  /**
+   * Called when the app has started with them. Until then, the machine may still go back to the ones from
+   * before.
+   */
+  onInstalled?: () => void;
+  /** What Git has already is right too, and the app starts with it. Otherwise that's a mistake. */
+  maySame?: true;
+};
+
 /** Saves files that were checked, and lets the app take them over. */
 export function saveNewFiles(
   { operations }: Den,
@@ -102,11 +113,28 @@ export function saveNewFiles(
   { before, after, changes }: NewFiles,
   /** For people and for the history of Git. */
   words: Pick<Operation, "title" | "action">,
-  more: Pick<NewVersion, "leavesStopped"> = {},
+  { leavesStopped, onInstalled, maySame }: SaveOptions = {},
 ): Operation {
+  const start = (run: (progress: Progress) => Promise<void>) =>
+    operations.start(
+      {
+        ...words,
+        target: { kind: "app", id: app.id, name: app.name },
+        timeoutMs,
+      },
+      async (progress) => {
+        await run(progress);
+        onInstalled?.();
+      },
+    );
   const files = changes.filter(({ text, seen }) => contentId(text) !== seen);
   if (files.length === 0) {
-    throw new Problem("Git has exactly these settings already.", 409);
+    if (!maySame) {
+      throw new Problem("Git has exactly these settings already.", 409);
+    }
+    // They were saved, and the app didn't get to start with them.
+    const action = git.undeployed ? "update" : "restart";
+    return start((progress) => driver.changeApp(app.id, action, progress));
   }
   const images = changedImages(
     after.filter(isCompose),
@@ -115,7 +143,7 @@ export function saveNewFiles(
   /** Known once Git has the settings. */
   let id = "";
   const install = (progress: Progress): NewVersion => ({
-    ...more,
+    ...(leavesStopped && { leavesStopped }),
     files: files.map(({ file }) => file),
     images,
     undeployed: git.undeployed,
@@ -140,14 +168,8 @@ export function saveNewFiles(
     },
     arrived: () => git.driver.updateArrived(id),
   });
-  return operations.start(
-    {
-      ...words,
-      target: { kind: "app", id: app.id, name: app.name },
-      timeoutMs,
-    },
-    (progress) =>
-      driver.changeApp(app.id, "update", progress, install(progress)),
+  return start((progress) =>
+    driver.changeApp(app.id, "update", progress, install(progress)),
   );
 }
 

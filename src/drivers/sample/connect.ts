@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { TopicEvent } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
+import { writeConnections } from "./connections.ts";
 import { writeDevices, writeHistory, writeName } from "./history.ts";
 import { sampleHomelab } from "./index.ts";
 
@@ -14,6 +15,7 @@ export function connectSample(
     writeHistory(database, kind);
     writeDevices(database);
     writeName(database);
+    writeConnections(database, kind);
   }
   return sampleHomelab(kind, 1, receive);
 }

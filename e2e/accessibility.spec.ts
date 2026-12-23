@@ -58,6 +58,11 @@ const pages: Record<string, string[]> = {
     "/automations/change?automation=cloud-server%2Flinkding%2Fbuild",
   ],
   settings: ["/settings", "/settings/command-line"],
+  connections: [
+    "/settings/connections/github",
+    "/settings/connections/machine/workshop-server",
+    "/settings/connections/backups/home-server/Google%20Drive",
+  ],
   "all components": ["/dev/components"],
 };
 

@@ -699,6 +699,13 @@ export function agentCare(options: CareOptions): {
       }
     }),
 
+    renewRepoToken(token) {
+      const { repo } = options.access ?? {};
+      if (!repo) return;
+      repo.token = token;
+      for (const { link } of kept.values()) link.giveAccess();
+    },
+
     ownMachine: () =>
       [...kept].find(
         ([, { link }]) =>

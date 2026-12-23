@@ -11,7 +11,8 @@ export function logError(what: string, error: unknown): void {
   console.error(hideSecrets(`${what}: ${details}`));
 }
 
-function hideSecrets(text: string): string {
+/** The text without any value that `hideInLog` knows. */
+export function hideSecrets(text: string): string {
   // The longest first, because one secret may be a part of another.
   const longestFirst = [...secrets].sort((a, b) => b.length - a.length);
   for (const secret of longestFirst) {

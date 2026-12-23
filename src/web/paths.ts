@@ -53,6 +53,10 @@ export const addMachinePath = "/machines/add";
 export const machineSetupPath = (id: string) =>
   `${addMachinePath}?${new URLSearchParams({ machine: id })}`;
 
+/** `id` is that of a `ListedConnection`, such as "machine/home-server". */
+export const connectionPath = (id: string) =>
+  `/settings/connections/${encode(id)}`;
+
 export function targetPath({ kind, id }: Operation["target"]): string {
   switch (kind) {
     case "app":

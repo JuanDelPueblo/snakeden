@@ -49,32 +49,40 @@ export function connectSystems(
 
   const { ntfy, github, home } = settings;
   const machines = new MachineList();
+  const looking = machineCare({
+    database,
+    dataFolder: settings.dataFolder,
+    url: settings.url,
+    machines,
+    // Next to the program, like the web app. `src` has only the script and no programs.
+    agentFolder: join(dirname(Bun.main), "agent"),
+    repo: home ? homeRepo : github?.repo,
+    homeKey: home?.key,
+    access: {
+      ...(github && {
+        repo: {
+          url: `https://github.com/${github.repo}.git`,
+          token: github.machinesToken,
+        },
+      }),
+    },
+  });
   const messages = ntfy && {
     driver: ntfyDriver({ ...ntfy, database, deliver: receive }),
     topics: ntfy.topics,
   };
   return {
     machines,
-    ...machineCare({
-      database,
-      dataFolder: settings.dataFolder,
-      url: settings.url,
-      machines,
-      // Next to the program, like the web app. `src` has only the script and no programs.
-      agentFolder: join(dirname(Bun.main), "agent"),
-      repo: home ? homeRepo : github?.repo,
-      homeKey: home?.key,
-      access: {
-        ...(github && {
-          repo: {
-            url: `https://github.com/${github.repo}.git`,
-            token: github.machinesToken,
-          },
-        }),
-      },
-    }),
+    ...looking,
     drivers: [
-      ...(github ? [githubDriver({ ...github, database })] : []),
+      ...(github
+        ? [
+            githubDriver({
+              ...{ ...github, database },
+              onNewMachinesToken: (token) => looking.care.renewRepoToken(token),
+            }),
+          ]
+        : []),
       ...(messages ? [messages.driver] : []),
     ],
     describeImage: describeImages(),
