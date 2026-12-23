@@ -394,8 +394,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       await check().catch(() => {});
     },
 
-    async *appLogs(appId, lines, signal) {
-      yield* link.followLogs(find(appId).id, lines, signal);
+    async *appLogs(appId, lines, signal, service) {
+      yield* link.followLogs(find(appId).id, lines, signal, service);
     },
 
     async undoApp(appId, snapshot, seen, progress) {

@@ -1,3 +1,4 @@
+import { asker } from "../../core/asker.ts";
 import type { Den } from "../../core/den.ts";
 import {
   type BackupsDriver,
@@ -87,6 +88,12 @@ export function backupsApi({ state, operations }: Den): Api {
         const action = textField(body, "action");
         const work = Object.hasOwn(works, action) ? works[action] : undefined;
         if (!work) throw new Problem("Nobody can do that with backups.", 400);
+        if (asker.getStore() !== undefined && action !== "back-up") {
+          throw new Problem(
+            "The command line can't do this. Use SnakeDen in a browser.",
+            403,
+          );
+        }
         if (target.busy) {
           throw new Problem(
             `${target.name} is busy with something else. Try again when it's done.`,

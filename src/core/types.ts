@@ -640,6 +640,8 @@ export type Operation = {
     /** Until somebody has done that, a stranger could get into the app. */
     isOpenUntilThen?: true;
   };
+  /** The computer whose command line has asked for it. Missing for one from the app. */
+  from?: string;
 };
 
 export type OperationStep = {

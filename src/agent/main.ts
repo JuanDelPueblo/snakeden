@@ -1,4 +1,11 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { isOwnCommand, runCommand } from "../command/index.ts";
+import { Logins } from "../command/logins.ts";
+import {
+  endWithReader,
+  endProgram,
+  realTerminal,
+} from "../command/terminal.ts";
 import { Access } from "./access.ts";
 import {
   type AgeKey,
@@ -26,7 +33,7 @@ import {
   readCommand,
   runServiceCommand,
 } from "./command/index.ts";
-import { denAddress } from "./connection.ts";
+import { denAddress } from "./address.ts";
 import { createMachineSettings } from "./machine/settings.ts";
 import { join, Usage } from "./join.ts";
 import {
@@ -112,7 +119,8 @@ Machine
   leave                      Leave the den
   version                    Show the version of this program
 
---json gives an answer for programs.`;
+--json gives an answer for programs. "snakeden login <address>" lets this computer
+use a whole den, and "--den <address>" sends a command there.`;
 
 const store = new Store();
 const jobs = new JobStore();
@@ -468,9 +476,39 @@ const flagsOf: Record<
   },
 };
 
-async function main([command = "", ...values]: string[]): Promise<number> {
-  if (["help", "--help", "-h"].includes(command)) {
-    terminal.out(usage);
+/** What only makes sense on the machine itself. */
+const localCommands = [
+  ...["agent", "job", "trial", "join", "address", "repo", "key", "leave"],
+  ...["setup", "version", "compose", "machine"],
+];
+
+/** Whether a command is for a den, and not for the service on this machine. */
+function isForDen(args: string[]): boolean {
+  const [command = ""] = args;
+  if (localCommands.includes(command)) return false;
+  if (isOwnCommand(command) || args.includes("--den")) return true;
+  // A computer that isn't a machine of SnakeDen has no service to ask.
+  if (!existsSync(dataFolder) && !runsSnakeDen()) return true;
+  return process.getuid?.() !== 0 && new Logins().list().length > 0;
+}
+
+/** The lines about one command, or all of them. */
+function helpFor(command: string): string {
+  const lines = usage.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`  ${command} `));
+  if (!command || start < 0) return usage;
+  const next = lines.findIndex(
+    (line, i) => i > start && !line.startsWith(" ".repeat(10)),
+  );
+  return lines.slice(start, next).join("\n");
+}
+
+async function main(args: string[]): Promise<number> {
+  if (isForDen(args)) return await runCommand(args, realTerminal);
+  const [command = "", ...values] = args;
+  const wantsHelp = values.includes("--help") && command !== "compose";
+  if (wantsHelp || ["help", "--help", "-h"].includes(command)) {
+    terminal.out(helpFor(wantsHelp ? command : (values[0] ?? "")));
     return 0;
   }
   const expected: Record<string, string[]> = {
@@ -556,13 +594,14 @@ function compose([app, ...command]: string[]): Promise<number> {
   );
 }
 
+endWithReader();
 try {
-  process.exit(await main(process.argv.slice(2)));
+  await endProgram(await main(process.argv.slice(2)));
 } catch (error) {
   if (error instanceof Usage) {
     console.error(error.message);
-    process.exit(2);
+    await endProgram(2);
   }
   console.error(error instanceof AgentProblem ? error.message : error);
-  process.exit(1);
+  await endProgram(1);
 }
