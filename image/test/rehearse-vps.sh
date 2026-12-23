@@ -282,30 +282,34 @@ updates() {
   sed -i 's/pretend-notes:v1.2.0/pretend-notes:v1.1.0/' "$pc/cloud/notes/compose.yaml"; push "Take the update back"
   expected+=('after the update')
 }
+# booted: which version of the system runs.
+booted() { on bootc status --json | jq -r .status.booted.image.imageDigest; }
 system_update() {
   say "A new version of the system, installed from the den"
   published second
-  local old; old="$(on uname -r)"
+  local old update previous; old="$(booted)"
   den /api/machines/updates/check --data '{"id":"cloud"}'
   den_shows '.machines[0].system.updates.available.id != null'
-  local update; update="$(den_state | jq -r '.machines[0].system.updates.available.id')"
-  timed "Download of the new system" den_does /api/machines/updates/install "$(jq -nc --arg seen "$update" '{id: "cloud", $seen}')"
-  restart_from_den "Restart into the new system"
-  [ "$(on uname -r)" != "$old" ] || fail "The new system does not run"
+  update="$(den_state | jq -r '.machines[0].system.updates.available.id')"
+  timed "Download of the new system" den_does /api/machines/updates/download "$(jq -nc --arg seen "$update" '{id: "cloud", $seen}')"
+  den_shows '.machines[0].system.updates.available.isDownloaded'
+  restart_from_den "Restart into the new system" "$(den_state | jq -r '.machines[0].system.updates.available.id')"
+  [ "$(booted)" != "$old" ] || fail "The new system does not run"
   vm_settled; everything_works 2; notes_are "${expected[@]}"
 
   say "Back to the version before"
-  local previous; previous="$(den_state | jq -r '.machines[0].system.previous.id')"
+  den_shows '.machines[0].system.previous.id != null'
+  previous="$(den_state | jq -r '.machines[0].system.previous.id')"
   den_does /api/machines/go-back "$(jq -nc --arg seen "$previous" '{id: "cloud", $seen}')"
   restart_from_den "Restart into the version before"
-  [ "$(on uname -r)" = "$old" ] || fail "The version before does not run"
+  [ "$(booted)" = "$old" ] || fail "The version before does not run"
   vm_settled; everything_works 2; notes_are "${expected[@]}"
   published first
 }
-# restart_from_den NAME: as the button does it. The den itself runs on this machine.
+# restart_from_den NAME [UPDATE]: as the button does it. The den itself runs on this machine.
 restart_from_den() {
   local before start=$SECONDS body; before="$(boot_id)"
-  body="$(den_state | jq -c '{id: "cloud", seen: .machines[0].system.bootId, apps: [.apps[] | select(.state == "running") | .id]}')"
+  body="$(den_state | jq -c --arg update "${2:-}" '{id: "cloud", seen: .machines[0].system.bootId, apps: [.apps[] | select(.state == "running") | .id]} + if $update == "" then {} else {$update} end')"
   den /api/machines/restart --data "$body"; echo
   vm_wait_new_boot "$before" 400
   for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
