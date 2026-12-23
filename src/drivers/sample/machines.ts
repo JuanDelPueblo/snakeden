@@ -140,7 +140,7 @@ export function sampleCare(
       return {
         machineId: id,
         name,
-        command: `(curl -fsSL ${script} || wget -qO- ${script}) | sh -s -- ${den} ${key}`,
+        command: `curl -fsSL ${script} | sh -s -- ${den} ${key}`,
         expiresAt: new Date(Date.now() + 30 * minute).toISOString(),
       };
     },

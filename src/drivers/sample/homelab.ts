@@ -94,7 +94,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     systems: new Map([
       [home, homeSystem()],
       [cloud, cloudSystem()],
-      [workshop, plainSystem("2026-11-20", "sda", 120, 21)],
+      [workshop, plainSystem("2026-11-20", "sda", 120, 21, ago(28 * hour))],
       [backup, plainSystem("2026-12-18", "sda", 2000, 640)],
       [garage, garageSystem()],
     ]),
@@ -290,6 +290,7 @@ function plainSystem(
   disk: string,
   size: number,
   used: number,
+  checkedAt = ago(2 * hour),
 ): SampleSystem {
   return {
     version: versionOf(date),
@@ -316,7 +317,7 @@ function plainSystem(
           usage: { usedBytes: used * GB, totalBytes: size * GB },
         },
       ],
-      updates: { checkedAt: ago(2 * hour) },
+      updates: { checkedAt },
     },
   };
 }
@@ -332,7 +333,7 @@ function cloudSystem(): SampleSystem {
         source: `sample-system:${cloud}`,
         level: "warning",
         title: "Cloud server needs a restart",
-        text: "Its new version only starts with that.",
+        text: "Its update only takes effect after that.",
         since: ago(8 * day),
       },
     ],
@@ -907,14 +908,6 @@ function storageAlerts(): Alert[] {
       title: "Disk nvme1n1 in pool fast has failed",
       text: "Replace the disk.",
       since: ago(5 * hour),
-    },
-    {
-      id: `${source}/update`,
-      machineId: home,
-      source,
-      level: "info",
-      title: "A system update is ready for Home server",
-      since: ago(4 * day),
     },
   ];
 }

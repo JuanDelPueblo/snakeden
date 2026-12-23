@@ -57,8 +57,6 @@ export class Link {
   report: Report | undefined;
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
-  /** The machine has confirmed that nothing of SnakeDen is left on it. */
-  hasLeft = false;
   /** Aborted when the machine was removed. */
   readonly gone: AbortSignal;
   private readonly ending = new AbortController();
@@ -109,7 +107,6 @@ export class Link {
     if (before) this.detach(before);
     before?.close();
     this.line = line;
-    this.hasLeft = false;
     if (run) this.hearRun(run);
   }
 

@@ -51,7 +51,7 @@ test("nothing answers until the first machine is invited", async () => {
 
   const { command, denKey, key } = await invited(den);
   expect(command).toBe(
-    `(curl -fsSL https://den.example.com/agent/install.sh || wget -qO- https://den.example.com/agent/install.sh) | sh -s -- https://den.example.com ${key}.${denKey}`,
+    `curl -fsSL https://den.example.com/agent/install.sh | sh -s -- https://den.example.com ${key}.${denKey}`,
   );
   expect(statSync(join(den.folder, "den-key.json")).mode & 0o777).toBe(0o600);
   const script = await get("/agent/install.sh");

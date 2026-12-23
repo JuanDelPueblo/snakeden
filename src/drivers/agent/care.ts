@@ -428,7 +428,7 @@ export function agentCare(options: CareOptions): {
       return {
         machineId,
         name,
-        command: `(curl -fsSL ${script} || wget -qO- ${script}) | sh -s -- ${origin} ${key}.${publicKey}`,
+        command: `curl -fsSL ${script} | sh -s -- ${origin} ${key}.${publicKey}`,
         expiresAt: new Date(expiresAt).toISOString(),
       };
     },
@@ -577,7 +577,7 @@ export function agentCare(options: CareOptions): {
       leaving.add(id);
       try {
         const link = kept.get(id)?.link;
-        // One without a link was locked out, and nobody knows what is left on it.
+        // One without a link has no key anymore, and nobody knows what is left on it.
         const hasLeft = link ? await leave(link, progress) : false;
         progress.step(
           hasLeft
@@ -624,7 +624,6 @@ export function agentCare(options: CareOptions): {
 
   /** Whether the machine has confirmed that it's clean. Nothing that it answers can keep it in the list. */
   async function leave(link: Link, progress: Progress): Promise<boolean> {
-    if (link.hasLeft) return true;
     // Nobody knows which of two copies would leave.
     if (!link.isReady || link.isCopied) return false;
     progress.step(`Asking ${link.name} to remove SnakeDen's program`);
@@ -633,7 +632,6 @@ export function agentCare(options: CareOptions): {
         { kind: "leave" },
         { limitMs: pace.leaveMs, late: "", awayMs: pace.graceMs },
       ).done;
-      link.hasLeft = true;
       return true;
     } catch (error) {
       if (!(error instanceof Problem)) throw error;

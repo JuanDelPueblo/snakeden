@@ -129,7 +129,7 @@ export function alertsOf(
         key: "restart",
         level: "warning",
         title: `${name} needs a restart`,
-        text: "Its new version only starts with that.",
+        text: "Its update only takes effect after that.",
         since,
       });
     }
