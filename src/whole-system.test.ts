@@ -195,6 +195,44 @@ test("a den that restarts in the middle of an update sees its end", async () => 
   expect(versionOf(await appNow())).toBe("2.1.0");
 }, 30_000);
 
+test("a den that restarts in the middle of new settings sees their end too", async () => {
+  const url = `/api/apps/settings?id=${wikiId}`;
+  const { files } = await system.get<AppSettings>(url);
+  const { file, version, text } = files.find(({ path }) =>
+    path.endsWith("compose.yaml"),
+  )!;
+  const goOn = system.holdDocker();
+  // As when the den changes its own settings, which ends it.
+  const id = await system.begin("/api/apps/settings", {
+    id: wikiId,
+    files: [
+      {
+        ...{ file, seen: version },
+        text: text.replace("homepage.name", "note: new\n      homepage.name"),
+      },
+    ],
+  });
+  await system.until(
+    ({ operations }) =>
+      operations
+        .find((one) => one.id === id)
+        ?.steps.some(({ title }) => title === "Starting the app"),
+    "the start of the app",
+  );
+  await system.stopDen();
+  await system.startDen();
+  goOn();
+  const end = await system.endOf(id);
+  expect(end.problem).toBeUndefined();
+  expect(end.status).toBe("succeeded");
+  await system.until((state) => {
+    const app = system.app("wiki")(state);
+    return (
+      app && !app.otherChanges && !app.updates?.some(({ settings }) => settings)
+    );
+  }, "an app without anything left to install");
+}, 30_000);
+
 test("an agent that is killed in the middle of an update takes it back and says so", async () => {
   system.publish("wiki:2.2.0");
   const request = await update("2.2.0");
