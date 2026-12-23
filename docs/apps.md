@@ -2,7 +2,7 @@
 
 Each app is a Compose project from its folder in [the config repo](config-repo.md). The agent installs it, updates it, takes it back when it doesn't work, and tells how it is. This page explains how it does that, what it refuses, and why it was built this way. The code is in `src/agent/apps`, and `src/agent/docker` is the only folder that talks to Docker.
 
-The agent has only fixed operations: deploy, start, stop, restart, remove, undo, restore data, run a job, and read logs. A request names an app, and for a deploy also a commit. It never holds a command, a path or a file.
+The agent has only fixed operations: deploy, start, stop, restart, remove, undo, restore data, run and stop a job, and read logs. A request names an app, and for a deploy also a commit. It never holds a command, a path or a file.
 
 ## Folders
 
@@ -19,6 +19,7 @@ Everything is in `/var/lib/snakeden`, which only root can open.
 | `traefik/<app>.yaml`   | The addresses of the app. Traefik watches this folder.                                            |
 | `state/<app>.json`     | What is deployed, a change that isn't over, versions that failed, and the last 30 results         |
 | `logs/<app>`           | What containers said before they were removed                                                     |
+| `builds`               | The code of projects whose images are built here, and the settings of the builder                 |
 | `removed/<app>-<id>`   | The data of a removed app                                                                         |
 
 On btrfs, each folder in `apps` and `cache` is a subvolume, so a copy of it takes a moment and no space. On other file systems the agent copies every file. That is enough for development.
@@ -34,8 +35,9 @@ The first part changes nothing. The app still runs, and any problem ends the dep
 3. Write the files next to the ones in use, and decrypt the secrets with the key of the machine.
 4. Let Compose read its file with all variables, and check the result once more.
 5. Make sure that no other container has the same name or port.
-6. Sign in to the registries in `machine.toml` that the images need, and download the images.
-7. Make sure that the disks in `needs` are there.
+6. Build the images that begin with `local/`, unless they are there.
+7. Sign in to the registries in `machine.toml` that the images need, and download the images.
+8. Make sure that the disks in `needs` are there.
 
 The second part is the change:
 
@@ -86,7 +88,16 @@ When the app isn't on the machine, it's deployed with this data. Data that was i
 
 ## Jobs
 
-A job runs in a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log.
+A job runs in a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log, without the values of `secrets.env`.
+
+A [build](automations.md#build-an-image-on-the-machine) is a job too. `src/agent/apps/builds.ts` gets the code, and `src/agent/docker/builder.ts` runs BuildKit in a container with limits:
+
+1. `git ls-remote` tells the newest commit of the branch, or the highest tag. That is all that a look every 15 minutes costs. The result is written down when a build begins, so one that fails isn't repeated until there is something newer.
+2. The agent fetches only that branch or the tags into `builds/<app>.<build>.git`, and writes the files of the commit into an empty folder. A context or a Dockerfile that is a link to somewhere else is refused, because the file would end up in the image.
+3. BuildKit builds the image and gives it to Docker. Its container stops after that.
+4. The report names the newest version of each build. The den compares it with the images in `compose.yaml` and shows a newer one as an update.
+
+The tag of the image is the tag in Git. For a branch, it's the date and the first twelve characters of the commit, such as `20261223-0a1b2c3d4e5f`. A deploy, an undo and a start build an image again when it's missing, from the commit that its tag names. This commit has to be on the branch: GitHub also shows the commits of forks under the address of a project.
 
 ## Undo
 
