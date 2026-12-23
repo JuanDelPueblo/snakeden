@@ -54,6 +54,7 @@ type Remembered = Memory["disks"][number];
  */
 export class DiskTests {
   private readonly path: string;
+  private written = "";
   private late: NonNullable<OwnState["untestedDisks"]> = [];
 
   constructor(private readonly options: DiskTestsOptions) {
@@ -135,10 +136,11 @@ export class DiskTests {
         break;
       }
     }
-    writeSafely(
-      this.path,
-      JSON.stringify({ disks: [...memory.values()] } satisfies Memory),
-    );
+    const json = JSON.stringify({
+      disks: [...memory.values()],
+    } satisfies Memory);
+    if (json !== this.written) writeSafely(this.path, json);
+    this.written = json;
 
     const before = JSON.stringify(this.late);
     this.late = able.flatMap((disk) => {
