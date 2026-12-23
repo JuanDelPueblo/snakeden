@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { navigate } from "wouter/use-browser-location";
 
 /** The pages inside of a backup differ only in what follows the address. Everywhere else, that is a detail. */
@@ -46,6 +46,52 @@ export function goBackTo(page: string): boolean {
   if (location.search !== "" && !isInBackup()) return false;
   history.back();
   return true;
+}
+
+function placeInAddress(): string {
+  try {
+    return decodeURIComponent(location.hash.slice(1));
+  } catch {
+    // Somebody has changed it by hand.
+    return "";
+  }
+}
+
+/**
+ * The place on the page that the address names after "#", scrolled into view as soon as `isReady` says that
+ * it exists. A link to another place on the same page moves the focus there too, and gives a new `visit`, so
+ * that the place can open once more.
+ */
+export function usePlace(isReady: boolean): { id: string; visit: number } {
+  const [place, setPlace] = useState(() => ({
+    id: placeInAddress(),
+    visit: 0,
+  }));
+  useEffect(() => {
+    const onLink = () =>
+      setPlace(({ visit }) => ({ id: placeInAddress(), visit: visit + 1 }));
+    // The first leads to another page, which can be of the same kind, and the second stays on this one.
+    addEventListener("pushState", onLink);
+    addEventListener("replaceState", onLink);
+    return () => {
+      removeEventListener("pushState", onLink);
+      removeEventListener("replaceState", onLink);
+    };
+  }, []);
+  useEffect(() => {
+    const { id, visit } = place;
+    if (!isReady || !id) return;
+    // The browser itself finds the old place again after Back.
+    if (visit === 0 && wentBack) return;
+    const found = document.getElementById(id);
+    if (!found) return;
+    found.scrollIntoView();
+    // After a navigation, the heading of the page has the focus.
+    if (visit === 0) return;
+    found.tabIndex = -1;
+    found.focus({ preventScroll: true });
+  }, [isReady, place]);
+  return place;
 }
 
 /** What TypeScript doesn't know yet. Chromium hands it the Back button of a phone. */

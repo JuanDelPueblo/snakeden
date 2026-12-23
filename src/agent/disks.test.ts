@@ -53,7 +53,7 @@ test("a disk that is reachable over two cables is listed once", () => {
   expect(translateBlocks({ blockdevices: twice })).toHaveLength(1);
 });
 
-const soon = "It says that it will fail soon.";
+const soon = "The disk says that it will fail soon.";
 const conditions: [string, string, string | undefined][] = [
   ["ata-hdd.out", "healthy", undefined],
   ["ata-ssd.out", "healthy", undefined],
@@ -62,17 +62,17 @@ const conditions: [string, string, string | undefined][] = [
   ["ata-testing.out", "healthy", undefined],
   ["ata-broken.out", "failing", soon],
   // The disk says that it's fine.
-  ["ata-failing-sectors.out", "failing", "It has 1640 damaged sectors."],
+  ["ata-failing-sectors.out", "failing", "1640 damaged sectors."],
   ["nvme.out", "healthy", undefined],
   [
     "nvme-backup-failed.out",
     "failing",
-    "It can lose data when the power goes out.",
+    "The disk can lose data when the power goes out.",
   ],
   [
     "by-hand/nvme-failing.json",
     "failing",
-    "It can only be read now. Nothing can be saved on it.",
+    "The disk can only be read now. Nothing can be saved on it.",
   ],
   ["by-hand/sas-failing.json", "failing", soon],
   ["sas.out", "healthy", undefined],
@@ -100,7 +100,7 @@ test("a few damaged sectors, heat and strange numbers don't make a disk failing"
     return translateSmart(reply);
   };
   expect(withRaw(197, 4).condition).toBe("healthy");
-  expect(withRaw(197, 5).problem).toBe("It has 5 damaged sectors.");
+  expect(withRaw(197, 5).problem).toBe("5 damaged sectors.");
   expect(withRaw(197, 0x0001_0000_0002).condition).toBe("healthy");
   expect(withRaw(194, 30, "now").condition).toBe("healthy");
   expect(withRaw(5, 30, "past").condition).toBe("healthy");
@@ -115,7 +115,7 @@ test("a few damaged sectors, heat and strange numbers don't make a disk failing"
 test("the last test that came to an end decides, not one that was cancelled", () => {
   const reply = smart("ata-failing-sectors.out");
   for (const row of reply.ata_smart_attributes!.table!) row.raw = { value: 0 };
-  const problem = "Its last self-test found an error.";
+  const problem = "The last self-test found an error.";
   expect(translateSmart(reply).problem).toBe(problem);
   const { table } = reply.ata_smart_self_test_log!.standard!;
   table!.unshift({ type: { value: 1 }, status: { value: 25 } });

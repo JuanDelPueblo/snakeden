@@ -506,7 +506,7 @@ test("a version on hold leaves an app its own update", async () => {
 });
 
 test("nobody installs other changes in Git without having seen them", async () => {
-  const id = "home-server/nextcloud";
+  const id = "home-server/grafana";
   const find = ({ apps = [] }: Partial<DenState>) =>
     apps.find((app) => app.id === id);
   const app = find(await until((state) => Boolean(find(state)?.otherChanges)))!;
@@ -517,7 +517,7 @@ test("nobody installs other changes in Git without having seen them", async () =
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       problem:
-        "Git has other changes for Nextcloud by now. Look at them and try again.",
+        "Git has other changes for Grafana by now. Look at them and try again.",
     });
   }
   const seen = { ...action, otherChanges: app.otherChanges!.id };

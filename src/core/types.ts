@@ -252,6 +252,8 @@ export type App = {
   earlier?: EarlierState[];
   /** Whether it can be taken off its machine here. */
   canRemove?: true;
+  /** Set when its machine can take over changes of its automations. The time zone is that of schedules. */
+  automations?: { timeZone: string };
 };
 
 /** An app as it was right before it changed. */
@@ -556,11 +558,26 @@ export type Alert = {
   isAboutBackups?: true;
   source: ConnectionId;
   level: Level;
+  /** Everything that somebody has to know, in one short line. Lists and notifications have nothing else. */
   title: string;
+  /**
+   * More about it, for the page that it leads to and for the command line. Leave it out where that page shows
+   * it already, and for advice that everybody knows.
+   */
   text?: string;
+  /** What to say when it's over, where "Resolved: " in front of the title would sound wrong. */
+  endTitle?: string;
+  /**
+   * The card on the page of the machine that it leads to, also when it's about an app. Without one, an alert
+   * about nothing else leads to "system".
+   */
+  part?: MachinePart;
   /** ISO date */
   since: string;
 };
+
+export type MachinePart =
+  "system" | "updates" | "ups" | "in-use" | "dns" | "home-den";
 
 /** The code of a project, and what counts as new there: a commit on a branch, or a tag. */
 export type Project = { repo: string; ref: string };
@@ -585,6 +602,10 @@ export type Automation = {
     /** The version that was built last. */
     newest?: string;
   };
+  /** Since when it's there. A run from before belongs to another one with the same name. */
+  since?: string;
+  /** Somebody has turned it off, so it only runs when somebody asks. */
+  isOff?: true;
   /** Why nobody can tell whether there is something new. */
   problem?: string;
   /** Set when a run can be stopped, and when it leaves a log. */

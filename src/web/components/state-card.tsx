@@ -6,6 +6,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 
 /** How an app, a VM or the system of a machine is, what can be done with it, what is being done, and a few facts. */
 export function StateCard({
+  id,
   title = "State",
   description,
   state,
@@ -14,6 +15,8 @@ export function StateCard({
   operation,
   facts,
 }: {
+  /** What an address ends with to lead here. */
+  id?: string;
   title?: string;
   description?: ReactNode;
   /** One or more `StateBadge`. */
@@ -28,7 +31,7 @@ export function StateCard({
   facts: ReactNode;
 }) {
   return (
-    <SectionCard title={title} description={description}>
+    <SectionCard id={id} title={title} description={description}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

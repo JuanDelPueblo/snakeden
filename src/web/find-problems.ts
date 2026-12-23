@@ -13,6 +13,8 @@ import { lastResult } from "@/web/last-result.ts";
 import {
   appPath,
   backupsPath,
+  diskPath,
+  machinePartPath,
   machinePath,
   poolPath,
   targetPath,
@@ -23,9 +25,9 @@ import {
 export type FoundProblem = {
   id: string;
   level: Level;
-  /** Enough to know what is wrong, because most lists show nothing else. */
+  /** Enough to know what is wrong, because lists show nothing else. */
   title: string;
-  /** What the title leaves out, such as the reason or what to do. */
+  /** What the title leaves out. The page behind the link shows it too. Only the command line uses this one. */
   text?: string;
   /** ISO date */
   since?: string;
@@ -102,16 +104,16 @@ export function findProblems({
       text: problem,
       since: answeredAt,
       machineId,
-      href: machineId ? machinePath(machineId) : "/settings",
+      href: machineId ? machinePartPath(machineId, "system") : "/settings",
     });
   }
 
-  const home = dens?.role === "main" ? dens.home : undefined;
+  const { home, ownMachine } = dens?.role === "main" ? dens : {};
   if (home?.addAgain === "login-changed") {
     found.push({
       ...{ id: "home den", level: "warning", ...lostHome },
       machineId: home.machineId,
-      href: machinePath(home.machineId),
+      href: machinePartPath(home.machineId, "home-den"),
     });
   }
 
@@ -119,8 +121,8 @@ export function findProblems({
     found.push({
       id: "full disk",
       level: "critical",
-      ...fullDisk,
-      href: "/activity",
+      title: fullDisk.title,
+      href: ownMachine ? machinePartPath(ownMachine, "in-use") : "/settings",
     });
   }
 
@@ -134,6 +136,7 @@ export function findProblems({
     const app = apps.find((one) => one.id === alert.appId);
     const pool = pools.find((one) => one.id === alert.poolId);
     const vm = vms.find((one) => one.id === alert.vmId);
+    const machine = machines.find((one) => one.id === machineId);
     const subject = app?.id ?? pool?.id;
     if (subject) {
       if (covered.has(subject)) continue;
@@ -146,19 +149,22 @@ export function findProblems({
       text,
       since,
       machineId,
-      href: app
-        ? appPath(app.id)
-        : pool
-          ? poolPath(pool.id)
-          : vm
-            ? vmPath(vm.id)
-            : alert.isAboutBackups
-              ? backupsPath
-              : alert.isAboutStorage && !alert.diskId
-                ? "/storage"
-                : machineId && machines.some((one) => one.id === machineId)
-                  ? machinePath(machineId)
-                  : "/activity",
+      href:
+        app && !(machine && alert.part)
+          ? appPath(app.id)
+          : pool
+            ? poolPath(pool.id)
+            : vm
+              ? vmPath(vm.id)
+              : alert.isAboutBackups
+                ? backupsPath
+                : alert.isAboutStorage && !alert.diskId
+                  ? "/storage"
+                  : machine
+                    ? alert.diskId
+                      ? diskPath(machine.id, alert.diskId)
+                      : machinePartPath(machine.id, alert.part ?? "system")
+                    : "/settings",
     });
   }
   for (const app of apps) {

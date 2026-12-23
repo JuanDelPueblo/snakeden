@@ -52,3 +52,46 @@ test("runs what is due once, and again when it couldn't start", async () => {
   expect(await go(-24 * 60)).toBe(0);
   expect(await go(10)).toBe(1);
 });
+
+test("one that is off never runs by itself, also when it was about to", async () => {
+  let now = Date.UTC(2026, 0, 1, 12, 5);
+  const runs: string[] = [];
+  const schedules = new Schedules(
+    async (_, job) => runs.push(job) > 9,
+    () => now,
+  );
+  const off = app();
+  for (const job of off.about.jobs) job.isOff = true;
+  now += 5 * minute;
+  await schedules.run([app()]);
+  expect(runs.splice(0)).toEqual(["often"]);
+  schedules.add("wiki", "never");
+  now += 10 * minute;
+  await schedules.run([off]);
+  expect(runs).toEqual([]);
+  expect(schedules.next([off])).toEqual([]);
+});
+
+test("a time that comes twice or never in a night runs once", async () => {
+  const program = `
+    import { Schedules } from "${import.meta.dir}/schedules.ts";
+    const jobs = [{ name: "a", service: "a", schedule: "30 2 * * *" }];
+    const apps = [{ id: "wiki", about: { jobs }, deployed: {} }];
+    let now;
+    for (const day of ["2027-03-27T22:00Z", "2027-10-30T22:00Z"]) {
+      now = Date.parse(day);
+      const schedules = new Schedules(
+        async () => { console.log(new Date(now).toISOString()); return true; },
+        () => now,
+      );
+      for (let i = 0; i < 12 * 60; i++) { now += 60_000; await schedules.run(apps); }
+    }`;
+  const { stdout } = Bun.spawnSync(["bun", "-e", program], {
+    env: { ...process.env, TZ: "Europe/Zurich" },
+  });
+  expect(stdout.toString().trim().split("\n")).toEqual([
+    // The clocks go from 02:00 to 03:00, so this is 03:30.
+    "2027-03-28T01:30:00.000Z",
+    "2027-10-31T00:30:00.000Z",
+  ]);
+});

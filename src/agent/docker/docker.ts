@@ -2,6 +2,7 @@ import type { Run } from "../run.ts";
 import { Builder, buildkitDigest } from "./builder.ts";
 import { Compose } from "./compose.ts";
 import { EngineApi } from "./engine-api.ts";
+import { Exec } from "./exec.ts";
 import { LogReader } from "./log-stream.ts";
 import {
   type BuildOptions,
@@ -9,6 +10,7 @@ import {
   type ContainerName,
   type Docker,
   DockerError,
+  type ExecOptions,
   type Image,
   type LogLine,
   type LogOptions,
@@ -36,6 +38,7 @@ export function connectDocker(options: {
     new EngineApi(options.socket),
     new Compose({ ...options, path }),
     new Builder({ ...options, path }),
+    new Exec({ ...options, path }),
   );
 }
 
@@ -43,11 +46,18 @@ class RealDocker implements Docker {
   private readonly api: EngineApi;
   private readonly compose: Compose;
   private readonly builder: Builder;
+  private readonly program: Exec;
 
-  constructor(api: EngineApi, compose: Compose, builder: Builder) {
+  constructor(
+    api: EngineApi,
+    compose: Compose,
+    builder: Builder,
+    program: Exec,
+  ) {
     this.api = api;
     this.compose = compose;
     this.builder = builder;
+    this.program = program;
   }
 
   async containers(project?: string): Promise<Container[]> {
@@ -376,6 +386,17 @@ class RealDocker implements Docker {
         }
       }
     }
+  }
+
+  exec(
+    container: Container,
+    options: ExecOptions,
+  ): Promise<number | undefined> {
+    return this.program.run(container.id, options);
+  }
+
+  endExec(id: string): Promise<boolean> {
+    return this.program.end(id);
   }
 
   private async removeContainer(id: string): Promise<void> {

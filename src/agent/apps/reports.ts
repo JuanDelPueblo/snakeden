@@ -270,6 +270,7 @@ export class Reports {
       }),
       ...(deployed && this.newerOf(imagesInGit(deployed, compared?.images))),
       ...(deployed && jobProblems.length > 0 && { jobProblems }),
+      ...(deployed && state.jobsSince && { jobsSince: state.jobsSince }),
     };
   }
 

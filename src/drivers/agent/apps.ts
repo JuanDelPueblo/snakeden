@@ -55,7 +55,9 @@ export function describeApps(
 ): Pick<DriverUpdate, "apps" | "appFiles" | "automations" | "configSources"> {
   const { apps } = state;
   return {
-    apps: apps.map((app) => describeApp(place, app, usage.get(app.id))),
+    apps: apps.map((app) =>
+      describeApp(place, app, usage.get(app.id), state.automations),
+    ),
     appFiles: place.repo
       ? apps.flatMap((app) => describeFiles(place, app) ?? [])
       : [],
@@ -82,6 +84,7 @@ function describeApp(
   place: Place,
   app: ReportedApp,
   usage: AppNeeds | undefined,
+  automations: AppsState["automations"],
 ): App {
   const { about, deployed, changes, data, snapshots, services } = app;
   // Automations have a page of their own, and what has done its work isn't meant to run.
@@ -141,6 +144,7 @@ function describeApp(
       })),
     }),
     ...(isInstalled && !mustRun && { canRemove: true }),
+    ...(isInstalled && automations && { automations }),
   };
 }
 
@@ -350,18 +354,20 @@ function changesOnlyVersions({
 
 function automationsOf(
   place: Place,
-  { id, about, deployed, history, built, jobProblems }: ReportedApp,
+  { id, about, deployed, history, ...app }: ReportedApp,
   { nextRuns }: AppsState,
   jobs: Job[],
 ): Automation[] {
   if (!deployed) return [];
-  return about.jobs.map(({ name, service, schedule, source, builds }) => {
+  return about.jobs.map((job) => {
+    const { name, service, schedule, source, builds, isOff } = job;
     const isOwn = (one: { app?: string; job?: string }) =>
       one.app === id && one.job === service;
     const last = history.find((one) => one.action === "job" && isOwn(one));
     const nextRunAt = nextRuns.find(isOwn)?.at;
-    const newest = built?.find(({ image }) => image === builds?.image)?.tag;
-    const problem = jobProblems?.find((one) => one.job === service)?.text;
+    const since = app.jobsSince?.find((one) => one.job === service)?.at;
+    const newest = app.built?.find(({ image }) => image === builds?.image)?.tag;
+    const problem = app.jobProblems?.find((one) => one.job === service)?.text;
     return {
       id: `${place.machine.id}/${id}/${service}`,
       ...{ name: `${name} in ${about.name}`, shortName: name },
@@ -373,7 +379,10 @@ function automationsOf(
           ...(newest && { newest }),
         },
       }),
-      ...(problem && { problem }),
+      ...(since && { since }),
+      ...(isOff && { isOff }),
+      // Nobody looks there while it's off.
+      ...(problem && !isOff && { problem }),
       running: jobs.some(
         (one) =>
           one.status === "running" && one.kind === "run-job" && isOwn(one),

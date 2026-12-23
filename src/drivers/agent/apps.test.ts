@@ -113,10 +113,24 @@ test("alerts name what is wrong, and leave out what somebody wanted", () => {
   expect(about(app({ state: "stopped", problem }))).toEqual([
     "Wiki can't start, because /mnt/tank isn't there",
   ]);
+  expect(
+    find(reportOf(), [], false, [app({ state: "stopped", problem })])[0]?.text,
+  ).toBe(problem);
+  // Why it's down or stuck is on its page.
+  const why = "One of its programs has ended.";
+  expect(about(app({ state: "stopped", problem: why }))).toEqual([
+    "Wiki is down",
+  ]);
+  expect(find(reportOf(), [], false, [app({ problem: why })])).toMatchObject([
+    {
+      ...{ title: "The last change of Wiki didn't finish", text: why },
+      appId: "home/wiki",
+    },
+  ]);
   const docker = "Docker doesn't answer on this machine.";
   const silent = app({ state: "unknown", problem: docker });
   expect(about(silent, { ...silent, id: "other" })).toEqual([
-    "Docker doesn't run on Home",
+    "Docker isn't running on Home",
   ]);
 });
 
@@ -129,6 +143,12 @@ test.each([
   ["0 3 * * 1-5", "On weekdays at 03:00"],
   ["0 3 * * SUN", "Every Sunday at 03:00"],
   ["0 3 * * 6-0", "On weekends at 03:00"],
+  ["0 4 * * 0-7", "Every day at 04:00"],
+  ["0 4 * * 1-7", "Every day at 04:00"],
+  ["0 4 * * 7,0", "Every Sunday at 04:00"],
+  ["*/45 * * * *", "On its own schedule (*/45 * * * *)"],
+  ["*/90 * * * *", "On its own schedule (*/90 * * * *)"],
+  ["0 */5 * * *", "On its own schedule (0 */5 * * *)"],
   ["0 3 1 * *", "Every month on day 1 at 03:00"],
   ["0 3 1 1 *", "On its own schedule (0 3 1 1 *)"],
   ["0 3 * * nonsense", "On its own schedule (0 3 * * nonsense)"],
@@ -222,4 +242,31 @@ test("a version that is unclear is offered next to the others, and none for an a
   ]);
   const [gone] = describe(app({ newer, goneFromGit: true })).appFiles!;
   expect(gone!.found).toBeUndefined();
+});
+
+test("only a machine that knows how gets changes of automations", () => {
+  const one = app({
+    about: {
+      ...app().about,
+      jobs: [
+        {
+          ...{ name: "Scan", service: "run.scan", schedule: "0 4 * * *" },
+          isOff: true,
+        },
+      ],
+    },
+    jobProblems: [{ job: "run.scan", text: "Nobody looks there now" }],
+  });
+  expect(describe(one).apps![0]!.automations).toBeUndefined();
+  const automations = { timeZone: "Europe/Zurich" };
+  const { apps, automations: found } = describe(one, { automations });
+  expect(apps![0]!.automations).toEqual(automations);
+  expect(found).toMatchObject([
+    { id: "home/wiki/run.scan", isOff: true, schedule: "Every day at 04:00" },
+  ]);
+  expect(found![0]!.problem).toBeUndefined();
+  const { deployed: _, ...notThere } = one;
+  expect(describe(notThere, { automations }).apps![0]!.automations).toBe(
+    undefined,
+  );
 });
