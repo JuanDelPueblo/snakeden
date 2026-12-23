@@ -16,8 +16,10 @@ import { readSettings } from "./core/settings.ts";
 import type { App, DenState, LogLine, Operation } from "./core/types.ts";
 import { machineCare } from "./drivers/agent/index.ts";
 import { FakeBootc, type FakeVersion } from "./agent/fake-bootc.ts";
+import { FakeRegistry } from "./core/fake-registry.ts";
 import { fakeGithub, token } from "./drivers/github/fake-github.ts";
 import { githubDriver } from "./drivers/github/index.ts";
+import type { Pace } from "./drivers/agent/pace.ts";
 import { start } from "./start.ts";
 
 export const machineId = "home-server";
@@ -32,12 +34,15 @@ export async function wholeSystem(
     environment = {},
     describeImage = async (image) => ({ image, volumes: [], ports: [] }),
     patienceMs = 15_000,
+    pace,
     isPushService,
   }: {
     environment?: Record<string, string>;
     describeImage?: DescribeImage;
     /** How long to wait for anything. Shorter than the limit of a test, so that it can say what is missing. */
     patienceMs?: number;
+    /** How long the den waits for its machines. */
+    pace?: Partial<Pace>;
     isPushService?: (endpoint: string) => boolean;
   } = {},
 ) {
@@ -46,6 +51,9 @@ export async function wholeSystem(
   const github = await fakeGithub(repo, files, async (path) => {
     repoFolder = path;
   });
+  const registry = new FakeRegistry();
+  const registries = registry.serve();
+  const behaviours = new Map<string, string>();
   const free = Bun.serve({ port: 0, fetch: () => new Response() });
   const { port } = free;
   await free.stop(true);
@@ -81,13 +89,14 @@ export async function wholeSystem(
               ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
               // Everything here happens much more often.
               mostMessages: 2000,
+              ...pace,
             },
           },
         ),
         drivers: [
           githubDriver(
             {
-              ...{ repo, token, bot: "renovate[bot]" },
+              ...{ repo, token },
               ...{ database, api: github.api },
             },
             ...([5, 500] as const),
@@ -197,7 +206,10 @@ export async function wholeSystem(
       {
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, ...environment },
+        env: {
+          ...{ ...process.env, REGISTRY_AT: registries.url },
+          ...environment,
+        },
       },
     );
     for (const stream of [child.stdout, child.stderr]) {
@@ -230,6 +242,17 @@ export async function wholeSystem(
   const system = {
     origin,
     github,
+    registry,
+    /** Puts a new version into its registry. "crashes", for example, is what `FakeDocker` then does with it. */
+    publish(image: string, behaviour?: "crashes" | "sick"): string {
+      if (behaviour) {
+        behaviours.set(image, `-${behaviour}`);
+        const file = join(agentFolder, "behaviours.json");
+        writeFileSync(file, JSON.stringify([...behaviours]));
+      }
+      // As most projects do it, so that people know which one to use.
+      return registry.publish(image, { also: ["latest"] });
+    },
     folder,
     agentFolder,
     /** Where the config repo is, for another machine. */
@@ -290,6 +313,18 @@ export async function wholeSystem(
       writeFileSync(file, "");
       return () => rmSync(file, { force: true });
     },
+    /** Until then, the machine may not have heard of a change that somebody has begun. */
+    async untilJobRuns(): Promise<void> {
+      const end = Date.now() + patienceMs;
+      const isRunning = () =>
+        textsIn(join(agentFolder, "jobs")).some((text) =>
+          /"status": ?"running"/.test(text),
+        );
+      while (!isRunning()) {
+        if (Date.now() > end) throw notInTime("the start of the change");
+        await Bun.sleep(5);
+      }
+    },
     /** Changes the pretend pool, network and UPS of the machine. */
     pretend(state: { ups?: string; hasPool?: boolean; isDenThere?: boolean }) {
       writeFileSync(join(agentFolder, "pretend.json"), JSON.stringify(state));
@@ -325,7 +360,7 @@ export async function wholeSystem(
             !problem && changes.some(({ to }) => to === version),
         );
         return next && { one: one!, next };
-      }, `the proposal of ${version}`);
+      }, `version ${version}`);
       const { id, commit } = found.next;
       return {
         ...{ id: found.one.id, action: "update", update: { id, commit } },
@@ -355,6 +390,7 @@ export async function wholeSystem(
       agent?.kill("SIGKILL");
       await den.stop();
       await github.stop();
+      await registries.stop();
       rmSync(folder, { recursive: true, force: true });
     },
   };
@@ -366,9 +402,15 @@ function textsIn(folder: string): string[] {
   if (!existsSync(folder)) return [];
   return readdirSync(folder, { withFileTypes: true })
     .filter((entry) => entry.isFile())
-    .map(({ name }) => {
+    .flatMap(({ name }) => {
       const file = join(folder, name);
-      return `${file}: ${readFileSync(file, "utf8")}`;
+      try {
+        return `${file}: ${readFileSync(file, "utf8")}`;
+      } catch (error) {
+        // The agent writes a new file next to the old one and then renames it.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
     });
 }
 

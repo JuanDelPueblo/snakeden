@@ -3,4 +3,5 @@
 .git
 .private-terms
 dist
+dist-demo
 node_modules

@@ -56,22 +56,35 @@ export type AppFiles = {
   runs?: string;
   /** The image of each service as it is installed, also of those that `App.services` leaves out. */
   images?: Record<string, string>;
-  /** What its machine has built, and Git doesn't name yet. */
-  built?: BuiltVersion[];
+  /** Versions that its machine has found or built, and Git doesn't name yet. */
+  found?: FoundVersion[];
 };
 
-/** A version whose image is on the machine of the app already. */
-export type BuiltVersion = {
+/** A version that comes after the one in Git. Its image is in a registry, or on the machine of the app. */
+export type FoundVersion = {
   /** The folder of the app, for the history of Git. */
   app: string;
   /** The Compose file, as `gitFile` writes it. */
   file: string;
-  /** Where to look at its code. */
+  /** Where to look at it. */
   url: string;
-  commit: string;
+  /** Of the code, where that is known. */
+  commit?: string;
   major: boolean;
-  /** Full images. */
-  images: { service: string; before: string; image: string }[];
+  /** Its name doesn't tell how large the step is. */
+  unsure?: true;
+  /** Both as in `AppUpdate`. */
+  why?: string[];
+  highest?: string[];
+  /** Full images. `source` is the repo that an image says it comes from. */
+  images: {
+    service: string;
+    before: string;
+    image: string;
+    source?: string;
+    /** The versions behind a tag such as "latest". */
+    names?: { from: string; to: string };
+  }[];
 };
 
 /**
@@ -224,6 +237,8 @@ export interface AppsDriver extends Driver {
   stopAutomation?(automationId: string): Promise<void>;
   /** What the run of now has said until here, or else the last one. */
   automationLog?(automationId: string): Promise<LogLine[]>;
+  /** Asks the registries for new versions of all its apps. The result arrives through `Report`. */
+  findVersions?(): Promise<void>;
   /** Asks Git for news. The result arrives through `Report`. */
   checkConfig(sourceId: string): Promise<void>;
   /**
@@ -254,6 +269,8 @@ export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
   };
   /** Called when the app runs it. */
   arrived: () => void;
+  /** The app itself stays as it is, so one that is stopped isn't started for it. */
+  leavesStopped?: true;
   /**
    * Called when the machine has tried this version, and the one before runs again. It puts that one back
    * into Git, or throws a `Problem` when somebody has changed the same lines.
@@ -298,10 +315,10 @@ export interface UpdatesDriver extends Driver {
    */
   takeBackUpdate(id: string, message: string): Promise<void>;
   /**
-   * Takes over all versions that machines have built. From then on, they wait like those that somebody
-   * has proposed in Git, and accepting one writes it there.
+   * Takes over all versions that machines have found. From then on, they wait for somebody, and accepting
+   * one writes it into Git.
    */
-  offerBuilt?(versions: BuiltVersion[]): void;
+  offerVersions?(versions: FoundVersion[]): void;
   /** Plain text. */
   updateNotes(id: string): string | undefined;
   /** In the same order. */
@@ -591,6 +608,20 @@ export type TopicMessage = {
   /** A full address of an image. */
   icon?: string;
 };
+
+/** A system that passes messages on, sorted by topics. */
+export interface TopicsDriver extends Driver {
+  /** The web address that the den reaches it at. */
+  readonly address: string;
+  /** Follows exactly these from now on. Before the first call, it doesn't connect. */
+  follow(topics: string[]): void;
+  /** Those that are left out at the moment, each with a sentence that says why and what to do. */
+  refused(): { topic: string; problem: string }[];
+  /** Throws a `Problem` when the den can't follow this topic. */
+  checkTopic(topic: string): Promise<void>;
+  /** Sends a message to the topic. False when the den may only read there. */
+  sendTest(topic: string): Promise<boolean>;
+}
 
 /** What a change throws when it did what it's called, but something that belongs to it failed. */
 export class PartlyDone extends Error {

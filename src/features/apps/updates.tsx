@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { aboutUnsure } from "@/core/change-words.ts";
 import { Problem } from "@/core/drivers.ts";
 import type { App, AppUpdate, OtherChanges } from "@/core/types.ts";
 import { load } from "@/web/api.ts";
@@ -11,7 +12,7 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { parseDiff } from "@/web/diff.ts";
 import { settingsWords, useAppChange } from "./actions.ts";
-import { otherChangesText } from "./describe.ts";
+import { aboutHighest, otherChangesText } from "./describe.ts";
 
 /** The old and the new version, for example "10.11.4 → 10.11.5". */
 export function Versions({ update }: { update: AppUpdate }) {
@@ -184,7 +185,9 @@ function UpdateItem({
 }) {
   const { change, disabled } = useAppChange(app);
   const [open, setOpen] = useState(false);
-  const { changes, major, accepted, problem, waiting, hasNotes, url } = update;
+  const { changes, major, unsure, why, highest, accepted } = update;
+  const { problem, hasNotes, url } = update;
+  const needsLook = major || unsure;
   const to = changes.map((one) => one.to).join(", ");
   return (
     <li className="flex flex-col gap-3 px-4 py-3">
@@ -194,16 +197,18 @@ function UpdateItem({
           Git has this version, but {app.name} doesn't run it yet.
         </ProblemNote>
       ) : problem ? (
-        <ProblemNote level={waiting ? "info" : "warning"}>
-          {problem}
-        </ProblemNote>
+        <ProblemNote>{problem}</ProblemNote>
       ) : (
-        (update.failedBefore || major) && (
+        (update.failedBefore || needsLook) && (
           <p className="text-muted-foreground">
             {update.failedBefore &&
               "This version didn't work before, so the one from before came back. "}
-            {major && `It can change how ${app.name} works.`}
-            {major && hasNotes && " Read the release notes first."}
+            {major &&
+              [...(why ?? []), `${app.name} may work differently afterwards.`] //
+                .join(" ")}
+            {unsure && aboutUnsure(why)}
+            {needsLook && hasNotes && " Read the release notes first."}
+            {highest && ` ${aboutHighest(highest)}`}
           </p>
         )
       )}

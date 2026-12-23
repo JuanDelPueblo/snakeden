@@ -103,6 +103,41 @@ const parts: Record<
     what: "a share",
     at: "on",
   },
+  "add-automation": {
+    plain: "add",
+    doing: "Adding",
+    done: "Added",
+    what: "an automation",
+    at: "to",
+  },
+  "change-automation": {
+    plain: "change",
+    doing: "Changing",
+    done: "Changed",
+    what: "an automation",
+    at: "of",
+  },
+  "turn-on-automation": {
+    plain: "turn on",
+    doing: "Turning on",
+    done: "Turned on",
+    what: "an automation",
+    at: "of",
+  },
+  "turn-off-automation": {
+    plain: "turn off",
+    doing: "Turning off",
+    done: "Turned off",
+    what: "an automation",
+    at: "of",
+  },
+  "remove-automation": {
+    plain: "remove",
+    doing: "Removing",
+    done: "Removed",
+    what: "an automation",
+    at: "from",
+  },
   /** After a restart that also ended the den. */
   check: {
     plain: "check",
@@ -249,3 +284,8 @@ export function restartedWithout(machine: string, apps: string[]): string {
 
 export const upperFirst = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Why a new version waits for a person. */
+export const aboutUnsure = (
+  why: string[] = ["SnakeDen can't tell how much this version changes."],
+): string => why.join(" ");

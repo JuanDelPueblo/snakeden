@@ -31,6 +31,8 @@ const defaultTiming = {
   scheduleMs: 10_000,
   /** How often to ask the repos that automations wait for. */
   watchMs: 15 * 60_000,
+  /** How often to look whether it's time to ask the registries about an image. */
+  newerMs: 5 * 60_000,
 };
 /** What the den gets of a log, so that it fits into one message. */
 const longestLog = 200 * 1024;
@@ -116,11 +118,19 @@ export class MachineApps {
       this.timing.watchMs * (1 + Math.random() / 10),
     );
     void this.lookAtRepos();
+    const newer = setInterval(
+      () =>
+        this.findNewer({ again: false }).catch((error) =>
+          console.error("Couldn't look for newer versions:", error),
+        ),
+      this.timing.newerMs * (1 + Math.random() / 10),
+    );
     signal.addEventListener(
       "abort",
       () => {
         clearInterval(clock);
         clearInterval(watch);
+        clearInterval(newer);
         clearInterval(schedule);
         clearTimeout(this.telling);
       },
@@ -158,6 +168,24 @@ export class MachineApps {
       this.tell();
       await this.options.checked?.();
     }
+  }
+
+  /** Asks the registries for newer versions. Without `again`, only when it's time for that. */
+  async findNewer({ again = true } = {}): Promise<void> {
+    if (!this.engine) return;
+    const { hasNews, problems } = await this.engine.findNewer({ again });
+    if (hasNews) {
+      await this.refresh();
+      this.tell();
+    }
+    const [first, ...others] = problems;
+    // By itself, the machine tries again, and says so only when that goes on for a day.
+    if (!again || !first) return;
+    throw new AppProblem(
+      others.length === 0
+        ? first
+        : `${problems.length} images couldn't be checked. ${first}`,
+    );
   }
 
   canMakeSpace = async (): Promise<boolean> =>
@@ -238,6 +266,10 @@ export class MachineApps {
       apps: this.apps,
       files: this.main?.files ?? new Map(),
       nextRuns: this.schedules.next(this.apps),
+      automations: {
+        // The one that the schedules go by.
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
     });
   }
 

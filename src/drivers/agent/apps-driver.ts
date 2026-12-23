@@ -242,6 +242,10 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       }
       await Bun.sleep(pace.askMs);
     }
+    // A schedule may have started one meanwhile, and Git has the change already.
+    while (find(appId).busy?.action === "job" && performance.now() < end) {
+      await Bun.sleep(pace.askMs);
+    }
     const now = find(appId);
     const isOnlyThis =
       othersOf(now, version) === othersOf(before, version) &&
@@ -261,7 +265,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     }
     version.arrived();
     // They may be just what brings it back. A new version leaves it stopped.
-    if (settings && before.deployed && before.state === "stopped") {
+    const isStopped = before.deployed && before.state === "stopped";
+    if (settings && isStopped && !version.leavesStopped) {
       const start = { kind: "app-action" as const, action: "start" as const };
       await carryOut(now, { ...start, app: now.id }, progress);
     }
@@ -434,6 +439,21 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         quick(`${machine} hasn't sent the log. Try again.`),
       );
       return lines;
+    },
+
+    async findVersions() {
+      // The page says already that the machine is offline.
+      if (!link.isReady) return;
+      await link.request(
+        { kind: "find-newer" },
+        {
+          ...quick(
+            `${machine} is still looking for new versions. They show up when it's done.`,
+          ),
+          // Many images can take longer, and the browser of whoever asked doesn't wait that long.
+          limitMs: Math.min(pace.quickMs, 30_000),
+        },
+      ).done;
     },
 
     checkConfig: () => check(),

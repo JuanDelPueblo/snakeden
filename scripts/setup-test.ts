@@ -193,7 +193,7 @@ const environment = {
 
 async function startEverything() {
   say("Building the program and the image of the den");
-  const build = { SNAKEDEN_VERSION: version, SNAKEDEN_COMMIT: "a".repeat(40) };
+  const build = { SNAKEDEN_VERSION: version };
   await $`bun scripts/build-agent.ts --only x64`
     .cwd(root)
     .env({ ...process.env, ...build })

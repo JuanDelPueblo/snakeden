@@ -11,7 +11,7 @@ export const updateTimeoutMs = 60 * minute;
 
 export type FoundVersion = NonNullable<ReturnType<Den["state"]["findUpdate"]>>;
 
-/** Accepts a version that was proposed in Git, or goes on with one, and installs it. */
+/** Accepts a new version, or goes on with one, and installs it. */
 export function startUpdate(
   { state, operations }: Den,
   app: App,
@@ -120,7 +120,10 @@ export function resumeChanges({ state, operations }: Den): void {
       continue;
     }
     const ending =
-      action === "settings" ? { ...version, takeBack: undefined } : version;
+      // Whoever has changed them wants to correct them.
+      action === "settings" || action.endsWith("-automation")
+        ? { ...version, takeBack: undefined }
+        : version;
     operations.resume(
       id,
       async (progress) => {

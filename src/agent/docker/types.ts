@@ -72,7 +72,29 @@ export interface Docker {
     onLine: (line: string) => void,
     timeoutMs: number,
   ): Promise<number>;
+  /**
+   * Runs a command for a shell in a container that runs already, gives its lines away as they come, and
+   * answers with its exit code. When it throws, the command can still go on, and `endExec` ends it. What
+   * the command leaves running after its own end is the business of the container. Undefined when the line
+   * to the command broke, and it goes on.
+   */
+  exec(container: Container, options: ExecOptions): Promise<number | undefined>;
+  /**
+   * Ends a command of `exec` by its id, with all that it has started. Nothing happens when it's over. False
+   * when a part of it only ends once something answers that it waits for, such as a network folder.
+   */
+  endExec(id: string): Promise<boolean>;
 }
+
+export type ExecOptions = {
+  command: string;
+  /** Names this one run. */
+  id: string;
+  /** Somebody else than the container runs as. */
+  user?: string;
+  onLine: (line: string) => void;
+  timeoutMs: number;
+};
 
 export type BuildOptions = {
   /** With its version. */
@@ -171,6 +193,9 @@ export type Image = {
   volumes: string[];
   /** Who runs in it, for example "1000:1000". Root when it's empty. */
   user: string;
+  /** Both as it says itself. Anybody can write anything there. */
+  created?: string;
+  labels?: Record<string, string>;
 };
 
 export type Usage = {

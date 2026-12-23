@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { machineFormat } from "../config/machine.ts";
+import { Newest } from "./newest.ts";
 import type { MachineFiles } from "./machine-files.ts";
 import {
   type MachineLook,
@@ -44,9 +45,11 @@ export class OwnMachine {
   private readonly settings: MachineSettings;
   /** What it said last. Undefined until the first look, because nobody knows anything before. */
   private state: MachineState | undefined;
-  private found: (MachineLook & { at: string }) | undefined;
-  /** Why it can't tell what differs. */
-  private problem: string | undefined;
+  private readonly looks = new Newest<{
+    found?: MachineLook & { at: string };
+    /** Why it can't tell what differs. */
+    problem?: string;
+  }>();
   /** Why some of the secrets of the machine are missing. */
   private secretsProblem: string | undefined;
   private told = "";
@@ -108,15 +111,14 @@ export class OwnMachine {
   /** Compares the machine with what the copy of the config repo has now. */
   async look(): Promise<void> {
     this.lookedAt = performance.now();
+    const keep = this.looks.begin();
     try {
       const { id, file, changes, problems } = await this.settings.look();
       const at = new Date().toISOString();
-      this.found = { id, file, changes, problems, at };
-      this.problem = undefined;
+      keep({ found: { id, file, changes, problems, at } });
     } catch (error) {
       if (!(error instanceof AgentProblem)) throw error;
-      this.found = undefined;
-      this.problem = error.message;
+      keep({ problem: error.message });
     } finally {
       this.tell();
     }
@@ -135,7 +137,7 @@ export class OwnMachine {
 
   /** Whether the network changes, which takes the connection away for a moment. */
   changesNetwork(seen: string): boolean {
-    const { found } = this;
+    const found = this.looks.value?.found;
     return (
       found?.id !== seen ||
       found.changes.some(({ topic }) => topic === "network")
@@ -210,7 +212,8 @@ export class OwnMachine {
   }
 
   current(): OwnState {
-    const { state, found, problem, secretsProblem, failed } = this;
+    const { state, secretsProblem, failed } = this;
+    const { found, problem } = this.looks.value ?? {};
     // What went right later on isn't news any more.
     const left = failed?.changes.filter(
       ({ title }) =>
@@ -252,7 +255,7 @@ export class OwnMachine {
 
   private async isAsWanted(): Promise<boolean> {
     await this.look();
-    return this.found?.changes.length === 0;
+    return this.looks.value?.found?.changes.length === 0;
   }
 
   private async stateOf(vm: string): Promise<VmState["state"] | undefined> {

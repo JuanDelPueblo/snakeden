@@ -1,4 +1,4 @@
-import { describeChange } from "../core/change-words.ts";
+import { aboutUnsure, describeChange } from "../core/change-words.ts";
 import { toJson } from "./json.ts";
 import { alsoInstalled } from "../core/drivers.ts";
 import type {
@@ -157,6 +157,9 @@ export async function updateApp(
       terminal.error(
         "This is a major version, so it can change how the app works.",
       );
+    }
+    if (next?.unsure) {
+      terminal.error(aboutUnsure(next.why));
     }
     sayOthers(options, app.otherChanges);
   }

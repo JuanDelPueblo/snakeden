@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { YAML } from "bun";
+import { run } from "../run.ts";
 import { readProject } from "./compose.ts";
 import { readEnv } from "./env-file.ts";
 import {
@@ -15,6 +16,7 @@ import {
   type ContainerName,
   type Docker,
   DockerError,
+  type ExecOptions,
   type Image,
   type LogLine,
   type Network,
@@ -41,6 +43,8 @@ export class FakeDocker implements Docker {
   auths: BuildOptions["auths"] = {};
   /** Images that were built from code that doesn't work. */
   readonly crashing = new Set<string>();
+  /** The same for others whose name doesn't say how they are, such as "-sick". By image. */
+  behaviours = new Map<string, string>();
   /** Files that an image has, by its name and the folder. */
   readonly contents = new Map<string, Record<string, string>>();
   /** The exit codes of automations, by service. */
@@ -67,7 +71,8 @@ export class FakeDocker implements Docker {
 
   async image(reference: string): Promise<Image | undefined> {
     if (!this.images.has(reference)) return undefined;
-    return this.facts.get(reference) ?? { volumes: [], user: "" };
+    const created = "2026-01-01T00:00:00Z";
+    return { volumes: [], user: "", created, ...this.facts.get(reference) };
   }
 
   async copyFromImage(image: string, place: string, folder: string) {
@@ -245,7 +250,11 @@ export class FakeDocker implements Docker {
       now.push({
         ...{ id: `${++this.number}`, name: `${project.name}-${name}-1` },
         ...{ project: project.name, service: name, isOneOff: false, image },
-        ...behaviourOf(this.crashing.has(image) ? "-crashes" : behaviour),
+        ...behaviourOf(
+          this.crashing.has(image)
+            ? "-crashes"
+            : (this.behaviours.get(image) ?? behaviour),
+        ),
         hasFailed: false,
         comesBack: restart !== "no",
         startedAt: new Date(0).toISOString(),
@@ -295,6 +304,30 @@ export class FakeDocker implements Docker {
       return 137;
     }
     return this.codes.get(service) ?? 0;
+  }
+
+  /** Runs in a real shell, outside of any container. */
+  async exec(
+    { project = "", service }: Container,
+    { command, user, id, onLine }: ExecOptions,
+  ): Promise<number | undefined> {
+    this.calls.push(`exec ${project} ${service}${user ? ` as ${user}` : ""}`);
+    if (this.endless.has(command)) {
+      onLine("It goes on");
+      await new Promise<void>((resolve) => this.ends.set(id, resolve));
+      return 137;
+    }
+    const { code } = await run(["sh", "-c", command], { onLine });
+    return code;
+  }
+
+  /** Whether commands wait for something that not even SIGKILL ends. */
+  isStuck = false;
+
+  async endExec(id: string): Promise<boolean> {
+    this.calls.push(`end exec ${id}`);
+    if (!this.isStuck) this.ends.get(id)?.();
+    return !this.isStuck;
   }
 }
 

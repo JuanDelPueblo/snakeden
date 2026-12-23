@@ -53,8 +53,9 @@ export const appShape = (app: App) =>
       ...{ name, image, state },
     })),
     updateAvailable: app.updateAvailable,
-    updates: (app.updates ?? []).map(({ changes, major, problem }) =>
-      known({ changes, major, problem }),
+    updates: (app.updates ?? []).map(
+      ({ changes, major, unsure, why, highest, problem }) =>
+        known({ changes, major, unsure, why, highest, problem }),
     ),
     updatesItself: app.updatesItself === true,
     memoryBytes: app.usage?.memoryBytes,
@@ -83,6 +84,7 @@ export const jobShape = (job: Automation) =>
     schedule: job.schedule,
     waitsFor: job.waitsFor,
     built: job.builds?.newest,
+    off: job.isOff,
     nextRunAt: job.nextRunAt,
     lastRun: job.lastRun,
   });

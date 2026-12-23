@@ -10,10 +10,10 @@ import { sampleConfig } from "./installs.ts";
 import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
-/** The proposals of the pretend homelab. Accepting one takes a moment and always works. */
 const isOfMachine = (file: string) =>
   /:[^/]+\/(machine\.toml|secrets\.env)$/.test(file);
 
+/** The proposals of the pretend homelab. Accepting one takes a moment and always works. */
 export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   let report: Report = () => {};
   const reportUpdates = () =>
@@ -62,7 +62,10 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     async acceptUpdate({ id, commit }, progress) {
       const proposal = find(id);
       if (proposal?.update.commit !== commit) {
-        throw new Problem("This version isn't proposed anymore.", 409);
+        throw new Problem(
+          "This version has changed since you looked at it. Look at it and update again.",
+          409,
+        );
       }
       if (proposal.update.accepted) return;
       progress.step("Checking the new version");
@@ -72,9 +75,10 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       const app = homelab.apps.find(({ id: appId }) =>
         proposal.update.files.includes(fileOf(appId)),
       );
+      const [file] = proposal.update.files;
+      proposal.before = new Map([[file!, readFile(file!).text]]);
       for (const { name, image } of app?.services ?? []) {
         const next = proposal.update.images[name];
-        const [file] = proposal.update.files;
         if (next) write(file!, readFile(file!).text.replaceAll(image, next));
       }
       proposal.update = { ...proposal.update, accepted: true };
@@ -92,6 +96,7 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       const proposal = find(id);
       if (!proposal) return;
       await wait(500);
+      for (const [file, text] of proposal.before ?? []) write(file, text);
       const { accepted: _, ...update } = proposal.update;
       proposal.update = { ...update, failedBefore: true };
       reportUpdates();

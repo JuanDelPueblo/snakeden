@@ -136,7 +136,7 @@ async function acrossDens(path: string, body: unknown): Promise<Operation> {
   const goOn = system.holdMachine();
   try {
     const id = await system.begin(path, body);
-    await Bun.sleep(300);
+    await system.untilJobRuns();
     await system.stopDen();
     await system.startDen();
     goOn();
@@ -200,9 +200,9 @@ test("a power failure and a missing pool are alerts, and go away again", async (
   );
   // The share that is on the pool has the same cause.
   expect(titles(state).toSorted()).toEqual([
+    "Home server is about to shut down on low battery",
     "Pool tank is missing",
     "The UPS of Home server needs a new battery",
-    "The battery of Home server is almost empty",
   ]);
   expect(state.pools).toMatchObject([{ name: "tank", condition: "failed" }]);
   system.pretend({ ups: good });
@@ -231,7 +231,7 @@ test("a change of the network that cuts off the den is taken back", async () => 
     { title: "Change the network" },
   ]);
   expect(configSources[0]!.changes[0]!.problem).toStartWith(
-    "This went wrong before.",
+    "Went wrong before.",
   );
 }, 40_000);
 
@@ -260,7 +260,11 @@ test("after a power cut, one alert says what came back, and a restart gives none
     const found = outages(state);
     return found.length > 0 && found;
   }, "the alert");
-  expect(alert!.text).toStartWith("It had gone off without shutting down");
+  expect(alert!.text).toStartWith(
+    "The machine had gone off without shutting down",
+  );
   // The pretend Incus forgets its VMs, so this one is really gone.
-  expect(alert!.text).toEndWith("The VM dev doesn't run.");
+  expect(alert!.title).toBe(
+    "The VM dev on Home server didn't come back after an outage",
+  );
 }, 30_000);

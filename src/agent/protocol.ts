@@ -179,6 +179,8 @@ const requests = {
 
   /** Looks at what Git has now. */
   "check-apps": object({ kind: oneOf("check-apps") }),
+  /** Asks the registries for newer versions of its apps. */
+  "find-newer": object({ kind: oneOf("find-newer") }),
   /** Installs what Git has for an app at a commit of the main branch. */
   deploy: object({
     kind: oneOf("deploy"),
@@ -421,7 +423,7 @@ const disk = object({
   sizeBytes: bytes,
   kind: oneOf("hdd", "ssd", "unknown"),
   condition: oneOf("healthy", "failing", "unknown"),
-  /** What is wrong with it, set when it's failing, for example "It has 12 damaged sectors." */
+  /** What is wrong with it, set when it's failing, for example "12 damaged sectors." */
   problem: optional(words),
   temperatureC: optional(number(-50, 200)),
   /** The disk says itself that more is bad for it. */
@@ -598,6 +600,8 @@ const appReport = object({
         source: optional(source),
         /** Set for one that builds an image. */
         builds: optional(object({ image: localImage, ...sourceFields })),
+        /** It never runs by itself, whatever its schedule says. */
+        isOff: optional(oneOfTrue),
       }),
     ),
   }),
@@ -670,7 +674,21 @@ const appReport = object({
       100,
     ),
   ),
+  newer: optional(
+    list(
+      object({
+        ...{ image: sentences, to: sentences },
+        step: optional(oneOf("unsure", "major")),
+        ...{ why: optional(sentences), highest: optional(sentences) },
+        names: optional(object({ from: sentences, to: sentences })),
+        source: optional(webAddress),
+      }),
+      100,
+    ),
+  ),
+  newerProblem: optional(sentences),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
+  jobsSince: optional(list(object({ job: service, at: date }), 100)),
 });
 /** What the engine says about one app, as it travels. */
 export type ReportedApp = ReturnType<typeof appReport>;
@@ -691,6 +709,11 @@ const apps = object({
   apps: list(appReport, 300),
   /** When automations run next. */
   nextRuns: list(object({ app: appName, job: service, at: date }), 500),
+  /**
+   * Set when it knows automations that run a command in a part of an app or are turned off, and takes
+   * over changes of automations while the app runs. The time zone is that of all schedules.
+   */
+  automations: optional(object({ timeZone: text(100) })),
 });
 export type AppsState = ReturnType<typeof apps>;
 export const parseApps = apps;

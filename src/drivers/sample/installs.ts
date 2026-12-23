@@ -14,6 +14,7 @@ import { sampleKey } from "./files.ts";
 import type { Homelab } from "./homelab.ts";
 import { setAppState } from "./homelab.ts";
 import type { Wait } from "./index.ts";
+import { requireOnline, waitOn } from "./trouble.ts";
 
 const place = (path: string) => gitFile("example/homelab", "main", path);
 const pathOf = (file: string) => file.replace(/^[^:]*:/, "");
@@ -95,21 +96,24 @@ export function sampleInstalls(
       homelab.machines.some(({ id }) => appId.startsWith(`${id}/`)),
 
     async installApp(appId, _, progress) {
+      const machineId = appId.split("/")[0]!;
+      requireOnline(homelab, machineId);
+      const patience = waitOn(homelab, machineId, wait);
       progress.step("Waiting until the machine sees the app");
-      await wait(700);
+      await patience(700);
       const app = makeApp(homelab, appId);
       homelab.apps.push(app);
       report();
       progress.step("Downloading images");
-      await wait(2500);
+      await patience(2500);
       progress.step("Starting the app");
       app.installed = `installed-${Date.now()}`;
       delete app.startInstalls;
       setAppState(app, "starting");
       report();
-      await wait(1500);
+      await patience(1500);
       progress.step("Waiting until it works");
-      await wait(1500);
+      await patience(1500);
       if (broken.test(appId)) {
         homelab.apps = homelab.apps.filter((one) => one !== app);
         report();
@@ -174,7 +178,7 @@ export const describeSampleImage: DescribeImage = async (image) => {
   const { name, tag = "latest" } = readImage(image);
   if (name.endsWith("/missing")) {
     throw new Problem(
-      `There's no such version of the image ${name}, or it's private. Check its name and its version.`,
+      `The registry doesn't have ${name}, or it's private. Check its name and its version.`,
       422,
     );
   }

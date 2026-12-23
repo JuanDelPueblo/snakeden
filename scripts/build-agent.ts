@@ -118,16 +118,13 @@ async function compile(
     architecture === "x64" ? "bun-linux-x64-baseline" : "bun-linux-arm64";
   const outfile = join(output, `snakeden-${architecture}`);
   // `snakeden setup` starts the den of this version. A build without them can only be told which one.
-  const { SNAKEDEN_VERSION, SNAKEDEN_COMMIT } = process.env;
+  const { SNAKEDEN_VERSION } = process.env;
   await Bun.build({
     entrypoints: [join(root, "src/agent/main.ts")],
     define: {
       "process.env.AGENT_VERSION": `"${version}"`,
       ...(SNAKEDEN_VERSION && {
         SNAKEDEN_VERSION: JSON.stringify(SNAKEDEN_VERSION),
-      }),
-      ...(SNAKEDEN_COMMIT && {
-        SNAKEDEN_COMMIT: JSON.stringify(SNAKEDEN_COMMIT),
       }),
     },
     // Not minified, because the log shows the lines around an error.

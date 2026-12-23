@@ -27,12 +27,11 @@ import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { formatVmSize } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
-import { leaveTo } from "@/web/navigation.ts";
+import { leaveTo, usePlace } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
   appPath,
   installPath,
-  machinePath,
   machineSetupPath,
   poolPath,
   vmPath,
@@ -65,6 +64,7 @@ export default function MachineScreen() {
   const alerts = useDen("alerts");
   const allProblems = useProblems();
   const outdated = useOutdated(id);
+  const place = usePlace(machines?.some((one) => one.id === id) === true);
   const running = useRunningOperation(id);
 
   const removal = useDen("operations")?.find(
@@ -115,8 +115,10 @@ export default function MachineScreen() {
       {!machine && <CardSkeleton />}
       {machine && (
         <div className="flex flex-col gap-4">
-          {problems.length > 0 && (
-            <ProblemList problems={problems} here={machinePath(id)} />
+          {problems.length > 0 && <ProblemList problems={problems} />}
+          {/* The card about the system says it, once there is one. */}
+          {!system && outdated?.problem && (
+            <ProblemNote>{outdated.problem}</ProblemNote>
           )}
           {news?.map((one) => (
             <ProblemNote key={one.id} level="info" title={one.title}>
@@ -161,6 +163,7 @@ export default function MachineScreen() {
                     machine={machine}
                     disks={system.disks}
                     seen={seen}
+                    place={place}
                   />
                 </>
               )}
@@ -214,6 +217,7 @@ function InUse({
   if (!isKnown && !hasStorage) return null;
   return (
     <SectionCard
+      id="in-use"
       title="In use"
       description={isOld && !isRestarting && "Before the machine went offline"}
     >

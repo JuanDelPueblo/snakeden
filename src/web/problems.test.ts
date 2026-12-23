@@ -231,20 +231,47 @@ test("a machine that someone restarts isn't a problem, and neither is what follo
   expect(titles(back)).toEqual(["one isn't healthy"]);
 });
 
-test("a problem without a page of its own leads to its machine", () => {
+test("a problem without a page of its own leads to its place on the page of its machine", () => {
   const alerts = [
     alert("failing", {
       ...{ machineId: "home", isAboutStorage: true, diskId: "a" },
     }),
+    alert("battery", { machineId: "home", part: "ups" }),
+    alert("copied", { machineId: "home" }),
+    alert("silent", { machineId: "home", appId: "home/pihole", part: "dns" }),
     alert("off", { machineId: "home", isAboutStorage: true }),
     alert("strange", { machineId: "none" }),
   ];
-  const found = findProblems({ alerts, machines: [machine("home", true)] });
+  const found = findProblems({
+    ...{ alerts, machines: [machine("home", true)] },
+    apps: [app("home", "pihole", "running")],
+  });
   expect(found.map(({ href }) => href)).toEqual([
-    "/machines/home",
+    "/machines/home#disk%20a",
+    "/machines/home#ups",
+    "/machines/home#system",
+    "/machines/home#dns",
     "/storage",
-    "/activity",
+    "/settings",
   ]);
+});
+
+test("an app that is being changed isn't a problem while its parts come and go", () => {
+  const operation = (status: Operation["status"], kind: "app" | "vm") => ({
+    ...{ id: "1", title: "Update one", action: "update", steps: [], status },
+    startedAt: "2026-05-02T00:00:00.000Z",
+    target: { kind, id: "home/one", name: "one" },
+  });
+  const about = (one: Operation) =>
+    titles({
+      ...{ machines: [machine("home", true)], operations: [one] },
+      apps: [app("home", "one", "partial")],
+    });
+  expect(about(operation("running", "app"))).toEqual([]);
+  // A VM can have the same id.
+  const still = ["one is only partly running"];
+  expect(about(operation("running", "vm"))).toEqual(still);
+  expect(about(operation("succeeded", "app"))).toEqual(still);
 });
 
 test("a full disk of the den is a problem", () => {

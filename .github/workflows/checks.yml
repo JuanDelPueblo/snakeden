@@ -25,6 +25,18 @@ jobs:
       - run: bun run check:lint
       - run: bun run check:format
       - run: bun test
+      - name: Get messages from a real ntfy
+        shell: bash
+        env:
+          NTFY_TEST: 1
+          NO_COLOR: 1
+        run: |
+          bun test src/drivers/ntfy/container.test.ts 2>&1 | tee "$RUNNER_TEMP/ntfy.txt"
+          # Tests that are skipped count as good otherwise.
+          if grep -E '^ *[1-9][0-9]* skip$' "$RUNNER_TEMP/ntfy.txt" || ! grep -qE '^ *[1-9][0-9]* pass$' "$RUNNER_TEMP/ntfy.txt"; then
+            echo "::error::Not all tests with the real ntfy have run."
+            exit 1
+          fi
 
   end-to-end:
     name: End to end
@@ -68,8 +80,7 @@ jobs:
         env:
           SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes age btrfs-progs
+          bash scripts/get-packages.sh age btrfs-progs
           id=$(docker create "$SOPS")
           sudo docker cp "$id:/usr/local/bin/sops" /usr/local/bin/sops
           docker rm "$id"
@@ -121,8 +132,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Get Samba, NUT, nftables and NetworkManager
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends samba samba-vfs-modules smbclient nut-server nut-client nftables nfs-kernel-server network-manager dbus iproute2 iputils-ping ethtool
+          bash scripts/get-packages.sh samba samba-vfs-modules smbclient nut-server nut-client nftables nfs-kernel-server network-manager dbus iproute2 iputils-ping ethtool
           sudo systemctl stop smbd nmbd nut-server nut-monitor || true
       - name: Share folders, change the network and run out of battery
         run: sudo env "PATH=$PATH" MACHINE_TEST=1 bun test --timeout 60000 src/agent/machine/real.test.ts
@@ -141,8 +151,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Get ZFS, Incus and QEMU
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes dnsmasq-base incus ovmf qemu-system-x86 qemu-utils zfsutils-linux
+          bash scripts/get-packages.sh dnsmasq-base incus incus-agent ovmf qemu-system-modules-spice qemu-system-x86 qemu-utils zfsutils-linux
           sudo modprobe zfs
           sudo systemctl start incus
           sudo incus info > /dev/null
@@ -191,8 +200,7 @@ jobs:
           RESTIC: restic/restic:0.18.0@sha256:4cf4a61ef9786f4de53e9de8c8f5c040f33830eb0a10bf3d614410ee2fcb6120
           SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes age btrfs-progs
+          bash scripts/get-packages.sh age btrfs-progs
           get() {
             id=$(docker create "$1")
             sudo docker cp "$id:$2" "/usr/local/bin/$(basename "$2")"
@@ -249,8 +257,7 @@ jobs:
       # the program for the machines, so every machine can tell which one is newer.
       - run: >
           docker build --tag "$IMAGE"
-          --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}"
-          --build-arg "SNAKEDEN_COMMIT=${{ github.sha }}" .
+          --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
@@ -277,6 +284,6 @@ jobs:
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
-          # Goes up with every build, so that Renovate and people can tell which one is newer.
+          # Goes up with every build, so that SnakeDen and people can tell which one is newer.
           docker tag "$IMAGE" "$VERSION"
           docker push "$VERSION"

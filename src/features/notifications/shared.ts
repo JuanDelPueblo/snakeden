@@ -18,6 +18,8 @@ export type Notification = {
   machineId?: string;
   /** The app that it is about. */
   appId?: string;
+  /** The alert that it is about, whose place in the app is known while it lasts. */
+  alertId?: string;
   /** What the sender of a message wants a tap to open. */
   url?: string;
   /** More things to open, as the sender named them. */
@@ -45,6 +47,25 @@ export type NotificationSource = {
   name: string;
   /** Whether it reaches the devices, or only the inbox. */
   push: boolean;
+};
+
+/** What Settings shows about the messages of other apps. */
+export type TopicSettings = {
+  /** False when the den has no system for them. */
+  isSetUp: boolean;
+  /** Where apps send their messages, as the den reaches it. */
+  address?: string;
+  /** Set while the system doesn't answer. */
+  problem?: string;
+  topics: Topic[];
+};
+
+export type Topic = {
+  name: string;
+  /** When the newest message came, as an ISO date. */
+  lastAt?: string;
+  /** Why it's left out at the moment, and what to do. */
+  problem?: string;
 };
 
 /** A browser that receives notifications. */
@@ -112,7 +133,8 @@ export async function deviceId(endpoint: string): Promise<string> {
 /** The one problem that can't go through the inbox, because the inbox is on that disk. */
 export const fullDisk = {
   title: "SnakeDen's disk is full",
-  text: "Free up space on its machine. Until then, SnakeDen can't save anything or send other notifications.",
+  /** The only notification with a second line, because nobody could know why the others stay away. */
+  text: "No other notifications arrive until there's space again.",
 };
 
 /** After a change of the login, which is how a person ends what somebody may have stolen. */

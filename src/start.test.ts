@@ -14,6 +14,7 @@ import { builtApp } from "./core/web-files.ts";
 import { sampleHomelab } from "./drivers/sample/index.ts";
 import type {
   NotificationPage,
+  TopicSettings,
   PushDevice,
 } from "./features/notifications/shared.ts";
 import { start } from "./start.ts";
@@ -460,7 +461,7 @@ test("an update accepts exactly the version that the person saw", async () => {
   });
   expect(refused.status).toBe(409);
   expect(await refused.json()).toEqual({
-    problem: expect.stringContaining("One of its checks failed."),
+    problem: expect.stringContaining("also changes other apps"),
   });
 
   const response = await post("/api/apps/action", {
@@ -505,7 +506,7 @@ test("a version on hold leaves an app its own update", async () => {
 });
 
 test("nobody installs other changes in Git without having seen them", async () => {
-  const id = "home-server/nextcloud";
+  const id = "home-server/grafana";
   const find = ({ apps = [] }: Partial<DenState>) =>
     apps.find((app) => app.id === id);
   const app = find(await until((state) => Boolean(find(state)?.otherChanges)))!;
@@ -516,7 +517,7 @@ test("nobody installs other changes in Git without having seen them", async () =
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       problem:
-        "Git has other changes for Nextcloud by now. Look at them and try again.",
+        "Git has other changes for Grafana by now. Look at them and try again.",
     });
   }
   const seen = { ...action, otherChanges: app.otherChanges!.id };
@@ -689,6 +690,44 @@ test("notifications have a live count, pages and switches", async () => {
   expect(
     (await post("/api/notifications/sources", { id: "x", push: true })).status,
   ).toBe(404);
+});
+
+test("topics are added, tested and removed while the den runs", async () => {
+  const topics = "/api/notifications/topics";
+  const read = async (response: Response) =>
+    (await response.json()) as TopicSettings;
+  const before = await read(await get(topics));
+  expect(before).toMatchObject({
+    isSetUp: true,
+    address: "https://ntfy.example.com",
+  });
+  expect(before.topics.map(({ name }) => name)).toEqual([
+    ...["backups", "cameras", "doorbell"],
+  ]);
+
+  const added = await read(await post(topics, { name: " radarr " }));
+  expect(added.topics.at(-1)).toEqual({ name: "radarr" });
+  expect((await post(topics, { name: "radarr" })).status).toBe(409);
+  expect((await post(topics, { name: "private" })).status).toBe(409);
+  expect((await post(topics, { name: "two words" })).status).toBe(400);
+
+  const test = (name: string) => post(`${topics}/test`, { name });
+  expect(await (await test("radarr")).json()).toEqual({ isSent: true });
+  expect(await (await test("backups")).json()).toEqual({ isSent: false });
+  const page = await get("/api/notifications?source=topic:radarr");
+  const { notifications } = (await page.json()) as NotificationPage;
+  expect(notifications).toMatchObject([{ title: "Test message" }]);
+  expect((await read(await get(topics))).topics.at(-1)?.lastAt).toBeDefined();
+
+  const removed = await read(
+    await post(`${topics}/remove`, { name: "radarr" }),
+  );
+  expect(removed.topics).toHaveLength(3);
+  const sources = await (await get("/api/notifications/sources")).json();
+  expect(sources).not.toContainEqual(
+    expect.objectContaining({ id: "topic:radarr" }),
+  );
+  expect((await test("radarr")).status).toBe(404);
 });
 
 test("a browser gets a name that people recognise, and only its own push service", async () => {

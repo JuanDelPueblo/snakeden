@@ -37,3 +37,9 @@ test("the newer of a run from here and any other run counts", () => {
   // Nobody needs to look at what somebody has ended on purpose.
   expect(lastResult(backup, [run("stopped", at(4))])?.stopped).toBeTrue();
 });
+
+test("a run from before belongs to another one with the same name", () => {
+  const again = { ...backup, since: at(5) };
+  expect(lastResult(again, [run("failed", at(4))])).toBeUndefined();
+  expect(lastResult(again, [run("failed", at(6))])?.at).toBe(at(6));
+});

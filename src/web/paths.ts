@@ -1,4 +1,4 @@
-import type { Operation } from "@/core/types.ts";
+import type { MachinePart, Operation } from "@/core/types.ts";
 
 /** Addresses inside the app. Ids look like "home-server/jellyfin". */
 const encode = (id: string) => id.split("/").map(encodeURIComponent).join("/");
@@ -16,6 +16,11 @@ export const changeSharePath = (share: string) =>
 /** The apps that can be installed, or the form for one of them. */
 export const installPath = (template = "") =>
   template ? `/install/${encode(template)}` : "/install";
+export const automationsPath = "/automations";
+export const addAutomationPath = (app?: string) =>
+  `${automationsPath}/add${app === undefined ? "" : `?${new URLSearchParams({ app })}`}`;
+export const changeAutomationPath = (automation: string) =>
+  `${automationsPath}/change?${new URLSearchParams({ automation })}`;
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;
 export const backupsPath = "/storage/backups";
@@ -37,6 +42,12 @@ export const restorePath = (
 ) =>
   `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
+/** One card on the page of a machine, or one of its disks. */
+export const machinePartPath = (id: string, part: MachinePart) =>
+  `${machinePath(id)}#${part}`;
+export const diskPath = (id: string, disk: string) =>
+  `${machinePath(id)}#${encodeURIComponent(diskAnchor(disk))}`;
+export const diskAnchor = (disk: string) => `disk ${disk}`;
 export const addMachinePath = "/machines/add";
 /** Where a machine from the list learns to say more about itself. */
 export const machineSetupPath = (id: string) =>
@@ -49,7 +60,7 @@ export function targetPath({ kind, id }: Operation["target"]): string {
     case "vm":
       return vmPath(id);
     case "automation":
-      return "/automations";
+      return automationsPath;
     case "config":
       return "/config";
     case "machine":

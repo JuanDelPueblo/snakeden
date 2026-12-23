@@ -3,6 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 /** Not the ports that `bun dev` and `bun start` use, so that tests can run next to them. */
 const builtPort = Number(process.env.E2E_PORT ?? 4500);
 const sourcePort = builtPort + 1;
+// The ones right after belong to `installed.spec.ts`, one for each worker.
+const demoPort = builtPort + 10;
 
 const sample = (port: number) => ({
   PORT: String(port),
@@ -16,7 +18,10 @@ const sample = (port: number) => ({
   https_proxy: "http://127.0.0.1:9",
 });
 
-const special = ["installed.spec.ts", "development.spec.ts"];
+const special = [
+  ...["installed.spec.ts", "development.spec.ts"],
+  "demo.spec.ts",
+];
 
 export default defineConfig({
   testDir: "e2e",
@@ -59,6 +64,22 @@ export default defineConfig({
       testMatch: "development.spec.ts",
       use: { baseURL: `http://localhost:${sourcePort}` },
     },
+    {
+      name: "demo",
+      testMatch: "demo.spec.ts",
+      use: {
+        viewport: { width: 1440, height: 900 },
+        baseURL: `http://localhost:${demoPort}`,
+      },
+    },
+    {
+      name: "demo on a phone",
+      testMatch: "demo.spec.ts",
+      use: {
+        ...devices["Pixel 7"],
+        baseURL: `http://localhost:${demoPort}`,
+      },
+    },
   ],
   webServer: [
     {
@@ -70,6 +91,11 @@ export default defineConfig({
       command: `rm -rf .data/e2e-${builtPort} && bun run build && bun run start`,
       url: `http://localhost:${builtPort}/api/health`,
       env: sample(builtPort),
+    },
+    {
+      command: "bun run build:demo && bun e2e/demo-server.ts",
+      url: `http://localhost:${demoPort}/framed`,
+      env: { PORT: String(demoPort) },
     },
   ],
 });
