@@ -15,10 +15,12 @@ export type NfsMount = {
 /** Nothing waits for the network at the start, and the folder opens when somebody looks into it. */
 const always = ["_netdev", "nofail", "x-systemd.automount"];
 /**
- * Without the server, a program on a desktop gets an error after half a minute, and doesn't hang for ever.
+ * Without the server, a program on a desktop gets an error and doesn't hang for ever. The first one waits
+ * about 100 seconds and the others up to a minute, on Linux 6.8 and 7.0. "softerr" sounds the same, but
+ * with NFS 4 a program can still wait without an end.
  * The folder closes when nobody uses it, so a laptop can leave the house.
  */
-const givesUp = ["softerr", "timeo=50", "retrans=2"];
+const givesUp = ["soft", "timeo=50", "retrans=2"];
 const forDesktop = [
   ...["x-systemd.idle-timeout=10min", "x-systemd.mount-timeout=10s"],
   ...givesUp,

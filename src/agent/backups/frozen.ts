@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
-import { copyFile, mkdir, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { copyFile, mkdir, realpath, rm, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { isIn, type Layout } from "../apps/layout.ts";
 import { isMountPoint, mountPoints } from "../apps/machine.ts";
 import type { AppStates } from "../apps/state.ts";
@@ -218,10 +218,12 @@ export class ZfsFolders implements FolderSnapshots {
   }
 
   async take(
-    path: string,
+    given: string,
     to: string,
     slot: string,
   ): Promise<string | undefined> {
+    // On the system of SnakeDen, /mnt is a link, and Linux names the folders behind it.
+    const path = await withoutLinks(given);
     const mounted = await this.zfs.mounted();
     const top = mounted
       .filter(({ folder }) => isIn(folder, path))
@@ -229,14 +231,17 @@ export class ZfsFolders implements FolderSnapshots {
     // Without its pool, the folder can be there and empty.
     if (!top || !(await stat(path).catch(() => undefined))?.isDirectory()) {
       throw new BackupProblem(
-        `The folder ${path} isn't there. Check that its pool is open.`,
+        `The folder ${given} isn't there. Check that its pool is open.`,
       );
     }
     // In the place of a locked dataset, there is an empty folder, which would look like a good backup.
-    const locked = (await this.zfs.unmounted()).find(
-      ({ folder }) =>
-        isIn(path, folder) || (isIn(folder, path) && isIn(top.folder, folder)),
-    );
+    let locked: { dataset: string } | undefined;
+    for (const { dataset, folder } of await this.zfs.unmounted()) {
+      const place = await withoutLinks(folder);
+      const isMissing =
+        isIn(path, place) || (isIn(place, path) && isIn(top.folder, place));
+      if (isMissing) locked ??= { dataset };
+    }
     if (locked) {
       throw new BackupProblem(
         `The dataset ${locked.dataset} isn't mounted, so its files can't be saved. Unlock or mount it.`,
@@ -273,7 +278,8 @@ export class ZfsFolders implements FolderSnapshots {
         !saved.some(({ folder }) => folder === one),
     );
     if (missing.length === 0) return undefined;
-    return `Something else is mounted at ${[...new Set(missing)].join(", ")}, so it isn't in the backup.`;
+    const places = missing.map((one) => given + one.slice(path.length));
+    return `Something else is mounted at ${[...new Set(places)].join(", ")}, so it isn't in the backup.`;
   }
 
   async release(to: string, slot: string): Promise<void> {
@@ -300,6 +306,17 @@ export class ZfsFolders implements FolderSnapshots {
     const { code, error } = await this.run(command);
     if (code !== 0)
       throw new Error(`${command[0]} ended with ${code}: ${error}`);
+  }
+}
+
+/** The end of a path may not be there, as the folder of a dataset that is locked. */
+async function withoutLinks(path: string): Promise<string> {
+  const above = dirname(path);
+  try {
+    return await realpath(path);
+  } catch {
+    if (above === path) return path;
+    return join(await withoutLinks(above), basename(path));
   }
 }
 

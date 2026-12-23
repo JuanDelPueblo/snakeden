@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Newest } from "../newest.ts";
 import {
   exportClients,
   type Machine,
@@ -337,7 +338,14 @@ export function createMachineSettings(
     return { ...ups, ...(onBatterySince && { since: onBatterySince }) };
   }
 
+  const states = new Newest<MachineState>();
+  /** Several can ask at once, and nobody may go back to how it was before what another one has heard. */
   async function state(): Promise<MachineState> {
+    const keep = states.begin();
+    keep(await readState());
+    return states.value!;
+  }
+  async function readState(): Promise<MachineState> {
     const machine = agreedMachine();
     if (!machine) return { ...emptyState, news: news() };
     const [storage, ups, vms] = await Promise.all([
@@ -490,7 +498,6 @@ export function createMachineSettings(
     state,
 
     async watch(tell, signal) {
-      let told = "";
       let rounds = 0;
       let work: Promise<void> | undefined;
       const care = async () => {
@@ -516,9 +523,7 @@ export function createMachineSettings(
         waiting.abort();
         try {
           const found = await state();
-          const text = JSON.stringify(found);
-          if (text !== told && !signal.aborted) tell(found);
-          told = text;
+          if (!signal.aborted) tell(found);
         } catch (error) {
           console.error("Couldn't look after the machine:", error);
         }

@@ -61,7 +61,7 @@ describe.skipIf(!process.env.MACHINE_TEST || !hasSystemd())(
       expect(sh("cat /mnt/sdtest-opened/file.txt")).toBe("in opened");
       expect(sh("findmnt -no FSTYPE /mnt/sdtest-opened")).toBe("autofs\nnfs4");
       expect(sh("findmnt -t nfs4 -no OPTIONS /mnt/sdtest-opened")).toContain(
-        "softerr",
+        ",soft,",
       );
     });
 

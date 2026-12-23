@@ -17,7 +17,10 @@ export class Sources {
 
   constructor(private readonly database: Database) {}
 
-  addTopics(topics: string[]): void {
+  setTopics(topics: string[]): void {
+    for (const id of this.names.keys()) {
+      if (!Object.hasOwn(own, id)) this.names.delete(id);
+    }
     for (const topic of topics) this.names.set(topicSource(topic), topic);
   }
 

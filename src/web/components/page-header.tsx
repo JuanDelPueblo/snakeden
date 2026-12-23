@@ -14,6 +14,7 @@ export function PageHeader({
   icon,
   description,
   actions,
+  corner,
   back,
 }: {
   title: string;
@@ -23,6 +24,8 @@ export function PageHeader({
   description?: ReactNode;
   /** Buttons for the whole page. */
   actions?: ReactNode;
+  /** One small button that stays next to the title, also on a phone. */
+  corner?: ReactNode;
   /** The page above this one. */
   back?: { href: string; label: string };
 }) {
@@ -72,6 +75,7 @@ export function PageHeader({
               <div className="text-muted-foreground">{description}</div>
             )}
           </div>
+          {corner && <div className="ml-auto shrink-0">{corner}</div>}
         </div>
         {actions && (
           <div

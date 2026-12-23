@@ -145,7 +145,7 @@ async function acrossDens(path: string, body: unknown): Promise<Operation> {
   const goOn = system.holdMachine();
   try {
     const id = await system.begin(path, body);
-    await Bun.sleep(300);
+    await system.untilJobRuns();
     await system.stopDen();
     await system.startDen();
     goOn();

@@ -6,10 +6,10 @@ test("a folder is opened once, and for good on a desktop or a server", () => {
     ...{ address: "192.0.2.10", path: "/mnt/tank/photos" },
   });
   expect(once).toBe(
-    "sudo mkdir -p /mnt/photos && sudo mount -t nfs4 -o softerr,timeo=50,retrans=2 192.0.2.10:/mnt/tank/photos /mnt/photos",
+    "sudo mkdir -p /mnt/photos && sudo mount -t nfs4 -o soft,timeo=50,retrans=2 192.0.2.10:/mnt/tank/photos /mnt/photos",
   );
   expect(desktop).toBe(
-    "192.0.2.10:/mnt/tank/photos /mnt/photos nfs4 _netdev,nofail,x-systemd.automount,x-systemd.idle-timeout=10min,x-systemd.mount-timeout=10s,softerr,timeo=50,retrans=2 0 0",
+    "192.0.2.10:/mnt/tank/photos /mnt/photos nfs4 _netdev,nofail,x-systemd.automount,x-systemd.idle-timeout=10min,x-systemd.mount-timeout=10s,soft,timeo=50,retrans=2 0 0",
   );
   expect(server).toBe(
     "192.0.2.10:/mnt/tank/photos /mnt/photos nfs4 _netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=30s,hard 0 0",
