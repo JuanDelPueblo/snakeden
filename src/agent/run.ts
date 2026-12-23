@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { constants } from "node:os";
+import type { Readable, Writable } from "node:stream";
 
 /**
  * Runs a program without a shell and gives back what it said, whatever its exit code. Throws only when it
@@ -14,6 +15,8 @@ export type Run = (
     environment?: Record<string, string>;
     /** Gets each line of both outputs, as soon as it's complete. */
     onLine?: (line: string) => void;
+    /** What it reads. For passwords, because everybody on the machine can see the words of a command. */
+    input?: string;
     /** What it asks, for example one disk. Unless something else is said, the whole command. */
     about?: string;
   },
@@ -43,7 +46,7 @@ const runOnce = (
   stuck: Set<string>,
 ): ReturnType<Run> =>
   new Promise((resolve, reject) => {
-    const { timeoutMs = 60_000, environment, onLine } = options;
+    const { timeoutMs = 60_000, environment, onLine, input } = options;
     const [program = "", ...rest] = command;
     const about = options.about ?? command.join("\0");
     if (stuck.has(about)) {
@@ -51,10 +54,13 @@ const runOnce = (
     }
     const child = spawn(program, rest, {
       env: { ...process.env, LC_ALL: "C", ...environment },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       // In a group of its own, so that its children can be ended with it.
       detached: true,
-    });
+    }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
+    // A program that ends before it has read everything says why with its exit code.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
     const out = collect(child.stdout, onLine);
     const error = collect(child.stderr, onLine);
     const timers: Timer[] = [];

@@ -1,0 +1,159 @@
+import { AgentProblem, type Step } from "../system.ts";
+
+/** An error whose message is written for the person who uses SnakeDen. It never holds a secret. */
+export class MachineProblem extends AgentProblem {
+  override name = "MachineProblem";
+}
+
+/** What a setting is about, in the order in which they are applied. */
+export const topics = [
+  "accounts",
+  "pools",
+  "snapshots",
+  "shares",
+  "exports",
+  "ports",
+  "ups",
+  "network",
+  "vms",
+] as const;
+export type Topic = (typeof topics)[number];
+
+/**
+ * Makes this machine what its machine.toml says. Only one process may have one, because it keeps in
+ * memory what is busy.
+ */
+export interface MachineSettings {
+  /** Compares the machine with machine.toml as it is in Git now. It never changes anything. */
+  look(): Promise<MachineLook>;
+  /**
+   * Makes the changes of a look. Refused when what differs isn't exactly that any more. One that fails
+   * doesn't keep the others from being made.
+   */
+  apply(seen: string, step?: Step): Promise<MachineResult>;
+  /**
+   * Finishes or takes back what was interrupted, unlocks datasets, and then does the same as `repair`.
+   * To call once at the start, before the apps.
+   */
+  recover(step?: Step): Promise<MachineResult>;
+  /**
+   * Makes the machine again what somebody has agreed to before, for example when a pool is back or the
+   * system went back to an older version. It leaves out what could cut off somebody, and what Git doesn't
+   * want any more. When the machine is exactly as Git wants it, that counts as agreed.
+   */
+  repair(step?: Step): Promise<MachineResult>;
+  /** Takes the snapshots and starts the checks of pools that are due, and reads the news. */
+  tend(): Promise<void>;
+  /** What the machine does now. */
+  state(): Promise<MachineState>;
+  /**
+   * Calls `tend` and `repair` for as long as `signal` lets it, and tells the state whenever it's
+   * different.
+   */
+  watch(
+    tell: (state: MachineState) => void,
+    signal: AbortSignal,
+  ): Promise<void>;
+  /** For a VM of machine.toml. It shuts down cleanly, or stays as it is. */
+  controlVm(
+    name: string,
+    action: "start" | "stop" | "restart",
+    step?: Step,
+  ): Promise<void>;
+}
+
+export type MachineLook = {
+  /** Names exactly these changes, so that nobody agrees to others. */
+  id: string;
+  /** Empty when the machine is as it should be. */
+  changes: Change[];
+  /** What a person has to do. The rest works without it. */
+  problems: Problem[];
+};
+
+export type Change = {
+  topic: Topic;
+  /** For example "Add the user sam". */
+  title: string;
+  details?: string[];
+  /** What stops for a moment, or can't be taken back. */
+  warning?: string;
+};
+
+export type Problem = { topic: Topic; text: string };
+
+export type MachineResult = {
+  /** The titles of the changes that were made. */
+  done: string[];
+  failed: { topic: Topic; title: string; problem: string }[];
+};
+
+export type MachineState = {
+  shares: { name: string; path: string; problem?: string }[];
+  exports: { path: string; client: string; problem?: string }[];
+  snapshots: SnapshotState[];
+  ups?: UpsState;
+  vms: VmState[];
+  /** What ZFS and the disks have said since the last start of the agent, newest first. */
+  news: News[];
+};
+
+export type SnapshotState = {
+  dataset: string;
+  schedule: string;
+  keep: number;
+  /** ISO dates */
+  lastAt?: string;
+  nextAt?: string;
+  /** Why the last one failed. */
+  problem?: string;
+};
+
+export type UpsState = {
+  /** For example "APC Back-UPS ES 700G". */
+  name?: string;
+  power: "outlet" | "battery" | "unknown";
+  /** ISO date, since when it runs on battery. */
+  since?: string;
+  isLow: boolean;
+  needsNewBattery: boolean;
+  /** In percent. */
+  charge?: number;
+  runtimeSeconds?: number;
+  /** How much of what it can give is used, in percent. */
+  load?: number;
+  problem?: string;
+};
+
+export type VmState = {
+  name: string;
+  cpus: number;
+  /** In MiB. */
+  memory: number;
+  state: "running" | "stopped" | "missing" | "failed" | "unknown";
+  problem?: string;
+};
+
+export type News = {
+  /** ISO date */
+  at: string;
+  about: "pool" | "disk";
+  /** The name of the pool, or of the disk without "/dev/". */
+  name: string;
+  /** A sentence for people. */
+  text: string;
+  isUrgent: boolean;
+};
+
+// Inside of this folder.
+
+/** A change and how to make it. A second time it does no harm. */
+export type Planned = Omit<Change, "topic"> & {
+  /** Everything that somebody agrees to, when the title and the details don't say all of it. */
+  exact?: unknown;
+  /** Never made without somebody who has agreed to it in this moment. */
+  needsPerson?: true;
+  make: (step: Step) => Promise<void>;
+};
+
+export type Findings = { changes: Planned[]; problems: string[] };
