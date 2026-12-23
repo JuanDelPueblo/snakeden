@@ -15,10 +15,15 @@ export function sampleHomeDen(den: Den, url: URL, wait: Wait): Api {
   const homeUrl = new URL(url);
   homeUrl.hostname = `home.${url.hostname}`;
   let home: HomeDenState | undefined;
-  const show = () => state.setDens({ role: "main", ...(home && { home }) });
+  const show = () =>
+    state.setDens({
+      ...{ role: "main", ownMachine: mainMachine },
+      ...(home && { home }),
+    });
   const homeOn = (id: string): HomeDenState => ({
     ...{ url: homeUrl.origin, appId: `${id}/${homeApp}`, machineId: id },
     connected: true,
+    isFound: true,
     machines: state
       .read()
       .machines.map((machine) => machine.id)

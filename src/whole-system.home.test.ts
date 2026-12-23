@@ -2,6 +2,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { runCommand } from "./command/index.ts";
+import { Logins } from "./command/logins.ts";
+import { newKey } from "./core/key-text.ts";
 import { homeApp } from "./features/home-den/files.ts";
 import { machines, type TwoDens, twoDens } from "./two-dens.ts";
 
@@ -11,6 +14,16 @@ const compose = (image: string) => `services:
     restart: unless-stopped
 `;
 const homeId = `home/${homeApp}`;
+
+/** The number of messages once an outage from an earlier test is over and everybody has heard so. */
+async function calm({ deliveries }: TwoDens["pushes"]): Promise<number> {
+  for (;;) {
+    const count = deliveries.length;
+    await Bun.sleep(1000);
+    const isOpen = deliveries.at(-1)?.message.title.endsWith(" is down");
+    if (deliveries.length === count && !isOpen) return count;
+  }
+}
 
 // Only this encrypts the key of the home den.
 describe.skipIf(!Bun.which("sops"))("a main den and a home den", () => {
@@ -129,7 +142,7 @@ describe.skipIf(!Bun.which("sops"))("a main den and a home den", () => {
 
   test("without the main den, the home den goes on and says so once", async () => {
     const { main, home, pushes } = world;
-    const before = pushes.deliveries.length;
+    const before = await calm(pushes);
     await world.stopMain();
     await home.until(
       ({ dens }) => dens.role === "home" && !dens.main.answers,
@@ -171,9 +184,49 @@ describe.skipIf(!Bun.which("sops"))("a main den and a home den", () => {
     );
   }, 60_000);
 
+  test("the command line finds the home den when the main den is away", async () => {
+    const { main, homeUrl } = world;
+    const logins = new Logins(join(world.folder, "laptop", "logins.json"));
+    const run = async (...args: string[]) => {
+      const said = { out: "", error: "" };
+      const terminal = {
+        out: (text: string) => void (said.out += `${text}\n`),
+        error: (text: string) => void (said.error += `${text}\n`),
+        ask: async () => undefined,
+      };
+      const code = await runCommand(args, terminal, logins);
+      return { code, ...said };
+    };
+    const key = newKey();
+    const asked = await fetch(`${main.at}/api/keys/ask`, {
+      method: "POST",
+      headers: { origin: main.origin, authorization: `Bearer ${key}` },
+      body: JSON.stringify({ name: "Laptop" }),
+    });
+    const { code } = (await asked.json()) as { code: string };
+    await main.post("/api/keys/allow", { code, rights: "change" });
+    logins.add({ address: world.mainUrl, key });
+    expect((await run("apps")).code).toBe(0);
+    expect(logins.list()[0]!.home).toBe(homeUrl);
+
+    // The home den has the key a moment later.
+    await Bun.sleep(300);
+    await world.stopMain();
+    const { error, ...rest } = await run("restart", "wiki");
+    expect(rest).toEqual({ code: 0, out: "Wiki restarted.\n" });
+    expect(error).toStartWith(
+      `${world.mainUrl} doesn't answer. This is the home den, ${homeUrl}.`,
+    );
+    world.startMain();
+    await main.until(
+      ({ dens }) => dens.role === "main" && dens.home?.connected,
+      "the home den",
+    );
+  }, 30_000);
+
   test("without internet at home, the home den works and doesn't blame the main den", async () => {
     const { main, home, line, pushes } = world;
-    const before = pushes.deliveries.length;
+    const before = await calm(pushes);
     world.setOutside(false);
     line.close();
     await main.until(
@@ -204,6 +257,27 @@ describe.skipIf(!Bun.which("sops"))("a main den and a home den", () => {
         machines.every(({ online }) => online),
       "the end of the outage",
     );
+  }, 60_000);
+
+  test("when only the line between them is gone, a device shows one message", async () => {
+    const { main, home, line, pushes } = world;
+    const before = await calm(pushes);
+    line.close();
+    while (pushes.deliveries.length === before) await Bun.sleep(20);
+    // The main den uses the same tag for "Home is offline", so the last one takes the place of the others.
+    expect(pushes.deliveries.at(-1)!.message.tag).toBe("dens");
+    const both = await Promise.all([
+      main.change("/api/apps/action", {
+        ...{ id: "vps/snakeden", action: "restart" },
+      }),
+      home.change("/api/apps/action", { id: "home/wiki", action: "restart" }),
+    ]);
+    for (const { status } of both) expect(status).toBe("succeeded");
+    line.open();
+    while (pushes.deliveries.at(-1)!.message.title !== "vps is back") {
+      await Bun.sleep(20);
+    }
+    expect(pushes.deliveries).toHaveLength(before + 2);
   }, 60_000);
 
   test("what has changed while the home den was off arrives when it's back", async () => {
@@ -277,7 +351,7 @@ describe.skipIf(!Bun.which("sops"))("a main den and a home den", () => {
     const { main, github } = world;
     const done = await main.change("/api/home-den/remove");
     expect(done).toMatchObject({ status: "succeeded" });
-    expect((await main.read())!.dens).toEqual({ role: "main" });
+    expect((await main.read())!.dens).not.toHaveProperty("home");
     expect(world.imageOf("home", homeApp)).toBeUndefined();
     await expect(github.file(`${homeId}/compose.yaml`)).rejects.toThrow();
     for (const name of ["home", "garage"] as const) {

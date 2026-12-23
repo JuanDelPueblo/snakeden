@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { lookup } from "node:dns/promises";
 import type { Den } from "../../core/den.ts";
 import { Problem } from "../../core/drivers.ts";
 import { tokenHash } from "../../core/home-key.ts";
@@ -13,6 +14,7 @@ import {
 } from "./shared.ts";
 
 const savedKey = "home-den";
+const findMs = 60_000;
 const defaultTiming = {
   /** How often to look whether something that the home den needs has changed. */
   lookMs: 1000,
@@ -28,6 +30,7 @@ export class MainSide {
   private readonly timing: MainTiming;
   private readonly listeners = new Set<(json: string) => void>();
   private last = "";
+  private isFound: boolean | undefined;
 
   constructor(
     private readonly options: {
@@ -59,9 +62,27 @@ export class MainSide {
       this.last = json;
       for (const listener of this.listeners) listener(json);
     }, this.timing.lookMs);
-    signal.addEventListener("abort", () => clearInterval(timer), {
-      once: true,
-    });
+    const names = setInterval(() => void this.find(), findMs);
+    void this.find();
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearInterval(timer);
+        clearInterval(names);
+      },
+      { once: true },
+    );
+  }
+
+  /** Whether the name of the home den leads anywhere. This den itself has no use for it. */
+  private async find(): Promise<void> {
+    const { saved } = this;
+    if (!saved) return;
+    const isFound = await lookup(new URL(saved.url).hostname).then(
+      () => true,
+      () => false,
+    );
+    if (saved === this.saved) this.isFound = isFound;
   }
 
   get(): SavedHome | undefined {
@@ -94,6 +115,8 @@ export class MainSide {
       database.query("DELETE FROM preferences WHERE key = ?").run(savedKey);
     }
     this.saved = saved;
+    this.isFound = undefined;
+    void this.find();
     if (isOther) {
       this.heardAt = undefined;
       for (const end of [...this.ends]) end();
@@ -117,12 +140,15 @@ export class MainSide {
     const { saved, heardAt } = this;
     const { state } = this.options.den;
     const { machines } = state.read();
+    const ownMachine = this.options.care.ownMachine();
     state.setDens({
       role: "main",
+      ...(ownMachine !== undefined && { ownMachine }),
       ...(saved && {
         home: {
           ...{ url: saved.url, appId: saved.appId, machineId: saved.machineId },
           connected: this.isConnected,
+          ...(this.isFound !== undefined && { isFound: this.isFound }),
           // Each sign of life would be a change for every browser.
           ...(heardAt !== undefined &&
             !this.isConnected && {

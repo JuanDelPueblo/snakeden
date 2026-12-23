@@ -567,7 +567,12 @@ export type DenState = {
 
 /** Which den this is, and what it knows about the other one. */
 export type Dens =
-  | { role: "main"; home?: HomeDenState }
+  | {
+      role: "main";
+      home?: HomeDenState;
+      /** The id of the machine that it runs on, once that is known. */
+      ownMachine?: string;
+    }
   | {
       role: "home";
       main: {
@@ -587,6 +592,8 @@ export type HomeDenState = {
   connected: boolean;
   /** ISO date */
   answeredAt?: string;
+  /** Whether its name leads anywhere. Missing while that isn't known. */
+  isFound?: boolean;
   /** The ids of the machines that it can use. */
   machines: string[];
 };

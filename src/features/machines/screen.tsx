@@ -22,6 +22,7 @@ import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
+import { useIsHome } from "@/web/dens.ts";
 import { formatVmSize } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo } from "@/web/navigation.ts";
@@ -42,6 +43,7 @@ import {
 } from "@/web/problems.ts";
 import { thrownOut } from "./changes.ts";
 import { DisksCard } from "./disks-card.tsx";
+import { HomeDenCard } from "./home-den-card.tsx";
 import { KeyNote } from "./key-note.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
@@ -65,6 +67,7 @@ export default function MachineScreen() {
       target.kind === "machine" && target.id === id && action === "remove",
   );
 
+  const isHome = useIsHome();
   const machine = machines?.find((one) => one.id === id);
   const isGone = machines !== undefined && !machine;
   const wasRemoved =
@@ -115,7 +118,7 @@ export default function MachineScreen() {
               {one.text}
             </ProblemNote>
           ))}
-          {!isOffline && <KeyNote machine={machine} />}
+          {!isOffline && !isHome && <KeyNote machine={machine} />}
           {!isOffline &&
             machine.failedChanges?.changes.map(({ title, problem }) => (
               <ProblemNote
@@ -126,7 +129,7 @@ export default function MachineScreen() {
                 {problem}
               </ProblemNote>
             ))}
-          {machine.canSetUpAgain && (
+          {machine.canSetUpAgain && !isHome && (
             <Card>
               <List>
                 <ListRow
@@ -170,7 +173,8 @@ export default function MachineScreen() {
               <RecentChanges kind="machine" id={id} />
             </div>
           </div>
-          <RemoveCard machine={machine} />
+          <HomeDenCard machine={machine} />
+          {!isHome && <RemoveCard machine={machine} />}
         </div>
       )}
     </>
