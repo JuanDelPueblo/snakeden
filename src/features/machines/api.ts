@@ -147,7 +147,7 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           const app = `${id}/`;
           void state
             .appsDrivers()
-            .find((driver) => driver.canResume?.(app))
+            .find((driver) => driver.isFor?.(app))
             ?.checkConfig(`agent:${id}`)
             .catch(() => {});
           return new Response(null, { status: 204 });

@@ -1,0 +1,46 @@
+name: Templates
+
+# Starts every app of the catalog once. When one changes, by hand, or every Wednesday.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * 3"
+  pull_request:
+    paths:
+      - ".github/workflows/templates.yml"
+      - "scripts/*-templates.ts"
+      - "templates/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: templates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    name: Start every app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Look up the images
+        run: bun scripts/check-templates.ts
+      - name: Get age and SOPS
+        env:
+          SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes age
+          id=$(docker create "$SOPS")
+          sudo docker cp "$id:/usr/local/bin/sops" /usr/local/bin/sops
+          docker rm "$id"
+      - name: Install every app
+        run: sudo env "PATH=$PATH" bun scripts/test-templates.ts

@@ -26,8 +26,11 @@ import {
 
 /** Goes up when a den and an agent of different versions can't understand each other anymore. */
 export const protocolVersion = 1;
-/** Raise it with every change to the agent. Otherwise no machine gets the change. */
-export const agentVersion = 1;
+/**
+ * Goes up with every image of the den, because `scripts/build-agent.ts` puts the number of the build in
+ * here. From the sources, it's 1.
+ */
+export const agentVersion = Number(process.env.AGENT_VERSION ?? 1);
 
 export const longestDelayMs = 60_000;
 

@@ -1,6 +1,8 @@
 import type { Den } from "../../core/den.ts";
 import { type NewVersion, Problem, type Progress } from "../../core/drivers.ts";
 import type { App, Operation } from "../../core/types.ts";
+import { resumeInstall } from "./install/install.ts";
+import { takeOutOfGit } from "./remove-app.ts";
 import { settingsWords } from "./settings-api.ts";
 
 const minute = 60_000;
@@ -97,9 +99,8 @@ const isOfMachine = ["backup", "vm"];
 
 /** Goes on with the changes that began on the machines under the den before this one. */
 export function resumeChanges({ state, operations }: Den): void {
-  for (const { id, action, target, job, isPart, context } of [
-    ...operations.listUnfinished(),
-  ]) {
+  for (const unfinished of [...operations.listUnfinished()]) {
+    const { id, action, target, job, isPart, context } = unfinished;
     if (![...isOfApp, ...isOfMachine].includes(target.kind)) continue;
     const [machine, name = ""] = target.id.replace(/^agent:/, "").split("/");
     // A VM or a place for backups can be called the same as an app.
@@ -108,10 +109,16 @@ export function resumeChanges({ state, operations }: Den): void {
     const { update } = context;
     const version =
       update && updates ? endingOf(target.name, update, updates) : undefined;
-    const owner = state
-      .appsDrivers()
-      .find((driver) => driver.canResume?.(appId));
+    const owner = state.appsDrivers().find((driver) => driver.isFor?.(appId));
     if (!owner?.resumeChange) continue;
+    if (action === "install") {
+      operations.resume(
+        id,
+        (progress) => resumeInstall(unfinished, owner, updates, progress),
+        updateTimeoutMs,
+      );
+      continue;
+    }
     const ending =
       action === "settings" ? { ...version, takeBack: undefined } : version;
     operations.resume(
@@ -123,6 +130,9 @@ export function resumeChanges({ state, operations }: Den): void {
           target.kind === "vm" ? withoutName(target.name, progress) : progress,
           ending as Pick<NewVersion, "arrived" | "takeBack"> | undefined,
         );
+        if (context.fromGit && updates) {
+          await takeOutOfGit(target, owner, updates, progress);
+        }
         if (!isPart) return;
         throw new Problem(
           "SnakeDen restarted in the middle of this. Look at the changes that are left, and apply them again.",

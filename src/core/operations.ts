@@ -13,7 +13,7 @@ import type { Operation, TargetKind } from "./types.ts";
 
 export type NewOperation = Pick<
   Operation,
-  "title" | "action" | "target" | "automatic"
+  "title" | "action" | "target" | "automatic" | "firstStep"
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
@@ -92,6 +92,7 @@ export class Operations {
       target,
       timeoutMs,
       automatic,
+      firstStep,
       restores,
       context = {},
     }: NewOperation,
@@ -117,6 +118,7 @@ export class Operations {
       steps: [],
       startedAt: new Date().toISOString(),
       ...(automatic && { automatic }),
+      ...(firstStep && { firstStep }),
       ...(from && { from }),
       ...(restores && { restores }),
     };

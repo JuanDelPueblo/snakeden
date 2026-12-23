@@ -1,4 +1,5 @@
-import { BoxesIcon } from "lucide-react";
+import { cn } from "cn";
+import { BoxesIcon, PlusIcon } from "lucide-react";
 import {
   startTransition,
   useDeferredValue,
@@ -6,7 +7,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { useSearchParams } from "wouter";
+import { Link, useSearchParams } from "wouter";
 import type { App } from "@/core/types.ts";
 import { partsOf } from "@/web/apps.ts";
 import { Choice } from "@/web/components/choice.tsx";
@@ -21,10 +22,11 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { SearchField } from "@/web/components/search-field.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
+import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { cameWithBack } from "@/web/navigation.ts";
+import { installPath } from "@/web/paths.ts";
 import { AppRow } from "./app-row.tsx";
 import { needsAttention } from "./describe.ts";
 import { searchPattern } from "./log-text.ts";
@@ -58,7 +60,11 @@ export default function AppsScreen() {
           {apps ? (
             <NoneLoaded what="apps">
               <Card>
-                <EmptyState icon={<BoxesIcon />} title="No apps yet" />
+                <EmptyState
+                  icon={<BoxesIcon />}
+                  title="No apps yet"
+                  action={<InstallLink />}
+                />
               </Card>
             </NoneLoaded>
           ) : (
@@ -71,6 +77,16 @@ export default function AppsScreen() {
     </>
   );
 }
+
+const InstallLink = () => (
+  <Link
+    href={installPath()}
+    className={cn(buttonVariants(), "max-sm:col-span-2")}
+  >
+    <PlusIcon />
+    Install app
+  </Link>
+);
 
 function AppList({ apps }: { apps: App[] }) {
   const machines = useDen("machines") ?? [];
@@ -140,6 +156,7 @@ function AppList({ apps }: { apps: App[] }) {
             {isFiltered ? `${shown.length} of ${total}` : total}
           </span>
         }
+        actions={<InstallLink />}
       />
       <AppsOutdatedNote className="mb-3" />
       {(apps.length > 1 || isFiltered) && (

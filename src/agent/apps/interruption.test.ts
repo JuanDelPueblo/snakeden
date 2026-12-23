@@ -39,7 +39,11 @@ class Killer {
         const value = Reflect.get(target, name) as unknown;
         if (typeof value !== "function") return value;
         const method = value.bind(target) as (...rest: unknown[]) => unknown;
-        if (!["up", "down", "pull", "removeImage"].includes(String(name)))
+        if (
+          !["up", "down", "pull", "removeImage", "copyFromImage"].includes(
+            String(name),
+          )
+        )
           return method;
         return async (...rest: unknown[]) => {
           await this.moment(`before ${String(name)}`);

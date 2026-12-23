@@ -1,0 +1,28 @@
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      DOMAIN: "{{url}}"
+      # Change this to "false" when everyone has an account.
+      SIGNUPS_ALLOWED: "true"
+    volumes:
+      - ${APP_DATA}/data:/data
+    networks: [proxy]
+    labels:
+      homepage.name: Vaultwarden
+      homepage.group: Security
+      homepage.icon: vaultwarden.png
+      homepage.description: Keeps your passwords and works with the Bitwarden apps
+    healthcheck:
+      test: ["CMD", "/healthcheck.sh"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+
+networks:
+  proxy:
+    external: true
