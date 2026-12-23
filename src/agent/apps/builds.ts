@@ -232,7 +232,7 @@ export class Builds {
             error instanceof DockerError
               ? error
               : new AppProblem(
-                  `The build has no result. It may have taken longer than ${limitMs / minute} minutes.`,
+                  `The build has no result. Maybe it took longer than ${limitMs / minute} minutes.`,
                 );
           if (problem !== error) console.error(`${app}:`, error);
           ended(app, image, commit, problem.message);

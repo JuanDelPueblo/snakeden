@@ -355,7 +355,12 @@ export class MachineApps {
     if (result) {
       const { succeeded, message } = result;
       if (succeeded) return { status: "succeeded", note: message };
-      return { status: "failed", problem: message ?? "It didn't work." };
+      return {
+        status: "failed",
+        problem:
+          message ??
+          "Something unexpected went wrong. The log of the machine has the details.",
+      };
     }
     const isRunning =
       report &&

@@ -183,7 +183,7 @@ test.each([
 
 test("a new app that doesn't work is taken away again", async () => {
   await expect(deploy("1-crashes")).rejects.toThrow(
-    "It isn't on this machine any more.",
+    "The app isn't on this machine anymore.",
   );
   const paths = home.layout.app("wiki");
   for (const path of [paths.folder, paths.secrets, paths.data, paths.cache]) {
@@ -919,7 +919,7 @@ test("a full disk while the data is saved changes nothing", async () => {
   await deploy("1");
   home.start({ run: withFullDisk("cp", 1) });
   await expect(deploy("2")).rejects.toThrow(
-    "The disk of this machine is full. Free some space, and try again. The version before runs again",
+    "The disk of this machine is full. Free up some space, and try again. The version before runs again",
   );
   expectVersion("1");
   // It wasn't the version, so it can be installed later.

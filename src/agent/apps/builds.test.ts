@@ -246,7 +246,7 @@ test("a tag that is gone brings no older version", async () => {
   const count = calls("build").length;
   const { message } = await home.engine.runJob("notes", "build");
   expect(message).toBe(
-    "The app has v1.2.0, and the project only has v1.1.0 now. There is nothing to build.",
+    "Nothing to build. The app has v1.2.0, and the project only has v1.1.0 now.",
   );
   expect(calls("build")).toHaveLength(count);
   expect((await reportOf()).built).toEqual([]);

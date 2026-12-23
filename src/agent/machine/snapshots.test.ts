@@ -116,7 +116,7 @@ test("one that fails says why", async () => {
   const [state] = (await settings.state()).snapshots;
   expect(state?.lastAt).toBeUndefined();
   expect(state?.problem).toBe(
-    "Couldn't save the state of tank/photos. zfs says: cannot create snapshot: out of space",
+    "Couldn't take a snapshot of tank/photos. zfs says: cannot create snapshot: out of space",
   );
 });
 

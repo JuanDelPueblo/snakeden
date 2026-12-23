@@ -132,7 +132,7 @@ function findBase(
   const last = copies.findLastIndex(isCommon);
   if (last < 0) {
     throw new BackupProblem(
-      `The copy ${to} and the disk ${disk} have no snapshot in common any more, so nothing new fits to it. Rename the copy with "zfs rename", and a new one begins.`,
+      `The copy ${to} and the disk ${disk} have no snapshot in common anymore, so nothing new fits to it. Rename the copy with "zfs rename", and a new one begins.`,
     );
   }
   const inTheWay = copies.slice(last + 1).map(({ name }) => `${to}@${name}`);
@@ -163,7 +163,7 @@ const timeName = (date: Date) => date.toISOString().replace(/[-:]|\.\d+/g, "");
 
 function wordsFor({ name, to }: VmCopy, message: string): string {
   if (/out of space|no space|quota exceeded/i.test(message)) {
-    return `The pool with ${to} is full. Free some space there, or keep fewer copies.`;
+    return `The pool with ${to} is full. Free up some space there, or keep fewer copies.`;
   }
   if (/has been modified/i.test(message)) {
     return `The copy of the disk of ${name} in ${to} was changed, so nothing new fits to it. Rename it, and a new copy begins.`;

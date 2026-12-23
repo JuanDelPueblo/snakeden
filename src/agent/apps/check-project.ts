@@ -68,7 +68,7 @@ export function checkProject(
     for (const { type, source, target, readOnly } of mounts) {
       if (type === "volume") {
         refuse(
-          `What ${name} keeps in ${target} would be in a volume of Docker, so no snapshot or backup would have it. Mount a folder in \${APP_DATA} there.`,
+          `${name} keeps data in ${target}, which would be in a volume of Docker, so no snapshot or backup would have it. Mount a folder in \${APP_DATA} there.`,
         );
       }
       if (type === "bind" && source) checkSource(source, readOnly);

@@ -718,7 +718,7 @@ export class Requests {
       jobs.change(id, {
         status: "failed",
         problem:
-          "This stopped before it was done. Check the machine, and try again.",
+          "The change stopped before it was done. Check the machine, and try again.",
       });
     }
   }

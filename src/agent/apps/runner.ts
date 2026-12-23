@@ -318,7 +318,7 @@ function wordsFor(message: string): string {
     return "The registry doesn't let this machine download more images for now. Try again in a few hours.";
   }
   if (/no space left/i.test(message)) {
-    return "The disk of this machine is full. Free some space, and try again.";
+    return "The disk of this machine is full. Free up some space, and try again.";
   }
   if (/manifest unknown|not found/i.test(message)) {
     return `Docker can't find something: ${message}`;

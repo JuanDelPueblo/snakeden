@@ -66,7 +66,7 @@ export function lookAtSnapshots(
   for (const entry of agreed) {
     if (wanted.some((one) => keyOf(one) === keyOf(entry))) continue;
     found.changes.push({
-      title: `Keep no new states of ${entry.dataset}`,
+      title: `Take no more snapshots of ${entry.dataset}`,
       details: [
         `${describeSchedule(entry.schedule)}. The ones that exist stay.`,
       ],
@@ -144,7 +144,7 @@ async function take(entry: Entry, run: Run, at: Date): Promise<void> {
       ...covered.map((one) => `${one}@${name}`),
     ];
     try {
-      await must(run, command, `Couldn't save the state of ${dataset}.`);
+      await must(run, command, `Couldn't take a snapshot of ${dataset}.`);
       return;
     } catch (error) {
       if (second > 5 || !/already exists/.test(String(error))) throw error;
@@ -155,7 +155,7 @@ async function take(entry: Entry, run: Run, at: Date): Promise<void> {
 /** Only what this schedule has made here, what nothing else needs, and never anything but a snapshot. */
 async function deleteOld(entry: Entry, run: Run, at: Date): Promise<void> {
   const { dataset, keep, withChildren } = entry;
-  const sentence = `Couldn't look for old states of ${dataset}.`;
+  const sentence = `Couldn't look for old snapshots of ${dataset}.`;
   const depth = withChildren ? ["-r"] : ["-d", "1"];
   const properties = `${property},clones,userrefs`;
   // A copy on another pool has the property too, but there it's "received" and not "local".
@@ -195,7 +195,7 @@ async function deleteOld(entry: Entry, run: Run, at: Date): Promise<void> {
       await must(
         run,
         ["zfs", "destroy", name],
-        `Couldn't delete the old state ${name}.`,
+        `Couldn't delete the old snapshot ${name}.`,
       );
     }
   }

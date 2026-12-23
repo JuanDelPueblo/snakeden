@@ -214,7 +214,7 @@ export function requireSpace(root: string, leastFreeBytes: number): void {
   if (bavail * bsize >= leastFreeBytes) return;
   const free = (bavail * bsize) / 1024 ** 3;
   throw new AppProblem(
-    `The disk of this machine has only ${free.toFixed(1)} GB left. Free some space first.`,
+    `The disk of this machine has only ${free.toFixed(1)} GB left. Free up some space first.`,
   );
 }
 

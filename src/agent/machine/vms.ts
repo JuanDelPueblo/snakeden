@@ -214,7 +214,7 @@ export async function lookAtVms(
     // These come first, because another VM may take over the disk and the address.
     ...gone.map(({ name }): Planned => ({
       title: `Turn off the VM ${name}`,
-      details: ["machine.toml doesn't have it any more. Its disk stays."],
+      details: ["machine.toml doesn't have it anymore. Its disk stays."],
       warning: `${name} shuts down.`,
       needsPerson: true,
       make: () => turnOff(name, { incus, memory, paths }),

@@ -121,7 +121,7 @@ export async function lookAtUps(
 
   if (!ups) {
     found.changes.push({
-      title: "Don't look after the UPS any more",
+      title: "Don't look after the UPS anymore",
       make: async () => {
         await service.turnOff();
         for (const name of names) {

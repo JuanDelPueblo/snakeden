@@ -209,7 +209,7 @@ test("everything in a folder is counted, whatever its name is", async () => {
   expect(diskBytes).toBeLessThan(100_000);
   expect(compare(found, found)).toBeUndefined();
   expect(compare(found, { ...found, bytes: 7 })).toBe(
-    "There should be 5000006 bytes, but there are 7.",
+    "7 bytes came back, and the backup has 5000006.",
   );
   expect((await survey(run, join(folder, "gone"))).problem).toBeString();
 });
