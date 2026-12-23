@@ -1,3 +1,4 @@
+import { jobIdOf, readAppSettings } from "../../config/app-settings.ts";
 import { composeFile, settingsFile } from "../../config/app.ts";
 import {
   addAutomation,
@@ -13,7 +14,7 @@ import {
   type Work,
 } from "../../config/change-automations.ts";
 import { isSchedule } from "../../config/schedule.ts";
-import { commandIdOf, isLocalImage } from "../../config/source.ts";
+import { isLocalImage } from "../../config/source.ts";
 import { contentId } from "../../core/content-id.ts";
 import type { Den } from "../../core/den.ts";
 import {
@@ -44,7 +45,12 @@ export type AutomationOptions = {
 export type AutomationPreview = {
   files: { path: string; before: string; after: string }[];
 };
-export type SavedAutomation = { operation: Operation; id: string };
+export type SavedAutomation = Operation & {
+  /** Its id once the machine has it. */
+  automation: string;
+  /** As in `AutomationOptions`. */
+  seen: string;
+};
 /** Missing for a time that never comes. */
 export type NextRun = { at?: string };
 
@@ -122,6 +128,25 @@ export const editAutomationsApi =
         all: [...texts, ...encrypted],
         files: { settings: settings.text, compose: compose.text },
       };
+    }
+
+    /**
+     * Git can have a new automation that the machine couldn't take over. Whoever corrects it in the form
+     * sends it again, and it takes the place of the one from before.
+     */
+    function withoutUnfinished(
+      { id: appId }: App,
+      files: AutomationFiles,
+      ids: (string | undefined)[],
+    ): ChangedFiles {
+      const known = state.read().automations.map(({ id }) => id);
+      const id = ids.find(
+        (one) =>
+          one !== undefined &&
+          !known.includes(`${appId}/${one}`) &&
+          describeAutomation(files, one),
+      );
+      return id === undefined ? files : removeAutomation(files, id);
     }
 
     /** What a change does to the files, if the machine would take them. */
@@ -205,7 +230,7 @@ export const editAutomationsApi =
       "/api/automations/save": {
         async POST(request) {
           const body = await readBody(request);
-          const wanted = readForm(body);
+          const { name, when, work } = readForm(body);
           const one =
             typeof body.id === "string" ? findAutomation(body.id) : undefined;
           const found = open(
@@ -213,8 +238,8 @@ export const editAutomationsApi =
             one?.automation,
           );
           const { app } = found;
-          const { name, when, work } = wanted;
           const own = one && ownId(one.automation);
+          const tried = readTried(body.tried);
           if (work?.kind === "image") {
             const { files } = await read(found);
             const old = own ? describeAutomation(files, own)?.work : undefined;
@@ -225,13 +250,21 @@ export const editAutomationsApi =
             if (!own) {
               if (work?.kind === "command" || (work && "part" in work)) {
                 const id = app.id.split("/").at(-1)!;
-                return addAutomation(files, id, { name, when, work });
+                const left = [tried?.id, idOf(files, name)];
+                const rest = withoutUnfinished(app, files, left);
+                if ("mistake" in rest) return rest;
+                return addAutomation(rest, id, { name, when, work });
               }
               throw invalid();
             }
-            const now = describeAutomation(files, own);
-            if (now && nameOf(now) !== body.seen) throw changedInGit();
-            return changeAutomation(files, own, { name, when, work });
+            // After a try that failed, Git can have it as it was sent then.
+            const id = describeAutomation(files, own)
+              ? own
+              : (tried?.id ?? own);
+            const now = describeAutomation(files, id);
+            const seen = [body.seen, tried?.seen];
+            if (now && !seen.includes(nameOf(now))) throw changedInGit();
+            return changeAutomation(files, id, { name, when, work });
           });
           if (body.preview === true) {
             const { before, changes } = changed;
@@ -253,9 +286,11 @@ export const editAutomationsApi =
             },
             { leavesStopped: true },
           );
+          const id = idOf(changed.files, name) ?? own!;
           return Response.json({
-            operation,
-            id: `${app.id}/${idAfter(changed.files, wanted, own)}`,
+            ...operation,
+            automation: `${app.id}/${id}`,
+            seen: nameOf(describeAutomation(changed.files, id)!),
           } satisfies SavedAutomation);
         },
       },
@@ -320,19 +355,11 @@ const invalid = () =>
 /** Another one when somebody has changed anything that the form shows. */
 const nameOf = (form: AutomationForm) => contentId(JSON.stringify(form));
 
-/** What the machine calls it once it has the new files. */
-function idAfter(
-  files: AutomationFiles,
-  { name, work }: ReturnType<typeof readForm>,
-  before: string | undefined,
-): string {
-  const id = commandIdOf(name);
-  if (work?.kind === "command" && describeAutomation(files, id)) return id;
-  if (before) return before;
-  const { job = [] } = Bun.TOML.parse(files.settings) as {
-    job?: { name: string; service: string }[];
-  };
-  return job.find((one) => one.name === name)!.service;
+/** What the machine calls the job with this name, when these files have one. */
+function idOf(files: AutomationFiles, name: string): string | undefined {
+  const { jobs } = readAppSettings(files.settings, () => {});
+  const job = jobs.find((one) => one.name === name);
+  return job && jobIdOf(job);
 }
 
 function readForm(body: Record<string, unknown>): {
@@ -348,6 +375,14 @@ function readForm(body: Record<string, unknown>): {
     when: readWhen(when),
     ...(work && { work: readWork(work) }),
   };
+}
+
+/** The answer to the last try of the same form. */
+function readTried(value: unknown): { id: string; seen: string } | undefined {
+  if (value === undefined) return undefined;
+  const tried = asFields(value);
+  const id = textField(tried, "automation").split("/").at(-1)!;
+  return { id, seen: textField(tried, "seen") };
 }
 
 function readWhen(when: Record<string, unknown>): When {

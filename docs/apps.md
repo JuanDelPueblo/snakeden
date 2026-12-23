@@ -99,7 +99,11 @@ When the app isn't on the machine, it's deployed with this data. Data that was i
 
 ## Jobs
 
-A job runs in a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log, without the values of `secrets.env`.
+A job runs a command in a container of the app that runs already, or has a service with a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log, without the values of `secrets.env`.
+
+`docker exec` starts a command in a container, but Docker can't end it: when its client goes away, the command goes on. So `src/agent/docker/exec.ts` gives the command a variable in its environment, looks for it among the processes of the machine, and ends these with all that they have started. A shell stays around the command, because some programs overwrite their own environment. The same happens to what an agent before this one has left.
+
+A commit can change nothing but jobs. `differOnlyInAutomations` in `src/config/change-automations.ts` finds that out from the files of both versions. The agent then checks the new version and downloads its images as always, but replaces only `app.toml` and `compose.yaml` and writes down the new version. The app isn't stopped, and there is no snapshot, because nothing touches its data. A kill in between leaves files of both versions next to each other. That does no harm: only what is written down says which jobs run, and the next try writes the files again.
 
 A [build](automations.md#build-an-image-on-the-machine) is a job too. `src/agent/apps/builds.ts` gets the code, and `src/agent/docker/builder.ts` runs BuildKit in a container with limits:
 

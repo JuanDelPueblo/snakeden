@@ -81,9 +81,9 @@ async function save(body: Record<string, unknown>) {
     problem?: string;
   };
   if (!response.ok) throw new Error(answer.problem);
-  const done = await system.endOf(answer.operation.id);
+  const done = await system.endOf(answer.id);
   expect(done).toMatchObject({ status: "succeeded" });
-  return { id: answer.id, title: done.title };
+  return { id: answer.automation, title: done.title };
 }
 /** The clock of the machine jumps ahead, to a moment after this one. */
 function setClock(at: string) {

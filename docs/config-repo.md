@@ -184,27 +184,23 @@ A home den reaches the main den over Tailscale, so it also has a network of its 
 | `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                                                                                                                                                      |
 | `provides`       | What the app does for the others of its machine: `"login"` or `"dns"`. [A login and DNS for your apps](services.md#use-another-app-for-it) explains both.                                                                                                                                                                                                                     |
 | `middleware`     | Only with `provides = "login"`, and needed there: the middleware in its `traefik.yaml` that asks for the login                                                                                                                                                                                                                                                                |
-| `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                                                                                                                                                     |
+| `[[job]]`        | Something that the app does now and then, see below                                                                                                                                                                                                                                                                                                                           |
 | `[[build]]`      | An image that the machine makes from the code of a project. See [Automations](automations.md#build-an-image-on-the-machine).                                                                                                                                                                                                                                                  |
 | `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                                                                                                                                                           |
 
-A job is a service in the Compose file that doesn't start with the app:
-
-```yaml
-clean:
-  image: ghcr.io/example/photos:2.4.1
-  command: clean-up
-  profiles: ["job"]
-```
+A job runs a command in the container of a service, while the app goes on:
 
 ```toml
 [[job]]
 name = "Clean up"
-service = "clean"
+service = "photos"
+command = "photos clean --older-than 30d"
 schedule = "0 4 * * *"
 ```
 
-`schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button. With `repo` and `ref`, it runs when a project has a new version. [Automations](automations.md) explains all of that.
+Without `command`, `service` is a service with `profiles: ["job"]`, which gets a container of its own for each run and doesn't start with the app.
+
+`schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button. With `repo` and `ref`, it runs when a project has a new version. `enabled = false` turns it off. SnakeDen can write all of this for you. [Automations](automations.md) explains all of that.
 
 ### The way to Tailscale
 

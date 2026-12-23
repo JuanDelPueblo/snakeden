@@ -41,7 +41,7 @@ The title of a problem must be enough on its own, because `ProblemList` shows no
 - `load(path)` reads what isn't part of the live state, such as older operations.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
-When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app, VM or machine itself and the list of automations show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
+When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app, VM or machine itself, the list of automations and the form of one show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
 
 ## Choose a component
 
