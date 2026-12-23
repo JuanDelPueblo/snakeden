@@ -5,6 +5,11 @@ import type { Access, RepoAccess } from "./access.ts";
 import { type AgeKey, keyFileIn } from "./age-key.ts";
 import type { BackupsOptions } from "./backups/backups.ts";
 import type { Backups } from "./backups/types.ts";
+import {
+  type ChangedFiles,
+  type ChangedFilesOptions,
+  knownAccounts,
+} from "./changed-files.ts";
 import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
 import { startLocalServer } from "./local.ts";
 import { followApp, LogStreams } from "./log-feed.ts";
@@ -28,6 +33,11 @@ import { readMain } from "./read-main.ts";
 import type { createReporter } from "./report.ts";
 import { type JobRunner, type Machine, Requests } from "./requests.ts";
 import type { Run } from "./run.ts";
+import {
+  careForSystem,
+  Downloads,
+  type SystemCareOptions,
+} from "./system-care.ts";
 import { addressesOf, type JobStore, type Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
@@ -50,8 +60,13 @@ export async function runAgent(
     async readReport(findUpdates) {
       const found = await reporter.read({ findUpdates });
       disks = new Map(found.disks.map((disk) => [disk.id, disk]));
+      const changed = await changedFiles.listSome().catch((error: unknown) => {
+        report("compare the files of the system")(error);
+        return undefined;
+      });
       return parseReport({
         ...found,
+        ...(changed && { changedFiles: changed }),
         agentVersion,
         architecture: options.architecture,
         jobs: requests.list(),
@@ -149,6 +164,14 @@ export async function runAgent(
     tell: (state) => connection.send({ type: "backups", backups: state }),
     disksMs: options.timing?.disksMs,
   });
+  const downloads = new Downloads(machine.updater);
+  const changedFiles = options.makeChangedFiles({
+    ...{ run, temporary: runtimeFolder },
+    known: async () => ({
+      apps: (await apps.list()).map(({ id }) => id),
+      ...knownAccounts(join(folder, "machine")),
+    }),
+  });
   async function tellBackups(isNewLine = false) {
     if (!isSettled) return;
     await backups.tellNow(isNewLine).catch(report("tell about the backups"));
@@ -177,6 +200,10 @@ export async function runAgent(
       apps,
       own,
       backups,
+      downloads,
+      showFile: (file) => changedFiles.show(file),
+      tellFileChange: (id, diff) =>
+        connection.send({ type: "file-change", id, diff }),
       tellSealed: (id, text) => connection.send({ type: "sealed", id, text }),
       tellListed: (id, listed) =>
         connection.send({ type: "listed-backups", id, listed }),
@@ -201,11 +228,11 @@ export async function runAgent(
   mkdirSync(runtimeFolder, { recursive: true, mode: 0o700 });
   // A kill in the wrong moment leaves a secret there, which only root can read.
   for (const name of readdirSync(runtimeFolder)) {
-    if (!/^(seal|machine)-/.test(name)) continue;
+    if (!/^(seal|machine|changes)-/.test(name)) continue;
     rmSync(join(runtimeFolder, name), { recursive: true, force: true });
   }
   const local = startLocalServer(runtimeFolder, {
-    ...{ apps, own, backups, requests },
+    ...{ apps, own, backups, requests, changedFiles },
   });
   const ready = getReady();
   /** The apps need the pools, so the machine comes first. */
@@ -218,6 +245,18 @@ export async function runAgent(
     await requests.settle();
     void backups.watch(signal).catch(report("look after the backups"));
     void own.watch(signal).catch(report("look after the machine"));
+    void careForSystem(
+      {
+        updater: machine.updater,
+        look: () => connection.sendReport(true),
+        async download(seen) {
+          const request = { kind: "download-update" as const, seen };
+          await requests.receive(randomUUID(), request, { fresh: true });
+        },
+        ...options.timing?.system,
+      },
+      signal,
+    );
   }
   let isAsking = false;
   const clock = setInterval(async () => {
@@ -258,6 +297,7 @@ export type AgentOptions = {
   machine: Omit<
     Machine,
     | ("report" | "testDisk" | "apps" | "own" | "backups")
+    | ("downloads" | "showFile" | "tellFileChange")
     | ("tellSealed" | "tellListed" | "tellEntries" | "tellSealedBackup")
   >;
   runner: JobRunner;
@@ -271,6 +311,9 @@ export type AgentOptions = {
     files: Parameters<MachineBackupsOptions["makeBackups"]>[0],
     engine: BackupsOptions["engine"],
   ) => Backups;
+  makeChangedFiles: (
+    options: ChangedFilesOptions,
+  ) => Pick<ChangedFiles, "listSome" | "list" | "show">;
   makeSettings: (
     readConfig: Parameters<OwnMachineOptions["makeSettings"]>[0],
     reachDen: () => Promise<boolean>,
@@ -285,6 +328,7 @@ export type AgentOptions = {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;
+    system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;
     disksMs?: number;
     holdMs?: number;
   };

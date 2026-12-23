@@ -38,6 +38,10 @@ beforeEach(() => {
     restartNeededSince: async () => undefined,
     previous: async () => undefined,
     goBack: async (seen) => void done.push(`go back ${seen}`),
+    triedAt: () => undefined,
+    download: async () => {},
+    switchTo: async (version) => void done.push(`switch to ${version}`),
+    resume: async () => void done.push("resume"),
   };
   machine = {
     bootId,
@@ -63,6 +67,18 @@ beforeEach(() => {
           ? { status: "succeeded", note: "It went well." }
           : { status: "failed", problem: "The version before runs again." },
     },
+    downloads: {
+      async run({ seen }) {
+        done.push(`download ${seen}`);
+        await changing[seen]?.promise;
+      },
+      hold: async () => {
+        changing.download?.reject(new AgentProblem("Stopped."));
+        return () => {};
+      },
+    },
+    showFile: async (file) => `+${file}`,
+    tellFileChange: (id, diff) => void done.push(`changed ${id} ${diff}`),
     tellListed: (id) => void done.push(`listed ${id}`),
     tellEntries: (id) => void done.push(`entries ${id}`),
     tellSealedBackup: (id) => void done.push(`sealed backup ${id}`),
@@ -511,4 +527,22 @@ test("a start that takes long doesn't lose what was interrupted", async () => {
   await requests.settle();
   expect(jobs.read("app")).toMatchObject({ note: "It went well." });
   expect(jobs.read("own")).toMatchObject({ status: "succeeded" });
+});
+
+test("a download goes on next to apps, and ends when the machine is needed", async () => {
+  const service_ = service();
+  changing.next = Promise.withResolvers();
+  changing.download = changing.next;
+  const seen = { kind: "download-update", seen: "next" } as const;
+  await service_.requests.receive("download", seen, fresh);
+  await until(() => done.includes("download next"));
+  await service_.requests.receive("app", change("wiki"), fresh);
+  await until(() => service_.last("app")?.status === "succeeded");
+  expect(service_.last("download")?.status).toBe("running");
+
+  await service_.requests.receive("two", update, fresh);
+  await until(() => service_.running.has("two"));
+  expect(service_.last("download")).toMatchObject({
+    ...{ status: "failed", problem: "Stopped." },
+  });
 });

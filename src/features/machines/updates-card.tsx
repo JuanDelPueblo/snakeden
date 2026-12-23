@@ -1,24 +1,32 @@
 import {
-  ArrowRightIcon,
   CircleArrowUpIcon,
   CircleCheckIcon,
+  CirclePauseIcon,
+  DownloadIcon,
   HistoryIcon,
+  type LucideIcon,
+  PlayIcon,
   RefreshCwIcon,
+  RotateCwIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { compareVersions, describeVersion } from "@/core/system-version.ts";
 import type { Machine, MachineSystem, SystemUpdates } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
+import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
+import { ShowMore } from "@/web/components/show-more.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { useMachineChange } from "./changes.ts";
+import { useRestart } from "./use-restart.tsx";
 
-/** What waits for the system of a machine, and the way back from the last update. */
+/** What waits for the system of a machine, and the way back to an older version. */
 export function UpdatesCard({
   machine,
   system,
@@ -28,14 +36,19 @@ export function UpdatesCard({
   system: MachineSystem;
   seen: ReactNode;
 }) {
-  const { id, name } = machine;
-  const { updates, previous } = system;
+  const { id } = machine;
+  const { updates = {} } = system;
   const { outdated, isClosed, isBusy, changeOf } = useMachineChange(machine);
   const check = useAction("/api/machines/updates/check");
-  const install = useAction("/api/machines/updates/install");
-  const operation = changeOf("install-update", "go-back");
-  const isWaiting = isBusy || check.pending || install.pending;
-  const available = updates?.available;
+  const download = useAction("/api/machines/updates/download");
+  const resume = useAction("/api/machines/updates/resume");
+  const askToRestart = useRestart(machine, system);
+  const operation = changeOf("download-update", "go-back", "resume-updates");
+  const isWaiting =
+    isBusy || check.pending || download.pending || resume.pending;
+  const { available, pausedAt } = updates;
+  const disabled = isClosed || isWaiting;
+  const isReady = available?.isDownloaded && !pausedAt;
 
   return (
     <SectionCard title="System updates" description={seen} padded={false}>
@@ -43,7 +56,7 @@ export function UpdatesCard({
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div role="status" className="min-w-0">
             <Summary updates={updates} />
-            {updates?.checkedAt && (
+            {updates.checkedAt && (
               <p className="text-muted-foreground">
                 Checked <RelativeTime at={updates.checkedAt} />
               </p>
@@ -59,107 +72,220 @@ export function UpdatesCard({
               {check.pending ? <Spinner /> : <RefreshCwIcon />}
               Check for updates
             </Button>
-            {available && (
+            {pausedAt ? (
               <Button
-                disabled={isClosed || isWaiting}
+                disabled={disabled}
                 focusableWhenDisabled
-                onClick={() => install.run({ id, seen: available.id })}
+                onClick={() => resume.run({ id })}
               >
-                <CircleArrowUpIcon />
-                Install update
+                <PlayIcon />
+                Resume updates
+              </Button>
+            ) : (
+              available &&
+              !isReady && (
+                <Button
+                  disabled={disabled}
+                  focusableWhenDisabled
+                  onClick={() => download.run({ id, seen: available.id })}
+                >
+                  <DownloadIcon />
+                  Download update
+                </Button>
+              )
+            )}
+            {isReady && (
+              <Button
+                disabled={disabled}
+                focusableWhenDisabled
+                onClick={() => askToRestart(available)}
+              >
+                <RotateCwIcon />
+                Restart into new version
               </Button>
             )}
           </div>
         </div>
         {/* What went wrong before it went silent helps nobody now. */}
-        {updates?.problem && !outdated && (
-          <ProblemNote title="Couldn't check for updates">
-            {updates.problem}
-          </ProblemNote>
-        )}
+        {!outdated && <Notes updates={updates} />}
         {operation && (
           <div className="border-t pt-4">
             <OperationProgress operation={operation} />
           </div>
         )}
       </div>
-      {previous && (
-        <div className="border-t">
-          <List>
-            <ListRow
-              icon={
-                <HistoryIcon
-                  aria-hidden
-                  className="size-5 shrink-0 text-muted-foreground"
-                />
-              }
-              title="Previous system"
-              detail={previous.name}
-              actions={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={`Go back to ${previous.name}`}
-                  disabled={isClosed || isWaiting}
-                  focusableWhenDisabled
-                  onClick={() =>
-                    confirm({
-                      title: `Go back to ${previous.name} on ${name}?`,
-                      description: "This takes effect with the next restart.",
-                      action: "Go back",
-                      run: () =>
-                        send("/api/machines/go-back", {
-                          id,
-                          seen: previous.id,
-                        }),
-                    })
-                  }
-                >
-                  Go back
-                </Button>
-              }
-            />
-          </List>
-        </div>
-      )}
+      <OtherVersions machine={machine} system={system} disabled={disabled} />
     </SectionCard>
   );
 }
 
-function Summary({ updates = {} }: { updates?: SystemUpdates }) {
-  const { available, checkedAt } = updates;
-  if (!available) {
-    return checkedAt ? (
-      <p className="flex items-center gap-1.5 font-medium">
-        <CircleCheckIcon aria-hidden className="size-4 text-primary" />
-        Up to date
-      </p>
-    ) : (
-      <p className="font-medium">Not checked yet</p>
+function Notes({
+  updates: { problem, available },
+}: {
+  updates: SystemUpdates;
+}) {
+  return (
+    <>
+      {problem && (
+        <ProblemNote title="Couldn't check for updates">{problem}</ProblemNote>
+      )}
+      {available?.isUrgent && (
+        <ProblemNote>
+          The new version closes a serious security hole.
+        </ProblemNote>
+      )}
+      {available?.failedBefore && (
+        <ProblemNote title="The new version didn't work">
+          The machine tried it and went back by itself. SnakeDen tries again
+          with the next version.
+        </ProblemNote>
+      )}
+      {available?.problem && (
+        <ProblemNote title="Couldn't download the update">
+          {available.problem}
+        </ProblemNote>
+      )}
+    </>
+  );
+}
+
+function Summary({ updates }: { updates: SystemUpdates }) {
+  const { available, checkedAt, pausedAt, runs } = updates;
+  if (pausedAt) {
+    return (
+      <State
+        icon={CirclePauseIcon}
+        title="Updates are paused"
+        detail={runs && `At the version of ${describeVersion(runs.name)}`}
+      />
     );
   }
-  const { from, to } = available;
-  return (
-    <p className="flex items-start gap-1.5 font-medium">
-      <CircleArrowUpIcon
-        aria-hidden
-        className="mt-0.5 size-4 shrink-0 text-primary"
+  if (available) {
+    const { to, isDownloaded } = available;
+    return (
+      <State
+        icon={CircleArrowUpIcon}
+        title={`New version of ${describeVersion(to)}`}
+        detail={
+          isDownloaded
+            ? "Downloaded. It starts when you restart into it."
+            : "It downloads by itself at night."
+        }
       />
-      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-        New version
-        <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 font-normal text-muted-foreground [overflow-wrap:anywhere]">
-          {from}
-          {from && (
-            <ArrowRightIcon
-              role="img"
-              aria-label="to"
-              aria-hidden={undefined}
-              className="size-3.5 shrink-0"
+    );
+  }
+  if (!checkedAt) return <p className="font-medium">Not checked yet</p>;
+  return (
+    <State
+      icon={CircleCheckIcon}
+      title="Up to date"
+      detail={runs && `Version of ${describeVersion(runs.name)}`}
+    />
+  );
+}
+
+function State({
+  icon: Icon,
+  title,
+  detail,
+}: {
+  icon: LucideIcon;
+  title: string;
+  detail?: string;
+}) {
+  return (
+    <>
+      <p className="flex items-start gap-1.5 font-medium">
+        <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+      </p>
+      {detail && (
+        <p className="text-muted-foreground [overflow-wrap:anywhere]">
+          {detail}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The version from before the last update is still on the machine. All others have to be downloaded. */
+function OtherVersions({
+  machine: { id, name },
+  system: { previous, updates },
+  disabled,
+}: {
+  machine: Machine;
+  system: MachineSystem;
+  disabled: boolean;
+}) {
+  const others = (updates?.versions ?? []).filter(
+    (one) => one !== previous?.name,
+  );
+  const rows = [
+    ...(previous
+      ? [{ name: previous.name, body: { seen: previous.id }, isHere: true }]
+      : []),
+    ...others.map((version) => ({
+      ...{ name: version, body: { version }, isHere: false },
+    })),
+  ];
+  if (rows.length === 0) return null;
+
+  /** While updates are paused, there are newer ones too. */
+  const verbFor = (version: string) =>
+    updates?.pausedAt &&
+    updates.runs &&
+    compareVersions(version, updates.runs.name) < 0
+      ? "Go"
+      : "Go back";
+  const ask = ({ name: version, body }: (typeof rows)[number]) =>
+    confirm({
+      title: `${verbFor(version)} to the version of ${describeVersion(version)} on ${name}?`,
+      description:
+        "It starts with the next restart. Updates are paused from then on.",
+      action: verbFor(version) === "Go" ? "Go to version" : "Go back",
+      run: () => send("/api/machines/go-back", { id, ...body }),
+    });
+
+  return (
+    <div className="border-t">
+      <List>
+        <ExpandableRow
+          icon={
+            <HistoryIcon
+              aria-hidden
+              className="size-5 shrink-0 text-muted-foreground"
             />
-          )}
-          {to}
-        </span>
-      </span>
-    </p>
+          }
+          title={updates?.pausedAt ? "Other versions" : "Older versions"}
+        >
+          <ShowMore items={rows} limit={5} what="versions">
+            {(shown) => (
+              <List label="Versions">
+                {shown.map((row) => (
+                  <ListRow
+                    key={row.name}
+                    title={describeVersion(row.name)}
+                    detail={row.isHere && "Still on this machine"}
+                    actions={
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`${verbFor(row.name)} to ${describeVersion(row.name)}`}
+                        disabled={disabled}
+                        focusableWhenDisabled
+                        onClick={() => ask(row)}
+                      >
+                        {verbFor(row.name)}
+                      </Button>
+                    }
+                  />
+                ))}
+              </List>
+            )}
+          </ShowMore>
+        </ExpandableRow>
+      </List>
+    </div>
   );
 }

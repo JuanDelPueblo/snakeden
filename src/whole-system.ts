@@ -13,6 +13,7 @@ import { MachineList } from "./core/machine-list.ts";
 import { readSettings } from "./core/settings.ts";
 import type { App, DenState, LogLine, Operation } from "./core/types.ts";
 import { machineCare } from "./drivers/agent/index.ts";
+import { FakeBootc, type FakeVersion } from "./agent/fake-bootc.ts";
 import { fakeGithub, token } from "./drivers/github/fake-github.ts";
 import { githubDriver } from "./drivers/github/index.ts";
 import { start } from "./start.ts";
@@ -166,6 +167,17 @@ export async function wholeSystem(
     stopDen: () => den.stop(),
     startAgent() {
       agent = run();
+    },
+    /** Resolves when it has ended by itself, as with a restart of the machine. */
+    agentEnded: async () => void (await agent?.exited),
+    /** Which versions of the system there are, oldest first. The machine runs the first one. */
+    publishSystems(versions: FakeVersion[], isFirst = false) {
+      const file = join(agentFolder, "system.json");
+      if (isFirst) FakeBootc.write(file, versions);
+      else {
+        const state = JSON.parse(readFileSync(file, "utf8"));
+        writeFileSync(file, JSON.stringify({ ...state, versions }));
+      }
     },
     /** As the power or the memory of the machine does it. */
     async killAgent() {

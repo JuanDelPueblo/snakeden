@@ -71,15 +71,17 @@ function machine({
     if (words === "bootc status --json --format-version=1") {
       return { code: 0, out: JSON.stringify(status), error: "" };
     }
+    // Nobody answers there, which only hides the dates of versions.
+    if (command[0] === "skopeo") return { code: 1, out: "", error: "gone" };
     commands.push(words);
     if (error) return { code: 1, out: "", error };
     if (words !== "bootc upgrade --check") status = next;
     return { code: 0, out: check, error: "" };
   };
-  const look = new LastLook(join(root, "updates.json"));
+  const look = new LastLook(root);
   const steps: string[] = [];
   return {
-    updater: bootcUpdater({ run, look, root }),
+    updater: bootcUpdater({ run, look, root, freeBytes: async () => 1e12 }),
     commands,
     steps,
     step: (title: string) => void steps.push(title),
@@ -89,10 +91,15 @@ function machine({
 test("an update has the versions or the digests", async () => {
   const now = host({});
   const { updater } = machine({ now, check: realCheck });
-  expect(await updater.findUpdates(false)).toEqual({});
+  const { available: nothing, runs } = await updater.findUpdates(false);
+  expect(nothing).toBeUndefined();
+  expect(runs).toEqual({
+    name: "10.3.20261215.0",
+    builtAt: "2026-12-15T03:17:26.000Z",
+  });
   const found = await updater.findUpdates(true);
   expect(found.available).toEqual({
-    id: newId,
+    ...{ id: newId, since: expect.any(String) },
     from: "10.3.20261215.0",
     to: "10.3.20261222.0",
   });
@@ -186,7 +193,7 @@ test.each([
   ],
 ])("a failed look says what to do: %s", async (error, problem) => {
   const { updater, step } = machine({ now: host({}), error });
-  expect(await updater.findUpdates(true)).toEqual({ problem });
+  expect(await updater.findUpdates(true)).toMatchObject({ problem });
   await expect(updater.install("none", step)).rejects.toThrow(problem);
 });
 

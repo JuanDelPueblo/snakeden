@@ -1,17 +1,14 @@
 import { CircleArrowUpIcon, CircleCheckIcon, RotateCwIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { isUp } from "@/core/machine-care.ts";
 import type { Machine, MachineSystem } from "@/core/types.ts";
-import { send, useAction } from "@/web/api.ts";
-import { AppIcon } from "@/web/components/app-icon.tsx";
-import { confirm } from "@/web/components/confirm.tsx";
+import { useAction } from "@/web/api.ts";
 import { Fact } from "@/web/components/facts.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { StateCard } from "@/web/components/state-card.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { formatDate } from "@/web/format.ts";
-import { useDen } from "@/web/live.ts";
 import { useMachineChange } from "./changes.ts";
+import { useRestart } from "./use-restart.tsx";
 
 /** What runs on a machine, whether it needs a restart, and the restart itself. */
 export function SystemCard({
@@ -61,7 +58,7 @@ export function SystemCard({
           variant={restartNeededSince ? "default" : "outline"}
           disabled={disabled}
           focusableWhenDisabled
-          onClick={askToRestart}
+          onClick={() => askToRestart()}
         >
           <RotateCwIcon />
           Restart machine
@@ -97,43 +94,4 @@ export function SystemCard({
       facts={<Fact name="Operating system">{system.name}</Fact>}
     />
   );
-}
-
-/** Asks before a restart, with everything that stops. */
-function useRestart({ id, name }: Machine, { bootId }: MachineSystem) {
-  const isHere = (one: { machineId: string }) => one.machineId === id;
-  const apps = useDen("apps")?.filter((one) => isHere(one) && isUp(one)) ?? [];
-  const vms = useDen("vms")?.filter((one) => isHere(one) && isUp(one)) ?? [];
-  const stops = [...apps, ...vms].length > 0;
-  return () =>
-    confirm({
-      title: `Restart ${name}?`,
-      description: stops ? "These stop until it's back:" : undefined,
-      details: stops && (
-        <ul className="flex flex-col gap-2">
-          {[...apps, ...vms]
-            .toSorted((a, b) => a.name.localeCompare(b.name))
-            .map((one) => (
-              <li key={one.id} className="flex items-center gap-2.5">
-                <AppIcon
-                  name={one.name}
-                  src={"icon" in one ? one.icon : undefined}
-                  size="sm"
-                />
-                <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
-                  {one.name}
-                </span>
-              </li>
-            ))}
-        </ul>
-      ),
-      action: "Restart machine",
-      destructive: true,
-      run: () =>
-        send("/api/machines/restart", {
-          id,
-          seen: bootId,
-          apps: apps.map((app) => app.id),
-        }),
-    });
 }

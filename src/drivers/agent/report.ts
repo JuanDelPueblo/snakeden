@@ -43,6 +43,19 @@ export function tidy(report: Report, clockMs: number): Report {
     updates: report.updates && {
       ...report.updates,
       checkedAt: maybe(report.updates.checkedAt),
+      pausedAt: maybe(report.updates.pausedAt),
+      runs: report.updates.runs && {
+        ...report.updates.runs,
+        builtAt: maybe(report.updates.runs.builtAt),
+      },
+      available: report.updates.available && {
+        ...report.updates.available,
+        since: maybe(report.updates.available.since),
+      },
+    },
+    changedFiles: report.changedFiles && {
+      ...report.changedFiles,
+      files: unique(report.changedFiles.files, ({ id }) => id),
     },
   };
 }
@@ -193,6 +206,7 @@ export function systemOf(
   extra: Pick<MachineSystem, "agentUpdate" | "problem">,
 ): MachineSystem {
   const { bootId, fileSystems, updates, restartNeededSince, previous } = report;
+  const { changedFiles } = report;
   return {
     name: report.system,
     bootId,
@@ -201,6 +215,7 @@ export function systemOf(
     updates,
     restartNeededSince,
     previous,
+    changedFiles,
     ...extra,
   };
 }

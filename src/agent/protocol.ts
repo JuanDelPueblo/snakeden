@@ -109,6 +109,9 @@ export const parseAnswer = (value: unknown): Welcome | Refused =>
 
 // Requests. There is never one that carries a command, a path or an address.
 
+/** A day, such as "20261222", or "20261222.1" for another one on that day. */
+const systemVersion = text(12, /^20\d{6}(\.\d{1,3})?$/);
+
 const release = object({
   version: whole(1),
   architecture: oneOf(...architectures),
@@ -125,6 +128,20 @@ const requests = {
     kind: oneOf("install-update"),
     /** The `id` of the version that the person saw. */
     seen: id,
+  }),
+  /** Gets it onto the disk, and changes nothing else. */
+  "download-update": object({ kind: oneOf("download-update"), seen: id }),
+  /** Goes to an older version of the system, one that the machine has listed, and pauses updates. */
+  "switch-system": object({
+    kind: oneOf("switch-system"),
+    version: systemVersion,
+  }),
+  "resume-updates": object({ kind: oneOf("resume-updates") }),
+  /** Answered with `file-change`. */
+  "show-file": object({
+    kind: oneOf("show-file"),
+    /** The `id` of a file in the last report. */
+    file: id,
   }),
   restart: object({ kind: oneOf("restart"), bootId }),
   "test-disk": object({
@@ -381,10 +398,45 @@ const updates = object({
   checkedAt: optional(date),
   /** Why the last look failed, in a sentence for people. */
   problem: optional(words),
+  /** That is because the update isn't signed by whoever makes the system. */
+  isRefused: optional(flag),
+  /** The version that runs. */
+  runs: optional(object({ name: text(100), builtAt: optional(date) })),
   /** The version of the system that waits. The `id` names exactly this one. */
-  available: optional(object({ id, from: optional(text(100)), to: text(100) })),
+  available: optional(
+    object({
+      ...{ id, from: optional(text(100)), to: text(100) },
+      /** Since when there has been an update, maybe an earlier one. */
+      since: optional(date),
+      isDownloaded: optional(flag),
+      /** It closes a serious security hole that the version that runs has. */
+      isUrgent: optional(flag),
+      /** The machine has tried it, and went back by itself. */
+      failedBefore: optional(flag),
+      /** Why it couldn't be downloaded. */
+      problem: optional(words),
+    }),
+  ),
+  /** Since when it stays with an older version. */
+  pausedAt: optional(date),
+  /** The versions that it can go to, newest first. */
+  versions: optional(list(systemVersion, 100)),
 });
 export type UpdatesReport = ReturnType<typeof updates>;
+
+/** A file in /etc that isn't as the system brought it. */
+const changedFile = object({
+  /** Stays the same for the same file. */
+  id,
+  /** For example "/etc/hosts". */
+  path: text(300),
+  kind: oneOf("added", "changed", "removed"),
+  /** What is different, where only a part of it counts. */
+  note: optional(text(300)),
+  /** Whether it surely holds no secret, so that the den may ask for the difference. */
+  canShow: optional(flag),
+});
+export type ChangedFile = ReturnType<typeof changedFile>;
 
 export const parseReport = object({
   /** The clock of the machine. The den moves all other dates by the difference. */
@@ -403,6 +455,10 @@ export const parseReport = object({
   restartNeededSince: optional(date),
   /** The system before the last update, when the machine can go back to it. */
   previous: optional(object({ id, name: text(200) })),
+  /** What somebody has changed by hand. Undefined when it couldn't be found out. */
+  changedFiles: optional(
+    object({ files: list(changedFile, 200), isCut: optional(flag) }),
+  ),
   /** Newest last. */
   jobs: list(job, 20),
 });
@@ -689,6 +745,10 @@ const agentMessages = {
     rclone: optional(exactly(200_000)),
     /** What the service is called in it, which can be another name than the one that was sent. */
     remote: optional(text(100, /^[\w.+@-][\w.+@ -]*$/)),
+  }),
+  /** The difference as git writes it, without its head. */
+  "file-change": object({
+    ...{ type: oneOf("file-change"), id, diff: lines(200_000) },
   }),
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),
