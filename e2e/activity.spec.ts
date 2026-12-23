@@ -67,6 +67,31 @@ test("older entries of the history can be loaded", async ({ page }) => {
     .toBeGreaterThan(before);
 });
 
+test("older entries come also when something new happens meanwhile", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/activity/history");
+  const older = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route("**/api/operations?before=*", async (route) => {
+    // Only the first answer is late.
+    if (count++ === 0) await older.promise;
+    await route.continue().catch(() => {});
+  });
+  const history = page.getByRole("main");
+  const more = history.getByRole("button", { name: "Show older" });
+  await expect(more).toBeEnabled();
+  const before = await history.getByRole("listitem").count();
+  await more.click();
+  await expect(more).toBeDisabled();
+  await say("/api/events", "state", { operations: [change(0)] });
+  await expect
+    .poll(() => history.getByRole("listitem").count())
+    .toBeGreaterThan(before + 1);
+  older.resolve();
+});
+
 /** A change that failed, the first one at midnight and each later one a minute after the last. */
 const change = (index: number): Operation => {
   const at = new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString();
