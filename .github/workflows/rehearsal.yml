@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "41 2 * * 0"
+  push:
+    branches: [rehearse-main]
 
 permissions:
   contents: read
