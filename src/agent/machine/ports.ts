@@ -8,6 +8,7 @@ import type { Run } from "../run.ts";
 import { isVersion6, networkOf } from "./addresses.ts";
 import {
   header,
+  inOneLine,
   isAsWanted,
   isOurs,
   type Paths,
@@ -65,7 +66,10 @@ export function lookAtPorts(
   const content =
     header +
     rows
-      .map(({ rule }) => `add rule inet snakeden allowed ${rule} accept\n`)
+      .map(
+        ({ rule }) =>
+          `${inOneLine(`add rule inet snakeden allowed ${rule} accept`)}\n`,
+      )
       .join("");
   const wanted = { path, content, mode: 0o644 };
   if (rows.length > 0 && isAsWanted(wanted) && !isUnfinished) return found;

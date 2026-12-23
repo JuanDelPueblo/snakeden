@@ -8,6 +8,7 @@ import { networkOf } from "./addresses.ts";
 import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
 import {
   header,
+  inOneLine,
   isAsWanted,
   isFree,
   isOurs,
@@ -83,8 +84,10 @@ export function sharesFile(
 
 const section = (name: string, settings: Record<string, string>) =>
   [
-    `[${name}]`,
-    ...Object.entries(settings).map(([key, value]) => `  ${key} = ${value}`),
+    inOneLine(`[${name}]`),
+    ...Object.entries(settings).map(([key, value]) =>
+      inOneLine(`  ${key} = ${value}`),
+    ),
     "",
   ].join("\n");
 
