@@ -13,61 +13,58 @@ accept() {
   den_shows "$(offer "$1" "$2") | .problem == null" >&2
   den_state | jq -c "$(offer "$1" "$2") | {id: \"cloud/$1\", action: \"update\", update: {id, commit}}"
 }
-# by_itself: a filter for the updates of the app that nobody has asked for.
-by_itself='[.operations[] | select(.target.id == "cloud/notes" and .action == "update" and .automatic)]'
+# by_itself: a filter for the updates of the other app, which nobody has asked for.
+by_itself='[.operations[] | select(.target.id == "cloud/films" and .action == "update" and .automatic)]'
+# films_run VERSION: whether it runs, with the data that only good versions have written.
+films_run() { on docker exec films-films-1 wget -q -O - http://127.0.0.1:8080/api/about | tee "$answers/films.json" | jq -e --argjson version "$1" '.version == $version and all(.starts[]; . != 3)' > /dev/null; }
+# build_notes: the button at the build. The machine would look by itself within 15 minutes.
+build_notes() { timed "A build of Notes" den_does /api/automations/run '{"id":"cloud/notes/build"}'; }
 notes_run() { [ "$(visit notes.example.org/api/about | jq .version)" = "$1" ]; }
 
 app_updates() {
   say "A new version of an app comes out, and the owner agrees to it"
   local body end
-  publish_notes v1.1.0 2
+  release_notes v1.1.0 2; build_notes
   body="$(accept notes v1.1.0)"
   timed "Update of an app from the den" den_does /api/apps/action "$body"
   notes_run 2 || fail "The new version does not run"
-  in_config notes/compose.yaml 'pretend-notes:v1.1.0' || fail "Git has another version"
+  in_config notes/compose.yaml 'local/notes:v1.1.0' || fail "Git has another version"
   notes --data 'after the update' > /dev/null; expected+=('after the update')
 
   say "One that breaks the database and then doesn't start"
-  publish_notes v1.2.0 3 broken
+  release_notes v1.2.0 3 broken; build_notes
   body="$(accept notes v1.2.0)"; end="$(den_ends /api/apps/action "$body")"
   [ "$(jq -r .status <<< "$end")" = failed ] || fail "A broken version counts as good: $end"
   notes_run 2 || fail "The version before is not back"
-  in_config notes/compose.yaml 'pretend-notes:v1.1.0' || fail "Git still has the broken version"
+  in_config notes/compose.yaml 'local/notes:v1.1.0' || fail "Git still has the broken version"
   notes_are "${expected[@]}"
   den_shows "$(offer notes v1.2.0) | .failedBefore"
+  version=2
 }
 automatic_updates() {
-  say "The owner lets the app update itself"
-  local file limit count
-  file="$(den '/api/apps/settings?id=cloud/notes' | jq -c '.files[] | select(.path | endswith("/app.toml"))')"
-  den_does /api/apps/settings "$(jq -c '{id: "cloud/notes", files: [{file, seen: .version, text: (.text | sub("\"ask\""; "\"auto\""))}]}' <<< "$file")"
-  in_config notes/app.toml 'updates = "auto"' || fail "Git does not have the new setting"
-  den_shows '.apps[] | select(.id == "cloud/notes") | .updatesItself'
-  # The den looks every 30 seconds.
-  sleep 70
-  den_shows "$by_itself | length == 0"
-  notes_run 2 || fail "The broken version was installed again"
-
-  say "The next version comes out, and nobody does anything"
-  publish_notes v1.2.1 4; look_for_versions
+  say "A new version of an app that updates itself comes out"
+  publish_films v1.1.0 2; look_for_versions
   den_shows "$by_itself | any(.status == \"succeeded\")" 300
-  notes_run 4 || fail "The app has not updated itself"
-  in_config notes/compose.yaml 'pretend-notes:v1.2.1' || fail "Git has another version"
-  notes_are "${expected[@]}"
+  films_run 2 || fail "The app has not updated itself"
+  in_config films/compose.yaml 'pretend-films:v1.1.0' || fail "Git has another version"
 
   say "A broken one comes out"
-  publish_notes v1.2.2 5 broken; look_for_versions
+  publish_films v1.1.1 3 broken; look_for_versions
   den_shows "$by_itself | any(.status == \"failed\")" 300
-  notes_run 4 || fail "The version before is not back"
-  in_config notes/compose.yaml 'pretend-notes:v1.2.1' || fail "Git still has the broken version"
-  notes_are "${expected[@]}"
-  message_is_there "Couldn't update Notes to v1.2.2"
+  films_run 2 || fail "The version before is not back"
+  in_config films/compose.yaml 'pretend-films:v1.1.0' || fail "Git still has the broken version"
+  message_is_there "Couldn't update Films to v1.1.1"
+  # The den looks every 30 seconds.
   look_for_versions; sleep 70
-  count="$(den_state | jq "$by_itself | length")"
+  local count; count="$(den_state | jq "$by_itself | length")"
   [ "$count" = 2 ] || fail "The app has updated itself $count times"
-  den_shows "$(offer notes v1.2.2) | .failedBefore"
-  notes_run 4 || fail "The broken version was installed again"
-  version=4
+  den_shows "$(offer films v1.1.1) | .failedBefore"
+
+  say "The next one works again"
+  publish_films v1.1.2 4; look_for_versions
+  den_shows "$by_itself | length == 3 and all(.[]; .status != \"running\")" 300
+  films_run 4 || fail "The app has not updated itself"
+  in_config films/compose.yaml 'pretend-films:v1.1.2' || fail "Git has another version"
 }
 # publish_den VERSION LINES: another version of the den.
 publish_den() {
@@ -141,5 +138,5 @@ weeks_are_back() {
   den_shows '.automations[] | select(.shortName == "Tidy up") | .nextRunAt != null'
   [ "$(tidied)" -ge 2 ] || fail "What the automation wrote is gone"
   den_runs 0.1.2 || fail "Another den runs"
-  den_shows '.apps[] | select(.id == "cloud/notes") | .updatesItself'
+  films_run 4 || fail "The other app has another version or other data"
 }

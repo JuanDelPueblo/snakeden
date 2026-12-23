@@ -81,21 +81,20 @@ notes() { visit notes.example.org/api/notes -H "Authorization: Bearer $server_se
 # apps_run: what the server shows about its apps.
 apps_run() {
   on snakeden apps | tee "$answers/apps.txt"
-  for app in traefik snakeden ntfy notes; do grep -qE "^$app +Running" "$answers/apps.txt" || fail "$app does not run"; done
+  for app in traefik snakeden ntfy notes films; do grep -qE "^$app +Running" "$answers/apps.txt" || fail "$app does not run"; done
 }
 
 make_images() {
-  say "Build the den and a pretended app of notes"
+  say "Build the den"
   sudo docker build --quiet --build-arg SNAKEDEN_VERSION=0.1.1 --tag "$registry/snakeden:0.1.1" "$top" > /dev/null
   sudo docker push --quiet "$registry/snakeden:0.1.1"
-  publish_notes v1.0.0 1
-  # Where the weeks after the day are played too, the others come out only then.
-  if ! has_weeks 1; then publish_notes v1.1.0 2; publish_notes v1.2.0 3 broken; fi
 }
-# publish_notes TAG VERSION [BROKEN]: a new release of the app, which is what everybody should use from then on.
-publish_notes() {
-  sudo docker build --quiet --build-arg "VERSION=$2" --build-arg "BROKEN=${3:-}" --tag "$registry/pretend-notes:$1" --tag "$registry/pretend-notes:latest" "$here/notes" > /dev/null
-  sudo docker push --quiet "$registry/pretend-notes:$1"; sudo docker push --quiet "$registry/pretend-notes:latest"
+# publish_films TAG VERSION [BROKEN]: a new image of the other app, which is what everybody should use from then on.
+publish_films() {
+  local folder; folder="$(mktemp -d)"
+  cp "$here"/notes/* "$folder/"; write_release "$2" "${3:-}" > "$folder/release.json"
+  sudo docker build --quiet --tag "$registry/pretend-films:$1" --tag "$registry/pretend-films:latest" "$folder" > /dev/null
+  sudo docker push --quiet "$registry/pretend-films:$1"; sudo docker push --quiet "$registry/pretend-films:latest"
 }
 # has_weeks ROUND: whether this round has them. They do the same after each way to install.
 has_weeks() { [ "$way" = rescue ] && [ "$1" = 1 ]; }
@@ -142,15 +141,22 @@ old_server() {
   on 'cloud-init status --wait > /dev/null; free -m; nproc; df -h /; ip -brief address'
   trust_world
   on 'apt-get update -q > /dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -q -y docker.io sqlite3 rsync > /dev/null'
-  on 'echo pretend-images-token | docker login ghcr.io --username Someone --password-stdin' 2> /dev/null
+  # Built there from the code, like today.
+  git -C "$code" archive v1.0.0 | on docker build --quiet --tag notes:v1.0.0 -
   on "mkdir -p /srv/notes && chown 1000:1000 /srv/notes && echo '{ \"project\": \"old\" }' > /srv/push.json && chmod 644 /srv/push.json
     docker run --detach --name notes --restart unless-stopped --publish 127.0.0.1:8080:8080 --env SERVER_SECRET=$server_secret --env SECRET_FILE=/push.json \
-      --volume /srv/push.json:/push.json:ro --volume /srv/notes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
+      --volume /srv/push.json:/push.json:ro --volume /srv/notes:/data notes:v1.0.0 > /dev/null"
   sleep 5
   on "for text in 'first note' 'a note with ünïcödé'; do curl -fsS -H 'Authorization: Bearer $server_secret' --data \"\$text\" http://127.0.0.1:8080/api/notes; done"
   # A real one has started more than once. From then on, netplan tells NetworkManager to leave the card alone.
   vm_reboot
   on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/notes/uploads/file-$i; done; chown -R 1000:1000 /srv/notes/uploads; docker logs notes'
+}
+# choose_release: the owner writes the version into the config that has written the data.
+choose_release() {
+  local release; release="$(on docker inspect --format '{{.Config.Image}}' notes | cut -d: -f2)"
+  sed -i "s|image: local/notes:.*|image: local/notes:$release|" "$pc/cloud/notes/compose.yaml"
+  push "Take Notes $release"
 }
 save_data() {
   say "Copy the data to the owner's computer, with the app stopped"
@@ -233,6 +239,12 @@ data_back() {
   on 'cd /var/lib/snakeden/apps/notes; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/back"
   diff "$WORK/saved/sums" "$WORK/saved/back" || fail "The data is another one"
 }
+# built_by_hand: what helps when the build of SnakeDen fails. It then takes the image that is there.
+built_by_hand() {
+  say "Build the image of Notes with Docker itself"
+  local release; release="$(sed -n 's|.*image: local/notes:||p' "$pc/cloud/notes/compose.yaml")"
+  on "git clone --quiet --branch $release https://x:pretend-code-token@github.com/someone/notes /var/tmp/notes && docker build --quiet --tag local/notes:$release /var/tmp/notes && rm -r /var/tmp/notes"
+}
 # setup RESTORE [NAME]: the owner answers the questions of "snakeden setup", and signs in to Tailscale in the browser.
 setup() {
   say "snakeden setup"
@@ -252,7 +264,7 @@ everything_works() {
   on 'timedatectl show --property Timezone --value' | grep -qx Europe/Berlin || fail "The time zone is another one"
   for _ in $(seq 30); do den_login && break; sleep 2; done
   den_login || { on 'nft list ruleset | grep -v "^#" | head -200; docker logs --tail 30 snakeden-snakeden-1'; fail "The owner cannot log in from the phone"; }
-  den_shows '(.machines | length) == 1 and .machines[0].online and ([.apps[] | select(.state == "running")] | length) == 4'
+  den_shows '(.machines | length) == 1 and .machines[0].online and ([.apps[] | select(.state == "running")] | length) == 5'
   visit notes.example.org/api/about | tee "$answers/about.json"; echo
   jq -e --arg version "$1" '.version == ($version | tonumber) and .project == "pretend" and .user == 1000 and .client == "10.0.2.2"' "$answers/about.json" > /dev/null || fail "The app does not know its secret, its version or its visitors"
   [ "$(visit mcp.notes.example.org)" = "The bridge" ] || fail "The second address of the app does not answer"
@@ -300,19 +312,21 @@ outside() {
 
 updates() {
   say "An update of an app that works"
-  sed -i 's/pretend-notes:v1.0.0/pretend-notes:v1.1.0/' "$pc/cloud/notes/compose.yaml"; push "Update notes"
+  release_notes v1.1.0 2
+  sed -i 's|local/notes:v1.0.0|local/notes:v1.1.0|' "$pc/cloud/notes/compose.yaml"; push "Update notes"
   timed "Update of an app" on snakeden update notes
   visit notes.example.org/api/about | jq -e '.version == 2' > /dev/null || fail "The new version does not run"
   notes --data 'after the update' > /dev/null
 
   say "One that breaks the database and then doesn't start"
-  sed -i 's/pretend-notes:v1.1.0/pretend-notes:v1.2.0/' "$pc/cloud/notes/compose.yaml"; push "Update notes once more"
+  release_notes v1.2.0 3 broken
+  sed -i 's|local/notes:v1.1.0|local/notes:v1.2.0|' "$pc/cloud/notes/compose.yaml"; push "Update notes once more"
   local start=$SECONDS
   if on snakeden update notes; then fail "A broken version counts as good"; fi
   result "Broken update taken back" "$((SECONDS - start)) seconds"
   visit notes.example.org/api/about | jq -e '.version == 2' > /dev/null || fail "The version before is not back"
   notes_are "${expected[@]}" 'after the update'
-  sed -i 's/pretend-notes:v1.2.0/pretend-notes:v1.1.0/' "$pc/cloud/notes/compose.yaml"; push "Take the update back"
+  sed -i 's|local/notes:v1.2.0|local/notes:v1.1.0|' "$pc/cloud/notes/compose.yaml"; push "Take the update back"
   expected+=('after the update'); version=2
 }
 # booted: which version of the system runs.
@@ -346,7 +360,7 @@ restart_from_den() {
   den_starts /api/machines/restart "$body"
   vm_wait_new_boot "$before" 400
   for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
-  den_shows '([.apps[] | select(.state == "running")] | length) == 4' 240
+  den_shows '([.apps[] | select(.state == "running")] | length) == 5' 240
   result "$1, until all apps run" "$((SECONDS - start)) seconds"
 }
 
@@ -393,7 +407,8 @@ for round in $(seq "${ROUNDS:-2}"); do
   version=1; read_token=pretend-read-token; rm -f "$world/ended-tokens"; own_git
   MAY_CHANGE_WORKFLOWS=yes git -C "$pc" push -q --force origin "$first_commit:main"; git -C "$pc" reset -q --hard "$first_commit"
   sudo rm -rf "$world/backups/cloud"
-  old_server; save_data
+  only_first_release; publish_films v1.0.0 1
+  old_server; choose_release; save_data
   if [ "$way" = rescue ]; then
     vm_stop
     # The rescue system comes from the same image. A real one doesn't share the names of its parts with the disk.
@@ -404,6 +419,7 @@ for round in $(seq "${ROUNDS:-2}"); do
   fi
   look_at_system; trust_world
   data_back
+  if [ "$way$round" = replace2 ]; then built_by_hand; fi
   timed "Setup" setup no first
   everything_works 1; notes_are "${expected[@]}"
   connect_radarr; message "The film of round $round"

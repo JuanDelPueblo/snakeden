@@ -11,6 +11,8 @@ export type Rights = {
   workflows?: boolean;
   /** Only classic tokens have them, for example "read:packages". */
   scopes?: string;
+  /** Those that it's for, as "owner/name". Missing when it's for all of them. */
+  repos?: string[];
 };
 export const allRights: Rights = {
   contents: "write",
@@ -29,6 +31,8 @@ export function pretendGithub(options: {
   const { folder, tokens, hasEnded = () => false } = options;
   const rightsOf = (token: string) =>
     hasEnded(token) ? undefined : tokens[token];
+  const sees = ({ contents, repos }: Rights, name: string) =>
+    contents !== undefined && (!repos || repos.includes(name));
   const place = (name: string) => join(folder, `${name}.git`);
   const refuse = (status: number, message: string) =>
     Response.json({ message }, { status });
@@ -44,7 +48,7 @@ export function pretendGithub(options: {
     }
     const [, name = "", rest = ""] =
       /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(path) ?? [];
-    if (!rights.contents || !existsSync(place(name))) {
+    if (!sees(rights, name) || !existsSync(place(name))) {
       return refuse(404, "Not Found");
     }
     if (request.method !== "GET" && rights.contents !== "write") {
@@ -67,7 +71,11 @@ export function pretendGithub(options: {
     const [, token = ""] = Buffer.from(login.replace(/^basic /i, ""), "base64")
       .toString()
       .split(":");
-    const { contents, workflows } = rightsOf(token) ?? {};
+    const rights = rightsOf(token) ?? {};
+    const { contents, workflows } = rights;
+    // The addresses of projects have no ".git" at the end.
+    const [, name = "", rest = ""] =
+      /^\/([^/]+\/[^/]+?)(?:\.git)?(\/.*)?$/.exec(path) ?? [];
     const isPush =
       url.searchParams.get("service") === "git-receive-pack" ||
       path.endsWith("/git-receive-pack");
@@ -76,6 +84,9 @@ export function pretendGithub(options: {
         status: 401,
         headers: { "WWW-Authenticate": 'Basic realm="GitHub"' },
       });
+    }
+    if (!sees(rights, name)) {
+      return new Response("Repository not found.\n", { status: 404 });
     }
     if (isPush && contents !== "write") {
       return new Response("Permission denied\n", { status: 403 });
@@ -91,7 +102,7 @@ export function pretendGithub(options: {
         GIT_HTTP_EXPORT_ALL: "1",
         GIT_PROTOCOL: request.headers.get("git-protocol") ?? "",
         REQUEST_METHOD: request.method,
-        PATH_INFO: path,
+        PATH_INFO: `/${name}.git${rest}`,
         QUERY_STRING: url.search.slice(1),
         CONTENT_TYPE: request.headers.get("content-type") ?? "",
         CONTENT_LENGTH: `${body.byteLength}`,

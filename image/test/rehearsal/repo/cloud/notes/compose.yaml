@@ -1,7 +1,8 @@
 # Open to the internet at https://notes.example.org, with a bridge for chatbots at mcp.notes.example.org.
 services:
   notes:
-    image: ghcr.io/juandelpueblo/pretend-notes:v1.0.0
+    # Before the move, the owner writes the version here that runs then.
+    image: local/notes:v0.0.0
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

@@ -73,13 +73,15 @@ start_world() {
   WORLD="$(jq -n --arg registry "http://10.99.0.254:5000" --arg server "$VM_HOST" '{
     names: { "controlplane.tailscale.com": "10.99.0.3" },
     proxies: { "ghcr.io": $registry, "backup.example.net": "http://127.0.0.1:8000" },
-    images: { user: "Someone", password: "pretend-images-token", private: [ "juandelpueblo/pretend-notes" ] },
+    repos: [ "someone/notes" ],
     real: [ "registry-1.docker.io" ],
     # What the owner gives them. The last two are for when the others have ended.
     tokens: {
-      "pretend-write-token": { contents: "write", login: "Someone" },
-      "pretend-next-write-token": { contents: "write", login: "Someone" },
-      "pretend-next-read-token": { contents: "read", login: "Someone" }
+      "pretend-write-token": { contents: "write", repos: [ "someone/config" ] },
+      "pretend-read-token": { contents: "read", repos: [ "someone/config" ] },
+      "pretend-code-token": { contents: "read", repos: [ "someone/notes" ] },
+      "pretend-next-write-token": { contents: "write", repos: [ "someone/config" ] },
+      "pretend-next-read-token": { contents: "read", repos: [ "someone/config" ] }
     },
     records: [ "notes", "mcp.notes", "ntfy" ] | map({ name: "\(.).example.org", type: "A", content: $server })
   }')"
@@ -153,6 +155,8 @@ push() {
 write_repo() {
   say "The owner writes the config repo and encrypts the secrets, as the guide says"
   own_git
+  git clone -q "$world/git/someone/notes.git" "$code" 2> /dev/null
+  cp "$here"/notes/* "$code/"
   git clone -q "$in_git" "$pc" 2> /dev/null
   cp -r "$here/repo/." "$pc/"
   # Like "snakeden setup", with the digest of the den.
@@ -164,20 +168,39 @@ write_repo() {
   local den_token; den_token="tk_$(openssl rand -hex 15 | cut -c1-29)"
   (
     cd "$pc/cloud"
-    printf 'REGISTRY_PASSWORD_GHCR_IO=pretend-images-token\n' > secrets.env
     printf 'ACME_EMAIL=owner@example.com\nCF_DNS_API_TOKEN=pretend-cloudflare-token\n' > traefik/secrets.env
     printf 'DEN_PASSWORD=%s\nDEN_SESSION_KEY=%s\nGITHUB_TOKEN=pretend-write-token\nGITHUB_MACHINES_TOKEN=pretend-read-token\nNTFY_TOKEN=%s\n' \
       "$den_password" "$(openssl rand -hex 32)" "$den_token" > snakeden/secrets.env
     # With its dollar signs, as ntfy prints it.
     printf 'NTFY_PASSWORD_HASH=%s\nNTFY_DEN_TOKEN=%s\n' "$(htpasswd -bnBC 10 '' "$den_password" | tr -d ':\n')" "$den_token" > ntfy/secrets.env
-    printf 'SERVER_SECRET=%s\n' "$server_secret" > notes/secrets.env
+    printf 'SERVER_SECRET=%s\nNOTES_CODE=pretend-code-token\n' "$server_secret" > notes/secrets.env
     printf 'BACKUP_PASSWORD=%s\nBACKUP_REST_USER=cloud\nBACKUP_REST_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$backup_password" > backup.env
     mkdir -p notes/secrets; echo '{ "project": "pretend", "private_key": "only a test" }' > notes/secrets/push.json
     cd ..
-    for file in cloud/secrets.env cloud/backup.env cloud/*/secrets.env; do sops encrypt --in-place "$file"; done
+    for file in cloud/backup.env cloud/*/secrets.env; do sops encrypt --in-place "$file"; done
     sops encrypt --input-type binary --output-type binary --in-place cloud/notes/secrets/push.json
   )
   bun "$top/src/config/check.ts" "$pc" || fail "The config repo has mistakes"
   push "Add the server"
   first_commit="$(git -C "$pc" rev-parse HEAD)"
+}
+
+# The project of the app of notes, which has no finished images.
+code="$WORK/notes-code"
+# write_release VERSION [BROKEN]
+write_release() { jq -n --argjson version "$1" --arg broken "${2:-}" '{$version, broken: ($broken != "")}'; }
+# release_notes TAG VERSION [BROKEN]: the project releases another version.
+release_notes() {
+  own_git
+  write_release "$2" "${3:-}" > "$code/release.json"
+  git -C "$code" add -A
+  git -C "$code" -c user.name=Owner -c user.email=owner@example.com commit -q -m "$1"
+  git -C "$code" tag "$1"; git -C "$code" push -q origin HEAD:main "$1"
+}
+# only_first_release: as it was before this day.
+only_first_release() {
+  local tag
+  own_git
+  for tag in $(git -C "$code" tag); do git -C "$code" push -q origin ":refs/tags/$tag"; git -C "$code" tag -d "$tag" > /dev/null; done
+  release_notes v1.0.0 1
 }
