@@ -3,10 +3,16 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Access, RepoAccess } from "./access.ts";
 import { type AgeKey, keyFileIn } from "./age-key.ts";
-import { Connection, type ConnectionOptions } from "./connection.ts";
+import type { BackupsOptions } from "./backups/backups.ts";
+import type { Backups } from "./backups/types.ts";
+import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
 import { startLocalServer } from "./local.ts";
 import { followApp, LogStreams } from "./log-feed.ts";
 import { MachineApps, type MachineAppsOptions } from "./machine-apps.ts";
+import {
+  MachineBackups,
+  type MachineBackupsOptions,
+} from "./machine-backups.ts";
 import { readMachineFiles } from "./machine-files.ts";
 import type { MachineSettings } from "./machine/types.ts";
 import { OwnMachine, type OwnMachineOptions } from "./own-machine.ts";
@@ -78,6 +84,7 @@ export async function runAgent(
       await Promise.all([
         apps.tellNow().catch(report("tell about the apps")),
         tellMachine(true),
+        tellBackups(true),
       ]);
     },
     changed(address) {
@@ -91,15 +98,17 @@ export async function runAgent(
     messageBytes: 200 * 1024,
     everyMs: 200,
   });
+  const seal = () => ({
+    ...{ run, root: folder, machine: state.machineId },
+    ...{ keyFile: keyFileIn(folder), publicKey: options.ageKey()?.publicKey },
+    temporary: runtimeFolder,
+  });
   const apps = new MachineApps({
     access,
     makeEngine: options.makeEngine(state.machineId),
     readMain: () => readMain(run, folder, state.machineId),
-    seal: () => ({
-      ...{ run, root: folder, machine: state.machineId },
-      ...{ keyFile: keyFileIn(folder), publicKey: options.ageKey()?.publicKey },
-      temporary: runtimeFolder,
-    }),
+    seal,
+    restoreApp: (request, step) => backups.restoreApp(request, step),
     tell: (state) => connection.send({ type: "apps", apps: state }),
     // Git may have something else for the machine too.
     checked: () => own.look(),
@@ -129,7 +138,24 @@ export async function runAgent(
       }),
     tell: (state) => connection.send({ type: "machine", machine: state }),
   });
+  const backups = new MachineBackups({
+    ...{ run, root: folder, machine: state.machineId, seal },
+    makeBackups: (files) =>
+      options.makeBackups(state.machineId, files, {
+        // Without the config repo there are no apps yet, and the backups still say what they know.
+        list: () => apps.list(),
+        restoreData: (...given) => apps.requireEngine().restoreData(...given),
+      }),
+    tell: (state) => connection.send({ type: "backups", backups: state }),
+    disksMs: options.timing?.disksMs,
+  });
+  async function tellBackups(isNewLine = false) {
+    if (!isSettled) return;
+    await backups.tellNow(isNewLine).catch(report("tell about the backups"));
+  }
   let isReady = false;
+  /** Whatever was interrupted is over. */
+  let isSettled = false;
   async function tellMachine(isNewLine = false) {
     // Before the end of `recover`, half of it is still missing.
     if (!isReady) return;
@@ -150,10 +176,18 @@ export async function runAgent(
       },
       apps,
       own,
+      backups,
       tellSealed: (id, text) => connection.send({ type: "sealed", id, text }),
+      tellListed: (id, listed) =>
+        connection.send({ type: "listed-backups", id, listed }),
+      tellEntries: (id, listed) =>
+        connection.send({ type: "backup-entries", id, listed }),
+      tellSealedBackup: (id, sealed) =>
+        connection.send({ type: "sealed-backup", id, ...sealed }),
     },
     tell: (job) => connection.sendJob(job),
     async finished(job: Job) {
+      if (/backup|^back-up$|restore/.test(job.kind)) await tellBackups();
       if (job.app) {
         return await apps.tellNow().catch(report("tell about the apps"));
       }
@@ -170,14 +204,19 @@ export async function runAgent(
     if (!/^(seal|machine)-/.test(name)) continue;
     rmSync(join(runtimeFolder, name), { recursive: true, force: true });
   }
-  const local = startLocalServer(runtimeFolder, { apps, own, requests });
+  const local = startLocalServer(runtimeFolder, {
+    ...{ apps, own, backups, requests },
+  });
   const ready = getReady();
   /** The apps need the pools, so the machine comes first. */
   async function getReady() {
     await own.recover();
     isReady = true;
     await apps.start(signal).catch(report("look after the apps"));
+    await backups.recover().catch(report("clear away old backups"));
+    isSettled = true;
     await requests.settle();
+    void backups.watch(signal).catch(report("look after the backups"));
     void own.watch(signal).catch(report("look after the machine"));
   }
   let isAsking = false;
@@ -199,6 +238,9 @@ export async function runAgent(
   } finally {
     clearInterval(clock);
     logs.stopAll();
+    // Programs that still copy something would go on without anybody.
+    const held = isSettled ? backups.hold().catch(() => {}) : undefined;
+    await Promise.race([held, sleep(options.timing?.holdMs ?? 20_000)]);
     await local.stop();
   }
 }
@@ -213,13 +255,22 @@ export type AgentOptions = {
   /** Undefined when this machine has none. */
   ageKey(): AgeKey | undefined;
   /** What the service adds itself is missing. */
-  machine: Omit<Machine, "report" | "testDisk" | "apps" | "own" | "tellSealed">;
+  machine: Omit<
+    Machine,
+    | ("report" | "testDisk" | "apps" | "own" | "backups")
+    | ("tellSealed" | "tellListed" | "tellEntries" | "tellSealedBackup")
+  >;
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
   architecture: Architecture;
   makeEngine: (
     machine: string,
   ) => (repo: RepoAccess) => ReturnType<MachineAppsOptions["makeEngine"]>;
+  makeBackups: (
+    machine: string,
+    files: Parameters<MachineBackupsOptions["makeBackups"]>[0],
+    engine: BackupsOptions["engine"],
+  ) => Backups;
   makeSettings: (
     readConfig: Parameters<OwnMachineOptions["makeSettings"]>[0],
     reachDen: () => Promise<boolean>,
@@ -234,5 +285,7 @@ export type AgentOptions = {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;
+    disksMs?: number;
+    holdMs?: number;
   };
 };

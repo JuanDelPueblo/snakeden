@@ -1,5 +1,12 @@
 import { sleep } from "./connection.ts";
 import type { MachineApps } from "./machine-apps.ts";
+import {
+  type BackupWork,
+  type MachineBackups,
+  NeedsAgreement,
+} from "./machine-backups.ts";
+import type { BackupEntries, ListedBackups } from "./backup-shapes.ts";
+import type { SealedBackup } from "./seal-backup.ts";
 import type { OwnMachine } from "./own-machine.ts";
 import type {
   AppRequest,
@@ -25,6 +32,14 @@ export type Machine = {
   leave(): Promise<void>;
   apps: Pick<MachineApps, "check" | "change" | "hold" | "seal" | "endingOf">;
   own: Pick<OwnMachine, "change" | "changesNetwork" | "endingOf">;
+  backups: Pick<
+    MachineBackups,
+    "work" | "stop" | "list" | "browse" | "seal" | "hold"
+  >;
+  /** Sends the den what it has asked for. */
+  tellListed(id: string, listed: ListedBackups): void;
+  tellEntries(id: string, listed: BackupEntries): void;
+  tellSealedBackup(id: string, sealed: SealedBackup): void;
   /** Sends the den an encrypted file. */
   tellSealed(id: string, text: string): void;
 };
@@ -42,10 +57,11 @@ type Handler<K extends Handled> = {
    * something. "app" changes one app. Several apps can change at the same time, and the journal of the
    * engine covers a restart of the service. "own" makes the machine what Git says, or changes a VM. It
    * can go on next to changes of apps, and the settings of the machine cover a restart of the service.
+   * "backup" goes on next to everything, because it ends when something else needs the machine for itself.
    * "quick" and "job" change the system, one at a time and alone. A "job" gets a process of its own,
    * because it can take long and must go on when the service restarts.
    */
-  how: "read" | "app" | "own" | "quick" | "job";
+  how: "read" | "app" | "own" | "backup" | "quick" | "job";
   /** It would pull the ground from under an app that is being changed. */
   stopsApps?:
     | true
@@ -123,7 +139,45 @@ const handlers: { [K in Handled]: Handler<K> } = {
     how: "own",
     run: (request, { own }, step) => own.change(request, step),
   },
+  "restore-app": changesApp(),
+  "back-up": worksOnBackups("backup"),
+  "check-backups": worksOnBackups("backup"),
+  "repair-backups": worksOnBackups("backup"),
+  "test-restore": worksOnBackups("backup"),
+  "remove-future-backups": worksOnBackups("backup"),
+  // Nobody wants to begin these again because of an update of the system.
+  "restore-files": worksOnBackups("own"),
+  "restore-machine": worksOnBackups("own"),
+  "stop-backup": {
+    how: "read",
+    run: ({ target }, { backups }) => backups.stop(target),
+  },
+  "list-backups": {
+    how: "read",
+    run: async (request, machine, _, id) =>
+      machine.tellListed(id, await machine.backups.list(request)),
+  },
+  "browse-backup": {
+    how: "read",
+    run: async (request, machine, _, id) =>
+      machine.tellEntries(id, await machine.backups.browse(request)),
+  },
+  "seal-backup": {
+    how: "read",
+    run: async (request, machine, _, id) =>
+      machine.tellSealedBackup(id, await machine.backups.seal(request)),
+  },
 };
+
+function worksOnBackups<K extends BackupWork["kind"]>(
+  how: "own" | "backup",
+): Handler<K> {
+  return {
+    how,
+    run: (request, { backups }, step) =>
+      backups.work(request as unknown as BackupWork, step),
+  };
+}
 
 function changesApp<K extends AppRequest["kind"]>(): Handler<K> {
   return {
@@ -139,11 +193,23 @@ const changesAnApp = (request: Request | undefined): request is AppRequest =>
   request !== undefined &&
   request.kind !== "follow-logs" &&
   handlers[request.kind].how === "app";
-type OwnRequest = Extract<Request, { kind: "apply-machine" | "control-vm" }>;
+type OwnRequest = Extract<
+  Request,
+  {
+    kind: "apply-machine" | "control-vm" | "restore-files" | "restore-machine";
+  }
+>;
 const isOwn = (request: Request | undefined): request is OwnRequest =>
   request !== undefined &&
   request.kind !== "follow-logs" &&
   handlers[request.kind].how === "own";
+const isBackup = (request: Request | undefined): request is BackupWork =>
+  request !== undefined &&
+  request.kind !== "follow-logs" &&
+  handlers[request.kind].how === "backup";
+/** It ends together with the service, and nothing is half done. */
+const wasStopped =
+  "SnakeDen's program on the machine was restarted, so this was stopped. Begin it again if you still need it.";
 
 /** Starts processes that outlive the service. */
 export type JobRunner = {
@@ -176,6 +242,8 @@ export class Requests {
   private readonly apps = new Map<string, AppRequest>();
   /** Those that change the settings of the machine or a VM now, and whether they stop the apps. */
   private readonly own = new Map<string, OwnRequest & { stopsApps: boolean }>();
+  /** Those that work on backups now. */
+  private readonly backups = new Set<string>();
   private readonly turns = new Turns(mostAppsAtOnce);
   /** Something is changing that stops the apps. The answer lets them change again. */
   private held: Promise<() => void> | undefined;
@@ -225,6 +293,7 @@ export class Requests {
       if (!jobs.add(id, request, handler.how !== "job")) return false;
       if (changesAnApp(request)) this.apps.set(id, request);
       else if (isOwn(request)) this.own.set(id, { ...request, stopsApps });
+      else if (isBackup(request)) this.backups.add(id);
       if (stopsApps) this.hold();
     } catch (error) {
       // For example a full disk. Without a record, nothing may start.
@@ -279,6 +348,7 @@ export class Requests {
     } finally {
       this.apps.delete(id);
       this.own.delete(id);
+      this.backups.delete(id);
       this.mine.delete(id);
       this.added.resolve();
     }
@@ -300,9 +370,14 @@ export class Requests {
       .list()
       .some(
         ({ id, status, app }) =>
-          status === "running" && app === undefined && !this.own.has(id),
+          status === "running" &&
+          app === undefined &&
+          !this.own.has(id) &&
+          !this.backups.has(id),
       );
-    const isNextToApps = changesAnApp(request) || isOwn(request);
+    // A backup ends by itself when something needs the machine alone.
+    const isNextToApps =
+      changesAnApp(request) || isOwn(request) || isBackup(request);
     if (
       this.ending ||
       isAlone ||
@@ -343,11 +418,27 @@ export class Requests {
 
   /** Until the machine is done with itself, no app changes, also not by itself. */
   private hold(): void {
-    this.held ??= this.options.machine.apps.hold();
+    this.held ??= this.holdAll();
     this.held.catch((error) => {
       console.error("Couldn't hold the apps:", error);
       this.held = undefined;
     });
+  }
+
+  /** The backups first, because they need the apps. */
+  private async holdAll(): Promise<() => void> {
+    const { apps, backups } = this.options.machine;
+    const releaseBackups = await backups.hold();
+    try {
+      const releaseApps = await apps.hold();
+      return () => {
+        releaseApps();
+        releaseBackups();
+      };
+    } catch (error) {
+      releaseBackups();
+      throw error;
+    }
   }
 
   private async letGo(): Promise<void> {
@@ -359,6 +450,7 @@ export class Requests {
           ({ id, status, app }) =>
             status === "running" &&
             !app &&
+            !this.backups.has(id) &&
             this.own.get(id)?.stopsApps !== false,
         );
     if (!this.held || isBusy()) return;
@@ -375,6 +467,12 @@ export class Requests {
     for (const { id, status, app } of jobs.list()) {
       if (status !== "running") continue;
       const request = jobs.request(id);
+      const kind = request?.kind;
+      const isRestore = kind === "restore-files" || kind === "restore-machine";
+      if (isRestore || isBackup(request)) {
+        jobs.change(id, { status: "failed", problem: wasStopped });
+        continue;
+      }
       if (!isOwn(request) && !(app && changesAnApp(request))) {
         // It goes on in a process of its own.
         if (request && this.stopsApps(request as HandledRequest)) this.hold();
@@ -409,7 +507,13 @@ export class Requests {
   /** For the report, newest last. The den takes a request that is missing there for one that got lost. */
   list(): Job[] {
     const reads = [...this.reads.values()];
-    return [...this.options.jobs.list().slice(reads.length - 20), ...reads];
+    const kept = this.options.jobs.list();
+    let tooMany = kept.length + reads.length - 20;
+    // One that runs stays, however many have begun since then. A first backup can take days.
+    const fitting = kept.filter(
+      ({ status }) => status === "running" || tooMany-- <= 0,
+    );
+    return [...fitting, ...reads];
   }
 
   /** Tells the den what is written down about the jobs, until `signal` ends it. */
@@ -525,7 +629,8 @@ async function carryOut(
     jobs.change(id, { status: "succeeded", step: undefined, note });
     return typeof result === "function" ? result : undefined;
   } catch (error) {
-    jobs.change(id, { status: "failed", problem: problemOf(error) });
+    const asks = error instanceof NeedsAgreement ? error.asks : undefined;
+    jobs.change(id, { status: "failed", problem: problemOf(error), asks });
     return undefined;
   }
 }

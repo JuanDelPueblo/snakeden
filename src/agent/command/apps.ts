@@ -93,6 +93,8 @@ export async function carryOut(
   { client, terminal, json }: Options,
   request: Request,
   done: string,
+  /** Whether a failure is no end, because something else follows. */
+  goesOn: (job: Job) => boolean = () => false,
 ): Promise<number> {
   let step: string | undefined;
   const job = await client.request(request, (job: Job) => {
@@ -101,6 +103,7 @@ export async function carryOut(
     terminal.error(step);
   });
   const isDone = job.status === "succeeded";
+  if (!isDone && goesOn(job)) return 1;
   if (json) terminal.out(JSON.stringify(job));
   else if (isDone) terminal.out([done, job.note].filter(Boolean).join(" "));
   else terminal.error(job.problem ?? "It didn't work.");

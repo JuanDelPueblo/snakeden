@@ -1,4 +1,13 @@
 import {
+  backupEntries,
+  backupId,
+  backupsState,
+  inside,
+  item,
+  listedBackups,
+  targetName,
+} from "./backup-shapes.ts";
+import {
   date,
   exactly,
   flag,
@@ -198,12 +207,75 @@ const requests = {
       20,
     ),
   }),
+
+  /** Copies everything that goes to a target of machine.toml. */
+  "back-up": object({ kind: oneOf("back-up"), target: targetName }),
+  /** Ends whatever runs for a target. */
+  "stop-backup": object({ kind: oneOf("stop-backup"), target: targetName }),
+  "check-backups": object({ kind: oneOf("check-backups"), target: targetName }),
+  "repair-backups": object({
+    kind: oneOf("repair-backups"),
+    target: targetName,
+  }),
+  "test-restore": object({ kind: oneOf("test-restore"), target: targetName }),
+  /** Only those that an alert has named, because their date can't be right. */
+  "remove-future-backups": object({
+    kind: oneOf("remove-future-backups"),
+    target: targetName,
+    backups: list(backupId, 200),
+  }),
+  /** Answered with `listed-backups`. */
+  "list-backups": object({ kind: oneOf("list-backups"), item }),
+  /** Answered with `backup-entries`. The path is one inside of the backup, never one on the machine. */
+  "browse-backup": object({
+    kind: oneOf("browse-backup"),
+    target: targetName,
+    backup: backupId,
+    path: inside,
+  }),
+  /** The machine chooses where it goes: next to where it was, under another name. */
+  "restore-files": object({
+    kind: oneOf("restore-files"),
+    target: targetName,
+    backup: backupId,
+    path: inside,
+  }),
+  "restore-app": object({
+    kind: oneOf("restore-app"),
+    app: appName,
+    target: targetName,
+    backup: backupId,
+    /** The version of the app to run with the data. */
+    version: oneOf("now", "then"),
+    /** What the machine has said in `asks`. */
+    accepts: optional(words),
+  }),
+  "restore-machine": object({
+    kind: oneOf("restore-machine"),
+    target: targetName,
+  }),
+  /** Encrypts what the backups need, for the files in Git. Answered with `sealed-backup`. */
+  "seal-backup": object({
+    kind: oneOf("seal-backup"),
+    /** Refused when Git has one, because the old backups need that. */
+    password: optional(text(200, /^[\x21-\x7e]{16,}$/)),
+    /** A part of a config of rclone with one service. */
+    rclone: optional(exactly(32 * 1024)),
+  }),
 };
 export type RequestKind = keyof typeof requests;
 /** A request that changes one app. */
 export type AppRequest = Extract<
   Request,
-  { kind: "deploy" | "app-action" | "undo-app" | "remove-app" | "run-job" }
+  {
+    kind:
+      | "deploy"
+      | "app-action"
+      | "undo-app"
+      | "remove-app"
+      | "run-job"
+      | "restore-app";
+  }
 >;
 export type Request = ReturnType<(typeof requests)[RequestKind]>;
 
@@ -232,6 +304,8 @@ const job = object({
   job: optional(service),
   /** What else there is to know about a success. */
   note: optional(words),
+  /** It failed before anything changed, and works when somebody agrees to this. */
+  asks: optional(words),
 });
 export type Job = ReturnType<typeof job>;
 
@@ -569,6 +643,9 @@ const ownState = object({
 export type OwnState = ReturnType<typeof ownState>;
 export const parseOwnState = ownState;
 
+export type { BackupsState } from "./backup-shapes.ts";
+export const parseBackups = backupsState;
+
 const agentMessages = {
   /** The machine itself, when something has changed. */
   machine: object({ type: oneOf("machine"), machine: ownState }),
@@ -595,6 +672,21 @@ const agentMessages = {
       }),
       300,
     ),
+  }),
+  /** The backups, when something about them has changed. */
+  backups: object({ type: oneOf("backups"), backups: backupsState }),
+  "listed-backups": object({
+    ...{ type: oneOf("listed-backups"), id, listed: listedBackups },
+  }),
+  "backup-entries": object({
+    ...{ type: oneOf("backup-entries"), id, listed: backupEntries },
+  }),
+  "sealed-backup": object({
+    type: oneOf("sealed-backup"),
+    id,
+    /** The new text of backup.env and of backup/rclone.conf, as far as they change. */
+    secrets: optional(exactly(200_000)),
+    rclone: optional(exactly(200_000)),
   }),
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),

@@ -7,6 +7,7 @@ import { join as joinPath } from "node:path";
 import { Access } from "./access.ts";
 import { runAgent } from "./agent-process.ts";
 import { keyFileIn, newAgeKey, readAgeKey, saveAgeKey } from "./age-key.ts";
+import { fakeBackups } from "./backups/fake-backups.ts";
 import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
 import { FakeDocker } from "./docker/fake-docker.ts";
 import type { Project } from "./docker/types.ts";
@@ -148,13 +149,18 @@ await runAgent(
         ...{ machine, repo: { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
+    makeBackups: (_, files, engine) =>
+      fakeBackups({
+        ...{ root: folder, store: inFolder("copies"), files, engine },
+        isWaiting: () => existsSync(inFolder("backup-waits")),
+      }),
     makeSettings: (readConfig) =>
       home.settings({ readConfig, roundMs: 200, now: () => new Date() }),
     ...{ run, folder, runtimeFolder: inFolder("run") },
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100 },
       apps: { tellMs: 20 },
-      usageMs: 200,
+      ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
     },
   },
   stopping.signal,

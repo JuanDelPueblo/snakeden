@@ -1,5 +1,6 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { Usage } from "../join.ts";
+import { backUpNow, restoreAll, restoreApp, showBackups } from "./backups.ts";
 import { applyMachine, changeVm, showMachine, showVms } from "./machine.ts";
 import {
   changeApp,
@@ -46,6 +47,32 @@ const commands: Record<string, Command> = {
   undo: {
     takes: ["app", "[id]"],
     run: (options, [app = "", id]) => undoApp(options, app, id),
+  },
+  backups: {
+    takes: ["[app]"],
+    run: (options, [app]) => showBackups(options, app),
+  },
+  backup: {
+    takes: ["[target]"],
+    run: (options, [target]) => backUpNow(options, target),
+  },
+  restore: {
+    takes: ["[app]", "[id]"],
+    flags: {
+      all: { type: "string" },
+      then: { type: "boolean" },
+      anyway: { type: "boolean" },
+    },
+    run(options, [app, id], { all, then, anyway }) {
+      if (typeof all === "string" && !app) return restoreAll(options, all);
+      if (!app || all !== undefined) {
+        throw new Usage(
+          "Usage: snakeden restore <app> [id], or snakeden restore --all <target>",
+        );
+      }
+      const given = { isOld: then === true, isSure: anyway === true };
+      return restoreApp(options, app, id, given);
+    },
   },
   jobs: { takes: [], run: showJobs },
   run: {

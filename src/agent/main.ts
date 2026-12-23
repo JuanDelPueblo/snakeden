@@ -12,6 +12,7 @@ import { runAgent } from "./agent-process.ts";
 import { createAppEngine } from "./apps/engine.ts";
 import { createFirewall } from "./apps/firewall.ts";
 import { Queue } from "./apps/queue.ts";
+import { createBackups } from "./backups/backups.ts";
 import { bootcUpdater } from "./bootc.ts";
 import { countStates } from "./command/apps.ts";
 import { describeUps } from "./command/machine.ts";
@@ -80,6 +81,14 @@ Apps
   run <app> <job>            Run an automation now
   compose <app> <command>    Use Docker Compose with the files of an app
 
+Backups
+  backups [app]              Show how the backups are, or list those of an app
+  backup [target]            Back up now
+  restore <app> [id]         Restore the data of an app, or list its backups
+                             --then: also run its version from then
+                             --anyway: even if files are missing in it
+  restore --all <target>     After a new installation: bring all apps back
+
 Machine
   status                     Show how this machine is
   machine                    Show what differs from its machine.toml, and its
@@ -121,6 +130,13 @@ const machine: Machine = {
   report: onlyInService,
   testDisk: onlyInService,
   tellSealed: onlyInService,
+  tellListed: onlyInService,
+  tellEntries: onlyInService,
+  tellSealedBackup: onlyInService,
+  backups: {
+    ...{ work: onlyInService, stop: onlyInService, list: onlyInService },
+    ...{ browse: onlyInService, seal: onlyInService, hold: onlyInService },
+  },
   apps: {
     ...{ check: onlyInService, change: onlyInService, hold: onlyInService },
     ...{ seal: onlyInService, endingOf: onlyInService },
@@ -176,6 +192,11 @@ async function runService(): Promise<number> {
             ...{ machine, repo, root: dataFolder },
             keyFile: keyFileIn(dataFolder),
             firewall: createFirewall(run, undefined, firewallChanges),
+          }),
+        makeBackups: (machine, files, engine) =>
+          createBackups({
+            ...{ machine, files, engine, root: dataFolder },
+            keyFile: keyFileIn(dataFolder),
           }),
         makeSettings: (readConfig, reachDen) =>
           createMachineSettings({ readConfig, reachDen, firewallChanges }),

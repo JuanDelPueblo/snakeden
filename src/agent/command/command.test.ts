@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Access } from "../access.ts";
 import { TestMachine, wiki } from "../apps/test-machine.ts";
 import { Usage } from "../join.ts";
 import { socketIn, startLocalServer } from "../local.ts";
+import { fakeBackups } from "../backups/fake-backups.ts";
 import { MachineApps } from "../machine-apps.ts";
+import { MachineBackups } from "../machine-backups.ts";
 import { TestMachine as PretendMachine } from "../machine/test-machine.ts";
 import { OwnMachine } from "../own-machine.ts";
 import { readMain } from "../read-main.ts";
@@ -46,14 +48,16 @@ async function startService() {
   const stopping = new AbortController();
   const access = new Access(home.root);
   access.update({ repo: { url: "https://git.example.com/sam/config.git" } });
+  const seal = () => ({
+    ...{ run, root: home.root, machine: "home" },
+    ...{ keyFile: "", temporary: runtimeFolder },
+  });
   const apps = new MachineApps({
     access,
     makeEngine: () => home.start(),
     readMain: () => readMain(run, home.root, "home"),
-    seal: () => ({
-      ...{ run, root: home.root, machine: "home" },
-      ...{ keyFile: "", temporary: runtimeFolder },
-    }),
+    seal,
+    restoreApp: (request, step) => backups.restoreApp(request, step),
     tell() {},
     runByItself: async () => true,
     timing: { tellMs: 1 },
@@ -67,21 +71,41 @@ async function startService() {
   });
   await own.recover();
   await own.look();
+  const backups = new MachineBackups({
+    ...{ run, root: home.root, machine: "home", seal },
+    makeBackups: (files) =>
+      fakeBackups({
+        ...{ root: home.root, store: join(home.folder, "copies") },
+        files: async () => ({
+          ...(await files()),
+          secrets: "BACKUP_PASSWORD=ENC[]",
+        }),
+        engine: {
+          list: () => apps.list(),
+          restoreData: (...given) => apps.requireEngine().restoreData(...given),
+        },
+      }),
+    tell() {},
+  });
   const requests = new Requests({
     jobs: new JobStore(home.root),
     runner: { start: async () => {}, isRunning: async () => false },
-    machine: { apps, own } as unknown as Machine,
+    machine: { apps, own, backups } as unknown as Machine,
     tell() {},
     finished: async () => {
       await apps.tellNow();
       await own.tellNow();
+      await backups.tellNow();
     },
     timing: { watchMs: 2 },
   });
   await Bun.$`mkdir -p ${runtimeFolder}`;
-  const server = startLocalServer(runtimeFolder, { apps, own, requests });
+  const server = startLocalServer(runtimeFolder, {
+    ...{ apps, own, backups, requests },
+  });
   await apps.start(stopping.signal);
   await requests.settle();
+  await backups.tellNow();
   void requests.watch(stopping.signal);
   stops.push(
     () => stopping.abort(),
@@ -300,4 +324,48 @@ test("a machine that can't be changed says why", async () => {
   await startService();
   expect((await snakeden("machine")).out).toContain("machine.toml has a");
   await expect(snakeden("apply")).rejects.toThrow("machine.toml has a mistake");
+});
+
+test("backs up, lists the backups, and restores one", async () => {
+  const target = (name: string) => `[[backup.target]]
+name = "${name}"
+kind = "folder"
+path = "/mnt/tank/${name}"
+schedule = "0 3 * * *"
+`;
+  home.repo.write("home/machine.toml", `pools = ["tank"]\n${target("Vault")}`);
+  home.repo.save("wiki", wiki("1"));
+  await startService();
+  await snakeden("update wiki");
+  const before = await snakeden("backups");
+  expect(before.out).toMatch(/Vault +Never/);
+  expect(before.out).toContain("Without a backup: wiki");
+  expect((await snakeden("backups wiki")).out).toBe("wiki has no backups.");
+
+  const data = join(home.layout.app("wiki").data, "note");
+  writeFileSync(data, "first");
+  expect((await snakeden("backup")).out).toBe(
+    "Everything is backed up to Vault.",
+  );
+  expect((await snakeden("backups")).out).not.toContain("Without");
+  writeFileSync(data, "second");
+  const { out } = await snakeden("backups wiki");
+  expect(out).toContain("00000001  just now  Vault");
+  await expect(snakeden("restore wiki 99")).rejects.toThrow("no backup called");
+  const restored = await snakeden("restore wiki 0000");
+  expect(restored).toMatchObject({ code: 0 });
+  expect(readFileSync(data, "utf8")).toBe("first");
+  expect((await snakeden("undo wiki")).out).toContain("just now");
+
+  // One that misses something needs another word.
+  writeFileSync(join(home.layout.app("wiki").data, "incomplete"), "");
+  await snakeden("backup vault");
+  const refused = await snakeden("restore wiki 00000002");
+  expect(refused).toMatchObject({ code: 1 });
+  expect(refused.error).toContain("One file is missing in it.");
+  expect(refused.error).toEndWith("add --anyway.");
+  expect((await snakeden("restore wiki 00000002 --anyway")).code).toBe(0);
+  await expect(snakeden("backup nowhere")).rejects.toThrow('these: "Vault"');
+  expect((await snakeden("restore --all Vault")).code).toBe(0);
+  await expect(snakeden("restore")).rejects.toThrow(Usage);
 });
