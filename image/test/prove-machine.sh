@@ -132,14 +132,15 @@ cpus = 2
 memory = "1GiB"
 disk = "tank/vms/dev"
 from = "tank/old/dev@move"
-mac = "'"$guest_mac"'"
-
+mac = "'"$guest_mac"'"'
+# Only one runs at a time. Two of them, three machines deep, are too slow here.
+private_vm='
 [[vm]]
 name = "private"
-cpus = 1
-memory = "768MiB"
+cpus = 2
+memory = "1GiB"
 disk = "tank/private/vm"
-mac = "52:54:00:12:34:12"'
+mac = "'"$guest_mac"'"'
 
 say "Make the machine what machine.toml says"
 toml "$config"
@@ -199,6 +200,13 @@ snapshots | tee "$answers/snapshots.txt"
 [ "$(snapshots | wc -l)" = 3 ] && snapshots | grep -qx "$first" && snapshots | grep -qx "$second" || fail "The wrong snapshots are left"
 result "Snapshots with a clone or a hold stay, and of the others the newest one" yes
 
+say "A virtual machine on the encrypted dataset in place of the other one"
+config="${config%%\[\[vm\]\]*}$private_vm"
+toml "$config"
+apply private
+[ "$(on incus list --format csv --columns ns | sort | xargs)" = 'dev,STOPPED private,RUNNING' ] || { on incus list; fail "The wrong virtual machine runs"; }
+guest_answers "On the encrypted dataset"
+
 say "Restart: the encrypted dataset has to come back"
 vm_reboot 600
 on 'zfs get -H -o value keystatus tank/private; incus list; systemctl --failed --no-pager' | tee "$answers/after-restart-before-agent.txt"
@@ -206,7 +214,7 @@ agent recover > "$answers/recover.json"; cat "$answers/recover.json"
 nothing_differs "After the restart"
 shares_work "After the restart"
 guest_answers "After the restart"
-[ "$(on incus list --format csv --columns ns | sort | xargs)" = 'dev,RUNNING private,RUNNING' ] || { on incus list; fail "A virtual machine does not run"; }
+[ "$(on incus list --format csv --columns ns | sort | xargs)" = 'dev,STOPPED private,RUNNING' ] || { on incus list; fail "The wrong virtual machine runs"; }
 app_is_back 1
 result "After a restart: the encrypted dataset is unlocked, with its share and its virtual machine" yes
 
