@@ -26,7 +26,7 @@ export function Sizes({
 }) {
   return (
     <div className="grid items-start gap-5 @lg:grid-cols-3 @lg:gap-3">
-      <Field label="Processors">
+      <Field label="Threads">
         {(props) => (
           <Input
             {...props}

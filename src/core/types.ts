@@ -17,9 +17,6 @@ export type Machine = {
   /** SnakeDen can add VMs and shares to it, and change them. */
   canChange?: true;
   // What follows stays as it was when a machine goes offline.
-  /** From 0 to 1. */
-  cpuUse?: number;
-  memory?: Usage;
   /** When the machine started, as an ISO date. */
   startedAt?: string;
   /** Set while it's offline and somebody knows, as an ISO date. */
@@ -99,6 +96,11 @@ export type MachineSystem = {
     readOnly?: boolean;
     /** Set while there is an alert that it's almost full. */
     level?: Level;
+    /** What apps and VMs take of it. Missing when nobody has counted yet. */
+    appBytes?: number;
+    vmBytes?: number;
+    /** Set while an app hasn't been counted, so that nobody can say what the rest is. */
+    isUncounted?: true;
   }[];
   /** Missing until the agent has looked for the first time. */
   updates?: SystemUpdates;
@@ -238,8 +240,6 @@ export type App = {
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
   dataBytes?: number;
-  /** What it needs now, where the machine can tell. */
-  usage?: { memoryBytes: number; /** For example 0.5 */ cores?: number };
   /** Why it can't be installed yet, for one that only Git has. */
   installProblem?: string;
   /** Its machine is changing it or runs one of its automations, whoever has started that. */
@@ -354,13 +354,44 @@ export type Vm = {
   startsWithMachine: boolean;
   /** Where it can be reached, as far as its machine has heard from it. */
   address?: string;
-  /** The earlier states of its disk, newest first. Undefined when it can't have any. */
+  /** Missing from an older agent. */
+  network?: VmNetwork;
+  /** The snapshots of its disk, newest first. Undefined when it can't have any. */
   states?: VmSavedState[];
   /** The path of a file, or the name of a volume such as "tank/vms/dev". */
   disk?: string;
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;
+};
+export type VmNetwork = {
+  /** Each network card, the one into the network at home first. */
+  cards: {
+    name: string;
+    mac: string;
+    /** The bridge or network that it's connected to, such as "br0". */
+    network?: string;
+    /** That is the network at home, and not one inside of the machine. */
+    isHome?: true;
+    /** Missing while the VM is off. */
+    isUp?: boolean;
+    /** The one that is best to use comes first. */
+    addresses: string[];
+  }[];
+  /** What else the VM is connected with, such as Tailscale. */
+  others: { name: string; addresses: string[] }[];
+  /** Whether a program in the VM says all of this. Missing while the VM is off. */
+  hasTools?: boolean;
+  /** Where the VM was reached before. Only when it has no address now. */
+  lastAddress?: string;
+};
+/** Seen from the VM, since its start. */
+export type VmTraffic = {
+  receivedBytes: number;
+  sentBytes: number;
+  /** Over the last few seconds. Missing right after the start. */
+  receivedPerSecond?: number;
+  sentPerSecond?: number;
 };
 export type VmSavedState = {
   id: string;
@@ -392,8 +423,44 @@ export type Pool = {
    * exist, so it makes `appId` from the machine and the folder name. The den removes an `appId` that no
    * app has, and uses the others for the app's `dataBytes`.
    */
-  contents: { label: string; bytes: number; appId?: string }[];
+  contents: {
+    label: string;
+    bytes: number;
+    appId?: string;
+    /** For the disk of a VM. */
+    vmId?: string;
+    /** For a folder that is shared. */
+    shareId?: string;
+    /** Unset for files, and for whatever nobody can name. */
+    kind?: "apps" | "vms" | "snapshots" | "system" | "reserved";
+  }[];
 };
+
+/**
+ * How busy a machine was a moment ago. It changes every few seconds, so it has a place of its own, and
+ * the large lists of machines and apps stay as they are.
+ */
+export type MachineLoad = {
+  machineId: string;
+  /** How many threads its processor has. */
+  threads?: number;
+  /** How many of them are busy, for example 0.5. */
+  cores?: number;
+  memory?: Usage;
+  /** What its apps and VMs that run need of that. The system needs the rest. */
+  apps: Needs[];
+  vms: (Needs & { cards?: ({ mac: string } & VmTraffic)[] })[];
+};
+/** How busy a machine was in the last hour. */
+export type PastLoad = {
+  machineId: string;
+  /** Shares from 0 to 1, one for each minute, oldest first. Null when nobody has measured. */
+  processor: (number | null)[];
+  memory: (number | null)[];
+  /** The highest moments, which the averages of the minutes don't show. */
+  highest: { processor: number; memory: number };
+};
+export type Needs = { id: string; cores?: number; memoryBytes: number };
 
 /** A folder that a machine shares with others. */
 export type Share = {
@@ -688,13 +755,15 @@ export type Connection = {
   isMachine?: true;
 };
 
-/** Everything that the browser shows live. The den sends whole keys, never parts of them. */
+/** Everything that the browser shows live. The den sends whole keys, but for `StateMessage.changed`. */
 export type DenState = {
   connections: Connection[];
   machines: Machine[];
   apps: App[];
   bookmarks: Bookmark[];
   vms: Vm[];
+  loads: MachineLoad[];
+  pastLoads: PastLoad[];
   pools: Pool[];
   shares: Share[];
   snapshots: SnapshotSchedule[];
@@ -707,6 +776,15 @@ export type DenState = {
   notifications: NotificationCount;
   profile: Profile;
   dens: Dens;
+};
+
+/** What a browser gets: first everything, and then the keys that have changed. */
+export type StateMessage = Partial<DenState> & {
+  /**
+   * Only the machines whose entries have changed, for lists that change every few seconds. It never comes
+   * together with the whole list.
+   */
+  changed?: Partial<Pick<DenState, "loads" | "pastLoads">>;
 };
 
 /** Which den this is, and what it knows about the other one. */

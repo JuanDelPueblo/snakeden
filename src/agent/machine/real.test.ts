@@ -473,7 +473,7 @@ user = "b"
 });
 
 describe.skipIf(!process.env.MACHINE_TEST)("a real exportfs", () => {
-  const toml = (client: string) => `
+  const toml = (client: string | string[]) => `
 pools = ["tank"]
 [[group]]
 name = "a"
@@ -488,7 +488,7 @@ client = ${JSON.stringify(client)}
 user = "b"
 `;
   /** What NFS and the firewall make of the files, both in a place of their own. */
-  async function exported(client: string) {
+  async function exported(client: string | string[]) {
     const machine = new TestMachine();
     try {
       machine.addPool("tank");
@@ -525,6 +525,23 @@ cut -f1,2 /var/lib/nfs/etab | cut -d'(' -f1; nft list chain inet snakeden allowe
       `/mnt/tank\t${nfs}`,
       expect.stringContaining(`${nft} tcp dport 2049 accept`),
     ]);
+  });
+
+  test("several clients get one folder, also a network with one of them in it", async () => {
+    const { code, out, error } = await exported([
+      ...["192.0.2.10/24", "192.0.2.20", "2001:db8:0::7"],
+    ]);
+    expect([code, error]).toEqual([0, ""]);
+    const lines = out.trim().split("\n");
+    expect(lines.slice(0, 3).toSorted()).toEqual([
+      "/mnt/tank\t192.0.2.0/24",
+      "/mnt/tank\t192.0.2.20",
+      "/mnt/tank\t2001:db8:0::7",
+    ]);
+    // exportfs would end with "duplicated export entries".
+    await expect(exported(["192.0.2.10/24", "192.0.2.0/24"])).rejects.toThrow(
+      "which are the same",
+    );
   });
 
   test("nothing else gets as far as these files", async () => {
@@ -907,7 +924,7 @@ gateway=192.0.2.1
   const interrupted = {
     topic: "network",
     problem:
-      "This was interrupted before the new settings had proven to work, so the old ones are back.",
+      "The change was interrupted before the new settings had proven to work, so the old ones are back.",
   };
 
   /** Ends the agent in the middle of a trial, as a kill would. */

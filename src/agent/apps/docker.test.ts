@@ -15,8 +15,10 @@ import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { denNetworkRange, sharedNetworkRange } from "../../config/compose.ts";
+import { connectDocker } from "../docker/docker.ts";
 import { readSpace } from "../disk-space.ts";
 import { run } from "../run.ts";
+import { UsageReader } from "../usage.ts";
 import { createAppEngine, type EngineOptions } from "./engine.ts";
 import { layoutOf } from "./layout.ts";
 import { allIn, type AppFiles, read, TestRepo } from "./test-machine.ts";
@@ -673,9 +675,37 @@ networks: { proxy: { external: true } }
           ...(await engine.logs(app, { of: { job: "clean" } })).slice(0, -1),
           { text: "cleaned" },
         ]);
-        const usage = (await engine.usage())[app]!;
-        expect(usage.memoryBytes).toBeGreaterThan(10_000);
-        expect((await engine.usage())[app]!.cores).toBeGreaterThanOrEqual(0);
+        // Linux counts in another way on a computer with the first version of cgroups.
+        if (existsSync("/sys/fs/cgroup/cgroup.controllers")) {
+          const reader = new UsageReader({
+            docker: connectDocker({
+              ...{ run, socket, home: join(folder, "home"), mark: "" },
+              ...{ emptyFolder: folder, builderFolder: folder },
+            }),
+            ...{ apps: () => [app], vms: () => [], incusSocket: "" },
+            firstLookMs: 3000,
+          });
+          const web = `${app}-web-1`;
+          const before = (await reader.read()).apps[0]!;
+          expect(before.cores).toBeLessThan(0.2);
+          // One full thread, 50 MB of memory, and 100 MB of files that Linux keeps for the next time.
+          docker(
+            ...["exec", web, "sh", "-c"],
+            "head -c 50000000 /dev/zero > /dev/shm/x; head -c 100000000 /dev/zero > /big; cat /big > /dev/null",
+          );
+          docker("exec", "--detach", web, "timeout", "30", "yes", "");
+          await reader.read();
+          await Bun.sleep(5000);
+          const { machine, apps } = await reader.read();
+          docker("exec", web, "sh", "-c", "pkill yes; rm /dev/shm/x /big");
+          const [now] = apps;
+          expect(now!.cores).toBeGreaterThan(0.6);
+          expect(now!.cores).toBeLessThan(1.1);
+          expect(machine!.cores).toBeGreaterThanOrEqual(now!.cores!);
+          const more = now!.memoryBytes - before.memoryBytes;
+          expect(more).toBeGreaterThan(45e6);
+          expect(more).toBeLessThan(70e6);
+        }
 
         const ended = new AbortController();
         let stoppedAt = 0;

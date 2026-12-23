@@ -314,10 +314,6 @@ class Engine implements AppEngine {
     }
   }
 
-  usage(): ReturnType<AppEngine["usage"]> {
-    return this.reports.usage();
-  }
-
   async watch(
     tell: (apps: AppReport[]) => void,
     signal: AbortSignal,

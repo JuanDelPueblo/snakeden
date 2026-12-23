@@ -3,7 +3,12 @@
  * the browser, so that the app opens at once and also without a connection.
  */
 import { useSyncExternalStore } from "react";
-import type { DenState, Operation } from "@/core/types.ts";
+import type {
+  DenState,
+  MachineLoad,
+  Operation,
+  StateMessage,
+} from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { remember } from "@/web/storage.ts";
 
@@ -58,6 +63,13 @@ export function useDen<K extends keyof DenState>(
   return useSyncExternalStore(subscribe, () => shown[key]);
 }
 
+/** How busy a machine is. Ask for it only where it is shown, because it changes every few seconds. */
+export function useLoad(machineId: string): MachineLoad | undefined {
+  return useSyncExternalStore(subscribe, () =>
+    shown.loads?.find((load) => load.machineId === machineId),
+  );
+}
+
 /** Ask for `heardAt` only where it is shown, because it changes with every message. */
 export function useLive<K extends keyof Live>(key: K): Live[K] {
   return useSyncExternalStore(subscribe, () => live[key]);
@@ -97,7 +109,7 @@ export function connect() {
   });
   current.addEventListener("heartbeat", heard);
   current.addEventListener("state", (event: MessageEvent<string>) => {
-    receive(JSON.parse(event.data) as Partial<DenState>);
+    receive(JSON.parse(event.data) as StateMessage);
   });
   // The browser's own retry has no backoff and gives up on some errors, so `lose` does it.
   current.addEventListener("error", () => {
@@ -126,7 +138,8 @@ function heard() {
   update({ session: "in", connected: true, heardAt: aliveAt });
 }
 
-function receive(change: Partial<DenState>) {
+function receive(message: StateMessage) {
+  const change = wholeLists(message, sent);
   sent = { ...sent, ...keepSame(change, sent) };
   shown = keepKnown(sent, shown, filled);
   for (const [key, value] of Object.entries(change)) {
@@ -134,6 +147,23 @@ function receive(change: Partial<DenState>) {
   }
   heard();
   storeSoon();
+}
+
+/** Puts the machines that have changed into the lists that were there. */
+export function wholeLists(
+  { changed = {}, ...change }: StateMessage,
+  before: Partial<DenState>,
+): Partial<DenState> {
+  const whole = { ...change };
+  for (const key of Object.keys(changed) as (keyof typeof changed)[]) {
+    const list: { machineId: string }[] = before[key] ?? [];
+    const next = new Map<string, { machineId: string }>(
+      changed[key]!.map((one) => [one.machineId, one]),
+    );
+    const now = list.map((one) => next.get(one.machineId) ?? one);
+    Object.assign(whole, { [key]: now });
+  }
+  return whole;
 }
 
 /** Lists come whole. What didn't change in them stays the same object, so that it isn't drawn again. */

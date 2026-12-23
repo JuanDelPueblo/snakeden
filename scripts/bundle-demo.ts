@@ -14,6 +14,7 @@ const standIns: Record<string, string> = {
   "node:dns/promises": platform("rest.ts"),
   "node:fs": platform("files.ts"),
   "node:net": platform("rest.ts"),
+  "node:zlib": platform("rest.ts"),
   "web-push": platform("rest.ts"),
 };
 const inBrowser: BunPlugin = {

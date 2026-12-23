@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Run, run } from "../run.ts";
+import { UsageReader } from "../usage.ts";
 import { VmConsoles } from "../vm-console.ts";
 import { createMachineSettings } from "./settings.ts";
 
@@ -137,12 +138,63 @@ mac = "02:00:00:5d:0e:01"
       });
       await reached(address);
       expect(await inGuest(address, "hostname; sudo whoami")).toBe("web\nroot");
+      // The image has no program that tells Incus more, so this is what the machine sees by itself.
+      const { network } = await vm();
+      console.log(JSON.stringify(network));
+      const [card] = network!.cards;
+      expect(network!.cards).toHaveLength(1);
+      expect(card).toMatchObject({
+        ...{ mac: "02:00:00:5d:0e:01", network: bridge },
+        ...{ isHome: true, isUp: true },
+      });
+      expect(card!.addresses[0]).toBe(address);
+      expect(network!.hasTools).toBe(false);
+      const guest = "cat /sys/class/net/e*/address; hostname -I";
+      const [mac, addresses = ""] = (await inGuest(address, guest)).split("\n");
+      expect(card!.mac).toBe(mac!);
+      expect(addresses.split(" ")).toContain(address);
       expect(await largestDisk(address)).toBe(8 * 2 ** 30);
       expect((await settings().look()).problems).toEqual(
         expect.not.arrayContaining([expect.objectContaining({ topic: "vms" })]),
       );
     },
     10 * minute,
+  );
+
+  test(
+    "shows how busy it is",
+    async () => {
+      const { address } = await vm();
+      await inGuest(
+        address!,
+        "head -c 300000000 /dev/zero > /dev/shm/x; nohup timeout 60 yes > /dev/null 2>&1 & exit",
+      );
+      const reader = new UsageReader({
+        docker: { listRunning: async () => [], pidOf: async () => undefined },
+        ...{ apps: () => [], vms: () => ["web"], incusSocket: incus },
+        firstLookMs: 10_000,
+      });
+      const { machine, vms = [] } = await reader.read();
+      console.log(JSON.stringify({ machine, vms }));
+      expect(vms).toHaveLength(1);
+      const { cores, memoryBytes } = vms[0]!;
+      expect(cores).toBeGreaterThan(0.7);
+      expect(cores).toBeLessThan(1.5);
+      // Its GB, and a little for the program that plays the computer.
+      expect(memoryBytes).toBeGreaterThan(300e6);
+      expect(memoryBytes).toBeLessThan(1.3 * 2 ** 30);
+      // Ten megabytes in one direction, which the other one only confirms.
+      const moved = () => reader.read().then(({ vms: [one] = [] }) => one!);
+      const before = (await moved()).cards![0]!;
+      expect(before.mac).toBe("02:00:00:5d:0e:01");
+      await inGuest(address!, "head -c 10000000 /dev/zero");
+      const after = (await moved()).cards![0]!;
+      expect(after.sent - before.sent).toBeWithin(10e6, 13e6);
+      expect(after.received - before.received).toBeWithin(1, 3e6);
+      expect(machine!.cores).toBeGreaterThanOrEqual(cores!);
+      await inGuest(address!, "rm /dev/shm/x");
+    },
+    2 * minute,
   );
 
   test(
@@ -207,7 +259,7 @@ mac = "02:00:00:5d:0e:01"
   );
 
   test(
-    "grows, goes back to an earlier state, and comes back from there",
+    "grows, goes back to a snapshot, and comes back from there",
     async () => {
       const { address } = await vm();
       await inGuest(address!, "echo before > note; sync");

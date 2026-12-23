@@ -9,7 +9,7 @@ import { contentId } from "../../core/content-id.ts";
 import type { Share, Vm } from "../../core/types.ts";
 import { read } from "../../config/change-machine.ts";
 import { describeDiskSize } from "../../config/disk-size.ts";
-import { writersOf } from "../../config/machine.ts";
+import { exportClients, writersOf } from "../../config/machine.ts";
 import { findImage } from "../../config/vm-images.ts";
 import { seal } from "./files.ts";
 import { home, type Homelab } from "./homelab.ts";
@@ -187,10 +187,14 @@ export function sampleMachine(
         ...{ id: idOf(`share ${name}`), machineId: home, name, path },
         ...{ clients: users, writers: writersOf({ users, writable }) },
       })),
-      ...exports.map(({ path, client, isReadOnly }) => ({
-        ...{ id: idOf(`export ${path} ${client}`), machineId: home, path },
-        ...{ clients: [client], writers: isReadOnly ? [] : [client] },
-      })),
+      ...exports.map((one) => {
+        const [{ path, isReadOnly }, clients] = [one, exportClients(one)];
+        return {
+          id: idOf(`export ${[path, ...clients].join(" ")}`),
+          ...{ machineId: home, path, clients },
+          writers: isReadOnly ? [] : clients,
+        };
+      }),
     ];
     const old = new Map(homelab.shares.map((one) => [one.id, one]));
     const isChanged =
@@ -277,7 +281,7 @@ export function sampleMachine(
       }),
 
     async saveVm(vmId, progress) {
-      progress.step("Saving how it is now");
+      progress.step("Taking a snapshot");
       await wait(600);
       save(find(vmId));
     },
@@ -290,10 +294,10 @@ export function sampleMachine(
       }
       vm.state = "stopped";
       show();
-      progress.step("Saving how it is now");
+      progress.step("Taking a snapshot");
       await wait(600);
       save(vm, true);
-      progress.step("Putting the earlier state back");
+      progress.step("Putting the snapshot back");
       await wait(1500);
       if (state !== "running") return;
       progress.step(`Starting ${vm.name}`);

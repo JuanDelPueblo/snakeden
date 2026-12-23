@@ -55,33 +55,51 @@ export function poolUsage(root: Dataset): PoolReport["usage"] {
  * entries are made only from those parts.
  */
 export function poolContents(root: Dataset): Entry[] {
-  type Owner = { label: string; isApp?: true };
-  const entries = new Map<string, Entry & Owner>();
-  function add({ label, isApp }: Owner, bytes: number) {
-    // An app can be called like one of the other entries.
-    const key = isApp ? `app ${label}` : label;
+  type Owner = Omit<Entry, "bytes">;
+  const entries = new Map<string, Entry>();
+  function add(owner: Owner, bytes: number) {
+    const { label, kind, app, volume, folder } = owner;
+    // An app, a disk or a folder can be called like one of the other entries.
+    const key = app
+      ? `app ${app}`
+      : volume
+        ? `volume ${volume}`
+        : `${kind ?? ""} ${label}`;
     const entry = entries.get(key);
-    if (entry) entry.bytes += bytes;
-    else entries.set(key, { label, bytes, isApp });
+    if (!entry) return void entries.set(key, { ...owner, bytes });
+    entry.bytes += bytes;
+    // Several folders have the same name, so this is none of them.
+    if (entry.folder !== folder) delete entry.folder;
   }
 
   /** `inside` is the entry that takes the dataset's own files. Unset, the dataset may choose. */
   function visit(dataset: Dataset, inside: Owner | null) {
     const old = dataset.usedbysnapshots;
-    add({ label: "Old versions (snapshots)" }, old);
+    add({ label: "Snapshots", kind: "snapshots" }, old);
     if (dataset.type === "VOLUME") {
-      return add({ label: "VM disks" }, dataset.used - old);
+      const volume = dataset.id;
+      return add(
+        { label: `Disk of ${lastPart(volume)}`, kind: "vms", volume },
+        dataset.used - old,
+      );
     }
 
     const name = lastPart(dataset.id);
     const holdsApps = !inside && isAppFolder(dataset);
-    const own = inside ?? (holdsApps ? { label: "Other app data" } : choose());
+    const own =
+      inside ??
+      (holdsApps
+        ? { label: "Other app data", kind: "apps" as const }
+        : choose());
     function choose() {
       const passThrough =
         dataset === root || dataset.children.some(leadsToKnown);
       return passThrough && !knownLabel(name)
         ? null
-        : { label: knownLabel(name) ?? readable(name) };
+        : {
+            label: knownLabel(name) ?? readable(name),
+            ...(dataset !== root && { folder: dataset.id }),
+          };
     }
     add(
       own ?? { label: "Other files" },
@@ -93,22 +111,28 @@ export function poolContents(root: Dataset): Entry[] {
       const used = child.used;
       const reserved = Math.max(0, child.reservation - used);
       children += used + reserved;
-      add({ label: "Reserved space" }, reserved);
+      add({ label: "Reserved space", kind: "reserved" }, reserved);
       visit(
         child,
         holdsApps && child.type !== "VOLUME"
-          ? { label: lastPart(child.id), isApp: true }
+          ? {
+              ...{ label: lastPart(child.id), kind: "apps" },
+              app: lastPart(child.id),
+            }
           : own,
       );
     }
     // Those that belong to the system aren't in the tree, such as the one with all app images.
     const hidden = dataset.usedbychildren - children;
-    add({ label: "App images and system files" }, Math.max(0, hidden));
+    add(
+      { label: "App images and system files", kind: "system" },
+      Math.max(0, hidden),
+    );
   }
 
   visit(root, null);
   const list = [...entries.values()]
-    .filter((entry) => entry.bytes >= minimumBytes || entry.isApp)
+    .filter((entry) => entry.bytes >= minimumBytes || entry.app)
     .sort((a, b) => b.bytes - a.bytes);
 
   // ZFS reads the numbers one after the other, so they can disagree a little during writes.
@@ -119,7 +143,7 @@ export function poolContents(root: Dataset): Entry[] {
     entry.bytes -= cut;
     excess -= cut;
   }
-  return list.map(({ label, bytes }) => ({ label, bytes }));
+  return list;
 }
 
 function isAppFolder(dataset: Dataset): boolean {

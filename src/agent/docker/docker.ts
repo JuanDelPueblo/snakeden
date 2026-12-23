@@ -18,7 +18,6 @@ import {
   type Network,
   type Project,
   type ResolvedProject,
-  type Usage,
 } from "./types.ts";
 
 const projectLabel = "com.docker.compose.project";
@@ -238,19 +237,19 @@ class RealDocker implements Docker {
     }
   }
 
-  async usage(container: string): Promise<Usage | undefined> {
-    const stats = (await this.api.get(`/containers/${container}/stats`, {
-      stream: false,
-      "one-shot": true,
-    })) as ApiStats | undefined;
-    const { usage, stats: parts = {} } = stats?.memory_stats ?? {};
-    if (!stats || usage === undefined) return undefined;
-    // Files that Linux only keeps in memory for the next time don't count. The names are of both cgroups.
-    const cache = parts.total_inactive_file ?? parts.inactive_file ?? 0;
-    return {
-      memoryBytes: Math.max(0, usage - cache),
-      cpuNanoseconds: stats.cpu_stats?.cpu_usage?.total_usage ?? 0,
-    };
+  async listRunning(): Promise<{ id: string; project: string }[]> {
+    const filters = { label: [projectLabel], status: ["running"] };
+    return (await this.list(filters)).flatMap(({ Id, Labels }) => {
+      const project = Labels?.[projectLabel];
+      return project ? [{ id: Id, project }] : [];
+    });
+  }
+
+  async pidOf(container: string): Promise<number | undefined> {
+    const found = (await this.api.get(`/containers/${container}/json`)) as
+      ApiContainer | undefined;
+    // Docker says 0 for one that doesn't run.
+    return found?.State.Pid || undefined;
   }
 
   async logs(
@@ -463,6 +462,7 @@ type ApiContainer = {
   RestartCount?: number;
   State: {
     Status: Container["state"];
+    Pid?: number;
     ExitCode: number;
     Error?: string;
     StartedAt?: string;
@@ -476,10 +476,6 @@ type ApiContainer = {
       { DNSNames?: string[] | null; IPAddress?: string }
     >;
   };
-};
-type ApiStats = {
-  memory_stats?: { usage?: number; stats?: Record<string, number> };
-  cpu_stats?: { cpu_usage?: { total_usage?: number } };
 };
 type ApiEvent = {
   Action?: string;

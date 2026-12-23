@@ -44,3 +44,23 @@ export function networkOf(text: string): string {
 }
 
 export const isVersion6 = (text: string) => text.includes(":");
+
+/**
+ * The same text for everything that is the same client, such as "192.0.2.10/24" and "192.0.2.0/24", or two
+ * spellings of an address of version 6. NFS refuses a folder that names one twice.
+ */
+export function clientKey(text: string): string {
+  const all = isVersion6(text) ? "128" : "32";
+  return networkOf(text.includes("/") ? text : `${text}/${all}`);
+}
+
+/** Whether everybody in the second one is also in the first one. */
+export function covers(network: string, client: string): boolean {
+  if (isVersion6(network) !== isVersion6(client)) return false;
+  const [, size = "0"] = clientKey(network).split("/");
+  const [address, own = "0"] = clientKey(client).split("/");
+  return (
+    Number(own) >= Number(size) &&
+    networkOf(`${address}/${size}`) === clientKey(network)
+  );
+}

@@ -46,6 +46,8 @@ beforeEach(() => {
     apps: [],
     bookmarks: [],
     vms: [],
+    loads: [],
+    pastLoads: [],
     pools: [],
     shares: [],
     snapshots: [],

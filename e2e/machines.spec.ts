@@ -7,6 +7,7 @@ import type {
   Machine,
   MachineSystem,
   Operation,
+  Vm,
 } from "../src/core/types.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
@@ -243,7 +244,6 @@ const shed: Machine = {
   name: "Shed",
   online: true,
   capabilities: ["apps"],
-  cpuUse: 0.1,
   system,
 };
 const sensor: App = {
@@ -847,4 +847,39 @@ test("an address with a broken place still opens the page", async ({
     await page.waitForTimeout(300);
     await expect(title(page, name)).toBeVisible();
   }
+});
+
+test("an app and a VM say that they are being changed, and not that they have stopped", async ({
+  page,
+}) => {
+  const vm: Vm = {
+    ...{ id: "shed/dev", machineId: "shed", name: "dev", state: "stopped" },
+    ...{ cpus: 1, memoryBytes: 2 ** 30, startsWithMachine: true, actions: [] },
+  };
+  const operation = (
+    kind: "app" | "vm",
+    { id, name }: App | Vm,
+    action: Operation["action"],
+  ): Operation => ({
+    ...{ id: `change-${kind}`, title: `Change ${name}`, action, steps: [] },
+    ...{ status: "running", startedAt: new Date().toISOString() },
+    target: { kind, id, name },
+  });
+  const apps: App[] = [{ ...sensor, state: "stopped" }];
+  const operations = [
+    operation("app", sensor, "update"),
+    operation("vm", vm, "restart"),
+  ];
+  const show = await openShed(page, {
+    ...{ machines: [shed], vms: [vm], apps, operations },
+  });
+  const app = card(page, "Apps").getByRole("listitem");
+  const machine = card(page, "VMs").getByRole("listitem");
+  await expect(app).toContainText("Updating");
+  await expect(app).not.toContainText("Stopped");
+  await expect(machine).toContainText("Restarting");
+  await expect(machine).not.toContainText("Stopped");
+  await show({ machines: [shed], vms: [vm], apps, operations: [] });
+  await expect(app).toContainText("Stopped");
+  await expect(machine).toContainText("Stopped");
 });
