@@ -7,6 +7,10 @@ import { join as joinPath } from "node:path";
 import { Access } from "./access.ts";
 import { runAgent } from "./agent-process.ts";
 import { keyFileIn, newAgeKey, readAgeKey, saveAgeKey } from "./age-key.ts";
+import { bootcUpdater } from "./bootc.ts";
+import { ChangedFiles } from "./changed-files.ts";
+import { FakeBootc } from "./fake-bootc.ts";
+import { LastLook } from "./last-look.ts";
 import { fakeBackups } from "./backups/fake-backups.ts";
 import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
 import { FakeDocker } from "./docker/fake-docker.ts";
@@ -14,9 +18,9 @@ import type { Project } from "./docker/types.ts";
 import { join } from "./join.ts";
 import { TestMachine } from "./machine/test-machine.ts";
 import { createReporter } from "./report.ts";
+import { type Machine, runJob } from "./requests.ts";
 import { type Run, run } from "./run.ts";
 import { JobStore, Store } from "./store.ts";
-import type { SystemUpdater } from "./system.ts";
 
 const [folder = "", repoUrl = "", command, address = "", secret = ""] =
   process.argv.slice(2);
@@ -98,13 +102,20 @@ const runGit: Run = (command, options = {}) => {
 };
 
 const store = new TestStore(folder);
-const updater: SystemUpdater = {
-  findUpdates: async () => ({}),
-  install: async () => {},
-  restartNeededSince: async () => undefined,
-  previous: async () => undefined,
-  goBack: async () => {},
-};
+/** Its system is an image, once a test has said which versions there are. */
+const systemFile = inFolder("system.json");
+if (!existsSync(systemFile)) {
+  // An old one would be an alert.
+  const today = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+  FakeBootc.write(systemFile, [{ version: today }]);
+}
+const system = new FakeBootc(systemFile);
+/** Since when it runs, which counts when nothing says since when it needs a restart. */
+mkdirSync(inFolder("proc/1"), { recursive: true });
+const updater = bootcUpdater({
+  ...{ run: system.run, look: new LastLook(folder), root: folder },
+  freeBytes: async () => 1e12,
+});
 const options: Partial<EngineOptions> =
   process.env.REAL_DOCKER === undefined
     ? {
@@ -113,7 +124,7 @@ const options: Partial<EngineOptions> =
         run: async (command, options) =>
           command[0] === "sync"
             ? { code: 0, out: "", error: "" }
-            : await run(command, options),
+            : await (gitAt ? runGit : run)(command, options),
         firewall: { open: async () => {} },
         // Nothing listens there.
         traefik: { host: "127.0.0.1", port: 9 },
@@ -159,23 +170,52 @@ setInterval(() => {
     home.datasets.clear();
   }
 }, 20);
+const jobs = new JobStore(folder);
+/** At first the machine is the one that the den runs on. A restart makes another one of it. */
+const bootIdPath = "/proc/sys/kernel/random/boot_id";
+const { starts } = system.state;
+const bootId =
+  starts === 1
+    ? readFileSync(bootIdPath, "utf8").trim()
+    : `aaaaaaaa-0000-4000-8000-${String(starts).padStart(12, "0")}`;
+const jobsHere = new Set<string>();
+/** What a job of the system needs. */
+const jobMachine = { updater } as Machine;
 const stopping = new AbortController();
 process.once("SIGTERM", () => stopping.abort());
 await runAgent(
   {
     store,
-    jobs: new JobStore(folder),
+    jobs,
     access: new Access(folder),
     ageKey: () => readAgeKey(folder),
     machine: {
-      bootId: "aaaaaaaa-0000-4000-8000-000000000000",
+      bootId,
       updater,
-      restart: async () => {},
+      // The test starts it again.
+      async restart() {
+        system.restart();
+        process.exit(0);
+      },
       replaceProgram: async () => {},
       leave: async () => {},
     },
-    runner: { start: async () => {}, isRunning: async () => false },
-    reporter: createReporter(updater),
+    runner: {
+      // The real one starts a process of its own.
+      async start(id) {
+        jobsHere.add(id);
+        void runJob(id, { jobs, machine: jobMachine, farewellMs: 0 }).finally(
+          () => jobsHere.delete(id),
+        );
+      },
+      isRunning: async (id) => jobsHere.has(id),
+    },
+    reporter: createReporter(updater, {
+      readText: async (path) =>
+        path === bootIdPath ? bootId : readFileSync(path, "utf8"),
+    }),
+    makeChangedFiles: (options) =>
+      new ChangedFiles({ ...options, root: folder }),
     architecture: "x64",
     makeEngine: (machine) => (repo) =>
       createAppEngine({

@@ -623,12 +623,18 @@ async function testAll() {
   say("Nothing is left but the key");
   rmSync(place("kept-apps"), { recursive: true });
   await reinstall("");
+  let empty: Awaited<ReturnType<typeof setup>> | undefined;
   for (const ms of [1500, 2200, 3000, 4000, 6000]) {
     const { code, out } = await setup(again, undefined, ms);
+    // On a fast computer, it can be done before that.
+    if (code === 0) {
+      empty = { code, out };
+      break;
+    }
     const last = out.trimEnd().split("\n").at(-1)?.trim();
-    expect(`killed after ${ms} ms at "${last}"`, code !== 0, out);
+    say(`killed after ${ms} ms at "${last}"`);
   }
-  const empty = await setup(again);
+  empty ??= await setup(again);
   expect("the machine comes back without data", empty.code === 0, empty.out);
   expect(
     "it says which app waits for its data",

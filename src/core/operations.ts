@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { asker } from "./asker.ts";
 import { databaseProblem } from "./database.ts";
 import {
   NeedsAgreement,
@@ -12,7 +13,7 @@ import type { Operation, TargetKind } from "./types.ts";
 
 export type NewOperation = Pick<
   Operation,
-  "title" | "action" | "target" | "automatic"
+  "title" | "action" | "target" | "automatic" | "firstStep"
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
@@ -91,6 +92,7 @@ export class Operations {
       target,
       timeoutMs,
       automatic,
+      firstStep,
       restores,
       context = {},
     }: NewOperation,
@@ -105,6 +107,7 @@ export class Operations {
       );
     }
 
+    const from = automatic ? undefined : asker.getStore();
     const operation: Kept = {
       // These ids sort by time, which is how the history is ordered.
       id: Bun.randomUUIDv7(),
@@ -115,6 +118,8 @@ export class Operations {
       steps: [],
       startedAt: new Date().toISOString(),
       ...(automatic && { automatic }),
+      ...(firstStep && { firstStep }),
+      ...(from && { from }),
       ...(restores && { restores }),
     };
     this.save(operation);

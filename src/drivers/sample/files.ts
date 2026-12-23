@@ -56,6 +56,9 @@ function traefik(app: App, url: string): string {
 `;
 }
 
+/** Stands for the keys of all machines. Nothing here is ever really encrypted. */
+export const sampleKey = `age1${"q".repeat(58)}`;
+
 /** Looks like a file from SOPS. Nothing here has ever been a secret. */
 export function seal(values: Record<string, string>, before = ""): string {
   const known = [...before.matchAll(/^(?!sops_)(\w+)=(.*)$/gm)].map(
@@ -71,7 +74,7 @@ export function seal(values: Record<string, string>, before = ""): string {
     ),
   ]);
   const lines = [...all].map((one) => one.join("="));
-  return `${lines.join("\n")}\nsops_mac=${encrypt(lines.join())}\nsops_version=3.13.3\n`;
+  return `${lines.join("\n")}\nsops_age__list_0__map_recipient=${sampleKey}\nsops_mac=${encrypt(lines.join())}\nsops_version=3.13.3\n`;
 }
 
 function compose(app: App, services: App["services"]): string {

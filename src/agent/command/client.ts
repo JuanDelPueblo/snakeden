@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import type { AppUsage } from "../apps/types.ts";
 import type { ListedBackups } from "../backup-shapes.ts";
 import { type LocalState, socketIn } from "../local.ts";
-import type { Job, LogLine, Request } from "../protocol.ts";
+import type { ChangedFile, Job, LogLine, Request } from "../protocol.ts";
 import { AgentProblem } from "../system.ts";
 
 const notThere =
@@ -22,6 +22,10 @@ export class Client {
     const state = await this.state();
     if (!state) throw new AgentProblem(notThere);
     return state;
+  }
+
+  changes(): Promise<ChangedFile[]> {
+    return this.get("/changes");
   }
 
   usage(): Promise<Record<string, AppUsage>> {

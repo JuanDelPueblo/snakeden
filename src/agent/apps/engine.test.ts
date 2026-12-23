@@ -217,6 +217,46 @@ test.each<[string, AppFiles, string]>([
   expect((await report()).history[0]).toMatchObject({ succeeded: false });
 });
 
+test("a new folder begins with what the image has there, as a volume does", async () => {
+  const { docker, layout, repo } = home;
+  const place = join(layout.app("wiki").data, "db/welcome");
+  const contents = (text: string) =>
+    docker.contents.set(`${imageOf("1")} /data`, { welcome: text });
+  contents("hello");
+  await home.engine.deploy("wiki", repo.save("wiki", wiki("1")));
+  expect(read(place)).toBe("hello");
+
+  // What is there by now belongs to the app.
+  contents("another");
+  docker.contents.set(`${imageOf("2")} /data`, { welcome: "new" });
+  await home.engine.deploy("wiki", repo.save("wiki", wiki("2")));
+  expect(read(place)).toBe("hello");
+  writeFileSync(place, "mine");
+  await home.engine.restart("wiki");
+  expect(read(place)).toBe("mine");
+});
+
+test("half of a new folder is never taken for all of it", async () => {
+  const { docker, layout, repo } = home;
+  await home.engine.deploy("wiki", repo.save("wiki", wiki("1")));
+  await home.engine.stop("wiki");
+  const folder = join(layout.app("wiki").data, "db");
+  rmSync(folder, { recursive: true });
+  docker.contents.set(`${imageOf("1")} /data`, { welcome: "hello" });
+  // Only a part arrives, and then nothing more.
+  const copy = docker.copyFromImage.bind(docker);
+  docker.copyFromImage = async (_, __, at) => {
+    writeFileSync(join(at, "wel"), "");
+    throw new DockerError("no space left on device");
+  };
+  await expect(home.engine.start("wiki")).rejects.toThrow("full");
+  expect(existsSync(folder)).toBeFalse();
+  docker.copyFromImage = copy;
+  await home.engine.start("wiki");
+  expect(allIn(folder)).toEqual(["welcome", "written-by"]);
+  expect(allIn(layout.app("wiki").data)).not.toContain(".db.new");
+});
+
 test("refuses an image that would keep data where nobody looks", async () => {
   const image = { volumes: ["/data", "/config/"], user: "" };
   home.docker.facts.set("wiki:1.0", image);
@@ -528,6 +568,20 @@ test("when even going back fails, it's tried again until it works", async () => 
   expectVersion("1");
   expect(home.data("wiki")).toBe("1\n");
   expect(await report()).not.toHaveProperty("problem");
+});
+
+test("an app doesn't have to wait until the disk has written what is there already", async () => {
+  await deploy("1");
+  const ran: boolean[] = [];
+  const watched: Run = async (command, options) => {
+    if (command[0] === "sync") {
+      ran.push((await home.docker.containers("wiki")).length > 0);
+    }
+    return await run(command, options);
+  };
+  home.start({ run: watched });
+  await deploy("2");
+  expect(ran.slice(0, 2)).toEqual([true, false]);
 });
 
 test("links out of the folder of the app are refused", async () => {

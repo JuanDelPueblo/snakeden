@@ -12,7 +12,8 @@ COPY package.json bun.lock tsconfig.json ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY scripts ./scripts
 COPY src ./src
-# The version of this image, such as 0.1.123, and the commit. `snakeden setup` installs a den from them.
+# The version of this image, such as 0.1.123, and the commit. `snakeden setup` installs a den from them,
+# and a machine takes a program only when the last number of its version is higher.
 ARG SNAKEDEN_VERSION=
 ARG SNAKEDEN_COMMIT=
 # Without the secret, as in a pull request, the program isn't signed.

@@ -1,5 +1,6 @@
 import {
   type AppsDriver,
+  type DescribeImage,
   type Driver,
   moreChanges,
   newerChanges,
@@ -12,7 +13,7 @@ import { contentId } from "../../core/content-id.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
-import type { AppAction, Machine } from "../../core/types.ts";
+import type { AppAction, LogLine, Machine } from "../../core/types.ts";
 import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
@@ -25,6 +26,7 @@ import {
   withActions,
   withVmActions,
 } from "./homelab.ts";
+import { describeSampleImage, sampleInstalls } from "./installs.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
@@ -43,6 +45,7 @@ export function sampleHomelab(
   drivers: Driver[];
   care: MachineCare;
   topics: string[];
+  describeImage: DescribeImage;
 } {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
@@ -65,6 +68,7 @@ export function sampleHomelab(
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
     topics: kind === "empty" ? [] : sampleTopics,
+    describeImage: describeSampleImage,
   };
 }
 
@@ -80,7 +84,7 @@ function appsDriver(
       apps: homelab.apps.map((app) => withActions(app, homelab.proposals)),
       appFiles: homelab.apps.map(({ id }) => ({
         appId: id,
-        files: [...homelab.files.get(id)!.keys()],
+        files: [...(homelab.files.get(id)?.keys() ?? [])],
         undeployed: homelab.undeployed.get(id),
         runs: runsOf(id),
       })),
@@ -142,7 +146,9 @@ function appsDriver(
       }
     },
 
-    async checkFiles() {},
+    async checkFiles() {
+      reportApps();
+    },
 
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
@@ -234,6 +240,8 @@ function appsDriver(
       await run[action]();
     },
 
+    ...sampleInstalls(homelab, wait, () => reportApps()),
+
     async undoApp(appId, earlier, installed, progress) {
       const app = findApp(appId);
       const state = app.earlier?.find(({ id }) => id === earlier);
@@ -303,8 +311,9 @@ function appsDriver(
       };
     },
 
-    async *appLogs(appId, lines, signal) {
+    async *appLogs(appId, lines, signal, service) {
       const app = findApp(appId);
+      const isWanted = (one: LogLine) => !service || one.service === service;
       const machine = homelab.machines.find(({ id }) => id === app.machineId);
       if (machine?.online === false) {
         throw new Problem(
@@ -312,13 +321,17 @@ function appsDriver(
         );
       }
       let index = newestLine();
-      yield Array.from({ length: lines }, (_, place) =>
-        logLine(app, index - lines + 1 + place),
-      );
+      // One part writes only some of them.
+      const looked = service ? lines * 20 : lines;
+      yield Array.from({ length: looked }, (_, place) =>
+        logLine(app, index - looked + 1 + place),
+      )
+        .filter(isWanted)
+        .slice(-lines);
       while (!signal.aborted && app.state !== "stopped") {
         index += 1;
         await Bun.sleep(Math.max(untilLine(index), 0));
-        if (!signal.aborted) yield [logLine(app, index)];
+        if (!signal.aborted) yield [logLine(app, index)].filter(isWanted);
       }
     },
 

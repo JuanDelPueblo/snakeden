@@ -1,0 +1,25 @@
+services:
+  actual-budget:
+    image: ghcr.io/actualbudget/actual:26.12.0
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ${APP_DATA}/data:/data
+    networks: [proxy]
+    labels:
+      homepage.name: Actual Budget
+      homepage.group: Finance
+      homepage.icon: actual-budget.png
+      homepage.description: Plans your money, month by month
+    healthcheck:
+      test: ["CMD-SHELL", "node src/scripts/health-check.js"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+
+networks:
+  proxy:
+    external: true

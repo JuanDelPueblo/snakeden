@@ -1,0 +1,16 @@
+website = "https://stirling.com"
+service = "stirling-pdf"
+port = 8080
+first_step = "Open Stirling PDF, log in and drop a file on the page."
+
+[[question]]
+id = "admin_user"
+kind = "text"
+label = "Your user name"
+default = "admin"
+
+[[question]]
+id = "admin_password"
+kind = "password"
+label = "Your password"
+hint = "Only for the first start. Change it in Stirling PDF later."
