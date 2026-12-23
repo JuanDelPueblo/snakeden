@@ -37,8 +37,7 @@ jobs:
         env:
           SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes age
+          bash scripts/get-packages.sh age
           id=$(docker create "$SOPS")
           sudo docker cp "$id:/usr/local/bin/sops" /usr/local/bin/sops
           docker rm "$id"

@@ -1,5 +1,4 @@
 import { ArchiveIcon, HardDriveIcon } from "lucide-react";
-import { useEffect } from "react";
 import { SnapshotsCard } from "./snapshots-card.tsx";
 import { PoolCard } from "./pool-card.tsx";
 import { SharesCard } from "./shares-card.tsx";
@@ -13,6 +12,7 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useDen } from "@/web/live.ts";
+import { usePlace } from "@/web/navigation.ts";
 import { backupsPath } from "@/web/paths.ts";
 import { poolLevel, useOutdated, useProblems } from "@/web/problems.ts";
 
@@ -33,10 +33,7 @@ export default function StorageScreen() {
   );
 
   // The browser looks for the pool in the address before it is on the page.
-  useEffect(() => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (known && id) document.getElementById(id)?.scrollIntoView();
-  }, [known]);
+  usePlace(known);
 
   return (
     <>
