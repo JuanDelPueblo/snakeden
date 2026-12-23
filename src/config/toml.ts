@@ -30,6 +30,28 @@ export class Table {
     private readonly sendReport: Report,
   ) {}
 
+  /**
+   * Reports each text with a character that nobody sees, such as a line break, wherever it is. The values
+   * go into the files of other programs, where a new line can be a new setting.
+   */
+  refuseHidden() {
+    const look = (value: unknown, path: string) => {
+      if (typeof value === "string") {
+        if (!/[\p{Cc}\u2028\u2029]/u.test(value)) return;
+        this.report(
+          `${path} has a line break or another character that can't be seen. Remove it.`,
+        );
+      } else if (Array.isArray(value)) {
+        for (const one of value) look(one, path);
+      } else if (isData(value)) {
+        for (const [key, one] of Object.entries(value)) {
+          look(one, path ? `${path}.${key}` : key);
+        }
+      }
+    };
+    look(this.data, "");
+  }
+
   report(text: string) {
     this.sendReport(this.place ? `${this.place}: ${text}` : text);
   }

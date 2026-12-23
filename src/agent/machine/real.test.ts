@@ -1,7 +1,7 @@
 // These tests use the real Samba, NUT and nftables. They need root and a machine that nobody minds,
 // because they add users for a moment: MACHINE_TEST=1. On Debian and Ubuntu, the packages are
-// samba, samba-vfs-modules, smbclient, nut-server, nut-client, nftables, network-manager, dbus, iproute2
-// and iputils-ping.
+// samba, samba-vfs-modules, smbclient, nut-server, nut-client, nftables, nfs-kernel-server,
+// network-manager, dbus, iproute2 and iputils-ping.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -377,6 +377,71 @@ user = "b"
     expect(out).toContain("ip saddr 192.0.2.20 tcp dport 2049 accept");
     expect(out).toContain("udp dport 5000-5010 accept");
     await machine.remove();
+  });
+});
+
+describe.skipIf(!process.env.MACHINE_TEST)("a real exportfs", () => {
+  const toml = (client: string) => `
+pools = ["tank"]
+[[group]]
+name = "a"
+gid = 1000
+[[user]]
+name = "b"
+uid = 1000
+groups = ["a"]
+[[export]]
+path = "/mnt/tank"
+client = ${JSON.stringify(client)}
+user = "b"
+`;
+  /** What NFS and the firewall make of the files, both in a place of their own. */
+  async function exported(client: string) {
+    const machine = new TestMachine();
+    try {
+      machine.addPool("tank");
+      machine.toml = toml(client);
+      const settings = machine.settings();
+      const { id } = await settings.look();
+      expect((await settings.apply(id)).failed).toEqual([]);
+      const etc = join(machine.paths.etc);
+      const script = `set -e
+mount --bind "$1/exports.d" /etc/exports.d
+mount -t tmpfs none /var/lib/nfs; touch /var/lib/nfs/etab /var/lib/nfs/rmtab
+mkdir -p /mnt; mount -t tmpfs none /mnt; mkdir /mnt/tank; mount -t tmpfs none /mnt/tank
+exportfs -r -a >&2
+nft 'add table inet snakeden; add chain inet snakeden allowed' && nft -f "$1/snakeden/firewall.d/_machine.nft"
+cut -f1,2 /var/lib/nfs/etab | cut -d'(' -f1; nft list chain inet snakeden allowed | grep dport`;
+      return await run(
+        ["unshare", "--mount", "--net", "sh", "-c", script, "sh", etc],
+        { timeoutMs: 20_000 },
+      );
+    } finally {
+      await machine.remove();
+    }
+  }
+
+  test.each([
+    ["192.0.2.20", "192.0.2.20", "ip saddr 192.0.2.20"],
+    ["192.0.2.10/24", "192.0.2.0/24", "ip saddr 192.0.2.0/24"],
+    ["2001:db8::7/64", "2001:db8::/64", "ip6 saddr 2001:db8::/64"],
+    ["2001:db8::7", "2001:db8::7", "ip6 saddr 2001:db8::7"],
+  ])("%s gets the folder, and nobody else", async (client, nfs, nft) => {
+    const { code, out, error } = await exported(client);
+    expect([code, error]).toEqual([0, ""]);
+    expect(out.trim().split("\n")).toEqual([
+      `/mnt/tank\t${nfs}`,
+      expect.stringContaining(`${nft} tcp dport 2049 accept`),
+    ]);
+  });
+
+  test("nothing else gets as far as these files", async () => {
+    for (const client of [
+      '::1]?\n"\\057etc" *(rw,no_root_squash)\n#[',
+      ...["*", "192.0.2.010", "::1%lo", "192.0.2.0/24/8"],
+    ]) {
+      await expect(exported(client)).rejects.toThrow('"client"');
+    }
   });
 });
 
