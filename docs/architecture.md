@@ -14,7 +14,7 @@ SnakeDen isn't ready to be installed yet. The agent makes a machine what its `ma
 
 1. A driver in `src/drivers` talks to one system and translates its replies into the types in `src/core/types.ts`. It reports them as a `DriverUpdate`.
 2. The den merges the updates of all drivers into one `DenState`.
-3. The browser holds one event stream open (`GET /api/events`). The first message carries the whole state. Later messages carry only the keys that changed, each one complete.
+3. The browser holds one event stream open (`GET /api/events`). The first message carries the whole state. Later messages carry only the keys that changed, each one complete. Only `loads`, which says how busy the machines are, comes in parts: `changed` has the machines that have news. The stream is compressed.
 4. Screens in `src/features` read that state. They never fetch it themselves.
 
 When a system stops answering, its driver reports the failed connection and nothing else. The last known values stay on screen with their age.

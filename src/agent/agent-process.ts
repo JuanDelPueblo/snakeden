@@ -173,7 +173,7 @@ export async function runAgent(
           tellBackups(true),
         ]);
         // What the den has is from before the line broke.
-        void tellUsage();
+        void tellUsage("known");
       },
       changed(address) {
         if (address === undefined) {
@@ -465,11 +465,11 @@ export async function runAgent(
   const clock = setInterval(() => {
     // Nobody else wants to know it all the time.
     if (!lines().some(({ connection }) => connection.isOpen)) return;
-    void tellUsage();
+    void tellUsage("new");
   }, options.timing?.usageMs ?? 10_000);
-  async function tellUsage() {
-    await usage
-      .read()
+  /** A look right after another one would only see a moment, so a new line gets what is known. */
+  async function tellUsage(which: "new" | "known") {
+    await (which === "new" ? usage.read() : usage.readOnce())
       .then((found) => tell({ type: "usage", ...found }))
       .catch(report("tell how busy the machine is"));
   }

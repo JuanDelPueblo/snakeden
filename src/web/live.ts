@@ -3,7 +3,12 @@
  * the browser, so that the app opens at once and also without a connection.
  */
 import { useSyncExternalStore } from "react";
-import type { DenState, MachineLoad, Operation } from "@/core/types.ts";
+import type {
+  DenState,
+  MachineLoad,
+  Operation,
+  StateMessage,
+} from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { remember } from "@/web/storage.ts";
 
@@ -104,7 +109,7 @@ export function connect() {
   });
   current.addEventListener("heartbeat", heard);
   current.addEventListener("state", (event: MessageEvent<string>) => {
-    receive(JSON.parse(event.data) as Partial<DenState>);
+    receive(JSON.parse(event.data) as StateMessage);
   });
   // The browser's own retry has no backoff and gives up on some errors, so `lose` does it.
   current.addEventListener("error", () => {
@@ -133,7 +138,8 @@ function heard() {
   update({ session: "in", connected: true, heardAt: aliveAt });
 }
 
-function receive(change: Partial<DenState>) {
+function receive(message: StateMessage) {
+  const change = wholeLists(message, sent);
   sent = { ...sent, ...keepSame(change, sent) };
   shown = keepKnown(sent, shown, filled);
   for (const [key, value] of Object.entries(change)) {
@@ -141,6 +147,19 @@ function receive(change: Partial<DenState>) {
   }
   heard();
   storeSoon();
+}
+
+/** Puts the machines that have changed into the lists that were there. */
+export function wholeLists(
+  { changed = {}, ...change }: StateMessage,
+  before: Partial<DenState>,
+): Partial<DenState> {
+  const whole = { ...change };
+  for (const key of Object.keys(changed) as (keyof typeof changed)[]) {
+    const next = new Map(changed[key]!.map((one) => [one.machineId, one]));
+    whole[key] = before[key]?.map((one) => next.get(one.machineId) ?? one);
+  }
+  return whole;
 }
 
 /** Lists come whole. What didn't change in them stays the same object, so that it isn't drawn again. */

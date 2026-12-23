@@ -37,7 +37,12 @@ function write() {
     `77 (qemu (kvm) x) S 1 ${"0 ".repeat(9)}${used.vm * 60} ${used.vm * 40} 0 0 20 0 9 0 5555 1 2`;
 }
 
-function start({ arc = true, apps = ["wiki"], vms = ["dev"] } = {}) {
+function start({
+  arc = true,
+  apps = ["wiki"],
+  vms = ["dev"],
+  containers = 1,
+} = {}) {
   now = 1_000_000;
   asked = [];
   Object.assign(used, { all: 100, app: 10, vm: 20 });
@@ -45,6 +50,7 @@ function start({ arc = true, apps = ["wiki"], vms = ["dev"] } = {}) {
     "/proc/meminfo": `MemTotal:       ${kib(32 * GiB)} kB\nMemFree:  1 kB\nMemAvailable:   ${kib(10 * GiB)} kB\n`,
     ...(arc && {
       "/proc/spl/kstat/zfs/arcstats": `9 1 0x01 147\nname                            type data\nc_min                           4    ${GiB}\nsize                            4    ${13 * GiB}\nmfu_size                        4    5\n`,
+      "/proc/spl/kstat/zfs/abdstats": `7 1 0x01 21\nname                            type data\nlinear_data_size                4    7\nscatter_data_size               4    ${13 * GiB}\n`,
     }),
     "/proc/42/cgroup": `0::/system.slice/docker-${id}.scope/init.scope\n`,
     [`${group}/memory.current`]: `${3 * GiB}\n`,
@@ -52,6 +58,13 @@ function start({ arc = true, apps = ["wiki"], vms = ["dev"] } = {}) {
     "/proc/77/status": `VmRSS: 9 kB\nRssAnon:  ${kib(GiB)} kB\nRssFile:  999 kB\nRssShmem: ${kib(2 * GiB)} kB\nHugetlbPages: 0 kB\n`,
   };
   write();
+  // More of the same app that use as much as the first one.
+  const others = Array.from({ length: containers - 1 }, (_, i) =>
+    String(i).padStart(64, "0"),
+  );
+  for (const [i, one] of others.entries()) {
+    files[`/proc/${1000 + i}/cgroup`] = `0::/other/${one}\n`;
+  }
   const folder = mkdtempSync(join(tmpdir(), "usage-"));
   const incusSocket = join(folder, "incus");
   const server = Bun.serve({
@@ -69,17 +82,18 @@ function start({ arc = true, apps = ["wiki"], vms = ["dev"] } = {}) {
     docker: {
       listRunning: async () => [
         { id, project: "wiki" },
+        ...others.map((one) => ({ id: one, project: "wiki" })),
         { id: "other", project: "somebody-elses" },
       ],
       async pidOf(one) {
         asked.push(one);
-        return 42;
+        return one === id ? 42 : 1000 + others.indexOf(one);
       },
     },
     ...{ apps: () => apps, vms: () => vms, incusSocket, firstLookMs: 0 },
     now: () => now,
     async readText(path) {
-      const text = files[path];
+      const text = files[path.replace(/^\/sys\/fs\/cgroup\/other\/\d+/, group)];
       if (text === undefined) throw new Error(`There is no ${path}.`);
       return text;
     },
@@ -103,6 +117,30 @@ test("tells how busy the machine is, and how much of that each app and VM is", a
   });
   // Neither is asked again for what stays the same, nor about what isn't an app of this machine.
   expect(asked).toEqual([id, "/1.0/instances/dev/state"]);
+});
+
+test("what Linux counts as free already isn't taken off twice", async () => {
+  const reader = start();
+  const buffers = "/proc/spl/kstat/zfs/abdstats";
+  // Most of this cache is what ZFS knows about many small files.
+  files[buffers] = `scatter_data_size 4 ${5 * GiB}\n`;
+  expect((await reader.read()).machine!.memory.usedBytes).toBe(
+    megabytes(18 * GiB),
+  );
+  // Rather too much than too little when nobody can tell.
+  delete files[buffers];
+  expect((await reader.read()).machine!.memory.usedBytes).toBe(
+    megabytes(22 * GiB),
+  );
+});
+
+test("many small containers don't become nothing", async () => {
+  const reader = start({ containers: 60 });
+  await reader.read();
+  pass(10, { all: 3, app: 0.04, vm: 0 });
+  const { machine, apps } = await reader.read();
+  expect(apps[0]!.cores).toBe(0.24);
+  expect(machine!.cores).toBe(0.3);
 });
 
 test("a machine without ZFS counts all that isn't available", async () => {

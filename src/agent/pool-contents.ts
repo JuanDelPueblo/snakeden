@@ -97,7 +97,7 @@ export function poolContents(root: Dataset): Entry[] {
       const used = child.used;
       const reserved = Math.max(0, child.reservation - used);
       children += used + reserved;
-      add({ label: "Reserved space" }, reserved);
+      add({ label: "Reserved space", kind: "reserved" }, reserved);
       visit(
         child,
         holdsApps && child.type !== "VOLUME"
