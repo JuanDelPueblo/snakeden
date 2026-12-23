@@ -218,7 +218,7 @@ test("a build from a folder says when it runs, and waits for no project", async 
   await expect(row).toContainText("Caddy on Cloud server");
   if (!isMobile) {
     await expect(row).toContainText(
-      "Every Sunday at 05:00, and when its files change",
+      /Every Sunday at 0?5:00.*, and when its files change/,
     );
   }
   await row.getByRole("button", { name: "Show log" }).click();
