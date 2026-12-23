@@ -6,6 +6,7 @@ import { startDen } from "./core/den.ts";
 import type { TopicEvent } from "./core/drivers.ts";
 import { Keys } from "./core/keys.ts";
 import { logError } from "./core/log.ts";
+import { Passkeys } from "./core/passkeys.ts";
 import { type App, serveDen } from "./core/server.ts";
 import type { Settings } from "./core/settings.ts";
 import type { Systems } from "./drivers/index.ts";
@@ -94,6 +95,7 @@ export function start(
     { ...app, ...commandPrograms(programs, settings.url) },
     door,
     keys,
+    new Passkeys(database, settings),
   );
 
   return {

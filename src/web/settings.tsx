@@ -27,6 +27,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { endSession, readLive, useDen } from "@/web/live.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
+import { LoginSettings } from "@/web/login-settings.tsx";
 import { commandLineSection } from "@/web/routes.tsx";
 import { setTheme, type Theme, useTheme } from "@/web/theme.ts";
 
@@ -89,6 +90,7 @@ export default function SettingsScreen() {
         <SectionCard title="Connections" padded={false}>
           <Connections />
         </SectionCard>
+        <LoginSettings />
         {/* These ask the den first and grow when it answers, so nothing comes below them. */}
         <NotificationSettings />
       </div>

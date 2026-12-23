@@ -1,0 +1,259 @@
+import type { Database } from "bun:sqlite";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { Problem } from "./drivers.ts";
+import {
+  algorithms,
+  checkLogin,
+  type Expected,
+  type PublicKey,
+  readNewPasskey,
+  WebAuthnError,
+} from "./webauthn.ts";
+
+/** What the app shows of a passkey. */
+export type Passkey = {
+  id: string;
+  name: string;
+  /** ISO dates */
+  addedAt: string;
+  usedAt?: string;
+};
+
+/** What a browser needs to make a passkey. The rest is the same everywhere, and the app knows it. */
+export type NewPasskeyRequest = {
+  challenge: string;
+  rpId: string;
+  algorithms: number[];
+  /** The ones that are there. A device makes no second one next to its own. */
+  known: string[];
+};
+
+/** What a browser needs to log in with one. It isn't told which ones exist. */
+export type PasskeyRequest = { challenge: string; rpId: string };
+
+type Row = {
+  id: string;
+  name: string;
+  public_key: string;
+  counter: number;
+  created_at: number;
+  used_at: number | null;
+};
+type Purpose = "add" | "log in";
+
+const minute = 60_000;
+/** Longer than anybody looks for their security key. The app gets a new one before that. */
+export const challengeMs = 15 * minute;
+const longestName = 40;
+/** More only make the list hard to read. */
+const most = 50;
+
+/**
+ * The passkeys that open this den. They belong to a host, and also work for the names below it, so a den at
+ * `home.den.example.com` can take the ones of `den.example.com`: it needs that host as `rpId`, its own
+ * address as `url`, and the rows of the table `passkeys`, which hold nothing secret.
+ */
+export class Passkeys {
+  private readonly rpId: string;
+  private readonly origin: string;
+  /** With every start of the den, the open challenges end. */
+  private readonly key = randomBytes(32);
+  /** The challenges that have opened something, until they would have ended anyway. */
+  private readonly used = new Map<string, number>();
+
+  constructor(
+    private readonly database: Database,
+    { url, rpId = url.hostname }: { url: URL; rpId?: string },
+    private readonly now: () => number = Date.now,
+  ) {
+    this.rpId = rpId;
+    this.origin = url.origin;
+  }
+
+  list(): Passkey[] {
+    return this.rows().map(toPasskey);
+  }
+
+  /** Only for somebody who has just proved that they know the password. */
+  beginAdd(): NewPasskeyRequest {
+    const rows = this.rows();
+    if (rows.length >= most) {
+      throw new Problem("There are too many passkeys. Remove one first.", 409);
+    }
+    return {
+      ...{ challenge: this.newChallenge("add"), rpId: this.rpId, algorithms },
+      known: rows.map(({ id }) => id),
+    };
+  }
+
+  add(
+    name: string,
+    answer: { clientData: Uint8Array; attestation: Uint8Array },
+  ): Passkey {
+    const { id, publicKey, counter } = this.explain(
+      "This passkey couldn't be added. Try again.",
+      400,
+      () => this.once("add", (expected) => readNewPasskey(answer, expected)),
+    );
+    if (this.find(id)) {
+      throw new Problem("SnakeDen has this passkey already.", 409);
+    }
+    const now = this.now();
+    this.database
+      .query("INSERT INTO passkeys VALUES (?, ?, ?, ?, ?, NULL)")
+      .run(id, cleanName(name), JSON.stringify(publicKey), counter, now);
+    return toPasskey(this.find(id)!);
+  }
+
+  rename(id: string, name: string): void {
+    this.require(id);
+    this.database
+      .query("UPDATE passkeys SET name = ? WHERE id = ?")
+      .run(cleanName(name), id);
+  }
+
+  remove(id: string): void {
+    this.database.query("DELETE FROM passkeys WHERE id = ?").run(id);
+  }
+
+  /** Undefined when there is none, so that the login doesn't offer what can't work. */
+  beginLogin(): PasskeyRequest | undefined {
+    if (this.rows().length === 0) return undefined;
+    return { challenge: this.newChallenge("log in"), rpId: this.rpId };
+  }
+
+  /** Throws a `Problem` unless the holder of one of the passkeys has answered. */
+  logIn(answer: {
+    id: string;
+    clientData: Uint8Array;
+    authenticatorData: Uint8Array;
+    signature: Uint8Array;
+  }): void {
+    const row = this.find(answer.id);
+    if (!row) {
+      throw new Problem(
+        "SnakeDen doesn't have this passkey anymore. Use your password, and delete the passkey on your device.",
+        401,
+      );
+    }
+    const known = {
+      publicKey: JSON.parse(row.public_key) as PublicKey,
+      counter: row.counter,
+    };
+    const { counter } = this.explain(
+      "That passkey didn't work. Try again, or use your password.",
+      401,
+      () =>
+        this.once("log in", (expected) => checkLogin(answer, known, expected)),
+    );
+    try {
+      this.database
+        .query("UPDATE passkeys SET counter = ?, used_at = ? WHERE id = ?")
+        .run(counter, this.now(), row.id);
+    } catch {
+      // A full disk must not keep anyone out.
+    }
+  }
+
+  private rows(): Row[] {
+    return this.database
+      .query<Row, []>("SELECT * FROM passkeys ORDER BY created_at DESC, id")
+      .all();
+  }
+
+  private find(id: string): Row | null {
+    return this.database
+      .query<Row, [string]>("SELECT * FROM passkeys WHERE id = ?")
+      .get(id);
+  }
+
+  private require(id: string): Row {
+    const row = this.find(id);
+    if (row) return row;
+    throw new Problem("This passkey doesn't exist anymore.", 404);
+  }
+
+  /**
+   * The den keeps no list of the challenges that are open, or a stranger could fill its memory with them.
+   * The signature says that they come from here, when they end and what for.
+   */
+  private newChallenge(purpose: Purpose): string {
+    const start = Buffer.alloc(24);
+    start.writeDoubleBE(this.now() + challengeMs);
+    randomBytes(16).copy(start, 8);
+    const sign = this.sign(purpose, start);
+    return Buffer.concat([start, sign]).toString("base64url");
+  }
+
+  private sign(purpose: Purpose, start: Uint8Array): Buffer {
+    return createHmac("sha256", this.key)
+      .update(`${purpose}\0`)
+      .update(start)
+      .digest();
+  }
+
+  private isOpen(purpose: Purpose, challenge: string): boolean {
+    const bytes = Buffer.from(challenge, "base64url");
+    // One spelling, or the same challenge would count twice.
+    if (bytes.length !== 56 || bytes.toString("base64url") !== challenge) {
+      return false;
+    }
+    const start = bytes.subarray(0, 24);
+    return (
+      timingSafeEqual(this.sign(purpose, start), bytes.subarray(24)) &&
+      start.readDoubleBE() > this.now() &&
+      !this.used.has(challenge)
+    );
+  }
+
+  /** Whatever worked with a challenge can't be repeated with it. */
+  private once<T>(purpose: Purpose, work: (expected: Expected) => T): T {
+    let used: string | undefined;
+    const result = work({
+      ...{ origin: this.origin, rpId: this.rpId },
+      isOwnChallenge: (challenge) => {
+        if (!this.isOpen(purpose, challenge)) return false;
+        used = challenge;
+        return true;
+      },
+    });
+    const now = this.now();
+    for (const [challenge, end] of this.used) {
+      if (end <= now) this.used.delete(challenge);
+    }
+    if (used) this.used.set(used, now + challengeMs);
+    return result;
+  }
+
+  private explain<T>(sentence: string, status: number, work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      if (!(error instanceof WebAuthnError)) throw error;
+      console.error(`A passkey was refused: ${error.message}`);
+      throw new Problem(sentence, status, { cause: error });
+    }
+  }
+}
+
+/** Without signs that nobody sees, as people type names. */
+function cleanName(name: string): string {
+  const clean = name
+    .replace(/\s+/g, " ")
+    .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .trim();
+  if (!clean) throw new Problem("Give the passkey a name.", 400);
+  if ([...clean].length > longestName) {
+    throw new Problem(
+      `That name is too long. Use ${longestName} characters or fewer.`,
+      400,
+    );
+  }
+  return clean;
+}
+
+const iso = (at: number) => new Date(at).toISOString();
+const toPasskey = ({ id, name, created_at, used_at }: Row): Passkey => ({
+  ...{ id, name, addedAt: iso(created_at) },
+  ...(used_at !== null && { usedAt: iso(used_at) }),
+});

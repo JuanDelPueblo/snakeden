@@ -105,6 +105,17 @@ const migrations = [
     created_at INTEGER NOT NULL,
     used_at INTEGER
   ) STRICT;`,
+
+  `CREATE TABLE passkeys (
+    -- As the device has named it.
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    -- As JSON. Nobody can log in with it.
+    public_key TEXT NOT NULL,
+    counter INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    used_at INTEGER
+  ) STRICT;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */
