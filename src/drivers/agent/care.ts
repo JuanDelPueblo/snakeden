@@ -70,7 +70,7 @@ const refusals: Record<Refusal, string> = {
 const harmless: RequestKind[] = [
   ...(["report", "test-disk", "check-apps", "seal-secrets"] as const),
   // It ends by itself when something else needs the machine.
-  "download-update",
+  ...(["download-update", "make-space"] as const),
 ];
 
 /** What a job that another den began is called. Requests without an entry end soon. */

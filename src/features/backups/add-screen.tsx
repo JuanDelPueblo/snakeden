@@ -21,7 +21,7 @@ import { useDen } from "@/web/live.ts";
 import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { backupsPath } from "@/web/paths.ts";
-import { newPassword } from "./words.ts";
+import { type Kept, missingIn, newPassword, noteOf } from "./words.ts";
 
 type Kind = "cloud" | "folder" | "disk";
 
@@ -85,7 +85,13 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
   const operation = useDen("operations")?.find(({ id }) => id === operationId);
   const isDone = operation?.status === "succeeded";
   const isRunning = operationId !== undefined && !hasEnded(operation);
-  const isRepeated = repeated.trim() === password;
+  /** With both, a new disk can be filled even when this machine and its key are gone. */
+  const kept: Kept = {
+    ...(needsPassword && { password }),
+    // Something else gets refused with a reason, so nobody has to save it before.
+    ...(kind === "cloud" && /^\s*\[.+\]/m.test(rclone) && { signIn: rclone }),
+  };
+  const missing = missingIn(repeated, kept);
   const usualName = { cloud: "Google Drive", folder: pool, disk: "USB disk" };
   const shownName = name.trim() || (kind ? usualName[kind] : "");
 
@@ -106,7 +112,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
   const ready =
     kind !== undefined &&
     shownName !== "" &&
-    (!needsPassword || isRepeated) &&
+    missing === undefined &&
     (kind === "cloud"
       ? rclone.trim() !== ""
       : kind === "folder"
@@ -316,11 +322,12 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
         </Card>
       )}
 
-      {kind && needsPassword && (
-        <Password
-          password={password}
+      {kind && (kept.password || kept.signIn) && (
+        <Keep
+          machine={machine}
+          kept={kept}
           repeated={repeated}
-          isRepeated={isRepeated}
+          missing={missing}
           onRepeat={setRepeated}
         />
       )}
@@ -353,60 +360,99 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
 const hasEnded = (operation: Operation | undefined) =>
   operation !== undefined && operation.status !== "running";
 
-/** Without this password, nobody can open the backups, so it has to be somewhere else than on the machine. */
-function Password({
-  password,
+/** Without these, nobody can get at the backups, so they have to be somewhere else than on the machine. */
+function Keep({
+  machine,
+  kept,
   repeated,
-  isRepeated,
+  missing,
   onRepeat,
 }: {
-  password: string;
+  machine: string;
+  kept: Kept;
   repeated: string;
-  isRepeated: boolean;
+  missing: keyof Kept | undefined;
   onRepeat: (text: string) => void;
 }) {
-  const isWrong = repeated.trim() !== "" && !isRepeated;
+  const { password, signIn } = kept;
+  const what = !signIn ? "password" : password ? "both" : "sign-in";
   async function copy() {
     try {
-      await navigator.clipboard.writeText(password);
-      toast.add({ type: "success", title: "Password copied" });
+      await navigator.clipboard.writeText(noteOf(machine, kept));
+      const title = {
+        password: "Password copied",
+        both: "Password and sign-in copied",
+        "sign-in": "Sign-in copied",
+      }[what];
+      toast.add({ type: "success", title });
     } catch {
       toast.add({
         type: "error",
-        title: "Couldn't copy the password. Select it and copy it yourself.",
+        title: "Couldn't copy it. Select the text and copy it yourself.",
       });
     }
   }
+  const problem =
+    repeated.trim() === "" || !missing
+      ? undefined
+      : missing === "password"
+        ? "That isn't the same password."
+        : "The sign-in from rclone isn't in it.";
   return (
-    <SectionCard title="Save this password">
+    <SectionCard
+      title={
+        what === "both"
+          ? "Save the password and the sign-in"
+          : `Save this ${what}`
+      }
+    >
       <div className="flex flex-col gap-4">
         <p>
-          It opens the backups when the machine is gone. It isn't shown again,
-          and nobody can replace it. Put it into your password manager.
+          {
+            {
+              password:
+                "It opens the backups when the machine is gone. It isn't shown again, and nobody can replace it. Put it into your password manager.",
+              both: "When the machine is gone, the sign-in leads to the backups, and the password opens them. They aren't shown again. Put them into your password manager.",
+              "sign-in":
+                "When the machine is gone, it leads to the backups, and the password that you have already opens them. It isn't shown again. Put it into your password manager.",
+            }[what]
+          }
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          <code className="min-w-0 rounded-lg bg-muted px-3 py-2 font-mono [overflow-wrap:anywhere] select-all">
-            {password}
-          </code>
+          {password && (
+            <code className="min-w-0 rounded-lg bg-muted px-3 py-2 font-mono [overflow-wrap:anywhere] select-all">
+              {password}
+            </code>
+          )}
           <Button type="button" variant="outline" onClick={copy}>
             <CopyIcon />
-            Copy password
+            Copy {what}
           </Button>
         </div>
-        <Field
-          label="Paste it from your password manager"
-          problem={isWrong ? "That isn't the same password." : undefined}
-        >
-          {(props) => (
-            <Input
-              {...props}
-              value={repeated}
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono"
-              onChange={({ target }) => onRepeat(target.value)}
-            />
-          )}
+        <Field label="Paste it from your password manager" problem={problem}>
+          {(props) =>
+            signIn ? (
+              // A single line would lose the line breaks of the sign-in.
+              <Textarea
+                {...props}
+                value={repeated}
+                autoComplete="off"
+                spellCheck={false}
+                rows={4}
+                className="max-h-60 font-mono text-[0.8125rem]!"
+                onChange={({ target }) => onRepeat(target.value)}
+              />
+            ) : (
+              <Input
+                {...props}
+                value={repeated}
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono"
+                onChange={({ target }) => onRepeat(target.value)}
+              />
+            )
+          }
         </Field>
       </div>
     </SectionCard>

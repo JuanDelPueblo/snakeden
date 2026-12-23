@@ -15,6 +15,7 @@ import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { denNetworkRange, sharedNetworkRange } from "../../config/compose.ts";
+import { readSpace } from "../disk-space.ts";
 import { run } from "../run.ts";
 import { createAppEngine, type EngineOptions } from "./engine.ts";
 import { layoutOf } from "./layout.ts";
@@ -355,6 +356,8 @@ networks: { proxy: { external: true }, den: { external: true } }
         const before = (await report()).snapshots[0]!;
         const { snapshot } = await engine.undo(app, before.id);
         expect(await ask("/version")).toBe("1\n");
+        // Decrypted anew, for the user of the app.
+        expect(await ask("/secret")).toBe("another secret");
         expect(data()).toBe("1\n");
         await engine.undo(app, snapshot!);
         expect(await ask("/version")).toBe("2\n");
@@ -362,6 +365,22 @@ networks: { proxy: { external: true }, den: { external: true } }
       },
       180_000,
     );
+
+    testIn("btrfs")("btrfs says itself how full it is", async () => {
+      const free = async () => {
+        const { usedBytes, totalBytes } = (await readSpace(run, root))!;
+        expect(totalBytes).toBe(2 * 1024 ** 3);
+        return totalBytes - usedBytes;
+      };
+      await run(["sync", "--file-system", root]);
+      const before = await free();
+      const file = join(root, "large");
+      must("fallocate", "--length", "500M", file);
+      await run(["sync", "--file-system", root]);
+      const taken = before - (await free());
+      expect(Math.abs(taken - 500 * 1024 ** 2)).toBeLessThan(20 * 1024 ** 2);
+      rmSync(file);
+    });
 
     testIn("btrfs", "copies")(
       "data from a backup, and the way back from it",

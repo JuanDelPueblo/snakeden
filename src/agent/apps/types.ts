@@ -24,6 +24,13 @@ export interface AppEngine {
   list(): Promise<AppReport[]>;
   /** Gets what Git has now, and then does the same as `list`. */
   check(): Promise<AppReport[]>;
+  /** Whether the disk gets full while something is on it that is only kept in case somebody wants it. */
+  canMakeSpace(): Promise<boolean>;
+  /**
+   * Removes old images and then old snapshots, the oldest first, until there is room again. What an app
+   * runs, and what the last undo needs, always stays.
+   */
+  makeSpace(step: Step): Promise<{ snapshots: number; images: number }>;
   /** What each running app needs in this moment. */
   usage(): Promise<Record<string, AppUsage>>;
   /**

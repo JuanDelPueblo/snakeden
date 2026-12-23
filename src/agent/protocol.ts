@@ -149,6 +149,8 @@ const requests = {
   }),
   /** Gets it onto the disk, and changes nothing else. */
   "download-update": object({ kind: oneOf("download-update"), seen: id }),
+  /** Removes old states and images of apps. The machine does it by itself when its disk gets full. */
+  "make-space": object({ kind: oneOf("make-space") }),
   /** Goes to an older version of the system, one that the machine has listed, and pauses updates. */
   "switch-system": object({
     kind: oneOf("switch-system"),
@@ -799,6 +801,8 @@ const ownState = object({
       pausedUntil: optional(date),
     }),
   ),
+  /** The tokens of GitHub in the secrets of this machine that end some day. */
+  tokens: optional(list(object({ name: text(200), endsAt: date }), 20)),
   /** What came back after the last outage. It's there for a day. */
   comeback: optional(
     object({

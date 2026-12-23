@@ -196,7 +196,7 @@ export class Changes {
       await rename(change.data, paths.data);
     }
     if (change.from) {
-      await snapshots.restore(app, change.from);
+      await snapshots.restore(app, change.from, paths.nextSecrets);
     } else if (!change.keepsFiles) {
       for (const [now, next] of [
         [paths.folder, paths.nextFolder],
@@ -254,7 +254,8 @@ export class Changes {
     if (change!.phase === "switching") {
       await runner.takeDown(app, "failed");
       await atPoint("back: stopped");
-      await snapshots.restore(app, snapshot!);
+      const { oldSecrets } = layout.app(app);
+      await snapshots.restore(app, snapshot!, oldSecrets);
       await atPoint("back: restored");
       await runner.connect(app, deployed);
       // It is back at its place, from the snapshot.
@@ -332,6 +333,40 @@ export class Changes {
     }
   }
 
+  /**
+   * Images that nothing here needs now or for the last undo: older ones that were built or stayed behind.
+   * Those of older snapshots go together with these.
+   */
+  async spareImages(app: string): Promise<string[]> {
+    const { docker, states, snapshots } = this.options;
+    const { deployed, images, built = [], change } = states.read(app);
+    if (change) return [];
+    const earlier = snapshots.list(app).map(({ version }) => version);
+    const newest = built.filter(
+      ({ id }, i) => built.findIndex((one) => one.id === id) === i,
+    );
+    const others = states
+      .names()
+      .filter((name) => name !== app)
+      .flatMap((name) => states.read(name).images);
+    const needed = new Set([
+      ...[deployed, earlier[0]].flatMap(imagesOf),
+      ...earlier.flatMap(imagesOf).filter(isLocalImage),
+      ...newest.map(({ image, tag }) => `${image}:${tag}`),
+      ...others,
+    ]);
+    const all = [
+      ...images,
+      ...built.map(({ image, tag }) => `${image}:${tag}`),
+    ];
+    const spare: string[] = [];
+    for (const image of new Set(all)) {
+      const isThere = !needed.has(image) && (await docker.image(image));
+      if (isThere) spare.push(image);
+    }
+    return spare;
+  }
+
   private async forgetBuilds(app: string): Promise<void> {
     const { docker, states, builds } = this.options;
     try {
@@ -352,6 +387,7 @@ export class Changes {
   private async tidy(app: string, version: Version | undefined): Promise<void> {
     const { docker, repo, states, snapshots, keep } = this.options;
     try {
+      await snapshots.forgetSecrets(app);
       // First what frees space.
       await snapshots.prune(app, keep);
       const earlier = snapshots.list(app).map((one) => one.version);

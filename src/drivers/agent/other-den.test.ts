@@ -56,6 +56,30 @@ const stop = (id: string, more: Partial<Job> = {}): Job => ({
   ...more,
 });
 
+test("what a machine has done by itself about a full disk is in the history once", () => {
+  const { start, say } = setUp({ isShared: false });
+  const den = start();
+  const job: Job = {
+    ...{ id: "space", kind: "make-space", status: "succeeded" },
+    ...{ startedAt: iso(Date.now() - 5000), endedAt: iso(Date.now() - 1000) },
+  };
+  // Nothing was there that could go.
+  say(job);
+  expect(den.list()).toEqual([]);
+  const { den: _, ...asked } = stop("one", { note: "whatever" });
+  say({ ...job, note: "3 old snapshots" }, asked);
+  say({ ...job, note: "3 old snapshots" }, asked);
+  expect(den.list()).toMatchObject([
+    {
+      ...{ action: "make-space", status: "succeeded" },
+      target: { kind: "machine", id: "garage" },
+      outcome:
+        "Removed 3 old snapshots on Garage, because its disk was almost full",
+    },
+  ]);
+  expect(den.list()[0]).not.toHaveProperty("from");
+});
+
 test("dates from a clock that is ahead don't put a change before all others", async () => {
   const { start, say, setClock } = setUp({ clockMs: -5 * hour });
   const den = start();

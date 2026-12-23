@@ -25,6 +25,8 @@ export const layoutOf = (root: string) => ({
     cache: join(root, "cache", app),
     secrets: join(root, "secrets", app),
     nextSecrets: join(root, "secrets", `${app}.next`),
+    /** Those of the version before, only while a change goes on. */
+    oldSecrets: join(root, "secrets", `${app}.before`),
     snapshots: join(root, "snapshots", app),
     logs: join(root, "logs", app),
     traefik: join(root, "traefik", `${app}.yaml`),

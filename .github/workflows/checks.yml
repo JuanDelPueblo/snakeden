@@ -80,6 +80,9 @@ jobs:
         run: >
           sudo env "PATH=$PATH" "DOCKER_TEST=$PART" "RESTART_DOCKER=systemctl restart docker"
           bun test src/agent/apps/docker.test.ts
+      - name: Fill a disk, and start the agent on it
+        if: matrix.part == 'btrfs'
+        run: sudo env "PATH=$PATH" DISK_TEST=1 bun test src/whole-system.full-disk.test.ts
       - name: Run apps from a den
         if: matrix.part == 'den'
         run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.docker.test.ts src/whole-system.builds.test.ts src/agent/docker/builder.test.ts

@@ -11,10 +11,11 @@ Each machine backs itself up, also when the den isn't there. It copies the data 
 | Disks of VMs                                   | The ones that you name under `[[backup.vm]]`                                  |
 | The keys that connect the machine with the den | Always                                                                        |
 
-A backup never has the caches of apps (`APP_CACHE`), decrypted secrets, images, or the age key of the machine. Keep these two in your password manager, because no backup helps without them:
+A backup never has the caches of apps (`APP_CACHE`), decrypted secrets, images, or the age key of the machine. Keep these in your password manager, because no backup helps without them:
 
 - The age key of the machine. It opens the secrets in the config repo.
 - `BACKUP_PASSWORD`. It opens the backups. Nobody can replace it.
+- What rclone shows after you have signed in, for each online storage. It leads to the backups. The machine has it encrypted in Git too, but without its age key nobody can read that one.
 
 ## Setting it up in the app
 
@@ -24,7 +25,7 @@ Open "Backups" under Storage and choose "Set up backups". The app asks where the
 - **Another pool** in the same machine. It helps when a disk fails, but not when the whole machine is gone.
 - **A USB disk** that you plug in from time to time. SnakeDen reminds you of it.
 
-SnakeDen makes a password for the backups and shows it once. Save it in your password manager, and paste it from there into the last field. Without it, nobody can open the backups when the machine is gone.
+SnakeDen makes a password for the backups and shows it once. Save it in your password manager, and paste it from there into the last field. Without it, nobody can open the backups when the machine is gone. For an online storage, the sign-in from rclone belongs to it: "Copy both" gives you one text with the two, and the field wants both back. A second target has the same password, so then you only save its sign-in.
 
 The den then sends the password and the sign-in to the machine, which encrypts them, and commits the encrypted files and the new part of `machine.toml` to Git. It doesn't keep them itself. The first backup begins at once.
 
@@ -178,7 +179,7 @@ If the backups are gone altogether, SnakeDen doesn't make new ones in the same p
 
 ## Restoring by hand
 
-You need nothing of SnakeDen for this. A computer with [restic](https://restic.net), the password, and access to the target are enough. For Google Drive, you also need rclone and the `rclone.conf`. Decrypt it with the age key, or sign in again:
+You need nothing of SnakeDen for this. A computer with [restic](https://restic.net), the password, and access to the target are enough. For Google Drive, you also need rclone and the `rclone.conf`. Take it from your password manager, or decrypt the one in Git with the age key:
 
 ```bash
 SOPS_AGE_KEY_FILE=key.txt sops decrypt --output-type binary home/backup/rclone.conf > rclone.conf

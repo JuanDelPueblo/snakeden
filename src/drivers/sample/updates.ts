@@ -48,7 +48,11 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     async run(send, signal) {
       report = send;
       await wait(700);
-      report({ connection: { state: "connected" } });
+      const endsAt = new Date(Date.now() + 200 * 24 * 3_600_000).toISOString();
+      const tokens = ["GITHUB_TOKEN", "GITHUB_MACHINES_TOKEN"].map((name) => ({
+        ...{ name, endsAt },
+      }));
+      report({ connection: { state: "connected", tokens } });
       reportUpdates();
       await new Promise((resolve) =>
         signal.addEventListener("abort", resolve, { once: true }),

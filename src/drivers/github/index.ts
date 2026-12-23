@@ -9,6 +9,8 @@ import {
   type Report,
   type UpdatesDriver,
 } from "../../core/drivers.ts";
+import { aboutTokenEnd } from "../../config/token-end.ts";
+import type { Alert } from "../../core/types.ts";
 import { logError } from "../../core/log.ts";
 import { readImage } from "../../config/image.ts";
 import { Accepted, type Proposal } from "./accepted.ts";
@@ -36,6 +38,8 @@ export type GithubOptions = {
   /** "owner/name" */
   repo: string;
   token: string;
+  /** The one that every machine gets. The den only looks when it ends. */
+  machinesToken?: string;
   /** The account that proposes new versions. Proposals of anyone else are ignored. */
   bot: string;
   database: Database;
@@ -43,6 +47,9 @@ export type GithubOptions = {
   api?: string;
 };
 
+const newTokenTodo =
+  "Then save it in the settings of the app SnakeDen, under Secrets.";
+const tokenInterval = 12 * 60 * 60_000;
 const readInterval = 5 * 60_000;
 /** Something that isn't finished yet, such as a check, is worth another look sooner. */
 const waitingInterval = 2 * 60_000;
@@ -80,6 +87,9 @@ export function githubDriver(
 ): UpdatesDriver {
   const { repo, bot, api = "https://api.github.com" } = options;
   const client = connect(api, repo, options.token);
+  const forMachines =
+    options.machinesToken && connect(api, repo, options.machinesToken);
+  let askedAt = -Infinity;
   const accepted = new Accepted(options.database);
   const settings = settingsFiles(client, repo, accepted, pause);
   const folders = configFolders(client, repo, pause);
@@ -119,6 +129,36 @@ export function githubDriver(
     user?.login.toLowerCase() === bot.toLowerCase() &&
     // A copy of the repository belongs to someone else. Its own name can be newer than `repo`.
     head.repo?.full_name === base.repo.full_name;
+
+  /** Twice a day is enough, because nothing else is asked with it here. */
+  async function lookAtMachinesToken() {
+    if (!forMachines || performance.now() - askedAt < tokenInterval) return;
+    askedAt = performance.now();
+    await forMachines.get("").catch((error: unknown) => {
+      if (!(error instanceof RequestError)) throw error;
+      if (error.isLost) askedAt = -Infinity;
+    });
+  }
+
+  function tokenEnds() {
+    const ends = [
+      ["GITHUB_TOKEN", client.tokenEnd()],
+      ["GITHUB_MACHINES_TOKEN", forMachines && forMachines.tokenEnd()],
+    ] as const;
+    return ends.flatMap(([name, endsAt]) => (endsAt ? { name, endsAt } : []));
+  }
+  const tokens = () => {
+    const ends = tokenEnds();
+    return ends.length > 0 ? { tokens: ends } : {};
+  };
+  /** In the time before a token ends, somebody has to make a new one. */
+  function tokenAlerts(): Alert[] {
+    return tokenEnds().flatMap((one) => {
+      const found = aboutTokenEnd(one, newTokenTodo, new Date());
+      if (!found) return [];
+      return { ...found, id: `github/token/${one.name}`, source: "github" };
+    });
+  }
 
   async function read() {
     const pulls: Pull[] = [];
@@ -498,8 +538,12 @@ export function githubDriver(
         isDue = false;
         try {
           await read();
+          await lookAtMachinesToken();
           if (signal.aborted) return;
-          report({ connection: { state: "connected" } });
+          report({
+            connection: { state: "connected", ...tokens() },
+            alerts: tokenAlerts(),
+          });
           reportUpdates();
           wait = 5000;
           if ([...proposals.values()].some(({ update }) => update.waiting)) {
@@ -508,7 +552,11 @@ export function githubDriver(
         } catch (error) {
           if (signal.aborted) return;
           report({
-            connection: { state: "failed", problem: readProblem(error, repo) },
+            connection: {
+              ...{ state: "failed", problem: readProblem(error, repo) },
+              ...tokens(),
+            },
+            alerts: tokenAlerts(),
           });
           next = wait;
           wait = Math.min(wait * 2, longestWait);
