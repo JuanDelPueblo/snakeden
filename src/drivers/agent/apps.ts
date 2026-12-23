@@ -243,13 +243,14 @@ function newerOf(place: Place, app: ReportedApp): FoundVersion[] {
   const { newer = [] } = app;
   const inGit = [...imagesInGit(app)];
   return ([undefined, "unsure", "major"] as const).flatMap((kind) => {
-    const images = newer.flatMap(({ image, to, step, source }) =>
+    const images = newer.flatMap(({ image, to, step, source, names }) =>
       step === kind && isVersionOf(image, to)
         ? inGit
             .filter(([, before]) => before === image)
             .map(([service, before]) => ({
               ...{ service, before, image: to },
               ...(source && { source }),
+              ...(names && isTag(names.from) && isTag(names.to) && { names }),
             }))
         : [],
     );
@@ -262,7 +263,14 @@ function newerOf(place: Place, app: ReportedApp): FoundVersion[] {
     const highest = new Set(
       offered.flatMap(({ highest: one }) => (isTag(one) ? one : [])),
     );
-    const why = new Set(offered.flatMap((one) => one.why ?? []));
+    const why = new Set(
+      offered.flatMap(({ to, why }) => {
+        const own = images.filter(({ image }) => image === to);
+        const services = own.map(({ service }) => service).join(", ");
+        if (!why) return [];
+        return own.length === images.length ? [why] : [`${services}: ${why}`];
+      }),
+    );
     return [
       {
         ...{ app: app.id, file: fileOf(place, app, "compose.yaml") },

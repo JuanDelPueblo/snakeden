@@ -106,7 +106,7 @@ test("a list without an end is given up, and it only goes on in the same list", 
     () => `</v2/team/app/tags/list?n=${++count}>; rel="next"`,
   );
   await expect(endless.tags()).rejects.toThrow("too many versions");
-  expect(count).toBeLessThan(300);
+  expect(count).toBe(500);
   const other = answering(() => `<https://evil.example.org/x>; rel="next"`);
   expect(await other.tags()).toEqual(["1"]);
   const long = answering(() => "", `{"tags":["${"1".repeat(5_000_000)}"]}`);

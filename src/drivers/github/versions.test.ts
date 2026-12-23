@@ -113,4 +113,9 @@ test("two versions are named by what tells them apart", () => {
     ...{ from: "1.0 (aaaaaaa)", to: "1.0 (bbbbbbb)" },
   });
   expect(step("x", "x:1.0")).toEqual({ from: "latest", to: "1.0" });
+  const names = { from: "34.0.2", to: "35.0.1" };
+  const [before, image] = [`x:latest${digest("a")}`, `x:latest${digest("b")}`];
+  expect(describeStep({ service: "web", before, image, names })).toEqual({
+    ...{ from: "latest (34.0.2)", to: "latest (35.0.1)" },
+  });
 });

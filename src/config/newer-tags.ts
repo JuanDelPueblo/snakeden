@@ -129,9 +129,10 @@ function compareNumbers(a: bigint[], b: bigint[]): number {
   return 0;
 }
 
-/** For example "-rc.1" or "b2", which come before the version itself. */
-const isTry = ({ end }: Version) =>
-  /^[-._]?((alpha|beta|rc|pre|preview|dev)[-._]?#?|[ab]#)(\.#)*$/i.test(end);
+/** For example "-rc.1" or "b2", which come before the version itself, and "-rc.1" of "-rc.1-alpine". */
+const tryPart =
+  /^[-._]?((alpha|beta|rc|pre|preview|dev)[-._]?#?|[ab]#)(\.#)*(?=[-_.]|$)/i;
+const isTry = ({ end }: Version) => tryPart.test(end);
 
 /** For example 2026 of "2026.12.1". Nobody has a version from the future, apart from the turn of a year. */
 const hasYear = ({ date, core: [first = 0n] }: Version) =>
@@ -154,7 +155,7 @@ function isSameKind(now: Version, next: Version): boolean {
   if (now.start !== next.start || now.date !== next.date) return false;
   // Two proposals of a change have nothing to do with each other.
   if (/(^|[-_.])(pr|pull|mr)[-_]?$/i.test(now.start)) return false;
-  const isOut = isTry(now) && next.end === "";
+  const isOut = isTry(now) && next.end === now.end.replace(tryPart, "");
   if (now.end !== next.end && !isOut) return false;
   if (now.date) return true;
   if (!countsOn(now, next)) return false;
@@ -185,8 +186,12 @@ function isTooSoon(now: Version, next: Version): boolean {
   return to - from < 7 * dayMs;
 }
 
+/** What people write behind the name of a program for another package of the same one. */
+const packages =
+  "server|community|community-server|enterprise|enterprise-server|ce|ee|unprivileged|alpine|slim|fpm|cli|apache|distribution|cluster|xtradb-cluster|galera|stack|stack-server|sentinel|repmgr|management|bundle";
+/** Only these programs themselves. Many others only begin like one, such as "nginx-proxy-manager". */
 const named = (...names: string[]) =>
-  new RegExp(`(^|/)(${names.join("|")})(-[\\w.-]+)?$`);
+  new RegExp(`(^|/)(${names.join("|")})(-(${packages}))?$`);
 /**
  * Their second number names a series too. The data of a database doesn't go back from one to the one before,
  * a program can need changes for another one of its language, and some projects have a stable and a new series
@@ -194,16 +199,10 @@ const named = (...names: string[]) =>
  */
 const withSeries = named(
   ...["mysql", "mariadb", "mongo", "mongodb", "percona", "cassandra", "scylla"],
-  ...[
-    "clickhouse",
-    "cockroach",
-    "arangodb",
-    "redis",
-    "valkey",
-    "neo4j",
-    "etcd",
-  ],
-  ...["pgvecto-rs", "vectorchord", "vchord-postgres", "rabbitmq"],
+  ...["clickhouse", "cockroach", "arangodb", "redis", "valkey", "neo4j"],
+  ...["etcd", "pgvecto-rs", "vectorchord", "vchord-postgres", "rabbitmq"],
+  // Their data only opens with the version that has written it, or with the one after it.
+  ...["meilisearch", "qdrant"],
   ...["python", "python3", "pypy", "php", "ruby", "jruby", "golang", "elixir"],
   ...["erlang", "perl", "nginx", "haproxy", "gitlab"],
 );
@@ -238,15 +237,33 @@ export type NewerTags = {
   highest?: string;
 };
 
+type Named = { name: string; core: bigint[] };
+/**
+ * In the order in which to ask about them: the highest one, then the first of each other series below it, and
+ * then the rest. A beta can have many versions above the one that people should use.
+ */
+function inTurn(all: Named[]): string[] {
+  const series = Map.groupBy(all, ({ core }) => core.slice(0, 2).join("."));
+  const first = [...series.values()].slice(0, 8).map(([one]) => one!.name);
+  return [...new Set([...first, ...all.map(({ name }) => name)])];
+}
+
 /** What comes after `tag`. A tag that isn't a version has nothing. */
-export function newerTags(
+export const newerTags = (
   tag: string,
   all: string[],
   /** The name of the image. */
   image = "",
-): NewerTags {
+): NewerTags => stepsAfter(tag, all, image).newer;
+
+/** The same, with all that `minor` is the highest one of, as in `inTurn`. */
+export function stepsAfter(
+  tag: string,
+  all: string[],
+  image = "",
+): { newer: NewerTags; minors: string[] } {
   const now = readVersion(tag);
-  if (!now) return {};
+  if (!now) return { newer: {}, minors: [] };
   const same = all.flatMap((name) => {
     const version = isTag(name) ? readVersion(name) : undefined;
     return version && isSameKind(now, version) ? [{ name, version }] : [];
@@ -433,11 +450,18 @@ export function newerTags(
   const [top] = good;
   const hasMore = major && top && compareFirsts(top.version, major.version) > 0;
   return {
-    ...(next && { next }),
-    ...(minor && minor !== next && { minor }),
-    ...(unsure && unsure !== minor && { unsure }),
-    ...(major && { major: major.name }),
-    ...(hasMore && { highest: top.name }),
+    newer: {
+      ...(next && { next }),
+      ...(minor && minor !== next && { minor }),
+      ...(unsure && unsure !== minor && { unsure }),
+      ...(major && { major: major.name }),
+      ...(hasMore && { highest: top.name }),
+    },
+    minors: inTurn(
+      sure.flatMap(({ name, version }) =>
+        isSmall(version) ? [] : [{ name, core: version.core }],
+      ),
+    ),
   };
 }
 
@@ -501,6 +525,48 @@ export function currentTags(tag: string): string[] {
       ...(first ? [`${start}${core[0]}${suffix}`] : []),
     ]),
   ].filter((name) => isTag(name) && name !== tag);
+}
+
+/**
+ * The versions that a tag such as "latest", "alpine" or "18-alpine" can lead to, as in `inTurn`, and the most
+ * exact ones first. They have the same words.
+ */
+export function versionsBehind(tag: string, all: string[]): string[] {
+  const own = readVersion(tag);
+  const core = own?.core ?? [];
+  /** What can be before and behind the version. */
+  const words = (): [string, string][] => {
+    if (own) {
+      const [start, length] = [own.start.length, own.length];
+      return [[tag.slice(0, start), tag.slice(start + length)]];
+    }
+    const [, suffix] =
+      /^(?:latest|stable|release|current|main|master)(-.*|)$/i.exec(tag) ?? [];
+    const behind = suffix ?? `-${tag}`;
+    return [
+      ["", behind],
+      ["v", behind],
+      [`${tag}-`, ""],
+      [`${tag}-v`, ""],
+    ];
+  };
+  const kinds = new Set(words().map(([start, end]) => `${start} ${end}`));
+  const found = all
+    .flatMap((name) => {
+      const version = isTag(name) ? readVersion(name) : undefined;
+      if (!version || version.date || isTry(version)) return [];
+      const start = name.slice(0, version.start.length);
+      const end = name.slice(version.start.length + version.length);
+      const isBehind =
+        kinds.has(`${start} ${end}`) &&
+        version.core.length > Math.max(core.length, 1) &&
+        core.every((number, i) => number === version.core[i]);
+      return isBehind ? [{ name, core: version.core }] : [];
+    })
+    .sort(
+      (a, b) => compareNumbers(b.core, a.core) || b.core.length - a.core.length,
+    );
+  return inTurn(found);
 }
 
 /** All tags that only have another commit in them. A project can have several versions of one day. */

@@ -38,7 +38,7 @@ export type ReportsOptions = PrepareOptions & {
   busy: ReadonlyMap<string, NonNullable<AppReport["busy"]>>;
   isMounted: (path: string) => boolean;
   jobProblems: (app: string) => NonNullable<AppReport["jobProblems"]>;
-  newerImages: Pick<NewerImages, "of" | "problemOf">;
+  newerImages: Pick<NewerImages, "ofApp" | "problemOf">;
 };
 
 /** Tells how the apps are. It never changes one. */
@@ -276,7 +276,7 @@ export class Reports {
 
   private newerOf(images: string[]) {
     const { newerImages } = this.options;
-    const newer = images.flatMap((image) => newerImages.of(image));
+    const newer = newerImages.ofApp(images);
     const [newerProblem] = images.flatMap(
       (image) => newerImages.problemOf(image) ?? [],
     );

@@ -94,12 +94,20 @@ export function putImages(
 }
 
 /** What to call both versions of an image. The digest only matters when the rest is the same. */
-export function describeStep({ before, image }: ImageChange): {
+export function describeStep({
+  before,
+  image,
+  names,
+}: ImageChange & { names?: { from: string; to: string } }): {
   from: string;
   to: string;
 } {
   const [old, next] = [readImage(before), readImage(image)];
   const nameOf = ({ tag = "latest", digest }: typeof old) =>
     old.tag === next.tag && digest ? `${tag} (${digest.slice(7, 14)})` : tag;
+  if (names && names.from !== names.to && old.tag === next.tag) {
+    const { tag = "latest" } = old;
+    return { from: `${tag} (${names.from})`, to: `${tag} (${names.to})` };
+  }
   return { from: nameOf(old), to: nameOf(next) };
 }

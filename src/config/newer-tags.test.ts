@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { currentTags, floats, isTag, newerTags } from "./newer-tags.ts";
+import {
+  currentTags,
+  floats,
+  isTag,
+  newerTags,
+  versionsBehind,
+} from "./newer-tags.ts";
 
 const next = (tag: string, ...all: string[]) => newerTags(tag, all).next;
 
@@ -102,9 +108,48 @@ test("major versions come one after the other", () => {
   });
 });
 
+test("a program whose name only begins like another one is something else", () => {
+  const all = ["2.15.2", "2.17.1"];
+  for (const image of [
+    ...["jc21/nginx-proxy-manager", "x/redis-commander", "x/mongo-express"],
+    ...["x/mysql-backup", "x/php-ldap-admin", "x/python-app"],
+    ...["x/postgres-exporter", "x/gitlab-runner", "x/my-nginx"],
+  ]) {
+    expect(newerTags("2.15.1", all, image)).toEqual({
+      ...{ next: "2.15.2", minor: "2.17.1" },
+    });
+  }
+  for (const image of [
+    ...["nginx", "nginxinc/nginx-unprivileged", "redis/redis-stack-server"],
+    ...["mongodb/mongodb-community-server", "getmeili/meilisearch"],
+    ...["qdrant/qdrant", "clickhouse/clickhouse-server", "library/mysql"],
+  ]) {
+    expect(newerTags("2.15.1", all, image).major).toBe("2.17.1");
+  }
+});
+
+test("a try stays within its version, also with words after it", () => {
+  const all = ["0.40.24-rc3-rocm", "0.40.25-rc0-rocm", "0.40.24-rocm"];
+  expect(newerTags("0.40.24-rc2-rocm", all)).toEqual({
+    ...{ next: "0.40.24-rc3-rocm", unsure: "0.40.25-rc0-rocm" },
+  });
+});
+
+test("the versions behind a tag have its words, and the most exact ones come first", () => {
+  const all = [
+    ...["35", "35.0", "35.0.4", "34.0.9", "36.0.0-rc1", "35.0.4-fpm"],
+    ...["latest", "20261223", "sha-1a2b3c4", "release-5.3.1"],
+  ];
+  expect(versionsBehind("latest", all)).toEqual(["35.0.4", "34.0.9", "35.0"]);
+  expect(versionsBehind("fpm", all)).toEqual(["35.0.4-fpm"]);
+  expect(versionsBehind("stable-fpm", all)).toEqual(["35.0.4-fpm"]);
+  expect(versionsBehind("34", all)).toEqual(["34.0.9"]);
+  expect(versionsBehind("release", all)).toContain("release-5.3.1");
+});
+
 test("the second number of a language is a major version", () => {
   const all = ["8.3.20-fpm", "8.4.2-fpm"];
-  for (const image of ["php", "team/php", "x/php-extended"]) {
+  for (const image of ["php", "team/php", "x/php-fpm"]) {
     expect(newerTags("8.3.1-fpm", all, image)).toEqual({
       ...{ next: "8.3.20-fpm", major: "8.4.2-fpm" },
     });

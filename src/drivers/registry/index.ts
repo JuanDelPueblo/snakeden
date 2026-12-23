@@ -1,9 +1,10 @@
 import { readImage, whyNotExact } from "../../config/image.ts";
-import { isTag } from "../../config/newer-tags.ts";
+import { isTag, versionsBehind } from "../../config/newer-tags.ts";
 import { type ImageFacts, Problem } from "../../core/drivers.ts";
 import {
   type ImageConfig,
   isDigest,
+  type Registry,
   registryClient,
   type RegistryOptions,
   silent,
@@ -43,7 +44,7 @@ export function describeImages(
         const found = await registry.manifest(next).catch(() => undefined);
         if (found?.digest === digest) return next;
       }
-      return undefined;
+      return await findVersion(registry, tag ?? "latest", digest);
     };
     const version = await exact();
     const kept = version ?? tag ?? "latest";
@@ -55,6 +56,28 @@ export function describeImages(
       ...(config?.User && { user: config.User }),
     };
   };
+}
+
+/** Longer lists take longer than anybody wants to wait here. */
+const mostParts = 20;
+const mostTries = 12;
+
+/** Many images don't say their version. Then one of the highest tags leads to the same image. */
+async function findVersion(
+  registry: Registry,
+  tag: string,
+  digest: string,
+): Promise<string | undefined> {
+  try {
+    const all = versionsBehind(tag, await registry.tags(mostParts));
+    for (const one of all.slice(0, mostTries)) {
+      if ((await registry.digest(one)) === digest) return one;
+    }
+  } catch (error) {
+    // The digest alone is enough to install it.
+    if (!(error instanceof Problem)) throw error;
+  }
+  return undefined;
 }
 
 /** What an image says about its version, in the ways in which projects name their tags. */

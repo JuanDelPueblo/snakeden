@@ -239,6 +239,8 @@ export type NewerImage = {
   to: string;
   /** Without it, the step is surely a small one. */
   step?: "unsure" | "major";
+  /** The versions behind a tag such as "latest", which stays the same. */
+  names?: { from: string; to: string };
   /** Why a person has to decide, in a sentence. */
   why?: string;
   /** The tag of the highest version, when more major ones follow this one. */

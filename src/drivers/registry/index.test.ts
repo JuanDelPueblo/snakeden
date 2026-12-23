@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { FakeRegistry } from "../../core/fake-registry.ts";
 import { isInside, placeOf } from "../../core/registry.ts";
 import { describeImages } from "./index.ts";
 
@@ -87,6 +88,23 @@ test("a version that only the environment names counts when it's the same image"
   expect(found.image).toBe(
     `registry.example.com/team/app:18-alpine@${other.digest}`,
   );
+});
+
+test("an image that doesn't say its version gets the tag that leads to it", async () => {
+  const fake = new FakeRegistry();
+  const labels = { "org.opencontainers.image.version": "24.04" };
+  fake.publish("x:24.04");
+  fake.publish("x:34.0.9");
+  const digest = fake.publish("x", { labels, also: ["35", "35.0.4"] });
+  fake.publish("x:36.0.0-rc1");
+  expect(await describeImages(fake.options)("x:latest")).toMatchObject({
+    ...{ image: `x:35.0.4@${digest}`, version: "35.0.4" },
+  });
+  // Nothing else leads to this one, so the digest has to do.
+  const own = fake.publish("y:latest");
+  expect(await describeImages(fake.options)("y")).toMatchObject({
+    image: `y:latest@${own}`,
+  });
 });
 
 test("an image that isn't there says so", async () => {

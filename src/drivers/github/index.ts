@@ -222,7 +222,7 @@ export function githubDriver(
         // A version without a commit still needs a name for what was looked at.
         commit: rest.commit ?? hash,
         url: page ?? url,
-        changes: steps.map((step) => ({
+        changes: rest.images.map((step) => ({
           service: step.service,
           ...describeStep(step),
         })),

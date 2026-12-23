@@ -82,6 +82,8 @@ export type FoundVersion = {
     before: string;
     image: string;
     source?: string;
+    /** The versions behind a tag such as "latest". */
+    names?: { from: string; to: string };
   }[];
 };
 

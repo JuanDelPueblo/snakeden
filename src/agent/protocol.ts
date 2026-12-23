@@ -680,6 +680,7 @@ const appReport = object({
         ...{ image: sentences, to: sentences },
         step: optional(oneOf("unsure", "major")),
         ...{ why: optional(sentences), highest: optional(sentences) },
+        names: optional(object({ from: sentences, to: sentences })),
         source: optional(webAddress),
       }),
       100,

@@ -208,6 +208,25 @@ test("what a registry has is offered as one version, and major ones as another",
   ]);
 });
 
+test("a reason names its service when an update has several images", () => {
+  const image = (name: string) => ({
+    ...app().services[0]!,
+    ...{ name, image: `${name}:1.0.0` },
+  });
+  const newer = (...names: string[]): ReportedApp["newer"] =>
+    names.map((name) => ({
+      ...{ image: `${name}:1.0.0`, to: `${name}:1.1.0` },
+      ...{ step: "unsure", why: `About ${name}.` },
+    }));
+  const whyOf = (...names: string[]) =>
+    describe(app({ services: names.map(image), newer: newer(...names) }))
+      .appFiles![0]!.found![0]!.why;
+  expect(whyOf("web")).toEqual(["About web."]);
+  expect(whyOf("web", "worker")).toEqual([
+    ...["web: About web.", "worker: About worker."],
+  ]);
+});
+
 test("a version belongs to the image that Git has now, and is nothing but a version", () => {
   const offer = (to: string, image = "wiki:1.0.0", more = {}) =>
     describe(app({ newer: [{ image, to }], ...more })).appFiles![0]!.found;

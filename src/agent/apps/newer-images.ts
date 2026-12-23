@@ -1,10 +1,13 @@
 import { join } from "node:path";
 import { readImage, whyNotExact } from "../../config/image.ts";
 import {
+  currentTags,
+  floats,
   isEarly,
   needsEachStep,
-  newerTags,
   siblingsOf,
+  stepsAfter,
+  versionsBehind,
 } from "../../config/newer-tags.ts";
 import { isLocalImage } from "../../config/source.ts";
 import { Problem } from "../../core/drivers.ts";
@@ -15,6 +18,7 @@ import {
   registryClient,
   type RegistryOptions,
   registryOf,
+  UnreadableAnswer,
 } from "../../core/registry.ts";
 import { flag, list, object, optional, text, whole } from "../shape.ts";
 import { readJson, shorten, writeSafely } from "../store.ts";
@@ -50,7 +54,10 @@ const mostDownloads = 30;
 const mostOfOneApp = 10;
 const downloadsMs = 6 * hour;
 
-const found = object({ tag: text(200), digest: text(100) });
+const names = object({ from: text(200), to: text(200) });
+const found = object({
+  ...{ tag: text(200), digest: text(100), names: optional(names) },
+});
 const facts = object({
   ...{ digest: text(100), fits: flag, madeAt: optional(whole()) },
   version: optional(text(200)),
@@ -67,11 +74,15 @@ const parseState = object({
       ...{ next: optional(found), unsure: optional(found) },
       major: optional(found),
       /** Why a person has to decide about these two. */
-      ...{ unsureWhy: optional(text(300)), majorWhy: optional(text(300)) },
+      unsureWhy: optional(text(300)),
       /** The highest version, when there are more major ones after the next. */
       highest: optional(text(200)),
       /** What was read about versions, because it never changes and counts as a download. */
       facts: optional(list(facts, 10)),
+      /** Which version a digest is, for a tag such as "latest". */
+      versions: optional(
+        list(object({ digest: text(100), tag: text(200) }), 5),
+      ),
       problem: optional(
         object({ since: whole(), at: whole(), text: text(1000) }),
       ),
@@ -120,7 +131,7 @@ export class NewerImages {
 
   /** What is newer than an image, as far as the last look knows. */
   of(image: string): NewerImage[] {
-    const { next, unsure, unsureWhy, major, majorWhy, highest, source } =
+    const { next, unsure, unsureWhy, major, highest, source } =
       this.known.get(image) ?? {};
     const { name, digest } = readImage(image);
     const describe = (
@@ -136,6 +147,7 @@ export class NewerImages {
               to: `${name}:${found.tag}${digest === undefined ? "" : `@${found.digest}`}`,
               ...(step && { step }),
               ...(why && { why }),
+              ...(found.names && { names: found.names }),
               ...(step === "major" && highest && { highest }),
               ...(source && { source }),
             },
@@ -144,8 +156,36 @@ export class NewerImages {
     return [
       ...describe(next),
       ...describe(unsure, "unsure", unsureWhy),
-      ...describe(major, "major", majorWhy),
+      ...describe(major, "major"),
     ];
+  }
+
+  /**
+   * The same for all images of one app. Those with the same version now belong together, so none of them moves
+   * on without asking while another one can't come along.
+   */
+  ofApp(images: string[]): NewerImage[] {
+    const all = images.map((image) => ({ image, newer: this.of(image) }));
+    const goal = (newer: NewerImage[]) => {
+      const next = newer.find(({ step }) => !step);
+      return next && readImage(next.to).tag;
+    };
+    return all.flatMap(({ image, newer }) => {
+      const { tag = "" } = readImage(image);
+      const next = newer.find(({ step }) => !step);
+      const isAlone = all.every(
+        (other) =>
+          isLocalImage(other.image) ||
+          readImage(other.image).tag !== tag ||
+          goal(other.newer) === goal(newer),
+      );
+      if (!next || isAlone || !/\d/.test(tag)) return newer;
+      return [
+        { ...next, step: "unsure" as const, why: reasons.together },
+        // One for each service is enough to decide about.
+        ...newer.filter(({ step }) => step === "major"),
+      ];
+    });
   }
 
   /** Why nobody has been able to look for a whole day. */
@@ -320,6 +360,9 @@ const describeProblem = (error: unknown): string =>
   "The registry can't be read.";
 
 const mostSiblings = 8;
+/** Each one is a question to the registry, although none that it counts as a download. */
+const mostMinors = 20;
+const mostVersions = 12;
 
 type Tools = {
   registry: (name: string) => Registry;
@@ -368,10 +411,62 @@ async function findNews(
     if (!news.facts?.includes(found)) (news.facts ??= []).push(found);
     return found;
   };
+  /** As other tags could name the version in a label. */
+  const labelTags = (label: string | undefined): string[] => {
+    if (!label) return [];
+    const plain = label.replace(/^v/, "");
+    const [suffix = ""] = /-.*$/.exec(tag) ?? [];
+    return [
+      label,
+      plain,
+      `v${plain}`,
+      `${plain}${suffix}`,
+      `v${plain}${suffix}`,
+    ];
+  };
+  /**
+   * The version that a digest is. A label alone isn't enough, because an image takes over those of the one that
+   * it's built on. So a tag with that version has to lead to the same image.
+   */
+  const versionOf = async (
+    wanted: string,
+    { label, mayFind = true }: { label?: string; mayFind?: boolean } = {},
+  ): Promise<string | undefined> => {
+    const all = [...(news.versions ?? []), ...(before.versions ?? [])];
+    const keep = (one: { digest: string; tag: string }) => {
+      if (!news.versions?.includes(one)) (news.versions ??= []).push(one);
+      return one.tag;
+    };
+    const known = all.find((one) => one.digest === wanted);
+    if (known) return keep(known);
+    if (!mayFind) return undefined;
+    const exact = new Set([
+      ...labelTags(label).filter((one) => tags.includes(one)),
+      ...versionsBehind(tag, tags).slice(0, mostVersions),
+    ]);
+    for (const one of exact) {
+      if ((await digestOf(one)) === wanted) {
+        return keep({ digest: wanted, tag: one });
+      }
+    }
+    return undefined;
+  };
   const own = local && readFacts(local, name);
   const tools: ProofTools = {
     digestOf,
     factsOf,
+    async versions(next) {
+      if (digest === undefined) return {};
+      // The tag of the version of now can lead to a later build by now.
+      const { version: label } = own ?? (await tools.factsOfNow()) ?? {};
+      const from =
+        (await versionOf(digest, { mayFind: false })) ??
+        labelTags(label).find((one) => tags.includes(one));
+      const to = await versionOf(next, {
+        label: (await factsOf(next)).version,
+      });
+      return { ...(from && { from }), ...(to && { to }) };
+    },
     async factsOfNow() {
       if (own?.madeAt) return { digest: "", fits: true, ...own };
       try {
@@ -399,18 +494,20 @@ async function findNews(
         if (before[kind]?.tag === wanted) news[kind] ??= before[kind];
       }
       news.unsureWhy ??= before.unsureWhy;
-      news.majorWhy ??= before.majorWhy;
     }
   };
   /** Takes over a version without asking only when `prove` has nothing to say. */
   const consider = async (
     wanted: string,
-    prove: (digest: string) => Promise<Verdict>,
+    prove: (
+      digest: string,
+    ) => Promise<{ verdict: Verdict; names?: Found["names"] }>,
   ) => {
     await attempt(wanted, async () => {
-      const found = { tag: wanted, digest: await digestOf(wanted) };
-      if (wanted === tag && found.digest === digest) return;
-      const verdict = await prove(found.digest);
+      const now = await digestOf(wanted);
+      if (wanted === tag && now === digest) return;
+      const { verdict, names } = await prove(now);
+      const found = { tag: wanted, digest: now, ...(names && { names }) };
       // Nothing for this machine, for example because it's still being published.
       const known = news.facts?.find((one) => one.digest === found.digest);
       if (known?.fits === false) return;
@@ -418,10 +515,9 @@ async function findNews(
         news.next = found;
       } else if (verdict.isMajor) {
         news.major = found;
-        news.majorWhy = verdict.why;
       } else if (!news.unsure) {
         news.unsure = found;
-        news.unsureWhy = verdict.why;
+        if (verdict.why) news.unsureWhy = verdict.why;
       }
     });
   };
@@ -436,9 +532,28 @@ async function findNews(
     }
     return wanted;
   };
-  const names = newerTags(tag, tags, name);
-  const { unsure, major, highest } = names;
-  const [next, minor] = [await pick(names.next), await pick(names.minor)];
+  /** Not always the highest one. Many projects have a beta next to what they mean everybody to use. */
+  const pickMinor = async (all: string[]) => {
+    const [first] = all;
+    if (first === undefined) return undefined;
+    const known = new Set(tags);
+    const current = new Set<string>();
+    for (const one of currentTags(first)) {
+      if (known.has(one)) current.add(await digestOf(one));
+    }
+    if (current.size === 0) return first;
+    for (const one of all.slice(0, mostMinors)) {
+      if (current.has(await digestOf(one))) return one;
+    }
+    return first;
+  };
+  const { newer, minors } = stepsAfter(tag, tags, name);
+  const { unsure, major, highest } = newer;
+  const next = await pick(newer.next);
+  const minor = await pickMinor(minors).catch((error: unknown) => {
+    news.error ??= error;
+    return minors[0];
+  });
   if (isGood(unsure)) {
     await attempt(unsure, async () => {
       news.unsure = { tag: unsure, digest: await digestOf(unsure) };
@@ -450,20 +565,30 @@ async function findNews(
     ...{ name, from: tag, to, digest, tags },
   });
   if (isGood(minor)) {
-    await consider(minor, (to) => proveMinor(step(minor, to), tools));
+    await consider(minor, async (to) => ({
+      verdict: await proveMinor(step(minor, to), tools),
+    }));
   }
   if (!news.next && isGood(next)) {
-    await consider(next, (to) => proveSmall(step(next, to), tools));
+    await consider(next, async (to) => ({
+      verdict: await proveSmall(step(next, to), tools),
+    }));
   }
   // The same version can be built again, for example with a repaired library.
   const canBeRebuilt = digest !== undefined && tags.includes(tag);
+  if (canBeRebuilt && floats(tag, tags, name) === "all") {
+    // While both are the same, so that the version of now is known when the tag has moved on.
+    await attempt(tag, async () => {
+      if ((await digestOf(tag)) !== digest) return;
+      await versionOf(digest, { label: own?.version });
+    });
+  }
   if (!news.next && canBeRebuilt) {
     await consider(tag, (to) => proveMoved(step(tag, to), tools));
   }
   if (isGood(major)) {
     await attempt(major, async () => {
       news.major = { tag: major, digest: await digestOf(major) };
-      delete news.majorWhy;
     });
   }
   if (highest) news.highest = highest;
@@ -479,27 +604,33 @@ async function inspect(
   digest: string,
   spendDownload: () => void,
 ): Promise<ImageFacts> {
-  spendDownload();
-  let { manifest } = await registry.manifest(digest);
-  if (manifest.manifests) {
-    const own = manifest.manifests.find(
-      ({ platform }) =>
-        platform?.os === "linux" && platform.architecture === architecture,
-    );
-    if (!own) return { digest, fits: false };
+  try {
     spendDownload();
-    ({ manifest } = await registry.manifest(own.digest));
+    let { manifest } = await registry.manifest(digest);
+    if (manifest.manifests) {
+      const own = manifest.manifests.find(
+        ({ platform }) =>
+          platform?.os === "linux" && platform.architecture === architecture,
+      );
+      if (!own) return { digest, fits: false };
+      spendDownload();
+      ({ manifest } = await registry.manifest(own.digest));
+    }
+    const about = manifest.config
+      ? await registry.config(manifest.config.digest)
+      : {};
+    const { created, config } = about;
+    return {
+      digest,
+      // An image that isn't a list says only here what it's for.
+      fits: (about.architecture ?? architecture) === architecture,
+      ...readFacts({ created, labels: config?.Labels ?? {} }, name),
+    };
+  } catch (error) {
+    if (!(error instanceof UnreadableAnswer)) throw error;
+    // The next look would cost as much, and bring the same.
+    return { digest, fits: true };
   }
-  const about = manifest.config
-    ? await registry.config(manifest.config.digest)
-    : {};
-  const { created, config } = about;
-  return {
-    digest,
-    // An image that isn't a list says only here what it's for.
-    fits: (about.architecture ?? architecture) === architecture,
-    ...readFacts({ created, labels: config?.Labels ?? {} }, name),
-  };
 }
 
 /** Written in the usual way, because `URL.parse` also takes addresses that others don't. */

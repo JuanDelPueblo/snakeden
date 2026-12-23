@@ -281,14 +281,15 @@ An app with `updates = "auto"` installs new versions without asking, so two thin
 **The proof** decides about small steps only. `src/agent/apps/version-proof.ts` looks for it in the registry. Without it, the version is offered as an unclear step, and the app shows the reason:
 
 - **Only a number after the second one changes**, as from `1.2.3` to `1.2.4`, or the same version was built again. The new image must not be older than the one of now. An image says itself when it was made. If one doesn't, only a step between three plain numbers is made without asking.
-- **The second number changes**, as from `1.2.3` to `1.3.0`, or the month or the day of a version that is a date. The project itself has to say that this is what people should use: the new image is the same one as `latest`, `stable`, `release` or the major version, such as `1`, or as one of these with the same words, such as `latest-alpine` or `3-management`. It also has to be made at most six months after the one of now, because nobody has tried a longer way. While it waits for you, the app still gets smaller steps by itself.
-- **The tag has no version**, such as `latest` with a digest. Then the label `org.opencontainers.image.version` of both images says which step it is, and the same rules decide. Without the label, or with the same version in both, you decide. A tag such as `16` or `1.28` says itself how far it can go.
+- **The second number changes**, as from `1.2.3` to `1.3.0`, or the month or the day of a version that is a date. The project itself has to say that this is what people should use: the new image is the same one as `latest`, `stable`, `release` or the major version, such as `1`, or as one of these with the same words, such as `latest-alpine` or `3-management`. When that is a lower version than the highest one, as with a beta next to it, the lower one is offered. It also has to be made at most six months after the one of now, because nobody has tried a longer way. While it waits for you, the app still gets smaller steps by itself.
+- **The tag has no version**, such as `latest` with a digest. Then the other tags say which step it is: the one with the version that leads to the same image, such as `35.0.4`. The agent remembers it while the tag and Git still agree, or takes the label `org.opencontainers.image.version`. A label alone isn't enough, because an image takes over those of the image that it's built on. If one of the two versions stays unknown, you decide. A tag such as `16` or `1.28` says itself how far it can go.
 - **Before 1.0**, a new second number always waits for you.
 - **GitLab** always waits for you, because it needs some versions in between.
+- **Several images of one app with the same version now**, such as a server and its helper, only move on together. While one of them can't, the others wait for you.
 
 These rules decide more precisely:
 
-- **Databases.** For MySQL, MariaDB, MongoDB, Percona, Cassandra, ScyllaDB, ClickHouse, CockroachDB, ArangoDB, Redis, Valkey, Neo4j, etcd, the vector extensions pgvecto.rs and VectorChord, RabbitMQ, and PostgreSQL before 10, a change of the second number is a major step too, such as from `8.0` to `8.4`. Their data doesn't go back. The newest release with the same first number comes before one with another first number, so MySQL goes from `8.0` to `8.4`, and then to `9.7`.
+- **Databases.** For MySQL, MariaDB, MongoDB, Percona, Cassandra, ScyllaDB, ClickHouse, CockroachDB, ArangoDB, Redis, Valkey, Neo4j, etcd, the vector extensions pgvecto.rs and VectorChord, Meilisearch, Qdrant, RabbitMQ, and PostgreSQL before 10, a change of the second number is a major step too, such as from `8.0` to `8.4`. Their data doesn't go back. The newest release with the same first number comes before one with another first number, so MySQL goes from `8.0` to `8.4`, and then to `9.7`.
 - **Languages.** The same goes for Python, PHP, Ruby, Go, Elixir, Erlang and Perl, because a program can need changes for `3.13` after `3.12`. nginx and HAProxy have a stable series and a new one next to each other, so it counts for them too.
 - **What the image is built on.** After `0.8.0-pg16` comes `0.8.1-pg16`. A tag with `-pg17` is only offered, as a major step, when the project has nothing newer for `pg16`. The same goes for a number without a word, such as the 18 of Node.js in `4.0.8-18`. When the numbers of a version begin with 0 or 1 and leave none out, they count builds and go up.
 - **Processors.** Only a tag for the same processor counts, such as another one with `arm64v8-` or `-arm32v7`. Other words with a number in front stay the same too, such as `libtorrentv1-`.
@@ -296,7 +297,7 @@ These rules decide more precisely:
 - **Dates.** A later date of the same form is a small step, such as `261223` after `240915`. A date never comes after a version, and `26.12.20261215` never after `26.12.1`.
 - **Years.** When the first number is a year and the second one a month, as in `2026.12.1`, a new year is a small step like a new month. A year is a number from 2010 to next year.
 - **A date with a commit.** For a tag such as `2026.12.22-3d7dbb6a3`, a project has a version after each change. The next one counts when it's a week newer.
-- **Tries.** `2.0.0-beta.1` never comes after a finished version. Whoever runs one gets the next try of the same version. Everything else is an unclear step.
+- **Tries.** `2.0.0-beta.1` never comes after a finished version. Whoever runs one gets the next try of the same version, also with words behind it, as in `2.0.0-rc1-alpine`. Everything else is an unclear step.
 - **Ids of commits.** A tag such as `git-e6b2915` says nothing about what came later, so nothing is offered. The number of a pull request doesn't either.
 - **Old tags with a high number.** Many images have some from another way to count, such as `14.3.9` and `20.04.1` next to `5.3.1`. A major step may leave out one number at most, or begin to count in years, such as `26.4`. Any other number may have three digits more at most. A tag with more than eight numbers doesn't count. Another count of numbers only counts when it begins with a first version, such as `12.0` after `10.11.11`.
 
@@ -325,7 +326,7 @@ What a registry answers comes from outside:
 - A sign-in goes only to the registry itself or to another host of the same site, as from `registry-1.docker.io` to `auth.docker.io`, and never without HTTPS. Another one gets the question without the password. A redirect to another host doesn't take the token along.
 - A registry in your home network counts, because your own file names it. Its answers can't lead to anything else there.
 - The address of a repo on an image is only shown when it begins with `https://`.
-- An answer may have 4 MB, and a list of tags 200 parts.
+- An answer may have 4 MB, and a list of tags 500 parts with a thousand tags each. What can't be read is remembered, so it costs its downloads only once.
 - Neither the log nor a message has a token in it.
 
 ### Release notes

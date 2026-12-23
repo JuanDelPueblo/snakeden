@@ -8,8 +8,8 @@ import { Problem } from "./drivers.ts";
 const timeoutMs = 20_000;
 /** What describes an image is short, and a list of versions comes in parts. Anything longer isn't one. */
 const mostBytes = 4 * 1024 * 1024;
-/** LinuxServer.io has a few ten thousand tags for some images, with a thousand in each part. */
-const mostParts = 200;
+/** A part has a thousand tags. Projects that build each change have a few hundred thousand of them. */
+const mostParts = 500;
 
 export type RegistryOptions = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -307,11 +307,11 @@ export function registryClient({
         return isDigest(digest) ? digest : (await manifest(tag)).digest;
       },
 
-      async tags(): Promise<string[]> {
+      async tags(most = mostParts): Promise<string[]> {
         const all: string[] = [];
         const list = `/v2/${path}/tags/list`;
         let query = "?n=1000";
-        for (let part = 0; part < mostParts; part++) {
+        for (let part = 0; part < most; part++) {
           const response = await ask(`tags/list${query}`);
           const { tags } = (await read(response)) as { tags?: unknown };
           for (const tag of Array.isArray(tags) ? tags : []) {
@@ -382,5 +382,12 @@ function parse(text: string): unknown {
 
 const read = async (response: Response) => parse(await readText(response));
 
+/** Asking again brings the same answer. */
+export class UnreadableAnswer extends Problem {
+  override name = "UnreadableAnswer";
+}
 const unreadable = () =>
-  new Problem("The registry answered with something that can't be read.", 502);
+  new UnreadableAnswer(
+    "The registry answered with something that can't be read.",
+    502,
+  );

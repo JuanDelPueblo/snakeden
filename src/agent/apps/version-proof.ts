@@ -15,7 +15,7 @@ export type ImageFacts = {
   fits: boolean;
   /** When it was made, in milliseconds. */
   madeAt?: number;
-  /** The version of the program in it. */
+  /** The version of the program in it, or of what it's built on. */
   version?: string;
 };
 
@@ -50,16 +50,14 @@ export const reasons = {
   eachStep:
     "GitLab needs some versions in between. Check its upgrade path first.",
   notCurrent: "Not marked as stable by the project.",
-  older: "Made before yours.",
+  older: "Built before the version you have.",
   noDate: "The image doesn't say when it was made.",
+  together: "Another image of this app can't come along yet.",
   noVersion: "The image doesn't say which version it is.",
-  sameVersion: (version: string) =>
-    `The image still calls itself ${version}, although it has changed.`,
   late: (months: number) =>
     months < 24
       ? `Released ${months} months after yours.`
       : `Released ${Math.round(months / 12)} years after yours.`,
-  step: (from: string, to: string) => `Goes from ${from} to ${to}.`,
 };
 
 export type ProofTools = {
@@ -68,6 +66,8 @@ export type ProofTools = {
   factsOf: (digest: string) => Promise<ImageFacts>;
   /** Costs nothing. */
   digestOf: (tag: string) => Promise<string>;
+  /** The versions behind a tag such as "latest", as other tags name them. */
+  versions: (digest: string) => Promise<{ from?: string; to?: string }>;
 };
 
 type Step = {
@@ -147,31 +147,31 @@ export async function isCurrent(
 export async function proveMoved(
   { name, to: tag, digest, tags }: Step,
   tools: ProofTools,
-): Promise<Verdict> {
-  if (needsEachStep(name)) return { why: reasons.eachStep };
+): Promise<{ verdict: Verdict; names?: { from: string; to: string } }> {
+  if (needsEachStep(name)) return { verdict: { why: reasons.eachStep } };
   const open = floats(tag, tags, name);
   // "1.28" only leads to another number after the second, and "16" only to another one after the first.
   if (open === "small" || open === undefined) {
-    return await proveSmall({ name, from: tag, to: tag, digest }, tools);
+    const own = { name, from: tag, to: tag, digest };
+    return { verdict: await proveSmall(own, tools) };
   }
-  if (open === "minor") return await proveTime(digest, tools);
-  const [now, next] = [await tools.factsOfNow(), await tools.factsOf(digest)];
-  const [from, to] = [now?.version, next.version];
-  if (!from || !to) return { why: reasons.noVersion };
-  if (from === to) return { why: reasons.sameVersion(to) };
-  const why = reasons.step(from, to);
-  const step = newerTags(from, [from, to], name);
-  if (step.major) return { why, isMajor: true };
-  if (step.next) {
-    return await proveSmall({ name, from, to, digest }, tools);
-  }
-  if (!step.minor) {
-    return { why: isEarly(from) ? `${why} ${reasons.early}` : why };
-  }
-  const isStable =
-    /^(latest|stable|release)([-_.]|$)/.test(tag) ||
-    (await isCurrent(tag, digest, tags, tools));
-  return isStable
-    ? await proveTime(digest, tools)
-    : { why: reasons.notCurrent };
+  if (open === "minor") return { verdict: await proveTime(digest, tools) };
+  const { from, to } = await tools.versions(digest);
+  if (!from || !to) return { verdict: { why: reasons.noVersion } };
+  const prove = async (): Promise<Verdict> => {
+    if (from === to) {
+      return await proveSmall({ name, from, to, digest }, tools);
+    }
+    const step = newerTags(from, [from, to], name);
+    if (step.major) return { isMajor: true };
+    if (step.next) return await proveSmall({ name, from, to, digest }, tools);
+    if (!step.minor) return isEarly(from) ? { why: reasons.early } : {};
+    const isStable =
+      /^(latest|stable|release)([-_.]|$)/.test(tag) ||
+      (await isCurrent(tag, digest, tags, tools));
+    return isStable
+      ? await proveTime(digest, tools)
+      : { why: reasons.notCurrent };
+  };
+  return { verdict: await prove(), names: { from, to } };
 }

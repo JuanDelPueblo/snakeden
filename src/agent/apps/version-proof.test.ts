@@ -13,7 +13,7 @@ type Tag = {
   also?: string[];
   labels?: Record<string, string>;
 };
-type Answer = Pick<NewerImage, "step" | "why"> & { to: string };
+type Answer = Pick<NewerImage, "step" | "why" | "names"> & { to: string };
 
 let folder: string;
 beforeEach(() => {
@@ -43,10 +43,11 @@ async function look(
   });
   const { problems } = await images.look([image], { again: true });
   expect(problems).toEqual([]);
-  return images.of(image).map(({ to, step, why }) => ({
+  return images.of(image).map(({ to, step, why, names }) => ({
     to: to.slice(name.length + 1).replace(/@.*/, ""),
     ...(step && { step }),
     ...(why && { why }),
+    ...(names && { names }),
   }));
 }
 const unsure = (to: string, why?: string): Answer => ({
@@ -195,60 +196,191 @@ const version = (name: string) => ({
   "org.opencontainers.image.version": name,
 });
 
-test("a tag such as latest goes as far as the versions in its images say", async () => {
+test("a tag such as latest goes as far as the versions of its images", async () => {
   const [made, later] = ["2026-05-01", "2026-06-01"];
-  const moved = (from: string, to: string, tag = "latest", name = "x") =>
-    look(
+  const moved = async (
+    [from, to]: [string, string],
+    { tag = "latest", name = "x", labels = false, suffix = "" } = {},
+  ) => {
+    const [answer] = await look(
       name,
-      { [tag]: { made, labels: version(from) } },
-      { withDigest: true, next: { made: later, labels: version(to) } },
+      {
+        [tag]: {
+          ...{ made, also: [`${from}${suffix}`] },
+          ...(labels && { labels: version(from) }),
+        },
+      },
+      {
+        withDigest: true,
+        next: { made: later, also: [`${to}${suffix}`] },
+      },
     );
-  expect(await moved("1.2.3", "1.2.4")).toEqual([{ to: "latest" }]);
-  expect(await moved("1.2.3", "1.3.0")).toEqual([{ to: "latest" }]);
-  expect(await moved("1.2.3", "1.3.0", "stable-alpine")).toEqual([
-    { to: "stable-alpine" },
-  ]);
+    return answer;
+  };
+  /** The one of now is known by its label, and the new one by its tag. */
+  const known = { labels: true };
+  const step = (from: string, to: string, more = {}) => ({
+    ...{ to: "latest", names: { from, to }, ...more },
+  });
+  expect(await moved(["1.2.3", "1.2.4"], known)).toEqual(
+    step("1.2.3", "1.2.4"),
+  );
+  expect(await moved(["1.2.3", "1.3.0"], known)).toEqual(
+    step("1.2.3", "1.3.0"),
+  );
   // From Nextcloud 34 to 35, nobody may go unasked.
-  expect(await moved("34.0.2", "35.0.1")).toEqual([
-    { to: "latest", step: "major", why: "Goes from 34.0.2 to 35.0.1." },
-  ]);
-  expect(await moved("8.0.1", "8.4.0", "latest", "mysql")).toEqual([
-    { to: "latest", step: "major", why: "Goes from 8.0.1 to 8.4.0." },
-  ]);
-  expect(await moved("0.4.1", "0.5.0")).toEqual([
-    unsure("latest", `Goes from 0.4.1 to 0.5.0. ${reasons.early}`),
-  ]);
+  expect(await moved(["34.0.2", "35.0.1"], known)).toEqual(
+    step("34.0.2", "35.0.1", { step: "major" }),
+  );
+  expect(await moved(["8.0.1", "8.4.0"], { ...known, name: "mysql" })).toEqual(
+    step("8.0.1", "8.4.0", { step: "major" }),
+  );
+  expect(await moved(["0.4.1", "0.5.0"], known)).toEqual(
+    step("0.4.1", "0.5.0", { step: "unsure", why: reasons.early }),
+  );
+  expect(await moved(["1.2.4", "1.2.3"], known)).toEqual(
+    step("1.2.4", "1.2.3", { step: "unsure" }),
+  );
+  // Nobody knows what the one of now was.
+  expect(await moved(["1.2.3", "1.2.4"])).toEqual(
+    unsure("latest", reasons.noVersion),
+  );
+  const alpine = { ...known, tag: "stable-alpine", suffix: "-alpine" };
+  expect(await moved(["1.2.3", "1.3.0"], alpine)).toEqual({
+    to: "stable-alpine",
+    names: { from: "1.2.3-alpine", to: "1.3.0-alpine" },
+  });
   // A branch, about which the project says nothing.
-  expect(await moved("1.2.3", "1.3.0", "main")).toEqual([
-    unsure("main", reasons.notCurrent),
-  ]);
-  expect(await moved("1.2.4", "1.2.3")).toEqual([
-    unsure("latest", "Goes from 1.2.4 to 1.2.3."),
-  ]);
-  expect(await moved("1.2.3", "1.2.3")).toEqual([
-    unsure("latest", reasons.sameVersion("1.2.3")),
-  ]);
+  expect(await moved(["1.2.3", "1.3.0"], { ...known, tag: "main" })).toEqual({
+    ...{ to: "main", names: { from: "1.2.3", to: "1.3.0" } },
+    ...{ step: "unsure", why: reasons.notCurrent },
+  });
 });
 
-test("a version that belongs to something else doesn't count", async () => {
-  const labels = {
-    ...version("24.04"),
-    "org.opencontainers.image.ref.name": "ubuntu",
-  };
+test("a label that comes from another image doesn't count", async () => {
   const [now, next] = [
-    { made: "2026-05-01", labels },
-    { made: "2026-06-01", labels: { ...labels, ...version("24.10") } },
+    { made: "2026-05-01", labels: version("24.04") },
+    { made: "2026-06-01", labels: version("24.10") },
   ];
+  const answer = [unsure("latest", reasons.noVersion)];
   const options = { withDigest: true, next };
-  expect(await look("team/app", { latest: now }, options)).toEqual([
-    unsure("latest", reasons.noVersion),
-  ]);
-  expect(await look("team/app", { latest: {} }, options)).toEqual([
-    unsure("latest", reasons.noVersion),
-  ]);
-  expect(readFacts({ labels }, "ubuntu").version).toBe("24.04");
+  // No tag has these versions of Ubuntu, or it leads to another image.
+  expect(await look("x", { latest: now }, options)).toEqual(answer);
+  const others = { "24.04": {}, "24.10": {} };
+  expect(await look("x", { latest: now, ...others }, options)).toEqual(answer);
   const odd = version("1.0\nprivileged: true");
   expect(readFacts({ labels: odd }, "x")).toEqual({});
+});
+
+test("the version behind a tag is remembered while it's still the same", async () => {
+  const registry = new FakeRegistry();
+  const digest = registry.publish("x:latest", { also: ["34.0.2"] });
+  const image = `x:latest@${digest}`;
+  const images = new NewerImages({
+    ...{ folder, registry: registry.options, everyMs: 0 },
+    signIns: async () => new Map(),
+    local: async () => undefined,
+  });
+  await images.look([image]);
+  expect(images.of(image)).toEqual([]);
+  expect(registry.requests.some(({ what }) => /blobs/.test(what))).toBeFalse();
+  registry.publish("x:latest", { also: ["34.0.3"] });
+  await images.look([image]);
+  expect(images.of(image)).toMatchObject([
+    { names: { from: "34.0.2", to: "34.0.3" } },
+  ]);
+  expect(images.of(image)[0]!.step).toBeUndefined();
+});
+
+test("long names of versions are still known after a restart", async () => {
+  const registry = new FakeRegistry();
+  const long = (version: string) => `${version}-${"x".repeat(120)}`;
+  const labels = version(long("1.2.3"));
+  const digest = registry.publish("x:latest", {
+    ...{ labels, also: [long("1.2.3")] },
+  });
+  registry.publish("x:latest", {
+    ...{ labels: version(long("0.1.0")), also: [long("0.1.0")] },
+  });
+  const image = `x:latest@${digest}`;
+  const start = () =>
+    new NewerImages({
+      ...{ folder, registry: registry.options },
+      signIns: async () => new Map(),
+      local: async () => undefined,
+    });
+  const images = start();
+  await images.look([image]);
+  expect(images.of(image)[0]!.names?.to).toBe(long("0.1.0"));
+  expect(start().of(image)).toEqual(images.of(image));
+});
+
+test("what the project means counts, and not a beta with a higher number", async () => {
+  const made = "2026-05-01";
+  const at = (day: number, also?: string[]) => ({
+    ...{ made: `2026-06-${10 + day}`, ...(also && { also }) },
+  });
+  const n8n = {
+    "3.6.8": { made },
+    ...{ "3.7.4": at(1), "3.7.5": at(2, ["latest"]), "3.8.0": at(3) },
+    "3.8.1": at(4),
+  };
+  expect(await look("x", n8n)).toEqual([{ to: "3.7.5" }]);
+  const emby = {
+    "4.9.5.0": { made },
+    "4.10.3.0": at(1, ["latest"]),
+    ...Object.fromEntries(
+      Array.from({ length: 27 }, (_, i) => [`4.11.0.${i + 1}`, at(2)]),
+    ),
+  };
+  expect(await look("x", emby)).toEqual([{ to: "4.10.3.0" }]);
+});
+
+test("an answer that nobody can read costs its downloads once", async () => {
+  const registry = new FakeRegistry();
+  registry.publish("x:1.2.3");
+  registry.publish("x:1.2.4", {
+    labels: { long: "x".repeat(5 * 1024 * 1024) },
+  });
+  const images = new NewerImages({
+    ...{ folder, registry: registry.options, everyMs: 0 },
+    signIns: async () => new Map(),
+    local: async () => ({ created: "2026-01-01T00:00:00Z" }),
+  });
+  const downloads = () =>
+    registry.requests.filter(({ what }) => /^GET .*\/manifests\//.test(what))
+      .length;
+  for (let i = 0; i < 3; i++) await images.look(["x:1.2.3"]);
+  expect(downloads()).toBe(2);
+});
+
+test("images with the same version only move on together", async () => {
+  const registry = new FakeRegistry();
+  const [server, learning] = ["team/server", "team/learning"];
+  const images = new NewerImages({
+    ...{ folder, registry: registry.options, everyMs: 0 },
+    signIns: async () => new Map(),
+    local: async () => undefined,
+  });
+  const own = [`${server}:v3.3.6`, `${learning}:v3.3.6`, "postgres:18.1"];
+  const steps = async () => {
+    await images.look(own);
+    return images.ofApp(own).map(({ to, step, why }) => [to, step, why]);
+  };
+  registry.publish(own[0]!);
+  registry.publish(own[2]!);
+  registry.publish(`${server}:v3.3.7`);
+  // Nobody could look at the other one.
+  const waits = [`${server}:v3.3.7`, "unsure", reasons.together];
+  expect(await steps()).toEqual([waits]);
+  // It isn't out yet.
+  registry.publish(own[1]!);
+  expect(await steps()).toEqual([waits]);
+  registry.publish(`${learning}:v3.3.7`);
+  expect(await steps()).toEqual([
+    [`${server}:v3.3.7`, undefined, undefined],
+    [`${learning}:v3.3.7`, undefined, undefined],
+  ]);
 });
 
 test("a new image under a version counts when it's later", async () => {
