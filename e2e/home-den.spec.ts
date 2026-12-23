@@ -124,3 +124,39 @@ test("a name that leads nowhere says what to enter where", async ({ page }) => {
   );
   await expect(card(page)).toContainText("Tailscale address of Home server");
 });
+
+test("a home den that never answered, or knows an old login, can be added again", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/machines/home-server");
+  await expect(title(page, "Home server")).toBeVisible();
+  const add = card(page).getByRole("button", { name: "Add home den" });
+  const at = (addAgain: "unanswered" | "login-changed") => ({
+    dens: { ...dens, home: { ...dens.home, connected: false, addAgain } },
+    operations: [],
+  });
+  await say("/api/events", "state", at("unanswered"));
+  await expect(card(page)).toContainText("It hasn't answered yet");
+  await expect(add).toBeVisible();
+  await say("/api/events", "state", at("login-changed"));
+  await expect(card(page)).toContainText("It has to be added again");
+  await add.click();
+  await expect(
+    page.getByRole("alertdialog", { name: "Add a home den on Home server?" }),
+  ).toBeVisible();
+});
+
+test("the home den isn't removed like any other app", async ({ page }) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/apps/home-server/jellyfin");
+  await expect(title(page, "Jellyfin")).toBeVisible();
+  const remove = page.getByRole("button", { name: "Remove app" });
+  await expect(remove).toBeVisible();
+  await say("/api/events", "state", {
+    dens: { ...dens, home: { ...dens.home, appId: "home-server/jellyfin" } },
+  });
+  await expect(remove).toBeHidden();
+  await page.getByRole("link", { name: "the page of Home server" }).click();
+  await expect(title(page, "Home server")).toBeVisible();
+});

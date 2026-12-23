@@ -14,7 +14,7 @@ You need these things:
 2. Under "Home den", select "Add home den".
 3. [Add its name](#its-name) to your DNS.
 
-SnakeDen does the rest: it writes the app `home-den` into the config repo, encrypts its key for that machine, installs it, and tells the machines about it. If something fails, select "Add home den" again.
+SnakeDen does the rest: it writes the app `home-den` into the config repo, encrypts its key for that machine, installs it, and tells the machines about it. If something fails or the home den never answers, select "Add home den" again.
 
 All machines listen to the home den, except the one with the main den. To change that, use the switches on the card.
 
@@ -71,15 +71,16 @@ The main den sends these to the home den at each change:
 - The keys and the list of devices for notifications.
 - The names and public keys of the machines, your name, and the name of the config repo.
 
-If the home den was off, it gets them when it's back. Which notifications you have read isn't shared.
+If the home den was off, it gets them when it's back. A new password or session key is the exception: it closes the home den, because you may have changed it to lock somebody out. SnakeDen tells you, and "Add home den" on the page of its machine opens it again. Which notifications you have read isn't shared.
 
 With a home den, the login cookie is good for the name of the main den and for all names below it. The browser would send it to any site there. So don't give another app a name such as `photos.den.example.com`. SnakeDen doesn't add a home den while it knows of such an app.
 
 ## Security
 
 - **The machine at home.** Whoever controls the home den can change the machines that listen to it. With the keys for the login, they can also get into the main den. Choose a machine that you trust as much as the one with the main den.
-- **If it was stolen or somebody broke in.** Remove the home den. Then change `DEN_PASSWORD` and `DEN_SESSION_KEY` of the main den, which ends all logins and all keys for the command line. Choose a password that you haven't used before.
+- **If it was stolen or somebody broke in.** Remove the home den, or remove its machine from SnakeDen, which removes the home den too. Then change `DEN_PASSWORD` and `DEN_SESSION_KEY` of the main den, which ends all logins, all keys for the command line and the key of the home den. Do both, because the thief may know what checks a login. Choose a password that you haven't used before.
 - **The key in Git.** `HOME_DEN_KEY` is encrypted for that one machine, and the main den doesn't keep it. Adding the home den again makes a new key, and the old one is worth nothing from then on.
+- **An old backup of the main den.** It knows a home den again that you have removed since then. If you have changed the password or the session key in between, nobody trusts it. Otherwise remove it once more.
 - **What the machines refuse.** From a home den, a machine accepts no other den, no other access to the config repo, no update of SnakeDen's program and no request to leave.
 
 ## Remove it
@@ -87,6 +88,8 @@ With a home den, the login cookie is good for the name of the main den and for a
 Select "Remove home den" on the page of its machine. The machines stop listening to it first. Then its app goes away, and its folder in Git. Machines that are offline stop listening as soon as they reach the main den.
 
 If the machine is offline, its app stays there. The home den closes as soon as it hears from the main den that it was removed. Remove the app on its page when the machine is back.
+
+Its own page in Apps can't remove it, because the machines would go on listening to it.
 
 Delete the two DNS records yourself.
 
@@ -98,7 +101,8 @@ The code is in `src/features/home-den`. The machine's side is in [Machines](mach
 
 1. The main den makes a key pair. The machines get the public half. The main den keeps only the hash of a token that follows from the private half.
 2. The home den opens `GET /api/home-den/shared` at the main den with that token, and keeps what it gets in `shared.json`. It says every 20 seconds that it's there. The main den never connects to the home den.
-3. The home den says that the main den is down only if something else on the internet answers. Otherwise the line at home is the cause.
+3. The home den says that the main den is down only if something else on the internet answers and the main den doesn't, twice in a row. Otherwise the line at home is the cause.
+4. The main den notes the login under which it was added. Under another one, it trusts the home den no more, and neither do the machines.
 
 ### Rejected alternatives
 
