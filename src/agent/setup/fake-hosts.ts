@@ -2,6 +2,7 @@
 import { $ } from "bun";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isBeyondRights } from "../../drivers/github/fake-github.ts";
 
 /** What a token may do with every repository. */
 export type Rights = {
@@ -47,6 +48,9 @@ export function pretendGithub(options: {
     }
     const git = async (...command: string[]) =>
       (await $`git -C ${place(name)} ${command}`.quiet().nothrow()).text();
+    if (isBeyondRights(rest)) {
+      return refuse(403, "Resource not accessible by personal access token");
+    }
     if (rest === "/commits") {
       const ids = await git("log", "--format=%H", "-n", "20", "main");
       const all = ids.split("\n").filter(Boolean);

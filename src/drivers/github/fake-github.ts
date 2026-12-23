@@ -15,6 +15,15 @@ export const noGitConfig = {
   GIT_CONFIG_NOSYSTEM: "1",
 };
 
+/**
+ * What needs the permission Pull requests, Commit statuses, Actions or Checks. The token of the den has none
+ * of them.
+ */
+export const isBeyondRights = (path: string): boolean =>
+  /^\/(pulls|actions|statuses)(\/|$)|^\/commits\/[^/]+\/(status(es)?|check-(runs|suites)|pulls)$/.test(
+    path,
+  );
+
 export async function fakeGithub(
   repo: string,
   files: Record<string, string>,
@@ -246,6 +255,9 @@ export async function fakeGithub(
 
     if (path === "") {
       return Response.json({ full_name: repo });
+    }
+    if (isBeyondRights(path)) {
+      return refuse(403, "Resource not accessible by personal access token");
     }
     if (path.startsWith("/compare/")) return compare(path.slice(9));
     if (path.startsWith("/contents/")) {
