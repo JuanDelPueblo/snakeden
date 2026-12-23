@@ -1,0 +1,358 @@
+import { expect, test } from "bun:test";
+import type { ImageFacts } from "../../../core/drivers.ts";
+import { Problem } from "../../../core/drivers.ts";
+import { exposeOwn, type OwnFile, readEnv, readOwnFile } from "./own-file.ts";
+
+const digest = `sha256:${"a".repeat(64)}`;
+const about: Record<string, Partial<ImageFacts>> = {
+  "db:17": { volumes: ["/var/lib/db"], ports: ["5432/tcp"] },
+  "node:latest": { version: "24.1.0", ports: ["3000/tcp"], user: "1000" },
+};
+async function describe(image: string): Promise<ImageFacts> {
+  if (image.startsWith("private/")) {
+    throw new Problem("There's no such version of the image.", 422);
+  }
+  const { version, ...facts } = about[image] ?? {};
+  const name = version ? image.replace(/:.*/, `:${version}`) : image;
+  return {
+    ...{ image: `${name}@${digest}`, volumes: [], ports: [] },
+    ...(version && { version }),
+    ...facts,
+  };
+}
+
+const read = (text: string, env = "") =>
+  readOwnFile(text, { env, pools: ["tank"], describe });
+
+async function accept(text: string, env = ""): Promise<OwnFile> {
+  const found = await read(text, env);
+  if ("mistakes" in found) throw new Error(JSON.stringify(found.mistakes));
+  return found;
+}
+async function refuse(text: string, env = "") {
+  const found = await read(text, env);
+  if (!("mistakes" in found)) throw new Error(found.template.compose);
+  return found.mistakes;
+}
+
+const service = (lines: string, name = "app", image = "app:1.2.3") =>
+  `services:\n  ${name}:\n    image: ${image}\n    restart: always\n${lines
+    .split("\n")
+    .map((line) => (line ? `    ${line}\n` : ""))
+    .join("")}`;
+const whatOf = ({ changes }: OwnFile) => changes.map(({ what }) => what);
+
+test("a file that needs nothing stays as it is, with its comments", async () => {
+  const text = service('# A comment\nenvironment:\n  MODE: "0440"');
+  const found = await accept(text);
+  expect(found.template.compose).toBe(text);
+  expect(found.changes).toEqual([]);
+  expect(found.template).toMatchObject({ questions: [], secrets: [] });
+});
+
+test("volumes and folders next to the file go into the data of the app", async () => {
+  const { template, changes } = await accept(`${service(`volumes:
+  - data:/data # The library
+  - ./config:/config:ro
+  - /cache
+  - /mnt/tank/films:/films
+  - { type: volume, source: data, target: /again }`)}volumes:
+  data:
+`);
+  expect(template.compose).toBe(
+    service(`volumes:
+  - \${APP_DATA}/data:/data # The library
+  - \${APP_DATA}/config:/config:ro
+  - \${APP_DATA}/cache:/cache
+  - /mnt/tank/films:/films
+  - {type: bind, source: "\${APP_DATA}/data", target: /again}`),
+  );
+  expect(changes).toHaveLength(1);
+  expect(changes[0]!.what).toContain("data, config, cache");
+});
+
+test("a folder that only the person knows is asked for", async () => {
+  const { template } = await accept(
+    service(`volumes:
+  - /srv/films:/films
+  - ../shared:/shared
+  - \${MEDIA}/music:/music
+  - ~/pictures:/pictures
+  - /mnt/other/x:/x`),
+  );
+  expect(template.questions.map(({ label }) => label)).toEqual([
+    "Folder for /films",
+    "Folder for /shared",
+    "Folder for /music",
+    "Folder for /pictures",
+    "Folder for /x",
+  ]);
+  expect(template.questions[2]!.hint).toBe("The file says ${MEDIA}/music.");
+  expect(template.questions[4]!.default).toBe("/mnt/other/x");
+  expect(template.compose).toContain('"{{folder_1}}:/films"');
+});
+
+test("a file next to the Compose file gets a plain name in one folder", async () => {
+  const { template } = await accept(
+    service(`volumes:
+  - ./conf/app.conf:/etc/app.conf
+  - ../../../etc/app.conf:/etc/other.conf`),
+  );
+  expect(template.files).toEqual({
+    "files/app.conf": "file_1",
+    "files/2-app.conf": "file_2",
+  });
+  expect(template.compose).toContain("- ./files/app.conf:/etc/app.conf:ro");
+  expect(template.compose).toContain("- ./files/2-app.conf:/etc/other.conf:ro");
+});
+
+test("floating versions become the ones of today, and exact ones stay", async () => {
+  const found = await accept(`services:
+  app:
+    image: node:latest
+    restart: always
+  other:
+    image: private/tool:1.2.3
+    restart: always
+`);
+  expect(found.template.compose).toContain(`image: node:24.1.0@${digest}`);
+  expect(found.template.compose).toContain("image: private/tool:1.2.3\n");
+  expect(whatOf(found)).toEqual([
+    "Each image has the exact version of today: node 24.1.0.",
+  ]);
+  // An app with a user of its own has to own its folders.
+  expect(found.template.settings).toBe('owner = "1000:1000"\n');
+  expect(found.services[0]).toEqual({ name: "app", port: 3000 });
+
+  expect(await refuse(service("", "app", "private/tool"))).toEqual([
+    { field: "compose", text: "There's no such version of the image." },
+  ]);
+});
+
+test("a folder that only the image declares is kept too", async () => {
+  const { template, changes } = await accept(
+    service("volumes: [data:/var/lib/db/data]", "db", "db:17") +
+      "volumes: { data: }\n",
+  );
+  expect(template.compose).toContain("${APP_DATA}/db-db:/var/lib/db");
+  expect(changes.at(-1)!.what).toBe(
+    "/var/lib/db of db has a folder in the data of the app.",
+  );
+});
+
+test("passwords leave the file, wherever they are in it", async () => {
+  const { template } = await accept(
+    `${service(`environment:
+  - DB_PASSWORD=hunter2
+  - DATABASE_URL=postgres://app:hunter2@db/app
+  - OTHER_URL=redis://:s%40cret@cache
+  - PASSWORD_MIN_LENGTH=8
+  - TOKEN=`)}  db:
+    image: db:1.0
+    restart: always
+    environment: { POSTGRES_PASSWORD: hunter2, SECRET: "a: b #c" }
+`,
+  );
+  expect(template.secrets.map(({ name, value }) => [name, value])).toEqual([
+    ["DB_PASSWORD", "hunter2"],
+    ["SECRET", "a: b #c"],
+    ["OTHER_URL_PASSWORD", "s@cret"],
+  ]);
+  expect(template.compose).not.toContain("hunter2");
+  expect(template.compose).not.toContain("cret@");
+  expect(template.compose).toContain("postgres://app:${DB_PASSWORD}@db/app");
+  expect(template.compose).toContain('POSTGRES_PASSWORD: "${DB_PASSWORD}"');
+  expect(template.compose).toContain("PASSWORD_MIN_LENGTH=8");
+});
+
+test(".env fills in the values, and passwords in it are kept apart", async () => {
+  const { template } = await accept(
+    `services:
+  app:
+    image: app:\${VERSION}
+    restart: always
+    environment:
+      A: \${PLAIN}
+      B: \${EMPTY:-instead}
+      C: \${ADMIN_PASSWORD}
+      D: \${NOT_THERE-$PLAIN}
+      E: $$NOT_A_VARIABLE
+      F: \${TZ}
+      G: \${SET:+yes}
+`,
+    `# A comment
+VERSION=1.2.3
+PLAIN="cost: $$5 # no comment" # comment
+EMPTY=
+SET=1
+export ADMIN_PASSWORD='it''s'
+ADMIN_PASSWORD=hunter2
+`,
+  );
+  expect(template.compose).toContain("image: app:1.2.3");
+  expect(template.compose).toContain("B: instead");
+  expect(template.compose).toContain("C: ${ADMIN_PASSWORD}");
+  expect(template.compose).toContain("E: $$NOT_A_VARIABLE");
+  expect(template.compose).toContain("F: ${TZ}");
+  expect(template.compose).toContain('G: "yes"');
+  expect(template.secrets).toEqual([
+    { name: "ADMIN_PASSWORD", length: 32, value: "hunter2" },
+  ]);
+  expect(template.questions).toEqual([]);
+});
+
+test("values that nobody has given are asked for", async () => {
+  const { template } = await accept(
+    service(`environment:
+  URL: https://\${SITE}/
+  admin_token: \${admin_token:?needed}`),
+  );
+  expect(template.questions).toMatchObject([
+    { id: "SITE", kind: "text" },
+    { id: "admin_token", kind: "password" },
+  ]);
+  expect(template.compose).toContain("URL: https://{{SITE}}/");
+  expect(template.compose).toContain("admin_token: ${ADMIN_TOKEN}");
+
+  const [mistake] = await refuse(service("", "app", "app:${VERSION}"));
+  expect(mistake!.text).toContain("Write the version into the file.");
+});
+
+test("env_file needs what is in it", async () => {
+  const text = service("env_file: .env\nenvironment: { A: own }");
+  expect(await refuse(text)).toMatchObject([{ field: "env" }]);
+  const { template } = await accept(text, "A=1\nB=2\nDB_PASS=hunter2");
+  expect(template.compose).toBe(
+    service('environment: {A: own, B: "2", DB_PASS: "${DB_PASS}"}'),
+  );
+});
+
+test("the labels for Traefik become an address", async () => {
+  const found = await accept(
+    service(`labels:
+  - traefik.enable=true
+  - "traefik.http.routers.app.rule=Host(\`Notes.example.com\`)"
+  - traefik.http.services.app.loadbalancer.server.port=8080
+  - traefik.http.routers.app.middlewares=login@docker
+  - other=1`),
+  );
+  expect(found.address).toBe("notes.example.com");
+  expect(found.services).toEqual([{ name: "app", port: 8080 }]);
+  expect(found.template.compose).toBe(service("labels:\n  - other=1"));
+  expect(found.changes[0]!.why).toContain(
+    "traefik.http.routers.app.middlewares isn't in it",
+  );
+});
+
+test("the clock and the networks are those of the machine", async () => {
+  const { template } = await accept(`${service(`volumes:
+  - /etc/localtime:/etc/localtime:ro
+networks: [web, inner]`)}networks:
+  web: { external: true }
+  inner:
+`);
+  expect(template.compose).toBe(`${service(`networks: [inner]
+environment:
+  TZ: \${TZ}`)}networks:
+  inner:
+`);
+});
+
+test("what starts only once doesn't start again", async () => {
+  const { template } = await accept(`services:
+  app:
+    image: app:1.0
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  migrate:
+    image: app:1.0
+`);
+  expect(template.compose.match(/restart/g)).toHaveLength(1);
+});
+
+test("parts that are shared with anchors are written out", async () => {
+  const { template } = await accept(`x-common: &common
+  restart: always
+  volumes: ["data:/data"]
+services:
+  app: { <<: *common, image: "app:1.0" }
+  worker: { <<: *common, image: "app:1.0", volumes: ["work:/work"] }
+volumes: { data: , work: }
+`);
+  expect(template.compose).not.toContain("&common");
+  expect(template.compose).toContain("${APP_DATA}/data:/data");
+  expect(template.compose).toContain("${APP_DATA}/work:/work");
+});
+
+test("what can't work here says so", async () => {
+  const cases: [string, RegExp][] = [
+    ["", /^Paste a Compose file/],
+    ["services:\n  app:\n   - x", /needs an image/],
+    [
+      "services:\n  app:\n    build: .\n    image: x:1.0\n",
+      /has to be built first/,
+    ],
+    [
+      `${service("volumes: [nas:/nas]")}volumes: { nas: { driver_opts: { type: nfs, device: ":/x" } } }\n`,
+      /somewhere else in the network/,
+    ],
+    [
+      `${service("secrets: [key]")}secrets: { key: { file: ./key.txt } }\n`,
+      /is a file that isn't here/,
+    ],
+  ];
+  for (const [text, reason] of cases) {
+    const mistakes = await refuse(text);
+    expect(mistakes.map(({ text: one }) => one).join()).toMatch(reason);
+  }
+  expect(await refuse("services:\n  a:\n    imag: x")).toMatchObject([
+    { line: 2 },
+    { line: 3 },
+  ]);
+});
+
+test("the service that people open joins Traefik and closes its port", () => {
+  const { compose, changes } = exposeOwn(
+    service('ports: ["8080:80", "53:53/udp"]\nnetworks: [inner]') +
+      "networks:\n  inner:\n",
+    { name: "Notes $1", opens: { service: "app", port: 80 } },
+  );
+  expect(compose).toBe(
+    `${service(`ports: ["53:53/udp"]
+networks:
+  - inner
+  - proxy
+labels:
+  homepage.name: Notes $$1
+  homepage.icon: notes-1.png`)}networks:
+  inner:
+  proxy:
+    external: true
+`,
+  );
+  expect(changes[0]!.what).toBe("The machine doesn't open port 8080.");
+});
+
+test("an app in the network of the machine has no address", () => {
+  const { compose, isInHostNetwork } = exposeOwn(
+    service("network_mode: host"),
+    { name: "Radio", opens: { service: "app", port: 80 } },
+  );
+  expect(isInHostNetwork).toBeTrue();
+  expect(compose).not.toContain("proxy");
+});
+
+test("a .env is read as Compose reads it", () => {
+  const values = readEnv(`A=1
+B = two words # comment
+C="quoted # not a comment"
+D='$A literally'
+E=\${A}2
+export F=x
+# G=1
+H=
+`);
+  expect(Object.fromEntries(values)).toEqual({
+    ...{ A: "1", B: "two words", C: "quoted # not a comment" },
+    ...{ D: "$A literally", E: "12", F: "x", H: "" },
+  });
+});

@@ -654,13 +654,17 @@ class Reading {
     for (const key of outside) networks.delete(key);
     if (networks.items.length === 0) this.root.delete("networks");
     for (const { service } of this.services) {
-      if (!isFilled(service.get("networks", true))) continue;
-      const own = networksOf(service);
-      own.items = own.items.filter(
-        ({ key }) => !outside.includes(textOf(key) ?? ""),
-      );
-      if (own.items.length > 0) service.set("networks", own);
-      else service.delete("networks");
+      const own = service.get("networks", true) as unknown;
+      if (isSeq(own)) {
+        own.items = own.items.filter(
+          (one) => !outside.includes(textOf(one) ?? ""),
+        );
+      } else if (isMap(own)) {
+        own.items = own.items.filter(
+          ({ key }) => !outside.includes(textOf(key) ?? ""),
+        );
+      }
+      if (own !== undefined && !isFilled(own)) service.delete("networks");
     }
     this.change(
       `The app isn't in the network ${outside.join(", ")}.`,

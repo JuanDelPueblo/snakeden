@@ -220,7 +220,10 @@ test("a den that restarts goes on with an install", async () => {
   await system.startDen();
   goOn();
   expect(await system.endOf(id)).toMatchObject({ status: "succeeded" });
-  expect(system.app("later")(await system.read())?.state).toBe("running");
+  await system.until(
+    (state) => system.app("later")(state)?.state === "running",
+    "the app",
+  );
 }, 30_000);
 
 test("a den that restarts takes a failed install back", async () => {
@@ -267,7 +270,10 @@ test("a den that restarts right after the commit goes on too", async () => {
   system.github.intercept(() => undefined);
   await system.startDen();
   expect(await system.endOf(id)).toMatchObject({ status: "succeeded" });
-  expect(system.app("early")(await system.read())?.state).toBe("running");
+  await system.until(
+    (state) => system.app("early")(state)?.state === "running",
+    "the app",
+  );
 }, 30_000);
 
 test("removing an app takes it out of Git and keeps its data", async () => {

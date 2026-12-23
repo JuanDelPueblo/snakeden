@@ -433,9 +433,12 @@ function problemsWith(
   const found = checkRepo(after, options).filter(
     (one) => one.level === "error" && !before.has(keyOf(one)),
   );
-  return [...new Set(found.map(({ text }) => text))].map((text) => ({
-    ...{ field: "app", text },
-  }));
+  const texts = found.map(({ file, text }) => {
+    const [, other = id] = file.split("/");
+    // When two apps want the same, the checks blame the one that comes later in the alphabet.
+    return text.replace(`The app ${id} `, `The app ${other} `);
+  });
+  return [...new Set(texts)].map((text) => ({ field: "app", text }));
 }
 
 /** Checks the finished files once more, now with the encrypted secrets. */
