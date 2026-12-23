@@ -209,6 +209,8 @@ function refuseImage(
   const { pathname } = new URL(request.url);
   const [kind, value] = request.headers.get("authorization")?.split(" ") ?? [];
   if (pathname === "/token") {
+    // Docker first asks in a newer way, which GitHub doesn't know, and then in this one.
+    if (request.method === "POST") return new Response(null, { status: 405 });
     const login = Buffer.from(`${images.user}:${images.password}`);
     if (!value) return Response.json({ token: "everybody" });
     return value === login.toString("base64")
