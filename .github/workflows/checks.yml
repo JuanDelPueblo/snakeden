@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, backups-hang]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -100,10 +100,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        round: [1, 2, 3, 4, 5, 6]
-        part: [disks]
-        tests: [real-targets.test.ts real-oddities.test.ts]
-        only: [a disk|full target|one at a time|very first moment|while a long|a small target]
+        include:
+          - part: life
+            tests: real.test.ts docker.test.ts
+          - part: disks
+            tests: real-targets.test.ts real-oddities.test.ts
+            only: a disk|full target|one at a time|very first moment|while a long|a small target
+          - part: other targets
+            tests: real-targets.test.ts
+            only: ^(?!.*(a disk|full target|one at a time|very first moment|while a long))
+          - part: odd things
+            tests: real-oddities.test.ts
+            only: ^odd things
+          - part: kills between programs
+            tests: real-interruption.test.ts
+            only: before a program starts|of a restore
+          - part: kills in programs
+            tests: real-interruption.test.ts
+            only: while a program works
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,15 +142,6 @@ jobs:
           get "$RCLONE" /usr/local/bin/rclone
           get "$RESTIC" /usr/bin/restic
           get "$SOPS" /usr/local/bin/sops
-      - name: Look how long a repository is half made
-        run: |
-          sudo apt-get install --yes strace
-          truncate --size 400M /tmp/disk && mkfs.ext4 -q /tmp/disk && mkdir /tmp/place && sudo mount /tmp/disk /tmp/place
-          for i in $(seq 8); do
-            sudo RESTIC_PASSWORD=a strace -f -ttt -e trace=renameat,execve,exit_group -o /tmp/st restic -r /tmp/place/$i init > /dev/null 2>&1
-            sudo awk '/execve/ && !a {a=$2} /keys/ {k=$2} /config/ {c=$2} END {printf "total %.0f ms, half made for %.1f ms\n", (c-a)*1000, (c-k)*1000}' /tmp/st
-          done
-          sudo umount /tmp/place
       - name: Back up, break things and restore
         env:
           TESTS: ${{ matrix.tests }}
