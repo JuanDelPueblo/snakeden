@@ -375,7 +375,9 @@ function homeSystem(): SampleSystem {
       id: `home-${disk.name}`,
       condition: disk.condition === "failed" ? "failing" : "healthy",
       problem:
-        disk.condition === "failed" ? "It doesn't answer anymore." : undefined,
+        disk.condition === "failed"
+          ? "The disk doesn't answer anymore."
+          : undefined,
       hoursOn: 21_400,
       canTest: disk.condition === "healthy",
     })),

@@ -135,7 +135,8 @@ export function agentDriver(
           tell({
             connection: {
               state: "failed",
-              problem: `SnakeDen's program on ${name} doesn't answer. If it stays that way, restart the machine by hand.`,
+              problem: `${name} doesn't answer.`,
+              advice: "Restart the machine.",
             },
             machines: [{ ...last, online: false, offlineSince: heardAt }],
           });

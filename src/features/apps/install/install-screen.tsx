@@ -72,7 +72,7 @@ export default function InstallScreen() {
       <Waiting>
         <Card>
           <EmptyState
-            title="There's no machine for apps yet"
+            title="No machine for apps yet"
             action={
               <Link href={addMachinePath} className={buttonVariants()}>
                 Add machine
@@ -427,16 +427,7 @@ function InstallPage({
                 </div>
               )}
               {site && !site.problem && (
-                <div className="flex flex-wrap justify-end gap-2">
-                  {own && (
-                    <Button
-                      variant="outline"
-                      onClick={changeFile}
-                      className="max-sm:grow"
-                    >
-                      Change file
-                    </Button>
-                  )}
+                <div className="flex flex-wrap gap-2">
                   <Button
                     ref={mainButton}
                     type="submit"
@@ -449,6 +440,15 @@ function InstallPage({
                     {isPending && <Spinner />}
                     {isPasting ? "Read file" : "Review install"}
                   </Button>
+                  {own && (
+                    <Button
+                      variant="outline"
+                      onClick={changeFile}
+                      className="max-sm:grow"
+                    >
+                      Change file
+                    </Button>
+                  )}
                 </div>
               )}
             </fieldset>
@@ -533,7 +533,7 @@ function Questions({
           />
           {own && (
             <SelectField
-              label="What people open"
+              label="Service that people open"
               value={fields.service}
               onChange={(service) => onChange({ service, port: undefined })}
               options={[
@@ -577,7 +577,7 @@ function Questions({
         </div>
       </SectionCard>
       {questions.length > 0 && (
-        <SectionCard title={own ? "What the file leaves open" : "Settings"}>
+        <SectionCard title={own ? "Open questions" : "Settings"}>
           <div className="flex flex-col gap-4">
             {questions.map((question) => {
               const { id, orFolder } = question;
@@ -586,7 +586,7 @@ function Questions({
                 <Fragment key={id}>
                   {orFolder && (
                     <SelectField
-                      label={`What ${orFolder} is`}
+                      label={`Type of ${orFolder}`}
                       hint="The Compose file doesn't say it."
                       value={fields.answers[isWhat]!}
                       onChange={(value) => onAnswer(isWhat, value)}
@@ -682,30 +682,34 @@ function Progress({
         <FirstStepNote step={firstStep} />
       )}
       {status !== "running" && (
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap gap-2">
           {status === "succeeded" ? (
             <>
-              <Link
-                href={appPath(target.id)}
-                className={buttonVariants({ variant: "outline" })}
-              >
-                Show app
-              </Link>
               {link && (
                 <a
                   href={link.url}
                   target="_blank"
                   rel="noreferrer"
-                  className={buttonVariants()}
+                  className={buttonVariants({ className: "max-sm:grow" })}
                 >
                   Open app
                   <ArrowUpRightIcon aria-hidden />
                   <span className="sr-only"> (opens in a new tab)</span>
                 </a>
               )}
+              <Link
+                href={appPath(target.id)}
+                className={buttonVariants({
+                  ...{ variant: "outline", className: "max-sm:grow" },
+                })}
+              >
+                Show app
+              </Link>
             </>
           ) : (
-            <Button onClick={onBack}>Change answers</Button>
+            <Button onClick={onBack} className="max-sm:grow">
+              Change answers
+            </Button>
           )}
         </div>
       )}

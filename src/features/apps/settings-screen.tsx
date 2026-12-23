@@ -549,7 +549,7 @@ function OtherFiles({
                 )}
                 {git.others.length > 0 ? (
                   <p className="text-muted-foreground">
-                    It can't be changed here.
+                    No changes possible here.
                   </p>
                 ) : (
                   <WholeFile
@@ -569,7 +569,7 @@ function OtherFiles({
 }
 
 const about: Record<string, string> = {
-  "app.toml": "What SnakeDen has to know about the app",
+  "app.toml": "Settings for SnakeDen",
   "traefik.yaml": "Its web addresses",
 };
 

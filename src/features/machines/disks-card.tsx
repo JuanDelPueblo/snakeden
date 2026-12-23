@@ -39,14 +39,25 @@ export function DisksCard({
   seen: ReactNode;
 }) {
   const alerts = useDen("alerts") ?? [];
+  const pools = useDen("pools") ?? [];
+  const poolWithout = ({ name }: SystemDisk) =>
+    pools.find(
+      ({ machineId, disks }) =>
+        machineId === machine.id &&
+        disks.some((one) => one.name === name && one.condition === "failed"),
+    )?.name;
+  const isBad = (disk: SystemDisk) =>
+    disk.condition === "failing" || poolWithout(disk) !== undefined;
   const { outdated } = useMachineChange(machine);
   /** It says that a disk is too hot. Nobody knows how hot one is in a machine that is silent. */
-  const heatOf = ({ id, condition }: SystemDisk) =>
-    condition === "failing" || outdated
+  const heatOf = (disk: SystemDisk) =>
+    isBad(disk) || outdated
       ? undefined
-      : alerts.find((one) => one.machineId === machine.id && one.diskId === id);
+      : alerts.find(
+          (one) => one.machineId === machine.id && one.diskId === disk.id,
+        );
   const urgency = (disk: SystemDisk) =>
-    disk.condition === "failing" ? 2 : heatOf(disk) ? 1 : 0;
+    isBad(disk) ? 2 : heatOf(disk) ? 1 : 0;
   // The ones that need a hand must not hide behind "Show all".
   const sorted = disks.toSorted((a, b) => urgency(b) - urgency(a));
   return (
@@ -63,6 +74,7 @@ export function DisksCard({
                 machine={machine}
                 disk={disk}
                 heat={heatOf(disk)}
+                lostBy={poolWithout(disk)}
               />
             ))}
           </List>
@@ -76,16 +88,19 @@ function DiskRow({
   machine,
   disk,
   heat,
+  lostBy,
 }: {
   machine: Machine;
   disk: SystemDisk;
   heat?: Alert;
+  /** The pool that has stopped using it. */
+  lostBy?: string;
 }) {
   const { name, model, sizeBytes, kind, condition, problem } = disk;
   const { temperatureC, hoursOn, serial, selfTest } = disk;
-  const isFailing = condition === "failing";
+  const isBad = condition === "failing" || lostBy !== undefined;
   const progress = selfTest?.progress;
-  const level = isFailing ? "critical" : heat?.level;
+  const level = isBad ? "critical" : heat?.level;
   // The number stays with its unit.
   const size = sizeBytes > 0 && formatBytes(sizeBytes).replace(" ", "\u00a0");
   const facts = [model, kinds[kind], size];
@@ -113,7 +128,7 @@ function DiskRow({
                 level === "critical" ? "text-destructive" : "text-warning",
               )}
             >
-              {isFailing ? "Failing" : "Too hot"}
+              {lostBy ? "Failed" : isBad ? "Failing" : "Too hot"}
             </span>
           )}
           {temperatureC !== undefined && <span>{temperatureC} °C</span>}
@@ -121,11 +136,17 @@ function DiskRow({
       }
     >
       <div className="flex flex-col gap-4 pt-1 pr-4 pb-4 pl-12">
-        {problem && <ProblemNote level="critical">{problem}</ProblemNote>}
+        {isBad && (
+          <ProblemNote level="critical">
+            {[problem, lostBy && `Pool ${lostBy} has stopped using it.`]
+              .filter(Boolean)
+              .join(" ")}
+          </ProblemNote>
+        )}
         {heat && <ProblemNote level={heat.level}>{heat.text}</ProblemNote>}
         <Facts>
           {/* The row says that already. */}
-          {!isFailing && <Fact name="Condition">{conditions[condition]}</Fact>}
+          {!isBad && <Fact name="Condition">{conditions[condition]}</Fact>}
           {hoursOn !== undefined && (
             <Fact name="Running time">{formatHoursOn(hoursOn)}</Fact>
           )}

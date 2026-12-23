@@ -177,7 +177,7 @@ test("a protected branch and a token without the right are named as the reason",
       : undefined,
   );
   await expect(save({ [films]: after })).rejects.toThrow(
-    "It needs Contents (read and write)",
+    "Give it Contents (read and write)",
   );
   expect(await github.file(films)).toBe(before);
   expect(await until(() => true)).toEqual([]);
@@ -429,7 +429,7 @@ test("when only one of two files got through, it says which", async () => {
   await expect(
     save({ [films]: after, [more]: "a: 2\n" }, { app: "app:2" }),
   ).rejects.toThrow(
-    `Git has the new ${films}, but not ${more}. GitHub refused this.`,
+    `Git has the new ${films}, but not ${more}. GitHub refused this: No`,
   );
   const [update] = await until((all) => all.length === 1);
   expect(update!.files).toEqual([nameOf(films)]);
