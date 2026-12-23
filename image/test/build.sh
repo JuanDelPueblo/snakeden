@@ -27,7 +27,10 @@ echo "- $version: built in $((SECONDS - start)) seconds" >> "$summary"
 # the packages that change together in one layer, so that a machine downloads only
 # what is different. What isn't from a package gets a layer by its name.
 start=$SECONDS
-created="$(date --utc +%Y-%m-%dT%H:%M:%SZ)"
+# Both versions are built at the same time, and a machine never goes to one that is
+# older than its own. So the first says that it is from the day before.
+[ "$version" = first ] && age="1 day ago" || age=now
+created="$(date --utc --date "$age" +%Y-%m-%dT%H:%M:%SZ)"
 labels=(--label "org.opencontainers.image.created=$created")
 for label in org.opencontainers.image.{title,description,source,version}; do
   labels+=(--label "$label=$(sudo podman inspect --format "{{index .Config.Labels \"$label\"}}" localhost/built)")
