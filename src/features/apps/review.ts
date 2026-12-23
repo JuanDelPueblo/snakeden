@@ -1,5 +1,13 @@
 import { findExposed, findMistakes, type Mistake } from "./compose-check.ts";
-import { type Draft, leftFolders, rowProblems, textOf } from "./draft.ts";
+import {
+  type Draft,
+  isChanged,
+  leftFolders,
+  rowProblems,
+  textOf,
+} from "./draft.ts";
+
+import { isCompose } from "./settings-files.ts";
 
 /** What a person sees before anything is saved. */
 export type Review = {
@@ -15,7 +23,9 @@ export type Review = {
   left: string[];
 };
 
-export function reviewOf(drafts: Draft[]): Review {
+export function reviewOf(all: Draft[]): Review {
+  const drafts = all.filter(({ git }) => isCompose(git));
+  const others = all.filter(({ git }) => !isCompose(git));
   const missing = drafts.flatMap((draft) => [...rowProblems(draft).values()]);
   const texts = drafts.map((draft) => {
     const text = textOf(draft);
@@ -34,9 +44,16 @@ export function reviewOf(drafts: Draft[]): Review {
   const before = texts.map(({ file, before }) => ({ file, text: before }));
   const after = texts.map(({ file, after }) => ({ file, text: after }));
   const changed = texts.filter((one) => one.before !== one.after);
+  const changedOthers = others.flatMap((draft) => {
+    const { path, text: before } = draft.git;
+    const text = textOf(draft);
+    return isChanged(draft) && text !== undefined
+      ? [{ path, before, after: text }]
+      : [];
+  });
   return {
-    isSingle: drafts.length === 1,
-    changed,
+    isSingle: drafts.length === 1 && changedOthers.length === 0,
+    changed: [...changed, ...changedOthers],
     missing,
     mistakes: missing.length > 0 ? [] : findMistakes(after, before),
     exposed: findExposed(after, before),

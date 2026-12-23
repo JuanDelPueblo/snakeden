@@ -41,6 +41,7 @@ import {
 } from "@/web/problems.ts";
 import { thrownOut } from "./changes.ts";
 import { DisksCard } from "./disks-card.tsx";
+import { KeyNote } from "./key-note.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
 import { SystemCard } from "./system-card.tsx";
@@ -68,8 +69,9 @@ export default function MachineScreen() {
     isGone && (removal?.status === "succeeded" || thrownOut.has(id));
   useEffect(() => {
     if (!wasRemoved) return;
-    thrownOut.delete(id);
     leaveTo("/machines");
+    // Leaving takes a moment, and until then the machine counts as removed and not as unknown.
+    return () => void thrownOut.delete(id);
   }, [wasRemoved, id]);
   if (isGone && !wasRemoved && removal?.status !== "running") {
     return (
@@ -111,6 +113,7 @@ export default function MachineScreen() {
               {one.text}
             </ProblemNote>
           ))}
+          {!isOffline && <KeyNote machine={machine} />}
           {machine.canSetUpAgain && (
             <Card>
               <List>

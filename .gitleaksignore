@@ -1,2 +1,4 @@
 # An invented key in a test.
 7142015abd4ddc3f566485702b361484ef3dfa4f:src/drivers/truenas/index.test.ts:generic-api-key:524
+# The public half of an invented key in a test.
+cf334a329ee183955374ba79ea69601b0454d928:src/agent/age-key.test.ts:generic-api-key:26

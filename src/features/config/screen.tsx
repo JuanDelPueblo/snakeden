@@ -193,7 +193,7 @@ function Source({ source }: { source: ConfigSource }) {
 }
 
 function Change({
-  change: { kind, title, diff },
+  change: { kind, title, diff, problem },
   startsOpen,
 }: {
   change: ConfigChange;
@@ -208,6 +208,9 @@ function Change({
   const detail = (
     <span className={cn(removes && "font-medium text-destructive")}>
       {fate}
+      {problem && (
+        <span className="block font-medium text-warning">{problem}</span>
+      )}
     </span>
   );
   const look = cn(removes && "bg-destructive-surface/60");
@@ -295,12 +298,16 @@ function Agreement({ changes }: { changes: ConfigChange[] }) {
           )
         );
       })}
-      {/* Applying only records the settings. An app gets them when it is started from its files again. */}
-      {changes.some(({ kind }) => kind === "change") && (
-        <p className="text-muted-foreground">
-          Running apps get changed settings with their next update.
-        </p>
-      )}
+      <p className="text-muted-foreground">
+        {[
+          changes.some(({ kind }) => kind === "change") &&
+            "Apps that change restart.",
+          changes.some(({ kind }) => kind === "remove") &&
+            "The data of removed apps stays on the machine.",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      </p>
     </div>
   );
 }

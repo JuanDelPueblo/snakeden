@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isData } from "../../config/data.ts";
@@ -68,6 +68,22 @@ export class Registries {
     // First what is ours, so that nothing is left behind when only one of the two gets written.
     writeSafely(record, JSON.stringify(keys));
     writeSafely(path, JSON.stringify({ ...config, auths }, null, 2));
+  }
+
+  /** Forgets the passwords that came from machine.toml, when the machine leaves its den. */
+  static signOut({ layout, home }: Omit<RegistriesOptions, "secrets">): void {
+    const record = join(layout.root, "registries.json");
+    if (!existsSync(record)) return;
+    const path = join(home, ".docker", "config.json");
+    const config = readConfig(path);
+    const auths = isData(config.auths) ? { ...config.auths } : {};
+    for (const key of JSON.parse(readFileSync(record, "utf8")) as string[]) {
+      delete auths[key];
+    }
+    if (existsSync(path)) {
+      writeSafely(path, JSON.stringify({ ...config, auths }, null, 2));
+    }
+    rmSync(record);
   }
 
   private async decrypt(

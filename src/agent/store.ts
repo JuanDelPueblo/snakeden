@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { type Job, parseRequest, type Request } from "./protocol.ts";
 import { hashOf, isKeyPair, type KeyPair, newKeyPair } from "./seal.ts";
 import {
+  date,
   flag,
   list,
   object,
@@ -116,7 +117,10 @@ export class Store {
     return keys;
   }
 
-  /** Deletes the keys and the jobs, and the folder when nobody else has something in it. */
+  /**
+   * Deletes the keys and the jobs, and the folder when nobody else has something in it. The key for the
+   * secrets in Git stays, because a machine without it can't open them when it joins again.
+   */
   forget(): void {
     const looks = join(this.folder, "updates.json");
     const { statePath, copyPath, pendingPath } = this;
@@ -140,10 +144,15 @@ const parseStoredJob = object({
   request: parseRequest as Shape<Request>,
   status: oneOf("running", "succeeded", "failed"),
   step: optional(text(100)),
-  problem: optional(text(500)),
+  problem: optional(text(1500)),
+  note: optional(text(500)),
+  /** Missing in one from an older version. */
+  startedAt: optional(date),
 });
 type StoredJob = ReturnType<typeof parseStoredJob>;
-type JobChange = Partial<Pick<StoredJob, "begun" | "status" | "problem">> & {
+type JobChange = Partial<
+  Pick<StoredJob, "begun" | "status" | "problem" | "note">
+> & {
   step?: string;
 };
 
@@ -163,7 +172,8 @@ export class JobStore {
     if (existsSync(this.path(id))) return false;
     const all = this.all();
     const number = Math.max(0, ...all.map(({ job }) => job.number)) + 1;
-    this.write(id, { number, begun, request, status: "running" });
+    const startedAt = new Date().toISOString();
+    this.write(id, { number, begun, request, status: "running", startedAt });
     const done = all.filter(({ job }) => job.status !== "running");
     const tooMany = all.length + 1 - keptJobs;
     for (const old of done.slice(0, Math.max(0, tooMany))) {
@@ -174,6 +184,10 @@ export class JobStore {
 
   request(id: string): Request | undefined {
     return this.stored(id)?.request;
+  }
+
+  startedAt(id: string): string | undefined {
+    return this.stored(id)?.startedAt;
   }
 
   /** The job with this id. One whose file is damaged has failed. */
@@ -199,12 +213,13 @@ export class JobStore {
   change(id: string, change: JobChange): Job {
     const stored = this.stored(id);
     if (!stored) throw new Error(`There is no job ${id}.`);
-    const { step, problem, ...rest } = { ...stored, ...change };
+    const { step, problem, note, ...rest } = { ...stored, ...change };
     const next: StoredJob = {
       ...rest,
       // What a tool said can be longer than the den accepts.
       ...(step && { step: shorten(step, 100) }),
-      ...(problem && { problem: shorten(problem, 500) }),
+      ...(problem && { problem: shorten(problem, 1500) }),
+      ...(note && { note: shorten(note, 500) }),
     };
     this.write(id, next);
     return toJob(id, next);
@@ -245,13 +260,19 @@ export class JobStore {
   }
 }
 
-function toJob(id: string, { request, status, step, problem }: StoredJob): Job {
+function toJob(
+  id: string,
+  { request, status, step, problem, note }: StoredJob,
+): Job {
   return {
     id,
     kind: request.kind,
     status,
     ...(step && { step }),
     ...(problem && { problem }),
+    ...(note && { note }),
+    ...("app" in request && { app: request.app }),
+    ...(request.kind === "run-job" && { job: request.job }),
   };
 }
 

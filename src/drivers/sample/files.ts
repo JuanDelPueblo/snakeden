@@ -1,3 +1,4 @@
+import { contentId } from "../../core/content-id.ts";
 import { gitFile } from "../../core/drivers.ts";
 import type { App } from "../../core/types.ts";
 
@@ -7,18 +8,70 @@ export const fileOf = (appId: string) => fileNamed(appId, "compose.yaml");
 const fileNamed = (appId: string, name: string) =>
   gitFile("example/homelab", "main", `${appId}/${name}`);
 
-/** The Compose files of an app, by their name in Git. Some are written by hand to show more. */
-export function composeFilesOf(app: App): [file: string, text: string][] {
-  const written = byHand[app.name];
-  if (written) return [[fileOf(app.id), written]];
-  if (app.name !== "Grafana") {
-    return [[fileOf(app.id), compose(app, app.services)]];
-  }
-  const [main, ...others] = app.services;
+/** Where Git has the secrets of an app. */
+export const secretsOf = (appId: string) => fileNamed(appId, "secrets.env");
+
+/** The files of an app, by their name in Git. Some are written by hand to show more. */
+export function filesOf(app: App): [file: string, text: string][] {
+  const text = byHand[app.name] ?? compose(app, app.services);
+  const secrets = [...text.matchAll(/\$\{(\w+)\}/g)].map(([, name]) => name!);
+  const [link] = app.links;
   return [
-    [fileOf(app.id), compose(app, [main!])],
-    [fileNamed(app.id, "metrics.yaml"), compose(app, others)],
+    [fileOf(app.id), text],
+    [
+      fileNamed(app.id, "app.toml"),
+      `name = "${app.name}"\nupdates = "${app.updatesItself ? "auto" : "ask"}"\n`,
+    ],
+    ...(link
+      ? [
+          [fileNamed(app.id, "traefik.yaml"), traefik(app, link.url)] as [
+            string,
+            string,
+          ],
+        ]
+      : []),
+    ...(secrets.length > 0
+      ? [
+          [
+            secretsOf(app.id),
+            seal(Object.fromEntries(secrets.map((name) => [name, "x"]))),
+          ] as [string, string],
+        ]
+      : []),
   ];
+}
+
+function traefik(app: App, url: string): string {
+  const name = app.id.split("/")[1];
+  return `http:
+  routers:
+    ${name}:
+      rule: Host(\`${new URL(url).host}\`)
+      service: ${name}
+  services:
+    ${name}:
+      loadBalancer:
+        servers:
+          - url: http://${name}
+`;
+}
+
+/** Looks like a file from SOPS. Nothing here has ever been a secret. */
+export function seal(values: Record<string, string>, before = ""): string {
+  const known = [...before.matchAll(/^(?!sops_)(\w+)=(.*)$/gm)].map(
+    ([, name, value]) => [name!, value!] as const,
+  );
+  const encrypt = (text: string) =>
+    `ENC[AES256_GCM,data:${Buffer.from(contentId(text)).toString("base64").slice(0, 16)},type:str]`;
+  const all = new Map([
+    ...known,
+    ...Object.entries(values).map(
+      ([name, value]) =>
+        [name, encrypt(`${name} ${value} ${Math.random()}`)] as const,
+    ),
+  ]);
+  const lines = [...all].map((one) => one.join("="));
+  return `${lines.join("\n")}\nsops_mac=${encrypt(lines.join())}\nsops_version=3.13.3\n`;
 }
 
 function compose(app: App, services: App["services"]): string {

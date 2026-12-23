@@ -19,11 +19,20 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
 
   const all = [...homelab.files.values()];
   function readFile(file: string) {
-    const text = all.find((files) => files.has(file))?.get(file) ?? "";
+    const text = all.find((files) => files.has(file))?.get(file);
+    if (text === undefined) return { file, version: "", text: "" };
     return { file, version: contentId(text), text };
   }
+  /** A new file belongs to the app whose folder it is in. */
   const write = (file: string, text: string) =>
-    all.find((files) => files.has(file))?.set(file, text);
+    (
+      all.find((files) => files.has(file)) ??
+      all.find((files) =>
+        [...files.keys()].some((one) =>
+          file.startsWith(one.slice(0, one.lastIndexOf("/") + 1)),
+        ),
+      )
+    )?.set(file, text);
   let tries = 0;
 
   return {
@@ -69,11 +78,29 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       reportUpdates();
     },
 
+    async takeBackUpdate(id) {
+      const proposal = find(id);
+      if (!proposal) return;
+      await wait(500);
+      const { accepted: _, ...update } = proposal.update;
+      proposal.update = { ...update, failedBefore: true };
+      reportUpdates();
+    },
+
     updateNotes: (id) => find(id)?.notes,
 
     async readFiles(files) {
       await wait(300);
       return files.map(readFile);
+    },
+
+    async changeFile(_, change) {
+      await wait(500);
+      const text = change("");
+      for (const machine of homelab.machines) {
+        const { publicKey } = machine.missingKey ?? {};
+        if (publicKey && text.includes(publicKey)) delete machine.missingKey;
+      }
     },
 
     async saveSettings({ files, images, replaces }, progress) {

@@ -2,6 +2,7 @@
 # Adds this machine to SnakeDen. "Add machine" in SnakeDen shows the command that runs this.
 #
 #   sh -s -- <address> <key>      join
+#   sh -s -- <address> <key> --key  the same, and ask for the key for secrets from before
 #   sh -s -- <address> --update   replace the program that is already here
 #
 # It puts one program into /var/lib/snakeden/bin, which the system then starts by itself.
@@ -12,10 +13,11 @@ folder=/var/lib/snakeden/bin
 program=$folder/snakeden
 
 main() {
-  address='' key='' update=''
+  address='' key='' update='' old_key=''
   for value in "$@"; do
     case $value in
       --update) update=1 ;;
+      --key) old_key=--key ;;
       http://* | https://*) address=${value%/} ;;
       -*) fail "Unknown option: $value" ;;
       *) key=$value ;;
@@ -45,7 +47,8 @@ main() {
   fi
 
   install_program
-  exec "$program" join "$address" "$key"
+  # shellcheck disable=SC2086 # Nothing is not an empty word here.
+  exec "$program" join "$address" "$key" $old_key
 }
 
 check_system() {

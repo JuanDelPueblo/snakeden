@@ -1,6 +1,8 @@
 import {
   date,
+  exactly,
   flag,
+  lines,
   list,
   nullable,
   number,
@@ -8,6 +10,7 @@ import {
   oneOf,
   optional,
   type Shape,
+  ShapeError,
   text,
   whole,
 } from "./shape.ts";
@@ -36,6 +39,17 @@ const bootId = text(36, /^[0-9a-f-]{36}$/);
 const id = text(64, /^[A-Za-z0-9][\w-]*$/);
 const words = text(500);
 const bytes = whole();
+/** The folder of an app in the config repo. */
+const appName = text(40, /^[a-z0-9]+(-[a-z0-9]+)*$/);
+const commit = text(64, /^[0-9a-f]{40}([0-9a-f]{24})?$/);
+const service = text(100, /^[A-Za-z0-9][\w.-]*$/);
+const oneOfTrue: Shape<true> = (value) => {
+  if (!flag(value)) throw new ShapeError("Expected true.");
+  return true;
+};
+
+const repoAddress = /^https:\/\/[\w.-]+(:\d+)?\/[\w./~-]+$/;
+export const isRepoAddress = (url: string) => repoAddress.test(url);
 
 // The greeting. docs/machines.md explains the order.
 
@@ -114,8 +128,69 @@ const requests = {
     program: signedRelease,
   }),
   leave: object({ kind: oneOf("leave") }),
+
+  /** Looks at what Git has now. */
+  "check-apps": object({ kind: oneOf("check-apps") }),
+  /** Installs what Git has for an app at a commit of the main branch. */
+  deploy: object({
+    kind: oneOf("deploy"),
+    app: appName,
+    commit,
+    /** The `id` of the changes that the person agreed to. */
+    seen: optional(id),
+    /** Nobody has asked for it, so a version that has failed here before is refused. */
+    byItself: optional(flag),
+  }),
+  "app-action": object({
+    kind: oneOf("app-action"),
+    app: appName,
+    action: oneOf("start", "stop", "restart"),
+  }),
+  "undo-app": object({
+    kind: oneOf("undo-app"),
+    app: appName,
+    /** The `id` of a snapshot in the last report. */
+    snapshot: id,
+    /** `deployed.folder`, which names what runs now. */
+    seen: id,
+  }),
+  "remove-app": object({
+    kind: oneOf("remove-app"),
+    app: appName,
+    data: oneOf("keep", "delete"),
+    seen: id,
+  }),
+  "run-job": object({ kind: oneOf("run-job"), app: appName, job: service }),
+  /** Answered with `log` messages until `stop-logs`, or until `log-end`. */
+  "follow-logs": object({
+    kind: oneOf("follow-logs"),
+    app: appName,
+    service: optional(service),
+    lines: whole(1, 5000),
+  }),
+  /**
+   * Encrypts values into the file with the secrets of an app, as it is at a commit. Answered with
+   * `sealed`. The values are in no record and no log.
+   */
+  "seal-secrets": object({
+    kind: oneOf("seal-secrets"),
+    app: appName,
+    commit,
+    values: list(
+      object({
+        name: text(100, /^[A-Za-z_]\w*$/),
+        value: exactly(32 * 1024),
+      }),
+      20,
+    ),
+  }),
 };
 export type RequestKind = keyof typeof requests;
+/** A request that changes one app. */
+export type AppRequest = Extract<
+  Request,
+  { kind: "deploy" | "app-action" | "undo-app" | "remove-app" | "run-job" }
+>;
 export type Request = ReturnType<(typeof requests)[RequestKind]>;
 
 export function parseRequest(value: unknown): Request {
@@ -136,7 +211,13 @@ const job = object({
   /** What it does now, for example "Downloading the new version". */
   step: optional(text(100)),
   /** Why it failed and what to do, in a sentence for people. */
-  problem: optional(words),
+  problem: optional(text(1500)),
+  /** The app that it changes. */
+  app: optional(appName),
+  /** The automation of the app that it runs. */
+  job: optional(service),
+  /** What else there is to know about a success. */
+  note: optional(words),
 });
 export type Job = ReturnType<typeof job>;
 
@@ -239,7 +320,165 @@ export const parseReport = object({
 });
 export type Report = ReturnType<typeof parseReport>;
 
+const sentences = text(2000);
+/** A path inside the folder of an app. The den changes files in Git by these, so none may lead out of it. */
+const place: Shape<string> = (value) => {
+  const path = text(4096)(value);
+  const isInside = path
+    .split("/")
+    .every((part) => part !== "" && part !== "." && part !== "..");
+  if (!isInside) throw new ShapeError("Expected a path inside the folder.");
+  return path;
+};
+/** A browser opens these. */
+const webAddress = text(2000, /^https?:\/\//i);
+const action = oneOf(
+  ...(["deploy", "start", "stop", "restart", "remove", "undo"] as const),
+  ...(["restore", "job"] as const),
+);
+const appResult = object({
+  id,
+  app: appName,
+  action,
+  startedAt: date,
+  endedAt: date,
+  succeeded: flag,
+  message: optional(sentences),
+  step: optional(text(300)),
+  commit: optional(commit),
+  job: optional(service),
+  snapshot: optional(id),
+});
+const appReport = object({
+  id: appName,
+  about: object({
+    name: text(300),
+    description: optional(sentences),
+    icon: optional(webAddress),
+    group: optional(text(300)),
+    links: list(object({ label: text(300), url: webAddress })),
+    updates: oneOf("ask", "auto"),
+    jobs: list(
+      object({ name: text(300), service, schedule: optional(text(300)) }),
+    ),
+  }),
+  state: oneOf(
+    ...(["running", "starting", "stopped", "partial"] as const),
+    ...(["unhealthy", "missing", "unknown"] as const),
+  ),
+  services: list(
+    object({
+      name: service,
+      role: oneOf("service", "once", "job"),
+      image: sentences,
+      version: optional(text(300)),
+      state: oneOf(
+        ...(["running", "starting", "stopped"] as const),
+        ...(["unhealthy", "failed", "done"] as const),
+      ),
+      startedAt: optional(date),
+    }),
+  ),
+  deployed: optional(object({ commit, folder: id, at: date })),
+  stopped: optional(oneOfTrue),
+  busy: optional(object({ action, step: text(300), startedAt: date })),
+  problem: optional(sentences),
+  /** The files in its folder in Git, with Git's id of what each one holds. */
+  files: optional(list(object({ path: place, id: commit }), 200)),
+  changes: optional(
+    object({
+      id,
+      commit,
+      folder: id,
+      files: list(
+        object({
+          path: place,
+          kind: oneOf("added", "changed", "removed"),
+          diff: optional(lines(100_000)),
+        }),
+        500,
+      ),
+      images: list(
+        object({
+          service,
+          from: optional(sentences),
+          to: optional(sentences),
+        }),
+      ),
+      problems: list(sentences),
+      failedBefore: optional(object({ at: date, message: sentences })),
+    }),
+  ),
+  goneFromGit: optional(oneOfTrue),
+  snapshots: list(
+    object({
+      id,
+      at: date,
+      before: oneOf("deploy", "undo", "restore"),
+      commit,
+      images: list(object({ service, image: sentences })),
+    }),
+  ),
+  data: optional(object({ bytes, measuredAt: date })),
+  history: list(appResult),
+});
+/** What the engine says about one app, as it travels. */
+export type ReportedApp = ReturnType<typeof appReport>;
+
+const apps = object({
+  /** The clock of the machine, as in a report. */
+  now: date,
+  /** The newest commit of the config repo that it has seen, with the first line of its message. */
+  commit: optional(object({ id: commit, message: text(300) })),
+  /** When it last got an answer from Git. */
+  checkedAt: optional(date),
+  /** Why it can't read Git or run apps. */
+  problem: optional(words),
+  /** The public half of the key that opens the secrets of this machine. */
+  secretsKey: optional(text(100, /^age1[a-z0-9]+$/)),
+  /** Whether `.sops.yaml` names it for this machine. "other" means that it names only others. */
+  keyInGit: optional(oneOf("yes", "no", "other")),
+  apps: list(appReport, 300),
+  /** When automations run next. */
+  nextRuns: list(object({ app: appName, job: service, at: date }), 500),
+});
+export type AppsState = ReturnType<typeof apps>;
+export const parseApps = apps;
+
+const logLine = object({
+  at: optional(date),
+  service,
+  stream: oneOf("stdout", "stderr"),
+  text: lines(8 * 1024),
+});
+export type LogLine = ReturnType<typeof logLine>;
+export const parseLogLine = logLine;
+
 const agentMessages = {
+  /** All apps of the machine, when something has changed. */
+  apps: object({ type: oneOf("apps"), apps }),
+  /** Lines for the request `id`. */
+  log: object({ type: oneOf("log"), id, lines: list(logLine, 5000) }),
+  /** The request `id` gets no more lines. */
+  "log-end": object({
+    type: oneOf("log-end"),
+    id,
+    problem: optional(words),
+  }),
+  /** The whole `secrets.env` of the app with the new values. The den knows where that is. */
+  sealed: object({ type: oneOf("sealed"), id, text: exactly(200_000) }),
+  /** What the apps that run need now. */
+  usage: object({
+    type: oneOf("usage"),
+    apps: list(
+      object({
+        app: appName,
+        cores: optional(number(0, 10_000)),
+        memoryBytes: bytes,
+      }),
+      300,
+    ),
+  }),
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),
   /** Every 20 seconds, so that a request can be told from one that was held back on the way. */
@@ -249,7 +488,9 @@ export type AgentMessage = ReturnType<
   (typeof agentMessages)[keyof typeof agentMessages]
 >;
 export function parseAgentMessage(value: unknown): AgentMessage {
-  const type = oneOf("report", "job", "alive")(typeOf(value));
+  const type = oneOf(
+    ...(Object.keys(agentMessages) as (keyof typeof agentMessages)[]),
+  )(typeOf(value));
   return agentMessages[type](value);
 }
 
@@ -264,14 +505,37 @@ const denMessages = {
     after: whole(),
     request: parseRequest as Shape<Request>,
   }),
+  /** Ends what `follow-logs` with this id has begun. */
+  "stop-logs": object({ type: oneOf("stop-logs"), id }),
+  /**
+   * What the machine needs to read the config repo. The den sends it at
+   * the start of each connection, and again when something changes.
+   */
+  "config-access": object({
+    type: oneOf("config-access"),
+    repo: optional(
+      object({
+        /** Without a secret in it. The machine keeps the first one and refuses another. */
+        url: text(300, repoAddress),
+        /** It can only read. */
+        token: optional(exactly(1000)),
+      }),
+    ),
+  }),
   /** The den has read everything until here, so the line works. */
   heard: object({ type: oneOf("heard") }),
 };
+export type ConfigAccess = Omit<
+  ReturnType<(typeof denMessages)["config-access"]>,
+  "type"
+>;
 export type DenMessage = ReturnType<
   (typeof denMessages)[keyof typeof denMessages]
 >;
 export function parseDenMessage(value: unknown): DenMessage {
-  const type = oneOf("request", "heard")(typeOf(value));
+  const type = oneOf(
+    ...(Object.keys(denMessages) as (keyof typeof denMessages)[]),
+  )(typeOf(value));
   return denMessages[type](value);
 }
 

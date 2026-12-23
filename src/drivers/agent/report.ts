@@ -1,5 +1,5 @@
 import type { MachineSystem, Pool } from "../../core/types.ts";
-import type { Report } from "../../agent/protocol.ts";
+import type { AppsState, Report } from "../../agent/protocol.ts";
 
 const earliest = Date.UTC(2000, 0);
 
@@ -46,6 +46,50 @@ function unique<T>(list: T[], keyOf: (one: T) => string): T[] {
   return [...new Map(list.toReversed().map((one) => [keyOf(one), one]))]
     .map(([, one]) => one)
     .reverse();
+}
+
+/** The same for the apps. The dates of automations that come next are about the future. */
+export function tidyApps(state: AppsState): AppsState {
+  const now = Date.now();
+  const clockMs = now - Date.parse(state.now);
+  // The way of a message takes a moment, and that alone must not move every date.
+  const byMs = Math.abs(clockMs) > 5000 ? clockMs : 0;
+  const move = (date: string) =>
+    new Date(
+      Math.min(now, Math.max(earliest, Date.parse(date) + byMs)),
+    ).toISOString();
+  const moveIn = <T extends { at: string }>(one: T): T => ({
+    ...one,
+    at: move(one.at),
+  });
+  return {
+    ...state,
+    checkedAt: state.checkedAt && move(state.checkedAt),
+    nextRuns: state.nextRuns.map((one) => ({
+      ...one,
+      at: new Date(Date.parse(one.at) + byMs).toISOString(),
+    })),
+    apps: unique(state.apps, ({ id }) => id).map((app) => ({
+      ...app,
+      services: unique(app.services, ({ name }) => name),
+      deployed: app.deployed && moveIn(app.deployed),
+      snapshots: unique(app.snapshots, ({ id }) => id).map(moveIn),
+      data: app.data && {
+        ...app.data,
+        measuredAt: move(app.data.measuredAt),
+      },
+      changes: app.changes && {
+        ...app.changes,
+        failedBefore:
+          app.changes.failedBefore && moveIn(app.changes.failedBefore),
+      },
+      history: app.history.map((one) => ({
+        ...one,
+        startedAt: move(one.startedAt),
+        endedAt: move(one.endedAt),
+      })),
+    })),
+  };
 }
 
 const possible = ({ usedBytes, totalBytes }: Pool["usage"]) => ({

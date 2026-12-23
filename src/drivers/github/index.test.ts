@@ -589,3 +589,59 @@ test("a wrong token, missing rights and a missing repository are explained", asy
     "SnakeDen asks again in a few minutes",
   );
 });
+
+test("a version that didn't work is taken back, and known when the bot proposes it again", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  await github.push("main", { [photos]: compose("example/photos:v2.5.0") });
+
+  await den.driver.takeBackUpdate(id, "Go back to the last version of Films");
+  expect(await github.file(films)).toBe(compose("jellyfin/jellyfin:10.11.4"));
+  expect(await github.file(photos)).toContain("v2.5.0");
+  expect((await github.log())[0]).toBe("Go back to the last version of Films");
+  await den.until((all) => all.length === 0);
+  await den.end();
+
+  await github.propose(15, {
+    files: { [films]: compose("jellyfin/jellyfin:10.11.5") },
+  });
+  await github.propose(16, {
+    files: { [films]: compose("jellyfin/jellyfin:10.11.6") },
+  });
+  const next = startDriver();
+  const updates = await next.until((all) => all.length === 2);
+  expect(updates.map(({ failedBefore }) => failedBefore)).toEqual([
+    true,
+    undefined,
+  ]);
+});
+
+test("nothing is taken back when somebody has changed the same line since", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  const newer = compose("jellyfin/jellyfin:10.11.9");
+  await github.push("main", { [films]: newer });
+  await expect(den.driver.takeBackUpdate(id, "Go back")).rejects.toThrow(
+    "Somebody has changed the same lines",
+  );
+  expect(await github.file(films)).toBe(newer);
+});
+
+test("a path that leads somewhere else never becomes a request", async () => {
+  const den = startDriver();
+  await den.connection();
+  const before = github.requests.length;
+  for (const path of ["films/../../x", "./films/a", "films//a", "/films"]) {
+    const file = gitFile(repo, "main", path);
+    await expect(den.driver.readFiles([file])).rejects.toThrow(
+      "isn't the path",
+    );
+  }
+  expect(
+    github.requests.slice(before).filter((one) => /x$|a$/.test(one)),
+  ).toEqual([]);
+});

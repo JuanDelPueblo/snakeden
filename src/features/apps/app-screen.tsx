@@ -24,19 +24,21 @@ import { StateBadge } from "@/web/components/state-badge.tsx";
 import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
-import { formatBytes } from "@/web/format.ts";
+import { formatBytes, formatCores, formatMemory } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
-import { useAppsOutdated } from "@/web/problems.ts";
+import { findSilent, useAppsOutdated } from "@/web/problems.ts";
 import {
   actionsOf,
   actionWords,
   useAppChange,
   usesSettings,
 } from "./actions.ts";
+import { EarlierCard } from "./earlier-card.tsx";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
+import { RemoveCard } from "./remove-card.tsx";
 import { UnfinishedSettings, UpdatesCard } from "./updates.tsx";
 
 const back = { href: "/apps", label: "Apps" };
@@ -46,7 +48,10 @@ export default function AppScreen() {
   const id = `${machine}/${name}`;
   const app = useDen("apps")?.find((one) => one.id === id);
   const known = useDen("apps") !== undefined;
-  const outdated = useAppsOutdated();
+  const isSilent = findSilent(useDen("connections")).some(
+    (one) => one.id === `agent:${machine}`,
+  );
+  const outdated = useAppsOutdated() !== undefined || isSilent;
   const [lastName, setLastName] = useState({ id, name: "" });
   if (app && (lastName.id !== id || lastName.name !== app.name)) {
     setLastName({ id, name: app.name });
@@ -162,7 +167,14 @@ function AppPage({ app }: { app: App }) {
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}
           </div>
-          <RecentChanges kind="app" id={app.id} />
+          <div className="grid min-w-0 gap-4">
+            <RecentChanges kind="app" id={app.id} />
+            {/* Nothing can be changed on a machine that is off. */}
+            {!isOffline && <EarlierCard app={app} />}
+            {!isOffline && (
+              <RemoveCard app={app} machine={machine?.name ?? app.machineId} />
+            )}
+          </div>
         </div>
       </div>
       <LogPanel
@@ -287,7 +299,11 @@ function AppState({
           offered.length === 0 &&
           !busy &&
           app.state !== "starting" &&
-          (app.state === "unknown" ? (
+          (app.installProblem ? (
+            <ProblemNote title={`${app.name} can't be installed yet`}>
+              {app.installProblem}
+            </ProblemNote>
+          ) : app.state === "unknown" ? (
             <ProblemNote>
               The state of {app.name} couldn't be loaded, so nothing can be done
               here.
@@ -310,6 +326,17 @@ function AppState({
             )}
           </Fact>
           {version && <Fact name="Version">{version}</Fact>}
+          {app.updatesItself && (
+            <Fact name="New versions">Installed by themselves</Fact>
+          )}
+          {app.usage && !isOffline && (
+            <>
+              <Fact name="Memory">{formatMemory(app.usage.memoryBytes)}</Fact>
+              {app.usage.cores !== undefined && (
+                <Fact name="Processor">{formatCores(app.usage.cores)}</Fact>
+              )}
+            </>
+          )}
           {app.dataBytes !== undefined && (
             <Fact name="Space in use">{formatBytes(app.dataBytes)}</Fact>
           )}

@@ -16,7 +16,7 @@ import type {
   SystemDisk,
   Vm,
 } from "../../core/types.ts";
-import { composeFilesOf, fileOf } from "./files.ts";
+import { fileOf, filesOf } from "./files.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -86,9 +86,36 @@ export function buildHomelab(kind: SampleKind): Homelab {
     };
   }
   const allApps = apps();
-  const files = new Map(
-    allApps.map((app) => [app.id, new Map(composeFilesOf(app))]),
-  );
+  /** Counts the last number down that isn't zero already. */
+  const versionBefore = (image: string) =>
+    image.replace(/([1-9]\d*)(?=(?:\.0+)*\D*$)/, (last) =>
+      String(Number(last) - 1),
+    );
+  for (const [i, app] of allApps.entries()) {
+    app.installed = `installed-${i}`;
+    if (app.name !== "Caddy") app.canRemove = true;
+    if (app.name === "Navidrome" || app.name === "Audiobookshelf") {
+      app.updatesItself = true;
+    }
+    if (app.state === "running") {
+      const memoryBytes = (90 + ((i * 173) % 900)) * 1024 ** 2;
+      app.usage = { memoryBytes, cores: ((i * 7) % 30) / 100 };
+    }
+    if (app.state === "unknown") continue;
+    app.earlier = [2 * day, 16 * day].map((age, step) => ({
+      id: `earlier-${step}`,
+      at: ago(age + i * hour),
+      before: "update",
+      images: app.services.map(({ name, image }) => ({
+        service: name,
+        image:
+          step === 0
+            ? versionBefore(image)
+            : versionBefore(versionBefore(image)),
+      })),
+    }));
+  }
+  const files = new Map(allApps.map((app) => [app.id, new Map(filesOf(app))]));
   const homelab: Homelab = {
     machines: machines(),
     systems: new Map([
@@ -593,6 +620,12 @@ function apps(): App[] {
       "Charts of everything that is measured",
       { grafana: "grafana/grafana:12.3.1", metrics: "prom/prometheus:v3.8.1" },
     ),
+    app(home, "Homebox", "Household", "What is in which box in the attic", {
+      homebox: "ghcr.io/sysadminsmedia/homebox:0.22.3",
+    }),
+    app(home, "Stirling PDF", "Files", "Splits, joins and signs documents", {
+      "stirling-pdf": "stirlingtools/stirling-pdf:2.1.4",
+    }),
     app(
       cloud,
       "Vaultwarden",
@@ -607,6 +640,16 @@ function apps(): App[] {
     }),
     app(cloud, "Uptime Kuma", "Monitoring", "Checks that sites still answer", {
       "uptime-kuma": "louislam/uptime-kuma:2",
+    }),
+    app(cloud, "Linkding", "Reading", "Pages to read later", {
+      linkding: "sissbruecker/linkding:1.44.2",
+    }),
+    app(cloud, "Planka", "Household", "Lists of what is to do", {
+      planka: "ghcr.io/plankanban/planka:2.0.0",
+      database: "postgres:18-alpine",
+    }),
+    app(cloud, "Wallos", "Household", "Subscriptions and what they cost", {
+      wallos: "bellamy/wallos:4.6.0",
     }),
     app(
       cloud,
@@ -963,15 +1006,18 @@ function automations(): Automation[] {
 }
 
 function configSources(): ConfigSource[] {
+  const shared = {
+    commit: {
+      id: "8f3c1d27b6a94e0f5d2c7b18a3e6f9014c5d7e82",
+      message: "Give Jellyfin the graphics card and add Memos",
+    },
+    checkedAt: ago(4 * minute),
+  };
   return [
     {
-      id: "homelab-config",
-      name: "homelab-config",
-      commit: {
-        id: "8f3c1d27b6a94e0f5d2c7b18a3e6f9014c5d7e82",
-        message: "Give Jellyfin the graphics card and add Memos",
-      },
-      checkedAt: ago(4 * minute),
+      id: `agent:${home}`,
+      name: "Git for Home server",
+      ...shared,
       changes: [
         {
           id: "jellyfin",
@@ -992,6 +1038,13 @@ function configSources(): ConfigSource[] {
        - /mnt/tank/media:/media:ro
 `,
         },
+      ],
+    },
+    {
+      id: `agent:${cloud}`,
+      name: "Git for Cloud server",
+      ...shared,
+      changes: [
         {
           id: "memos",
           kind: "add",

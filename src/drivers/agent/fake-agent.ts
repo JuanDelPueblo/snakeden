@@ -52,6 +52,8 @@ const quickPace: Partial<Pace> = {
   changeMs: 5000,
   quickMs: 1000,
   leaveMs: 300,
+  arrivalMs: 300,
+  askMs: 20,
 };
 
 export type TestDen = ReturnType<typeof testDen>;

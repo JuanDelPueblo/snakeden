@@ -88,6 +88,12 @@ const migrations = [
     -- The public key that used it.
     used_by TEXT
   ) STRICT;`,
+
+  `CREATE TABLE failed_updates (
+    -- The files and the images of the version.
+    version TEXT PRIMARY KEY,
+    failed_at INTEGER NOT NULL
+  ) STRICT;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */
