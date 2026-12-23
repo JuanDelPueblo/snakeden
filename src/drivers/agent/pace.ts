@@ -9,6 +9,8 @@ export const realPace = {
   greetingMs: 10 * second,
   /** An agent says something every 20 seconds, so a line that is silent for longer is dead. */
   silentMs: 60 * second,
+  /** In ten seconds. Reports, steps, logs and signs of life together stay far below this. */
+  mostMessages: 200,
   /** Reports that come faster than this wait, and only the last one counts. */
   reportEveryMs: 3 * second,
   /** A line that comes back within this time wasn't an outage. */

@@ -1020,6 +1020,31 @@ function storageAlerts(): Alert[] {
 
 export const cleanUpProblem = "Workshop server is offline.";
 
+const linkding = {
+  repo: "https://github.com/example/linkding",
+  ref: "newest tag",
+};
+
+/** What the last run of an automation has said. */
+export const sampleLog = (id: string): string[] =>
+  id.endsWith("/build")
+    ? [
+        "#1 [internal] load build definition from Dockerfile",
+        "#2 [1/4] FROM docker.io/library/python:3.13-slim",
+        "#3 [2/4] COPY requirements.txt .",
+        "#4 [3/4] RUN pip install -r requirements.txt",
+        "#4 12.40 Successfully installed django-5.2.8 waitress-3.0.2",
+        "#5 [4/4] COPY . .",
+        "#6 exporting to image",
+        "#6 naming to local/linkding:v1.44.2 done",
+      ]
+    : [
+        "Starting scan for user 1 out of 2 (sam)",
+        "Starting scan for user 2 out of 2 (kim)",
+        "| Folders | Files | Errors | Elapsed time |",
+        "| 412     | 18204 | 0      | 00:00:47     |",
+      ];
+
 function automations(): Automation[] {
   const nextAt = (hours: number) => {
     const next = new Date();
@@ -1058,6 +1083,31 @@ function automations(): Automation[] {
       schedule: "Every day at 04:00",
       nextRunAt: nextAt(4),
       lastRun: { at: ago(7 * hour), succeeded: false, problem: cleanUpProblem },
+    },
+    {
+      ...{ id: `${cloud}/linkding/build`, appId: `${cloud}/linkding` },
+      ...{ name: "Build Linkding in Linkding", shortName: "Build Linkding" },
+      running: false,
+      ...{ canStop: true, hasLog: true },
+      waitsFor: linkding,
+      builds: { ...linkding, newest: "v1.44.2" },
+      lastRun: {
+        ...{ startedAt: ago(2 * day + 4 * minute), at: ago(2 * day) },
+        succeeded: true,
+      },
+    },
+    {
+      ...{ id: `${home}/nextcloud/scan`, appId: `${home}/nextcloud` },
+      name: "Look for new files in Nextcloud",
+      shortName: "Look for new files",
+      running: false,
+      ...{ canStop: true, hasLog: true },
+      schedule: "Every day at 02:00",
+      nextRunAt: nextAt(2),
+      lastRun: {
+        ...{ startedAt: ago(9 * hour + 50_000), at: ago(9 * hour) },
+        succeeded: true,
+      },
     },
     {
       id: "test-restore",

@@ -440,7 +440,7 @@ test("the last known state of apps isn't passed off as new", async ({
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   for (const [path, action] of [
-    ["/automations", "Run Test the backup"],
+    ["/automations", "Run now: Test the backup"],
     ["/config", "Check for changes in Git for Home server"],
   ] as const) {
     await page.evaluate((to) => history.pushState(null, "", to), path);

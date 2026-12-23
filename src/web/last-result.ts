@@ -17,8 +17,9 @@ export function lastResult(
     return lastRun;
   }
   return {
-    at: here.finishedAt,
+    ...{ at: here.finishedAt, startedAt: here.startedAt },
     succeeded: here.status === "succeeded",
+    ...(here.status === "stopped" && { stopped: true }),
     problem: here.problem,
   };
 }
