@@ -75,9 +75,9 @@ export async function lookAtPools(
 
 /** Each pool that is open, with its properties. */
 async function readProperties(run: Run) {
-  const properties = `altroot,cachefile,compatibility,${newFeature}`;
-  const command = ["zpool", "get", "-H", "-o", "name,property,value"];
-  const out = await ask(run, [...command, properties], { timeoutMs: 30_000 });
+  // All of them, because a ZFS that doesn't know one of the names would answer with nothing at all.
+  const command = ["zpool", "get", "-H", "-o", "name,property,value", "all"];
+  const out = await ask(run, command, { timeoutMs: 30_000 });
   const pools = new Map<string, Map<string, string>>();
   for (const line of lines(out)) {
     const [pool = "", property = "", value = ""] = line.split("\t");

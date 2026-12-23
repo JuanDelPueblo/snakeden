@@ -123,6 +123,22 @@ test("the old settings come back when the den can't be reached", async () => {
   expect(await machine.settings().repair()).toEqual({ done: [], failed: [] });
 });
 
+test("the den counts as reached only with the new settings", async () => {
+  // NetworkManager was faster, and what answers now are the old ones.
+  const settings = machine.settings({
+    reachDen: async () => {
+      machine.goBackAlone();
+      return true;
+    },
+  });
+  const { failed } = await apply(settings);
+  expect(failed[0]?.problem).toStartWith(
+    "The new settings took too long to work.",
+  );
+  expect(machine.activeProfiles).toEqual(["installed"]);
+  expect([filesIn("run"), filesIn("etc")]).toEqual([[], []]);
+});
+
 test("nothing is tried when there is no way back", async () => {
   machine.broken.set("busctl", "Failed to connect to bus");
   const { failed } = await apply();
@@ -139,8 +155,8 @@ test("a restart right after the new settings were written keeps them", async () 
   machine.toml = toml("192.0.2.20");
   const settings = machine.settings();
   const { id } = await settings.look();
-  // Remember, load, connect, forget what was remembered, and read the files again.
-  const death = machine.killAtChange(4, "before");
+  // Remember, load, connect twice, forget what was remembered, and read the files again.
+  const death = machine.killAtChange(5, "before");
   void settings.apply(id);
   await death;
   expect(machine.calls.at(-1)).toBe("nmcli connection reload");

@@ -21,14 +21,13 @@ import { type Findings, MachineProblem } from "./types.ts";
 
 type Network = NonNullable<Machine["network"]>;
 
-/** After this time, NetworkManager goes back by itself, even when the agent is gone. */
-const trialSeconds = 180;
-
 export type NetworkOptions = {
   /** Makes a new connection to the den, and says whether it has answered. */
   reachDen: () => Promise<boolean>;
   /** How long the den may be away before the old settings come back. */
   patienceMs?: number;
+  /** After this time, NetworkManager goes back by itself, even when the agent is gone. */
+  trialSeconds?: number;
   pauseMs?: number;
 };
 
@@ -252,13 +251,13 @@ const busctl = ["busctl", "--system", "--json=short", "call", ...manager];
 /** Deletes older checkpoints, and at going back also the profiles and devices that came after it. */
 const checkpointFlags = 1 | 2 | 4;
 
-async function createCheckpoint(run: Run): Promise<string> {
+async function createCheckpoint(run: Run, seconds: number): Promise<string> {
   const sentence = "Couldn't remember the network as it is, so it stays so.";
   const out = await must(
     run,
     [
       ...[...busctl, "CheckpointCreate", "aouu", "0"],
-      ...[String(trialSeconds), String(checkpointFlags)],
+      ...[String(seconds), String(checkpointFlags)],
     ],
     sentence,
   );
@@ -278,17 +277,24 @@ async function tryNetwork(
   run: Run,
   memory: Memory,
   paths: Paths,
-  { reachDen, patienceMs = 120_000, pauseMs = 3_000 }: NetworkOptions,
+  {
+    reachDen,
+    patienceMs = 120_000,
+    trialSeconds = 300,
+    pauseMs = 3_000,
+  }: NetworkOptions,
   step: Step,
 ): Promise<void> {
   // The one that needs the other comes first. Without the other, NetworkManager leaves it alone.
   const trial = { card, files: profiles.map(fileName).toReversed() };
   // First, so that a kill in between leaves something to clean up.
   memory.update({ trial: { phase: "trying", ...trial } });
-  const checkpoint = await createCheckpoint(run).catch((error: unknown) => {
-    memory.update({ trial: undefined });
-    throw error;
-  });
+  const checkpoint = await createCheckpoint(run, trialSeconds).catch(
+    (error: unknown) => {
+      memory.update({ trial: undefined });
+      throw error;
+    },
+  );
   memory.update({ trial: { phase: "trying", checkpoint, ...trial } });
   try {
     const files = profiles.map((one) => fileOf(trialFolder(paths), one));
@@ -310,6 +316,12 @@ async function tryNetwork(
       }
       await sleep(pauseMs);
     }
+    // Refused when NetworkManager has gone back in the meantime. Then the den was reached over the old ones.
+    await must(
+      run,
+      [...busctl, "CheckpointDestroy", "o", checkpoint],
+      "The new settings took too long to work.",
+    );
   } catch (error) {
     step("Going back to the old network settings");
     await goBack(run, memory, paths);
@@ -320,21 +332,24 @@ async function tryNetwork(
     if (!(error instanceof MachineProblem)) console.error(reason, error);
     throw new MachineProblem(`${reason} The old settings are back.`);
   }
-  memory.update({ trial: { phase: "proven", checkpoint, ...trial } });
+  memory.update({ trial: { phase: "proven", ...trial } });
   await keep(run, memory, paths);
 }
 
-/** The card brings the bridge along, and the other way round. */
-const activate = (profiles: Profile[], run: Run, sentence: string) =>
-  must(
-    run,
-    [
-      ...["nmcli", "--wait", "60", "connection", "up"],
-      ...["uuid", profiles.at(-1)!.uuid],
-    ],
-    sentence,
-    { timeoutMs: 90_000 },
-  );
+/**
+ * The bridge comes first. When the card is told to connect to it, NetworkManager doesn't let it take the
+ * place of a bridge with the same name that is there from before.
+ */
+async function activate(profiles: Profile[], run: Run, sentence: string) {
+  for (const { uuid } of profiles) {
+    await must(
+      run,
+      ["nmcli", "--wait", "60", "connection", "up", "uuid", uuid],
+      sentence,
+      { timeoutMs: 90_000 },
+    );
+  }
+}
 
 async function goBack(run: Run, memory: Memory, paths: Paths): Promise<void> {
   const { trial } = memory.read();
@@ -355,9 +370,6 @@ async function goBack(run: Run, memory: Memory, paths: Paths): Promise<void> {
 async function keep(run: Run, memory: Memory, paths: Paths): Promise<void> {
   const { trial } = memory.read();
   if (!trial) return;
-  if (trial.checkpoint) {
-    await ask(run, [...busctl, "CheckpointDestroy", "o", trial.checkpoint]);
-  }
   const folder = lastingFolder(paths);
   for (const file of trial.files) {
     const content = readOptional(join(trialFolder(paths), file));
