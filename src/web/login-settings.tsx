@@ -218,6 +218,11 @@ function AddForm({
     }
   }
 
+  const what = problem && (
+    <p id={`${id}-problem`} role="alert" className="text-destructive">
+      {problem.text}
+    </p>
+  );
   return (
     <form onSubmit={add} className="grid gap-4">
       <DialogHeader>
@@ -246,6 +251,7 @@ function AddForm({
           aria-invalid={problem?.of === "password"}
           aria-describedby={problem && `${id}-problem`}
         />
+        {problem?.of === "password" && what}
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor={`${id}-name`}>Name of the passkey</Label>
@@ -260,11 +266,7 @@ function AddForm({
           aria-describedby={problem && `${id}-problem`}
         />
       </div>
-      {problem && (
-        <p id={`${id}-problem`} role="alert" className="text-destructive">
-          {problem.text}
-        </p>
-      )}
+      {problem?.of !== "password" && what}
       <DialogFooter>
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
         <Button type="submit" disabled={pending} focusableWhenDisabled>

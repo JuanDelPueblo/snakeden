@@ -117,7 +117,7 @@ test("a new app asks for a login unless something would stop working", async ({
   await page.goto("/install/vaultwarden");
   await expect(access(page)).toHaveValue("");
   await expect(access(page)).toHaveAccessibleDescription(
-    /^With "Everyone": .* that is the whole internet\./,
+    /^With "Everyone", anyone who .* that is the whole internet\./,
   );
   await page.getByRole("button", { name: "Review install" }).click();
   await expect(page.getByText("Choose who can open it.")).toBeVisible();

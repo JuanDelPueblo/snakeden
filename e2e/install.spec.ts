@@ -253,9 +253,7 @@ test("a machine that can't be used says why, and without one there is a way to a
   await expect(button(page, "Review install")).toBeHidden();
 
   await say("/api/events", "state", { machines: [], apps: [] });
-  await expect(
-    page.getByText("There is no machine for apps yet"),
-  ).toBeVisible();
+  await expect(page.getByText("There's no machine for apps yet")).toBeVisible();
   await expect(page.getByRole("link", { name: "Add machine" })).toBeVisible();
 });
 

@@ -338,7 +338,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
       {kind && (
         <Button
           type="submit"
-          className="self-start"
+          className="self-start max-sm:w-full"
           disabled={!ready || pending || isRunning}
           focusableWhenDisabled
         >
