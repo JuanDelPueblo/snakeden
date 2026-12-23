@@ -12,6 +12,7 @@ import {
   type TokenOfRepo,
   Unreachable,
   urlOf,
+  writeRight,
 } from "../../config/github-token.ts";
 
 export { githubHosts, type Hosts, loginOf, urlOf };
@@ -86,7 +87,7 @@ function wordsFor(
     case "archived":
       return `${name} is archived. Unarchive it in its settings on GitHub, or use another repository.`;
     case "lacks":
-      return `This token lacks a permission for ${name}: ${fault.rights.join(", ")}. ${editIt}`;
+      return `This token lacks a permission for ${name}: ${writeRight}. ${editIt}`;
     case "can-write":
       return `This token can also change ${name}. Every machine gets it, so it may only read. Create one with the permission Contents (read) and nothing else.`;
     case "status":

@@ -8,6 +8,7 @@ import {
   readTokenPage,
   type TokenFault,
   Unreachable,
+  writeRight,
   writeTokenPage,
 } from "../../config/github-token.ts";
 import {
@@ -19,7 +20,11 @@ import {
 import { within } from "../../core/within.ts";
 import { type Client, requestProblem, silence } from "./api.ts";
 
-export const purpose = "New versions, and the settings of your apps";
+export const purpose = "The settings of your apps and machines";
+
+/** New versions come from the registries, but installing one changes the repository. */
+export const withoutGithub =
+  "No changes to apps or machines from here. SnakeDen still finds new versions, but can't install them.";
 
 const silent = `${silence.problem} ${silence.advice}`;
 /** A page doesn't wait longer for what is only nice to know. */
@@ -140,7 +145,7 @@ export function githubDetails({
   }
 
   return {
-    without: "No new versions, and no changes to apps or machines from here.",
+    without: withoutGithub,
     link: { label: "Open GitHub", url: `${hosts.git}/${repo}` },
 
     async read() {
@@ -252,7 +257,7 @@ function wordsFor(fault: TokenFault, repo: string, name: string): string {
     case "archived":
       return `${repo} is archived, so nothing can be saved there. Unarchive it on GitHub.`;
     case "lacks":
-      return `This ${name} lacks a permission for ${repo}: ${fault.rights.join(", ")}. Add it on GitHub, and try again.`;
+      return `This ${name} lacks a permission for ${repo}: ${writeRight}. Add it on GitHub, and try again.`;
     case "can-write":
       return `This ${name} can also change ${repo}. Every machine gets it, so give it only the permission Contents (read).`;
     case "status":

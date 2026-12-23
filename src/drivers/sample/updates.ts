@@ -7,6 +7,7 @@ import {
 } from "../../core/drivers.ts";
 import { fileOf } from "./files.ts";
 import { sampleConfig } from "./installs.ts";
+import { purpose } from "../github/connection.ts";
 import { githubSample, sampleTokens } from "./connections.ts";
 import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
@@ -45,7 +46,7 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   return {
     id: "github",
     name: "GitHub",
-    purpose: "New versions, and the settings of your apps",
+    purpose,
     details: githubSample(wait),
 
     async run(send, signal) {
@@ -61,7 +62,10 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     async acceptUpdate({ id, commit }, progress) {
       const proposal = find(id);
       if (proposal?.update.commit !== commit) {
-        throw new Problem("This version isn't proposed anymore.", 409);
+        throw new Problem(
+          "This version has changed since you looked at it. Look at it and update again.",
+          409,
+        );
       }
       if (proposal.update.accepted) return;
       progress.step("Checking the new version");

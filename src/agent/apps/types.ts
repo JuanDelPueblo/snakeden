@@ -103,6 +103,11 @@ export interface AppEngine {
   stopJob(app: string, job: string): Promise<void>;
   /** Asks the repos that automations wait for, and answers with those that have something new for one. */
   findDue(): Promise<{ app: string; job: string }[]>;
+  /**
+   * Asks the registries for newer versions of the images in Git. Without `again`, only about those that
+   * nobody has asked about for some hours.
+   */
+  findNewer(options?: { again?: boolean }): Promise<NewerLook>;
 
   logs(app: string, options?: LogOptions): Promise<AppLogLine[]>;
   /** Sends new lines as they come, until `signal` ends it. */
@@ -217,10 +222,38 @@ export type AppReport = {
     at: string;
     isOld?: boolean;
   }[];
+  /** Versions that come after those that Git names. */
+  newer?: NewerImage[];
+  /** Why nobody has been able to look for them for a day. */
+  newerProblem?: string;
   /** Why the repo that an automation waits for couldn't be asked. */
   jobProblems?: { job: string; text: string }[];
   /** Since when some of its automations are there. What was before is about another one. */
   jobsSince?: { job: string; at: string }[];
+};
+
+export type NewerImage = {
+  /** The full image, as Git has it. */
+  image: string;
+  /** What to write in its place. */
+  to: string;
+  /** Without it, the step is surely a small one. */
+  step?: "unsure" | "major";
+  /** The versions behind a tag such as "latest", which stays the same. */
+  names?: { from: string; to: string };
+  /** Why a person has to decide, in a sentence. */
+  why?: string;
+  /** The tag of the highest version, when more major ones follow this one. */
+  highest?: string;
+  /** The address of the repo that the image comes from, as the one that runs says. */
+  source?: string;
+};
+
+export type NewerLook = {
+  /** Whether the reports say something else than before. */
+  hasNews: boolean;
+  /** One for each image that nobody could ask about. */
+  problems: string[];
 };
 
 export type ServiceReport = {

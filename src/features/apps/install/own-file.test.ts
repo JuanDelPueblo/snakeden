@@ -12,7 +12,7 @@ const about: Record<string, Partial<ImageFacts>> = {
 };
 async function describe(image: string): Promise<ImageFacts> {
   if (image.startsWith("private/")) {
-    throw new Problem("There's no such version of the image.", 422);
+    throw new Problem("The registry doesn't have it.", 422);
   }
   const { version, ...facts } = about[image] ?? {};
   const name = version ? image.replace(/:.*/, `:${version}`) : image;
@@ -128,7 +128,7 @@ test("floating versions become the ones of today, and exact ones stay", async ()
   expect(found.services[0]).toEqual({ name: "app", port: 3000 });
 
   expect(await refuse(service("", "app", "private/tool"))).toEqual([
-    { field: "compose", text: "There's no such version of the image." },
+    { field: "compose", text: "The registry doesn't have it." },
   ]);
 });
 

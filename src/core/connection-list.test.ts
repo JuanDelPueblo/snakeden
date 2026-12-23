@@ -9,7 +9,7 @@ const state: Partial<DenState> = {
   machines: [machine("home", true), machine("attic", false)],
   connections: [
     {
-      ...{ id: "github", name: "GitHub", purpose: "New versions" },
+      ...{ id: "github", name: "GitHub", purpose: "Your settings" },
       state: "connected",
       tokens: [{ name: "GITHUB_TOKEN", endsAt: "2026-03-20T00:00:00Z" }],
     },

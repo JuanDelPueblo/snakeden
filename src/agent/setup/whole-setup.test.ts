@@ -428,7 +428,6 @@ test.skipIf(!hasSops)(
       ...["app.toml", "compose.yaml", "secrets.env", "traefik.yaml"].map(
         (name) => `home-server/traefik/${name}`,
       ),
-      "renovate.json",
     ]);
     expect(world.records).toMatchObject([
       { type: "A", name: `den.${domain}`, content: address },

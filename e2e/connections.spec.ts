@@ -18,7 +18,7 @@ test("the list has everything once, and what needs a hand first", async ({
   await expect(rows.first()).toContainText("Not connected");
   await expect(rows.nth(1)).toContainText("USB disk");
   await expect(rows.filter({ hasText: "GitHub" })).toContainText(
-    "New versions, and the settings of your apps",
+    "The settings of your apps and machines",
   );
   // Other tests send backups of more machines there.
   await expect(
@@ -107,7 +107,7 @@ test("a page says since when nothing answers, and what to do after a while", asy
       operations: [],
       connections: [
         {
-          ...{ id: "github", name: "GitHub", purpose: "New versions" },
+          ...{ id: "github", name: "GitHub", purpose: "Your settings" },
           ...{ state: "failed", problem: "GitHub doesn't answer." },
           advice: "Check the internet connection.",
           ...more,
@@ -192,7 +192,7 @@ test("something wrong with a connection that works is in the list too", async ({
     operations: [],
     connections: [
       {
-        ...{ id: "github", name: "GitHub", purpose: "New versions" },
+        ...{ id: "github", name: "GitHub", purpose: "Your settings" },
         ...{ state: "connected" },
         problem: "GitHub refuses GITHUB_MACHINES_TOKEN. Replace it.",
       },
@@ -251,7 +251,7 @@ test("a token that ends soon counts as something to do", async ({ page }) => {
     operations: [],
     connections: [
       {
-        ...{ id: "github", name: "GitHub", purpose: "New versions" },
+        ...{ id: "github", name: "GitHub", purpose: "Your settings" },
         ...{ state: "connected", tokens: [{ name: "GITHUB_TOKEN", endsAt }] },
       },
     ],

@@ -1,5 +1,4 @@
-import { cn } from "cn";
-import { BoxesIcon, PlusIcon } from "lucide-react";
+import { BoxesIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import {
   startTransition,
   useDeferredValue,
@@ -25,6 +24,10 @@ import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
+import { useAction } from "@/web/api.ts";
+import { Spinner } from "@/web/components/spinner.tsx";
+import { toast } from "@/web/components/ui/toast.tsx";
+import { useAppsOutdated } from "@/web/problems.ts";
 import { match } from "@/web/match.ts";
 import { cameWithBack } from "@/web/navigation.ts";
 import { installPath } from "@/web/paths.ts";
@@ -79,14 +82,45 @@ export default function AppsScreen() {
   );
 }
 
+/** Machines look by themselves too, a few times a day. */
+function CheckButton() {
+  const { run, pending } = useAction<{ count: number }>(
+    "/api/apps/check-updates",
+  );
+  const isOutdated = useAppsOutdated() !== undefined;
+  // Only the main den can write to Git.
+  if (useIsHome()) return null;
+  return (
+    <Button
+      variant="outline"
+      disabled={pending || isOutdated}
+      focusableWhenDisabled
+      onClick={async () => {
+        const reply = await run();
+        if (!reply) return;
+        const { count } = reply;
+        toast.add({
+          type: "success",
+          title:
+            count === 0
+              ? views.updates.none
+              : count === 1
+                ? "1 app has an update"
+                : `${count} apps have updates`,
+        });
+      }}
+    >
+      {pending ? <Spinner /> : <RefreshCwIcon />}
+      Check for updates
+    </Button>
+  );
+}
+
 function InstallLink() {
   // Only the main den can write to Git.
   if (useIsHome()) return null;
   return (
-    <Link
-      href={installPath()}
-      className={cn(buttonVariants(), "max-sm:col-span-2")}
-    >
+    <Link href={installPath()} className={buttonVariants()}>
       <PlusIcon />
       Install app
     </Link>
@@ -161,7 +195,12 @@ function AppList({ apps }: { apps: App[] }) {
             {isFiltered ? `${shown.length} of ${total}` : total}
           </span>
         }
-        actions={<InstallLink />}
+        actions={
+          <>
+            <CheckButton />
+            <InstallLink />
+          </>
+        }
       />
       <AppsOutdatedNote className="mb-3" />
       {(apps.length > 1 || isFiltered) && (

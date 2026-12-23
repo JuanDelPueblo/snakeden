@@ -5,6 +5,7 @@ import {
   type NewToken,
   Problem,
 } from "../../core/drivers.ts";
+import { withoutGithub } from "../github/connection.ts";
 import { topicSettings } from "../ntfy/connection.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { Wait } from "./index.ts";
@@ -35,7 +36,7 @@ async function tryTokens(wait: Wait, service: string, tokens: NewToken[]) {
 }
 
 export const githubSample = (wait: Wait): ConnectionDetails => ({
-  without: "No new versions, and no changes to apps or machines from here.",
+  without: withoutGithub,
   link: { label: "Open GitHub", url: `https://github.com/${repo}` },
   read: async () => ({
     facts: [
@@ -172,6 +173,11 @@ export function writeConnections(database: Database, kind: SampleKind): void {
     'Saved "Change the settings of Immich"',
     "saved",
   );
-  tell.run("github", now - 9 * hour, "Found jellyfin 10.11.5", null);
+  tell.run(
+    "github",
+    now - 9 * hour,
+    'Saved "Update Forgejo to 13.0.4"',
+    "saved",
+  );
   tell.run("ntfy", now - 5 * hour, "Message on cameras", null);
 }

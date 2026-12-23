@@ -90,38 +90,15 @@ export type TokenFault =
   /** It works, but not for this repository. */
   | { kind: "unseen" }
   | { kind: "archived" }
-  | { kind: "lacks"; rights: string[] }
+  /** It can read the repository, but not write to it. */
+  | { kind: "lacks" }
   /** Only for the one that every machine gets. */
   | { kind: "can-write" }
   /** GitHub had something else to say. 0 stands for no answer. */
   | { kind: "status"; status: number };
 
-type Right = {
-  /** As the page of GitHub calls it. */
-  name: string;
-  /** How the address of that page asks for it. */
-  asked: string;
-  /** Refused without this right. Contents are found out through Git. */
-  path?: (branch: string) => string;
-};
 /** All that the token of the den needs. Setup, the den and every text about it take it from here. */
-const writeRights: Right[] = [
-  { name: "Contents (read and write)", asked: "contents=write" },
-  {
-    ...{ name: "Pull requests (read and write)", asked: "pull_requests=write" },
-    path: () => "/pulls?per_page=1",
-  },
-  {
-    ...{ name: "Commit statuses (read)", asked: "statuses=read" },
-    path: (branch) => `/commits/${branch}/status`,
-  },
-  {
-    ...{ name: "Actions (read)", asked: "actions=read" },
-    path: () => "/actions/runs?per_page=1",
-  },
-];
-/** In words, for whoever has to add them. */
-export const writeRightsText = writeRights.map(({ name }) => name).join(", ");
+export const writeRight = "Contents (read and write)";
 
 /** GitHub also answers 403 to whoever asks too often, which says nothing about the token. */
 export const isRateLimit = (
@@ -139,8 +116,7 @@ export const isRateLimit = (
 /** Whether nothing can be read with this token anymore, or nothing saved with the one of the den. */
 export const isUseless = (fault: TokenFault | undefined): boolean =>
   fault !== undefined &&
-  (["refused", "forbidden", "unseen"].includes(fault.kind) ||
-    (fault.kind === "lacks" && fault.rights.includes(writeRights[0]!.name)));
+  ["refused", "forbidden", "unseen", "lacks"].includes(fault.kind);
 
 /** Whether GitHub refuses a token that it once accepted. Without an answer, nobody knows. */
 export async function hasEnded(
@@ -165,22 +141,12 @@ export async function findWriteFault(
   if (status === 404) return { kind: "unseen" };
   if (status !== 200) return { kind: "status", status };
   if (body.archived === true) return { kind: "archived" };
-  const lacking: string[] = [];
-  for (const right of writeRights) {
-    const path = right.path?.(String(body.default_branch));
-    if (path) {
-      const answer = await askGithub(repo, `/repos/${name}${path}`);
-      if (answer.status === 403) lacking.push(right.name);
-      continue;
-    }
-    const pushing = await gitStatus(repo, "receive-pack");
-    // Without an answer, nobody knows what the token may do.
-    if (pushing === 0 || pushing >= 500) {
-      return { kind: "status", status: pushing };
-    }
-    if (pushing !== 200) lacking.push(right.name);
+  const pushing = await gitStatus(repo, "receive-pack");
+  // Without an answer, nobody knows what the token may do.
+  if (pushing === 0 || pushing >= 500) {
+    return { kind: "status", status: pushing };
   }
-  return lacking.length > 0 ? { kind: "lacks", rights: lacking } : undefined;
+  return pushing === 200 ? undefined : { kind: "lacks" };
 }
 
 /** For the token that every machine gets. */
@@ -216,7 +182,7 @@ export const writeTokenPage = (repo: string) =>
     "SnakeDen",
     repo,
     // Only setup changes a workflow, and it uses the same token.
-    [...writeRights.map(({ asked }) => asked), "workflows=write"].join("&"),
+    "contents=write&workflows=write",
   );
 /** The same for the one that every machine gets. */
 export const readTokenPage = (repo: string) =>

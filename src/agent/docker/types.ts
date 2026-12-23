@@ -193,6 +193,9 @@ export type Image = {
   volumes: string[];
   /** Who runs in it, for example "1000:1000". Root when it's empty. */
   user: string;
+  /** Both as it says itself. Anybody can write anything there. */
+  created?: string;
+  labels?: Record<string, string>;
 };
 
 export type Usage = {

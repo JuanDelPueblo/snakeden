@@ -70,6 +70,7 @@ Every path except the login and the app shell needs a session, and a few also ta
 | `POST /api/logout`                                 | Ends the session                                                                                                                                                                                                                                                                                                             |
 | `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                                                                                                            |
 | `POST /api/apps/action`                            | `{ id, action, update?, otherChanges? }`, answers with the `Operation`. `update` is `{ id, commit }` of the new version that the person saw, and `otherChanges` the id of what else Git has for the app. The den refuses if either is another one by now.                                                                    |
+| `POST /api/apps/check-updates`                     | All machines ask the registries for new versions of their apps. Answers with `{ count }`, how many apps have one                                                                                                                                                                                                             |
 | `GET /api/apps/notes?id=&update=`                  | The release notes of a new version, as `{ notes }` in plain text                                                                                                                                                                                                                                                             |
 | `POST /api/apps/undo`                              | `{ id, earlier, installed }`, answers with the `Operation`. `earlier` is the id of one of `App.earlier`, and `installed` is that of the app. This and the next one are refused if another version is installed by now.                                                                                                       |
 | `GET /api/apps/behind?id=`                         | `{ names }` of the apps that nobody could open anymore without this one, because it asks for their login                                                                                                                                                                                                                     |
@@ -160,18 +161,17 @@ Ids travel in the body or the query because they contain a slash.
 
 The den reads its settings from environment variables. It knows its machines from its database, because each of them joins.
 
-| Variable                      | Meaning                                                                                                                                            |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DEN_URL`                     | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                     |
-| `DEN_PASSWORD`                | The login password, at least 12 characters                                                                                                         |
-| `DEN_SESSION_KEY`             | At least 32 random characters. Signs sessions.                                                                                                     |
-| `DEN_DATA`                    | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                      |
-| `PORT`                        | The port to listen on. Default `4400`.                                                                                                             |
-| `NTFY_URL`, `NTFY_TOKEN`      | The ntfy server, and a token that can read                                                                                                         |
-| `NTFY_TOPICS`                 | The topics to begin with, separated by commas. It counts only until the den has a list of its own, see [Topics](#topics).                          |
-| `GITHUB_REPO`, `GITHUB_TOKEN` | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions from Git](#new-versions-from-git). |
-| `GITHUB_BOT`                  | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
-| `GITHUB_MACHINES_TOKEN`       | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
+| Variable                      | Meaning                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DEN_URL`                     | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                   |
+| `DEN_PASSWORD`                | The login password, at least 12 characters                                                                                                       |
+| `DEN_SESSION_KEY`             | At least 32 random characters. Signs sessions.                                                                                                   |
+| `DEN_DATA`                    | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                    |
+| `PORT`                        | The port to listen on. Default `4400`.                                                                                                           |
+| `NTFY_URL`, `NTFY_TOKEN`      | The ntfy server, and a token that can read                                                                                                       |
+| `NTFY_TOPICS`                 | The topics to begin with, separated by commas. It counts only until the den has a list of its own, see [Topics](#topics).                        |
+| `GITHUB_REPO`, `GITHUB_TOKEN` | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions of apps](#new-versions-of-apps). |
+| `GITHUB_MACHINES_TOKEN`       | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.       |
 
 A [home den](home-den.md) needs `DEN_URL` and these two, and none of the others but `DEN_DATA` and `PORT`. The main den writes them into the config repo.
 
@@ -240,7 +240,7 @@ What this protects from, and what it doesn't:
 - **A stranger who asks for a key.** Anyone can ask, but nothing that a stranger says appears in the app before somebody enters the code. The name has no invisible characters, so it can't look like another one through them. Each client can have five computers waiting, and all together 200. When it's full, a login has to wait a few minutes.
 - **A trick.** Somebody could send you an address with a code of their own computer. The den can't tell that. So the page says to agree only right after you have run the command yourself and see the same code there.
 - **Other websites.** A key only counts in the `Authorization` header, which no page of another site can send. A cookie next to it is ignored, so a key never gets the rights of a session, nor a session those of a key. What changes something must still come from the den's own origin, which the program names itself.
-- **A stolen key.** It opens only the paths that `src/core/keys.ts` lists, and a new path stays closed until somebody adds it there. With "Can only look", all of them are reads. With "Can also make changes", a thief can stop and restore apps, but not get another key, lock you out, see a secret, or install anything that isn't in Git or proposed there by the bot. Logs can hold secrets that an app has written. "Remove key" also ends open streams, and requests that haven't arrived completely.
+- **A stolen key.** It opens only the paths that `src/core/keys.ts` lists, and a new path stays closed until somebody adds it there. With "Can only look", all of them are reads. With "Can also make changes", a thief can stop and restore apps, but not get another key, lock you out, see a secret, or install anything that isn't in Git or a newer version of it. Logs can hold secrets that an app has written. "Remove key" also ends open streams, and requests that haven't arrived completely.
 - **A wrong den.** The program sends its key only to the address that you have logged in to, never without HTTPS, and it follows no redirects.
 - **An app that writes to the terminal.** The program takes all control characters out of what it shows.
 
@@ -256,55 +256,97 @@ Behind a reverse proxy, every connection comes from the proxy. The den then take
 - Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting, or pose as the den and read the password. On a machine of SnakeDen, [the network `den`](config-repo.md#the-network-den) does that. There, the den believes only the address of Traefik.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
 
-## New versions from Git
+## New versions of apps
 
-This part is optional. It needs a repository on GitHub that holds the Compose files of the apps with exact image versions, and [Renovate](https://docs.renovatebot.com) or a similar bot. The bot opens one pull request for each new version. The den shows it at the app, and "Update app" accepts it.
+Each machine asks the registries of its images for newer versions. The den shows what it has found at the app, and "Update app" writes the version into the config repo and installs it. The same happens with versions that a machine has [built itself](automations.md#build-an-image-on-the-machine).
 
-Two drivers work together here. The GitHub driver is an `UpdatesDriver`. The other one is an `AppsDriver`, and there is one for each machine. Its code is in `src/drivers/agent/apps-driver.ts`.
+Three parts work together here. The agent looks (`src/agent/apps/newer-images.ts`), because it has the sign-ins for private images. The GitHub driver is an `UpdatesDriver`, which writes versions into Git. The third is an `AppsDriver`, and there is one for each machine. Its code is in `src/drivers/agent/apps-driver.ts`.
 
 ### Setup
 
-1. Install the [Renovate app](https://github.com/apps/renovate) for the repository. Its defaults fit: one pull request per image, and major versions apart from the others. Leave `automerge` off. Do not group updates of several apps, because the den accepts only what changes a single app.
-2. On GitHub, open Settings, Developer settings, Fine-grained tokens, and create a token for this one repository with these permissions:
+1. On GitHub, open Settings, Developer settings, Fine-grained tokens, and create a token for the config repo with the permission Contents (read and write). `snakeden setup` also needs Workflows (read and write), to add the checks. GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. The page of GitHub under "Connections" in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
+2. Set `GITHUB_REPO` and `GITHUB_TOKEN`.
+3. For private images, add a `[[registry]]` to [`machine.toml`](config-repo.md#machinetoml).
 
-   | Repository permission | Access         | What it is for                                        |
-   | --------------------- | -------------- | ----------------------------------------------------- |
-   | Contents              | Read and write | Reading and changing the Compose files, and the merge |
-   | Pull requests         | Read           | Finding new versions                                  |
-   | Commit statuses       | Read           | Checks of Renovate and other services                 |
-   | Actions               | Read           | Checks that run as workflows in GitHub                |
+Without a token, or in a [home den](home-den.md), nobody writes to Git, and no versions are offered.
 
-   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. The page of GitHub under "Connections" in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
+### Which versions count
 
-3. Set `GITHUB_REPO` and `GITHUB_TOKEN`. If Renovate runs under another account than `renovate[bot]`, set `GITHUB_BOT` to its name.
+An app with `updates = "auto"` installs new versions without asking, so two things have to be right: the name of the version, and proof that people should use it.
 
-### Which app a version belongs to
+**The name** decides what is offered. `src/config/newer-tags.ts` sorts each tag into one of four groups:
 
-A pull request is text from outside, so its title and its description decide nothing. The driver that runs the apps reports the files of each app. The GitHub driver reports the files that a pull request changes. `LiveState` joins the two, so neither driver knows the other. The versions on screen come from the files too. Only the release notes come from the description, and they are shown as text.
+- **A small step.** Every part of the tag is understood and of the same form as in Git: the same words before and after the numbers, and as many numbers. Only a number after the first one goes up.
+- **An unclear step.** The first number is the same, but something else differs. For example, `12.4.1` comes after `12.4`, or `18.5-alpine3.21` after `18.4-alpine3.20`.
+- **A major step.** The first number changes. Only the next major version is offered, in its newest release: after `30.0.6` comes `31.0.9`, also when `35.0.4` is out. Many projects don't let anybody leave one out. The page of the app names the highest one too. When a number was never used, the one after it is next.
+- **Nothing.** Not even the order is clear, so the version isn't offered.
 
-A pull request can be accepted when all of this is true. Otherwise the den says what is in the way, or ignores it if it isn't from the bot or changes no image.
+**The proof** decides about small steps only. `src/agent/apps/version-proof.ts` looks for it in the registry. Without it, the version is offered as an unclear step, and the app shows the reason:
 
-- The configured bot opened it, from a branch in the repository itself.
-- Every file that it changes belongs to one app, and to no other.
-- It changes only the versions of images in them. The den compares the lines and also the parsed YAML, because each can be fooled alone.
-- No commit status and no workflow run has failed or is still running, and GitHub calls its `mergeable_state` clean. A fine-grained token can't read check runs, so `mergeable_state` stands in for the checks of GitHub Apps. A commit without any checks has passed once it is two minutes old, because its checks may not have begun before that.
-- It has no conflict and is not a draft.
+- **Only a number after the second one changes**, as from `1.2.3` to `1.2.4`, or the same version was built again. The new image must not be older than the one of now. An image says itself when it was made. If one doesn't, only a step between three plain numbers is made without asking.
+- **The second number changes**, as from `1.2.3` to `1.3.0`, or the month or the day of a version that is a date. The project itself has to say that this is what people should use: the new image is the same one as `latest`, `stable`, `release` or the major version, such as `1`, or as one of these with the same words, such as `latest-alpine` or `3-management`. When that is a lower version than the highest one, as with a beta next to it, the lower one is offered. It also has to be made at most six months after the one of now, because nobody has tried a longer way. While it waits for you, the app still gets smaller steps by itself.
+- **The tag has no version**, such as `latest` with a digest. Then the other tags say which step it is: the one with the version that leads to the same image, such as `35.0.4`. The agent remembers it while the tag and Git still agree, or takes the label `org.opencontainers.image.version`. A label alone isn't enough, because an image takes over those of the image that it's built on. If one of the two versions stays unknown, you decide. A tag such as `16` or `1.28` says itself how far it can go.
+- **Before 1.0**, a new second number always waits for you.
+- **GitLab** always waits for you, because it needs some versions in between.
+- **Several images of one app with the same owner and the same version now**, such as a server and its helper, only move on together. While one of them can't, the others wait for you.
 
-A version that can't be accepted stays on the page of the app with its reason.
+These rules decide more precisely:
 
-A version counts as major when the first number in its tag changes.
+- **Databases.** For MySQL, MariaDB, MongoDB, Percona, Cassandra, ScyllaDB, ClickHouse, CockroachDB, ArangoDB, Redis, Valkey, Neo4j, etcd, the vector extensions pgvecto.rs and VectorChord, Meilisearch, Qdrant, RabbitMQ, and PostgreSQL before 10, a change of the second number is a major step too, such as from `8.0` to `8.4`. Their data doesn't go back. The newest release with the same first number comes before one with another first number, so MySQL goes from `8.0` to `8.4`, and then to `9.7`.
+- **Languages.** The same goes for Python, PHP, Ruby, Go, Elixir, Erlang and Perl, because a program can need changes for `3.13` after `3.12`. nginx and HAProxy have a stable series and a new one next to each other, so it counts for them too.
+- **What the image is built on.** After `0.8.0-pg16` comes `0.8.1-pg16`. A tag with `-pg17` is only offered, as a major step, when the project has nothing newer for `pg16`. The same goes for a number without a word, such as the 18 of Node.js in `4.0.8-18`. When the numbers of a version begin with 0 or 1 and leave none out, they count builds and go up.
+- **Processors.** Only a tag for the same processor counts, such as another one with `arm64v8-` or `-arm32v7`. Other words with a number in front stay the same too, such as `libtorrentv1-`.
+- **Tags that move on.** `1.28` isn't a version when there is also a `1.28.0`. After `1.27` in Git comes `1.28`, and never `1.28.0`.
+- **Dates.** A later date of the same form is a small step, such as `261223` after `240915`. A date never comes after a version, and `26.12.20261215` never after `26.12.1`.
+- **Years.** When the first number is a year and the second one a month, as in `2026.12.1`, a new year is a small step like a new month. A year is a number from 2010 to next year.
+- **A date with a commit.** For a tag such as `2026.12.22-3d7dbb6a3`, a project has a version after each change. The next one counts when it's a week newer.
+- **Tries.** `2.0.0-beta.1` never comes after a finished version. Whoever runs one gets the next try of the same version, also with words behind it, as in `2.0.0-rc1-alpine`. Everything else is an unclear step.
+- **Ids of commits.** A tag such as `git-e6b2915` says nothing about what came later, so nothing is offered. The number of a pull request doesn't either.
+- **Old tags with a high number.** Many images have some from another way to count, such as `14.3.9` and `20.04.1` next to `5.3.1`. A major step may leave out one number at most, or begin to count in years, such as `26.4`. Any other number may have three digits more at most. A tag with more than eight numbers doesn't count. Another count of numbers only counts when it begins with a first version, such as `12.0` after `10.11.11`.
+
+Nothing is ever lower than what Git has. When a project takes a version back, nothing happens.
+
+`src/config/newer-tags.real.test.ts` has the expected answers for the real tags of more than 30 images.
+
+With a digest behind the tag, the digest follows. SnakeDen then also offers the same tag when it leads to another image, as with `version-4.0.20.3014` after a new build. That is the only thing it can find for a tag without a version, such as `stable`. Without a digest in Git, only the tag changes.
+
+All small steps of one app are one update, because its images often belong together. Its unclear steps are another one, and so are its major ones.
+
+### How the machine looks
+
+The agent asks about each image every six hours, and within five minutes when Git names another one. "Check for updates" on the page Apps asks right away. What it knows is in `newer-images.json` in the folder of the agent, so a restart asks for nothing.
+
+- It asks each registry for one image after the other, and several registries at the same time. One that is down doesn't keep the others from answering.
+- When a registry wants fewer requests, the agent leaves it alone for as long as it says, or for an hour.
+- After another problem, it tries again an hour later. When that goes on for a day, the page of the app says why. "Check for updates" says it at once.
+- Lists of tags and digests don't count as downloads. The agent gets a digest with `HEAD`.
+- For the proof of a small step, it reads the image once, which also tells whether there is something for the processor of the machine. A registry counts this as two downloads, and Docker Hub allows 100 of them in six hours without a sign-in, for your whole home. So the agent uses at most 30 in six hours for each registry, and 10 for one app at a time. The other new versions follow later. "Check for updates" says so. What the image of now is made of, Docker on the machine knows.
+- It reads nothing for unclear and major steps, because a person chooses those. If there is nothing for the processor of the machine, the update fails, and the app keeps the version that it has.
+
+What a registry answers comes from outside:
+
+- Only what can be a tag of Docker is read at all, so no answer can put a line into a Compose file. The den checks this again, and that the image is still the same one.
+- A sign-in goes only to the registry itself or to another host of the same site, as from `registry-1.docker.io` to `auth.docker.io`, and never without HTTPS. Another one gets the question without the password. A redirect to another host doesn't take the token along.
+- A registry in your home network counts, because your own file names it. Its answers can't lead to anything else there.
+- The address of a repo on an image is only shown when it begins with `https://`.
+- An answer may have 4 MB, and a list of tags 500 parts with a thousand tags each. What can't be read is remembered, so it costs its downloads only once.
+- Neither the log nor a message has a token in it.
+
+### Release notes
+
+The den reads them from the releases on GitHub, when the image that is installed says in its label `org.opencontainers.image.source` which repo it comes from. They are all releases after the old version, up to the new one, and shown as text. `GITHUB_TOKEN` can read every public repo. For a private one, the page has a link and no notes, unless the token may also read its Contents.
 
 ### What an update does
 
-1. The browser sends the id and the head commit of the version that the person saw.
+1. The browser sends the id of the update that the person saw. Another version has another id.
 2. The driver of the app makes sure that the app may be updated and still uses these files. It also refuses if Git has other changes for the app that the person didn't see. Nothing has been changed until here.
-3. The GitHub driver reads the pull request again, checks everything above, and merges it. It passes the head commit to GitHub, which refuses if the branch has moved.
+3. The GitHub driver changes the lines with these images in `compose.yaml`, in one commit on `main`. Everything else in the file stays, comments too. It compares the parsed YAML before and after, and refuses when Git names another image by now. If somebody else pushes at the same moment, it starts again from their commit.
 4. The driver of the app looks at Git until it sees the new version. If Git got anything besides the new version since step 2, the update stops here.
-5. The machine downloads the new version, saves the data of the app, starts the version, and waits until the app is healthy.
+5. The machine checks the files, downloads the new version, saves the data of the app, starts the version, and waits until the app is healthy.
 
 ### When a version doesn't work
 
-The machine puts the version from before back, with its data from before. Then the den does the same in Git: it makes a new commit that changes the images in the lines of this update back, and nothing else. If somebody has changed the same lines since, the den leaves Git alone and says so. The version stays marked, also when the bot proposes it again under another number. A person can still try it once more.
+The machine puts the version from before back, with its data from before. Then the den does the same in Git: it makes a new commit that changes the images in the lines of this update back, and nothing else. If somebody has changed the same lines since, the den leaves Git alone and says so. The version stays marked. A person can still try it once more, and a newer one takes its place.
 
 The den takes a version back only when the machine has really tried it, or when the checks on the machine refuse its files. A machine that lost its connection says nothing about a version, so the version stays accepted, and "Update app" continues.
 
@@ -312,8 +354,8 @@ The den takes a version back only when the machine has really tried it, or when 
 
 With `updates = "auto"` in its [`app.toml`](config-repo.md#apptoml), an app gets new versions by itself. The code is in `src/features/apps/automatic.ts`. It looks every 30 seconds, updates one app at a time on each machine, and takes the same path as a person. It leaves these to you:
 
-- major versions
-- versions that went wrong before
+- major steps, and those without [proof](#which-versions-count) that they are small
+- versions that contain an image that went wrong before. When several images changed at once, those with another tag count, and not one that was only built again
 - an app for which Git has other changes too
 - an app that doesn't run well at the moment, because nobody could tell afterwards what broke it
 
@@ -321,7 +363,7 @@ An update that failed for another reason, such as a lost connection, is tried tw
 
 ### Other changes in Git
 
-An update installs the newest commit, so also whatever else has changed in the files of the app since it was last started from them. The page of the app and the question before the update say so. The driver of the app finds these changes by comparing the files that the app was started from with those in Git, and reports them as `undeployed`. The den makes it look at Git after each look at the proposed versions, for the apps that have one. When the driver doesn't know both sides, the den says nothing.
+An update installs the newest commit, so also whatever else has changed in the files of the app since it was last started from them. The page of the app and the question before the update say so. The driver of the app finds these changes by comparing the files that the app was started from with those in Git, and reports them as `undeployed`. The den makes it look at Git when an app gets a new version. When the driver doesn't know both sides, the den says nothing.
 
 "Start app" can install these changes too, when nothing is left of the app or when a part of it has never run. It asks first, and the den refuses a start from a browser that didn't know of them. All other apps start as they were.
 
@@ -329,26 +371,27 @@ A version that the den accepted itself isn't another change. The page of the app
 
 ### When it stops in the middle
 
-If something else than the version is in the way after step 3, Git has the version and the app doesn't run it. The den writes the version to the table `accepted_updates` before it asks for the merge, so it knows this also after a lost answer or a restart. The app then says that Git has the version, and "Update app" continues with step 4 without a second merge. The entry ends when the update is done. It also ends when the app turns out to run the version, or when Git has another one by then.
+If something else than the version is in the way after step 3, Git has the version and the app doesn't run it. The den writes the version to the table `accepted_updates` before it writes to Git, so it knows this also after a lost answer or a restart. The app then says that Git has the version, and "Update app" continues with step 4 without a second commit. The entry ends when the update is done. It also ends when the app turns out to run the version, or when Git has another one by then.
 
 An update of SnakeDen itself ends the den in step 5. The agent goes on without it, and the next den asks the agent how it ended. If the new version doesn't start or doesn't answer, the old one comes back with its data from before the update, puts its version into Git again, and says so in the history and as a notification. A version that runs but never answers gets five minutes. `src/whole-system.own-den.test.ts` tries all of this with a real Docker, also with a [home den](home-den.md).
 
 ### Limits
 
-- The den looks at GitHub every five minutes, and every two minutes while a check is running.
-- A pull request that someone merges on GitHub disappears from the den.
-- The den doesn't follow `extends` and `include`. A proposal that changes only an included file is ignored, and one for a file that other apps include doesn't name them.
-- "Major" looks only at the first number of a tag, so `pg16-v1.0` after `pg16-v0.3` doesn't count as major.
+- The den doesn't follow `extends` and `include`, and changes only the `compose.yaml` of an app.
+- An image whose version is a variable, or that only a digest names, has no newer versions.
+- The version has to stand in the file as Compose uses it. If the same text also decides something else, the den doesn't change it, and says what to write.
+- An image can have a version whose name fits, although it isn't what comes next. For versions that are installed without a question, the proof is there to notice that. It believes what the project says about its own image.
 
 ### Rejected alternatives
 
 - **Installing on every push.** It needs a webhook, which GitHub can't deliver to a private network. Nobody would see the steps, or a failure.
-- **Writing the new version to Git without a bot.** The den would have to compare the tags of every registry. Renovate does that well, and finds the release notes.
-- **Reading the checks from the check runs.** Only GitHub Apps and classic tokens can read them, and a classic token has access to every repository.
+- **A bot that opens pull requests, such as Renovate.** It is one more service with access to the config repo, with rules of its own to learn. It can't see private registries without another copy of their passwords, and it doesn't know what a machine has built.
+- **Pull requests that the den opens itself.** Each one needs a branch, which falls behind, gets conflicts, and can be changed or closed by somebody else. The den would have to notice all of that, only to merge its own proposal. The machine checks each version before it runs it, and takes it out of Git again when it doesn't work.
+- **The den asks the registries.** It would need the passwords of all machines.
 
 ## Changing settings in Git
 
-"Change settings" on the page of an app opens its files: `compose.yaml` as a form, the names of its [secrets](#secrets), and all others as text. It needs the same setup as [New versions from Git](#new-versions-from-git), without the bot. The page exists only for apps whose files come from the configured repository. A file that several apps use can be seen but not changed, because the other apps would not start again with it.
+"Change settings" on the page of an app opens its files: `compose.yaml` as a form, the names of its [secrets](#secrets), and all others as text. It needs the same setup as [New versions of apps](#new-versions-of-apps). The page exists only for apps whose files come from the configured repository. A file that several apps use can be seen but not changed, because the other apps would not start again with it.
 
 The commits go to the branch that the app is deployed from. They carry the name of the owner of the token and a message such as "Change the settings of Jellyfin". If a rule protects that branch, allow the owner of the token to pass it. Otherwise GitHub refuses, and the den says so.
 
@@ -409,7 +452,7 @@ Saved settings aren't ["other changes"](#other-changes-in-git). The den recognis
 
 The live state only knows the present, so `ConnectionHistory` looks at the list every five seconds and writes a row into the database when a connection starts or stops to work, or fails for another reason. A quiet week is one row for each connection and each start of the den. `den_runs` says when a den ran. In the time between, nobody knows anything, and the page shows a gap in place of a guess. The same goes for a computer that slept for more than three minutes, and for one whose clock was wrong until now. Everything goes after seven days, except the newest row.
 
-The events below it are the outages from the same rows, the times without the den, and what a driver has told with `events`, such as a commit or a new version. The last 50 of each connection stay.
+The events below it are the outages from the same rows, the times without the den, and what a driver has told with `events`, such as a commit or a message. The last 50 of each connection stay.
 
 ### Testing a connection
 
@@ -420,7 +463,7 @@ The browser sends the id of a connection and nothing else. The den asks the addr
 The tokens of the den are in the secrets of its own app, encrypted for its machine. The main case is that one has ended, or both of GitHub's, because setup makes them on the same day. One request can carry both. The den goes in this order, so that it can always save again:
 
 1. It asks whether Git has other changes for its own app. The machine installs all that Git has at once, so somebody has to see them first. The dialog shows them, and the request names the ones that it has shown.
-2. It tests the new token without keeping it. `GITHUB_TOKEN` must be able to do everything that the den does, also to push, which Git tells without pushing. `GITHUB_MACHINES_TOKEN` may only read, and the two can't be the same, because the den wouldn't start then. `NTFY_TOKEN` must be able to read every topic.
+2. It tests the new token without keeping it. `GITHUB_TOKEN` must be able to push, which Git tells without pushing. `GITHUB_MACHINES_TOKEN` may only read, and the two can't be the same, because the den wouldn't start then. `NTFY_TOKEN` must be able to read every topic.
 3. It asks whether the old tokens still work. As long as they do, the change goes through them. One that has ended, lost its rights or belongs to an account that GitHub shuts out is of no use, so the den uses the new one from here on, and the machines get theirs at once. When the other token is of no use either, the request has to have a new one for it as well, and nothing changes until then.
 4. The machine encrypts the tokens, Git gets them in one commit as every change of settings, and the machine restarts the den with them. The machine needs its new token for this step, because it reads the newest file of secrets from Git, and the new settings after that.
 

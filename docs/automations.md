@@ -107,7 +107,7 @@ schedule = "0 4 * * *"
 
 ## Build an image on the machine
 
-Use this for a project without finished images. If you can, let GitHub Actions or another service build the image instead: a small server needs a lot of time for that, and the image is then in a registry when the server is gone.
+Use this for a project without finished images. If you can, let GitHub Actions or another service build the image instead: a small server needs a lot of time for that, and the image is then in a registry when the server is gone. SnakeDen finds its new versions there like those of any other app, also in a private registry. The image only needs a new tag for each release, such as `v1.4.0`.
 
 The example builds an app named Notes.
 
@@ -139,12 +139,6 @@ The example builds an app named Notes.
 The page of the app shows "Building v1.4.0", and then the app starts. The first build of a large project can take an hour.
 
 From then on, the machine looks for a new version every 15 minutes and builds it. Only a higher version counts, or a later commit of the branch. So nothing happens when a project takes a version back. SnakeDen then shows it as an update of the app, like any other. If you accept it, SnakeDen writes the new version into `compose.yaml`, and the machine installs it. With `updates = "auto"`, SnakeDen does that by itself. A version that doesn't work goes back, in Git too, and "Undo" works as well.
-
-If `renovate.json` wasn't written by SnakeDen, add this rule to `packageRules`. Renovate would look for these images on Docker Hub otherwise:
-
-```json
-{ "matchPackageNames": ["local/**"], "enabled": false }
-```
 
 ### Settings of a build
 
