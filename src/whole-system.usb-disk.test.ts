@@ -43,6 +43,8 @@ const compose = `services:
     image: wiki:1.0.0
     volumes: ["\${APP_DATA}/db:/data"]
 `;
+const hasErrors =
+  'The disk "Films" has errors. Repair it on a Windows PC or Mac, then start the backup again.';
 const minutes = 60_000;
 
 describe.skipIf(!monitor)("a disk with exFAT", () => {
@@ -203,11 +205,12 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
     10 * minutes,
   );
 
-  for (const [round, share] of [0.02, 0.2, 0.5, 0.8].entries()) {
+  const shares = [0.02, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9];
+  for (const [round, share] of shares.entries()) {
     test(
       `can be pulled out in the middle of a backup (${share})`,
       async () => {
-        const size = 150_000_000;
+        const size = 100_000_000;
         writeFileSync(data(`large-${round}`), randomBytes(size));
         const freeIn = (folder: string) => {
           const { bavail, bsize } = statfsSync(folder);
@@ -236,13 +239,29 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
         );
         expect(existsSync(join(place, uuid.toLowerCase()))).toBe(false);
 
-        const since = new Date().toISOString();
+        let since = new Date().toISOString();
         const part = `${await usb.plugIn()}1`;
         // It goes on by itself, and may have begun already.
-        const exfat = new Exfat(part);
-        console.log(`Round ${round}: left open ${exfat.isLeftOpen}`);
+        const { last } = await settled(
+          "the next backup, or what is wrong",
+          ({ last }) => last && last.at > since,
+        );
+        const outcome = last!.succeeded ? "works at once" : "has errors";
+        console.log(`RESULT pulled out at ${share * 100} %: ${outcome}`);
+        if (!last!.succeeded) {
+          expect(last!.message).toBe(hasErrors);
+          const before = hashOf(part);
+          expect(await backUp()).toMatchObject({ problem: hasErrors });
+          expect(await listed("app:wiki")).not.toEqual([]);
+          expect(hashOf(part)).toBe(before);
+          repairElsewhere(part);
+          await usb.pullOut();
+          await settled("no disk", ({ disk }) => !disk?.isThere);
+          since = new Date().toISOString();
+          await usb.plugIn();
+        }
         const { problems } = await settled(
-          "the next backup",
+          "a good backup",
           ({ goodAt = "", disk }) => goodAt > since && disk?.mayBeRemoved,
         );
         expect(problems).toEqual([]);
@@ -269,8 +288,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
         const before = hashOf(part);
         expect(await backUp()).toMatchObject({
           status: "failed",
-          problem:
-            'The disk "Films" has errors. Repair it on a Windows PC or Mac, then start the backup again.',
+          problem: hasErrors,
         });
         if (damaged === "Notes.txt") {
           const app = everythingIn(data());
@@ -366,6 +384,15 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
     5 * minutes,
   );
 });
+
+/** What a person does with it on another computer. */
+function repairElsewhere(part: string) {
+  const { exitCode, stdout } = Bun.spawnSync(["fsck.exfat", "-p", part]);
+  console.log(stdout.toString());
+  // It has repaired something.
+  expect(exitCode).toBe(1);
+  sh(["fsck.exfat", "-n", part]);
+}
 
 function fillWithFilms(folder: string) {
   const at = new Date("2019-08-03T20:15:00Z");
