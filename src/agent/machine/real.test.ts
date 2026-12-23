@@ -79,6 +79,7 @@ describe.skipIf(!process.env.MACHINE_TEST)("a real Samba", () => {
     pdbedit: "--configfile",
     smbpasswd: "-c",
     smbcontrol: "--configfile",
+    smbstatus: "--configfile",
   };
   const realRun: Run = async (command, options) => {
     const [program = "", ...rest] = command;
@@ -307,6 +308,97 @@ ${["private dir", "state directory", "cache directory", "lock directory", "pid d
     expect(out).toContain("blocks available");
     expect(out).toMatch(/NT_STATUS_(NETWORK_NAME_DELETED|CONNECTION_\w+)/);
     expect((await smb(me, "ls")).code).toBe(0);
+  });
+
+  test("each person can write or only read, also when they have the share open while that changes", async () => {
+    const theirs = `${other}%${machine.secrets.SHARE_PASSWORD_SDOTHER}`;
+    const rights = (writer: string) =>
+      `${base}${share("Photos", `users = ["${user}", "${other}"]\nwritable = ["${writer}"]`)}`;
+    const note = join(machine.folder, "note.txt");
+    writeFileSync(note, "a note");
+    const canWrite = async (who: string, name: string) =>
+      (await smb(who, `put ${note} ${name}`)).code === 0;
+    await apply(rights(user));
+    expect(await canWrite(me, "one.txt")).toBe(true);
+    expect(await canWrite(theirs, "two.txt")).toBe(false);
+    expect((await smb(theirs, "get one.txt -")).text).toContain("a note");
+
+    /** Saves a file before and after the change, over one line that stays open. */
+    const keepOpen = (who: string, name: string) => {
+      const [isOpen, isGone] = ["open", "gone"].map((what) =>
+        join(machine.folder, `${name}-${what}`),
+      );
+      const script = `${isOpen}.sh`;
+      writeFileSync(
+        script,
+        `touch ${isOpen}; while ! [ -e ${isGone} ]; do sleep 0.1; done`,
+      );
+      const using = run(
+        ["smbclient", "//127.0.0.1/Photos", "-p", String(port), "-U", who],
+        {
+          input: `ls\n!sh ${script}\nput ${note} ${name}.txt\nls\n`,
+          timeoutMs: 30_000,
+        },
+      );
+      return { using, isOpen: isOpen!, isGone: isGone! };
+    };
+    const [mine, others] = [keepOpen(me, "mine"), keepOpen(theirs, "others")];
+    await until(
+      "both lists",
+      () => existsSync(mine.isOpen) && existsSync(others.isOpen),
+    );
+    await apply(rights(other));
+    for (const { isGone } of [mine, others]) writeFileSync(isGone, "");
+    // Both have to open it again, and nothing is saved over the old line of the one who lost that.
+    expect((await mine.using).out).toMatch(/NETWORK_NAME_DELETED|CONNECTION_/);
+    await others.using;
+    expect(existsSync(join(place, "photos/mine.txt"))).toBe(false);
+    expect(await canWrite(me, "three.txt")).toBe(false);
+    expect(await canWrite(theirs, "four.txt")).toBe(true);
+
+    // Somebody whose rights stay goes on without a break.
+    await apply(`${base}${share("Photos", both)}`);
+    const staying = keepOpen(me, "staying");
+    await until("the list", () => existsSync(staying.isOpen));
+    await apply(rights(user));
+    writeFileSync(staying.isGone, "");
+    expect((await staying.using).out).not.toContain("NT_STATUS");
+    expect(existsSync(join(place, "photos/staying.txt"))).toBe(true);
+    expect(await canWrite(theirs, "five.txt")).toBe(false);
+  });
+
+  test("somebody who lost the share loses the open one too, when Samba doesn't hear of that at first", async () => {
+    const theirs = `${other}%${machine.secrets.SHARE_PASSWORD_SDOTHER}`;
+    await apply(`${base}${share("Photos", both)}`);
+    const note = join(machine.folder, "note.txt");
+    const [isOpen, isGone] = ["late-open", "late-gone"].map((name) =>
+      join(machine.folder, name),
+    );
+    const script = join(machine.folder, "late.sh");
+    writeFileSync(
+      script,
+      `touch ${isOpen}; while ! [ -e ${isGone} ]; do sleep 0.1; done`,
+    );
+    const using = run(
+      ["smbclient", "//127.0.0.1/Photos", "-p", String(port), "-U", theirs],
+      { input: `ls\n!sh ${script}\nput ${note} late.txt\n`, timeoutMs: 30_000 },
+    );
+    await until("the list", () => existsSync(isOpen!));
+
+    machine.toml = `${base}${share("Photos", `users = ["${user}"]\nwritable = true`)}`;
+    const failing = machine.settings({
+      run: async (command, options) =>
+        command.includes("reload")
+          ? { code: 1, out: "", error: "It doesn't work." }
+          : await realRun(command, options),
+    });
+    const { failed } = await failing.apply((await failing.look()).id);
+    expect(failed.map(({ topic }) => topic)).toContain("shares");
+    // The agent does this by itself every few minutes.
+    expect((await settings().repair()).failed).toEqual([]);
+    writeFileSync(isGone!, "");
+    expect((await using).out).toMatch(/NETWORK_NAME_DELETED|CONNECTION_/);
+    expect(existsSync(join(place, "photos/late.txt"))).toBe(false);
   });
 
   test("Samba's own check refuses what it doesn't understand", async () => {

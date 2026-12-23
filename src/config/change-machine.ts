@@ -5,7 +5,8 @@ import {
   type Place,
   removeTable,
 } from "./edit-toml.ts";
-import { type Machine, readMachine } from "./machine.ts";
+import { diskSizeText } from "./disk-size.ts";
+import { type Machine, readMachine, writersOf } from "./machine.ts";
 import { hasErrors, type Problem as Mistake, reportTo } from "./problem.ts";
 
 /** The mistake is a sentence for people, for when the machine wouldn't take it. */
@@ -18,7 +19,7 @@ export type NewVm = {
   memory: number;
   /** The ZFS volume, which isn't there yet. */
   disk: string;
-  /** In GiB. */
+  /** In bytes. machine.toml gets it in GB, rounded up. */
   size: number;
   image?: string;
   login?: string;
@@ -40,7 +41,8 @@ export type NewShare =
       name: string;
       path: string;
       users: string[];
-      isWritable: boolean;
+      /** Those of them who can change files. */
+      writers: string[];
     }
   | {
       kind: "nfs";
@@ -71,7 +73,7 @@ export const addVm = (text: string, vm: NewVm): Changed =>
     }
     const next = addTable(text, "vm", {
       ...{ name: vm.name, cpus: vm.cpus, memory: memoryText(vm.memory) },
-      ...{ disk: vm.disk, size: `${vm.size}GiB`, image: vm.image },
+      ...{ disk: vm.disk, size: diskSizeText(vm.size), image: vm.image },
       login: vm.login,
       ssh_keys: vm.sshKeys?.length ? vm.sshKeys : undefined,
       ...{ iso: vm.iso, mac: vm.mac },
@@ -97,7 +99,8 @@ export const changeVm = (
         ...(cpus !== undefined && cpus !== now.cpus && { cpus }),
         ...(memory !== undefined &&
           memory !== now.memory && { memory: memoryText(memory) }),
-        ...(size !== undefined && size !== now.size && { size: `${size}GiB` }),
+        ...(size !== undefined &&
+          size !== now.size && { size: diskSizeText(size) }),
         ...(autostart !== undefined &&
           autostart !== now.autostart && { autostart }),
         ...(withoutIso && { iso: undefined }),
@@ -145,11 +148,13 @@ export const saveShare = (
     }
     // An empty file is one too.
     if (next === undefined) return undefined;
+    const now = before && findShare(machine, before);
+    if (before && !now) return gone("this share");
     const values =
       share.kind === "smb"
         ? {
             ...{ name: share.name, path: share.path, users: share.users },
-            writable: share.isWritable,
+            writable: writableOf(share, now),
           }
         : {
             ...{ path: share.path, client: share.client, user: share.user },
@@ -157,14 +162,12 @@ export const saveShare = (
             writable: share.isWritable ? undefined : false,
           };
     const key = share.kind === "smb" ? "share" : "export";
-    if (!before) return addTable(next, key, values);
-    const now = findShare(machine, before);
-    if (!now) return gone("this share");
+    if (!before || !now) return addTable(next, key, values);
     const isEqual = (a: unknown, b: unknown) =>
       JSON.stringify(a) === JSON.stringify(b);
     const old: Record<string, unknown> =
       "users" in now
-        ? { ...now, writable: now.isWritable }
+        ? { ...now }
         : { ...now, writable: now.isReadOnly ? false : undefined };
     const different = Object.fromEntries(
       Object.entries(values).filter(
@@ -173,6 +176,26 @@ export const saveShare = (
     );
     return changeTable(next, placeOf(before), different);
   });
+
+/** `true` when all can write and `false` when nobody can, unless the file already says the same in its way. */
+function writableOf(
+  { users, writers }: { users: string[]; writers: string[] },
+  now?: object,
+): boolean | string[] {
+  const wanted = users.filter((user) => writers.includes(user));
+  const old =
+    now && "writable" in now ? (now.writable as boolean | string[]) : undefined;
+  const isSame =
+    old !== undefined &&
+    writersOf({ users, writable: old }).length === wanted.length &&
+    writersOf({ users, writable: old }).every((user) =>
+      wanted.includes(user),
+    ) &&
+    (typeof old === "boolean" || old.every((user) => users.includes(user)));
+  if (isSame) return old;
+  if (wanted.length === 0) return false;
+  return wanted.length === users.length || wanted;
+}
 
 export const removeShare = (text: string, share: ShareRef): Changed =>
   change(text, (text) => removeTable(text, placeOf(share)));

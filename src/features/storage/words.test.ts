@@ -43,11 +43,15 @@ test("space that nothing explains is shown, but not a rounding error", () => {
 
 test("a share says what it's called and who can open it", () => {
   expect(shareName({ path: "/mnt/tank/projects" })).toBe("projects");
-  expect(whoCanOpen({ clients: ["sam", "ada"], isWritable: true })).toBe(
+  expect(whoCanOpen({ clients: ["sam", "ada"], writers: ["ada", "sam"] })).toBe(
     "For sam and ada",
   );
-  expect(whoCanOpen({ clients: ["sam"], isWritable: false })).toBe(
+  expect(whoCanOpen({ clients: ["sam"], writers: [] })).toBe(
     "For sam, read only",
+  );
+  const clients = ["sam", "kids", "ada", "tv"];
+  expect(whoCanOpen({ clients, writers: ["sam", "ada"] })).toBe(
+    "For sam and ada, read only for kids and tv",
   );
 });
 

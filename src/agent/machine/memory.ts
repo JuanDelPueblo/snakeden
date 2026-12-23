@@ -43,6 +43,11 @@ const parseMemory = object({
   ),
   /** Parts whose files were written, while the program that reads them may not know it yet. */
   unfinished: list(word),
+  /**
+   * Shares whose rights have changed, until everybody who had them open has lost that. The new file is there
+   * already then, so it doesn't say anymore what was different.
+   */
+  sharesToClose: optional(list(word, 1000)),
   /** What the agent has done by itself, and how it went. */
   tasks: list(
     object({ key: text(1000), at: word, problem: optional(sentences) }),
