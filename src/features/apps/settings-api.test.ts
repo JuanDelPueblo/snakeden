@@ -109,6 +109,26 @@ test("what can't work is refused before anything is saved", async () => {
   expect((await read(id))[0]!.text).toBe(text);
 });
 
+test("an app can't move to an address below that of SnakeDen", async () => {
+  const id = "home-server/jellyfin";
+  const files = await read(id);
+  const file = files.find(({ path }) => path.endsWith("traefik.yaml"))!;
+  const move = (host: string) =>
+    post({
+      id,
+      files: [change(file, file.text.replace("jellyfin.example.com", host))],
+    });
+  const home = {
+    ...{ url: "https://home.den.example.com", appId: "", machineId: "" },
+    ...{ connected: true, machines: [] },
+  };
+  den.state.setDens({ role: "main", home });
+  expect(await move("films.den.example.com")).toContain(
+    "films.den.example.com is below den.example.com.",
+  );
+  expect(den.state.read().operations).toEqual([]);
+});
+
 test("what else Git has must have been seen", async () => {
   const id = "home-server/nextcloud";
   const [file] = await read(id);

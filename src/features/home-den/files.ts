@@ -3,23 +3,6 @@ export const homeApp = "home-den";
 /** The one secret in it. */
 export const homeSecret = "HOME_DEN_KEY";
 
-/** The name of the home den, below that of the main one, so that one login is good for both. */
-export function homeUrlOf(main: URL): string {
-  const url = new URL(main);
-  url.hostname = `home.${main.hostname}`;
-  return url.origin;
-}
-
-/** Another site below the name of the main den. It would get the login that both dens share. */
-export function siteBelow(main: URL, home: string, urls: string[]) {
-  return urls
-    .flatMap((url) => URL.parse(url)?.hostname ?? [])
-    .find(
-      (host) =>
-        host.endsWith(`.${main.hostname}`) && host !== new URL(home).hostname,
-    );
-}
-
 export type HomeFiles = {
   /** The image of the main den. */
   image: string;
@@ -52,7 +35,7 @@ services:
       ${homeSecret}: \${${homeSecret}}
     volumes:
       - \${APP_DATA}:/data
-    networks: [proxy]
+    networks: [den]
     labels:
       homepage.group: System
       homepage.name: Home den
@@ -61,7 +44,8 @@ services:
       homepage.description: Works at home while the main den is away
 
 networks:
-  proxy:
+  # Only Traefik and SnakeDen are in here.
+  den:
     external: true
 `,
     "app.toml": `updates = "ask"  # The main den updates it.
@@ -105,5 +89,12 @@ export function withImage(compose: string, image: string): string {
     (_, start: string) => `${start}${image}`,
   );
 }
+
+/** The first home dens were in the network of all apps, where one of them could listen in. */
+export const inOwnNetwork = (compose: string): string =>
+  compose
+    .replace(/^( +networks: )\[proxy\]$/m, "$1[den]")
+    .replace(/^networks:\n {2}proxy:\n/m, "networks:\n  den:\n");
+
 export const imageIn = (compose: string): string | undefined =>
   /^\s+image:\s*["']?((?:\S*\/)?snakeden[:@][^\s"']+)/m.exec(compose)?.[1];

@@ -41,6 +41,8 @@ import {
   reachOf,
 } from "../../../config/services.ts";
 import { isPrivateAddress } from "../../../config/private-address.ts";
+import { whyTooClose } from "../../../core/below-den.ts";
+import type { Dens } from "../../../core/types.ts";
 import { exposeOwn } from "./expose.ts";
 import {
   type AnswerMistake,
@@ -74,6 +76,7 @@ export type Surroundings = {
   others: string[];
   /** Whether Git doesn't have the key of the machine. */
   isKeyMissing: boolean;
+  dens: Dens;
 };
 
 export type Planned = {
@@ -171,7 +174,7 @@ export function planInstall(
   surroundings: Surroundings,
   own: { changes?: Change[]; warnings?: string[] } = {},
 ): Planned | { mistakes: AnswerMistake[] } {
-  const { machine, repo } = surroundings;
+  const { machine, repo, dens } = surroundings;
   const site = siteOf(surroundings);
   if (site.problem) {
     return { mistakes: [{ field: "machine", text: site.problem }] };
@@ -197,6 +200,8 @@ export function planInstall(
   } else if (opens && site.hosts.includes(host)) {
     wrong("address", "Another app already has this address.");
   }
+  const tooClose = opens && whyTooClose(dens, [host]);
+  if (tooClose) wrong("address", tooClose);
   const address = addressOf(host);
   const isBelowDomain =
     !isPublicSuffix(address.domain) ||

@@ -29,6 +29,12 @@ test("only the address that a nearby proxy added counts", () => {
   expect(clientOf("172.18.0.2", "nonsense")).toBe("172.18.0.2");
 });
 
+test("in the network of the den, only Traefik says who the visitors are", () => {
+  expect(clientOf("172.30.254.2", "203.0.113.9")).toBe("203.0.113.9");
+  // This is the machine itself, with an app that shares its network.
+  expect(clientOf("::ffff:172.30.254.1", "203.0.113.9")).toBe("172.30.254.1");
+});
+
 test("changing the address inside an IPv6 network doesn't make a new client", () => {
   const one = clientOf("2001:db8:1:2::1", null);
   expect(clientOf("2001:db8:1:2:aaaa:bbbb:cccc:dddd", null)).toBe(one);

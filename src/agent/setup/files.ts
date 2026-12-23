@@ -235,7 +235,7 @@ services:
       GITHUB_MACHINES_TOKEN: \${GITHUB_MACHINES_TOKEN}
     volumes:
       - \${APP_DATA}:/data
-    networks: [proxy]
+    networks: [den]
     labels:
       homepage.group: System
       homepage.name: SnakeDen
@@ -244,7 +244,8 @@ services:
       homepage.description: All machines and apps
 
 networks:
-  proxy:
+  # Only Traefik and SnakeDen are in here.
+  den:
     external: true
 `,
     "app.toml": `updates = "ask"  # A mistake here takes away the tool that repairs it.
