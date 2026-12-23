@@ -231,6 +231,19 @@ test("the console is open for one at a time, and only while the VM runs", async 
   consoles.stop("b");
   await until("b ended");
 
+  // A VM that writes a lot can't make the den close the line of its machine.
+  await consoles.start("f", "dev", size);
+  await until("f: login: ");
+  const before = told.length;
+  for (let i = 0; i < 100; i++) {
+    consoles.input("f", Buffer.from(`line ${i}\n`).toString("base64"));
+    await Bun.sleep(3);
+  }
+  await Bun.sleep(300);
+  expect(told.slice(before).join("")).toContain("line 99\n");
+  expect(told.length - before).toBeLessThan(12);
+  consoles.stop("f");
+
   // It was closed before Incus had an answer.
   const start = consoles.start("c", "dev", size);
   consoles.stop("c");

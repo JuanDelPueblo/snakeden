@@ -70,6 +70,14 @@ export function sharesApi({ state, operations }: Den): Api {
         const share = readShare(body);
         const passwords = readPasswords(body.passwords);
         hideInLog(passwords.map(({ password }) => password));
+        const { pools } = await settings.driver.findPlaces(settings.id);
+        const pool = /^\/mnt\/([^/]+)\/./.exec(share.path)?.[1];
+        if (!pools.some(({ name }) => name === pool)) {
+          throw new Problem(
+            "Choose a folder on one of the pools, such as /mnt/tank/photos.",
+            400,
+          );
+        }
         // What can go wrong with the settings goes wrong here, before anything has happened.
         orProblem(saveShare(await settings.read(), share, before));
         if (share.kind === "smb") {

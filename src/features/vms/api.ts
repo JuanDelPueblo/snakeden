@@ -106,8 +106,11 @@ export const vmsApi =
           const text = await settings.read();
           const { problem } = whyNot(text);
           if (problem) throw new Problem(problem, 409);
-          const { disks } = await settings.driver.findPlaces(machineId);
+          const { disks, pools } = await settings.driver.findPlaces(machineId);
           const pool = textField(body, "pool");
+          if (!pools.some(({ name }) => name === pool)) {
+            throw new Problem(`${settings.name} has no pool ${pool}.`, 409);
+          }
           const vm: NewVm = {
             ...wanted,
             disk: freeName(`${pool}/vms/${wanted.name}`, disks),

@@ -6,8 +6,11 @@ type Size = { columns: number; rows: number };
 /** What Incus answers when somebody opens the console of a VM. */
 export type Opened = { id: string; metadata: { fds: Record<string, string> } };
 
-/** A window sends each key, and a VM can say a lot at once. More messages would only slow both down. */
-const pauseMs = 80;
+/**
+ * How often all consoles together may say something. The den closes the line of a machine that sends more
+ * than 200 messages in ten seconds, and a VM that starts writes hundreds of lines.
+ */
+const pauseMs = 125;
 const mostAtOnce = 48 * 1024;
 /** What waits for a slow line. A screen shows no more than its end anyway. */
 const mostWaiting = 256 * 1024;
@@ -18,7 +21,6 @@ type Open = {
   control: WebSocket;
   waiting: Buffer[];
   size: Size;
-  timer?: Timer;
   end(problem?: string): void;
 };
 
@@ -39,6 +41,7 @@ export type VmConsolesOptions = {
 export class VmConsoles {
   private readonly consoles = new Map<string, Open>();
   /** Those that Incus still opens, with whether somebody still wants them. */
+  private timer: Timer | undefined;
   private readonly opening = new Map<string, { isWanted: boolean }>();
 
   constructor(private readonly options: VmConsolesOptions) {}
@@ -68,7 +71,6 @@ export class VmConsoles {
         end: (problem) => {
           if (this.consoles.get(id) !== opened) return;
           this.consoles.delete(id);
-          clearTimeout(opened.timer);
           this.flush(id, opened);
           opened.data.close();
           opened.control.close();
@@ -130,16 +132,23 @@ export class VmConsoles {
     console_.waiting.push(bytes);
     let size = console_.waiting.reduce((sum, { length }) => sum + length, 0);
     while (size > mostWaiting) size -= console_.waiting.shift()!.length;
-    if (console_.timer) return;
+    if (this.timer) return;
     // The first one goes at once, so that a key is on the screen soon.
     this.flush(id, console_);
-    const again = () => {
-      console_.timer = undefined;
-      if (console_.waiting.length === 0) return;
-      this.flush(id, console_);
-      console_.timer = setTimeout(again, pauseMs);
+    const next = () => {
+      this.timer = undefined;
+      const found = this.consoles
+        .entries()
+        .find(([, { waiting }]) => waiting.length > 0);
+      if (!found) return;
+      const [id, one] = found;
+      this.flush(id, one);
+      // The others are first the next time.
+      this.consoles.delete(id);
+      this.consoles.set(id, one);
+      this.timer = setTimeout(next, pauseMs);
     };
-    console_.timer = setTimeout(again, pauseMs);
+    this.timer = setTimeout(next, pauseMs);
   }
 
   private flush(id: string, console_: Open): void {

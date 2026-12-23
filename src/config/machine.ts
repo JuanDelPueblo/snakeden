@@ -115,7 +115,8 @@ const pools = {
   hint: "Write the name of the pool only, such as tank.",
 };
 const datasets = {
-  is: (name: string) => /^[a-z][\w.-]*(\/[\w.-]+)*$/i.test(name),
+  is: (name: string) =>
+    /^[a-z][\w.-]*(\/[\w.-]+)*$/i.test(name) && isPlain(name),
   hint: "Write the dataset with its pool, such as tank/photos.",
 };
 const folders = {
