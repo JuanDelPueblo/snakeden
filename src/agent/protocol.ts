@@ -540,6 +540,8 @@ export const parseReport = object({
   bootId,
   startedAt: date,
   agentVersion: whole(1),
+  /** The agent also says how busy the machine is. */
+  tellsUsage: optional(oneOfTrue),
   architecture: oneOf(...architectures),
   /** For example "AlmaLinux 10.3". */
   system: text(100),
