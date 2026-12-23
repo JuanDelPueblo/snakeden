@@ -33,8 +33,9 @@ export class StandIns {
     const key = `${folder} ${JSON.stringify(standIns)}`;
     const known = this.known.get(key);
     if (known) return known;
-    const text = await this.repo.text(folder, composeFile);
-    const next = text === undefined ? undefined : exchange(text, standIns);
+    const text = (await this.repo.text(folder, composeFile)) ?? "";
+    // Undefined for a file that nobody can change safely. Then a deploy says so, and not each look at the app.
+    const next = putImages(text, changesOf(text, standIns));
     const found =
       next === undefined || next === text
         ? folder

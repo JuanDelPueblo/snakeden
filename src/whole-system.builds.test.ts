@@ -326,11 +326,16 @@ for (const isReal of [false, true]) {
 COPY . /
 ENV PATH=/bin
 RUN ["/bin/busybox", "sh", "-c", "echo building ${version}; busybox mkdir -p /var/log; busybox date > /var/log/time"]
-ENTRYPOINT ["/bin/busybox", "sh", "/program"]
+USER 1000
+ENTRYPOINT ["/bin/busybox", "sh", "/parts/program"]
 `,
-        [`${appId}/image/program`]: program.replaceAll("$VERSION", version),
+        [`${appId}/image/parts/program`]: program.replaceAll(
+          "$VERSION",
+          version,
+        ),
       });
       const settings = (updates: "ask" | "auto") => `updates = "${updates}"
+owner = "1000:1000"
 
 [[build]]
 name = "Build it"
@@ -389,7 +394,10 @@ memory = "512MiB"
           ...recipe("one"),
         });
         await system.join();
+        // As its service has it. The app doesn't run as root, and yet has to read what is in its image.
+        const before = process.umask(0o077);
         system.startAgent();
+        process.umask(before);
       }, 120_000);
       afterAll(async () => {
         await system?.stop();
@@ -445,7 +453,7 @@ memory = "512MiB"
         expect(updates![0]).toMatchObject({
           ...{ major: false, changes: [{ service: "web", from: tag }] },
         });
-        expect(await log()).toContain("/program is different");
+        expect(await log()).toContain("/parts/program is different");
         const done = await system.change(
           "/api/apps/action",
           await system.update(id, next),

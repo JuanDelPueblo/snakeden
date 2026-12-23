@@ -223,6 +223,7 @@ export class Changes {
         ...{ change: undefined, deployed: undefined, stopped: undefined },
         ...{ down: undefined, data: undefined },
         ...{ built: undefined, seen: undefined, failedBuilds: undefined },
+        standIns: undefined,
       },
       ...(keepDataIn && { message: `Its data is in ${keepDataIn} now.` }),
     };

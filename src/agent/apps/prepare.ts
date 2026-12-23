@@ -142,9 +142,9 @@ export async function prepare(
     ...{ ...work, folder, isExact },
   });
   if (renewed.length > 0) {
+    putInto(paths.nextFolder, renewed);
     options.standIns.remember(app, renewed);
     folder = await options.standIns.folderFor(app, folder);
-    putInto(paths.nextFolder, renewed);
     resolved = await docker.resolve(project);
   }
   const references = imagesNow();

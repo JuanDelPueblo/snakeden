@@ -827,8 +827,8 @@ class Engine implements AppEngine {
     const work = { folder, secrets, step, byItself };
     const renewed = await this.builds.renew(app, builds, images, work);
     if (renewed.length === 0) return version;
-    this.standIns.remember(app, renewed);
     putInto(files, renewed);
+    this.standIns.remember(app, renewed);
     const imageNow = (image: string) => {
       const { name, tag } = readImage(image);
       const own = renewed.find((one) => one.image === name && one.from === tag);

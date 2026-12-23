@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  allIn,
   type AppFiles,
   fakeValues,
   machine,
@@ -224,6 +225,22 @@ test("an app whose image is gone starts with a new one", async () => {
   expect(snapshots).toEqual([]);
 });
 
+test("a Compose file that nobody can change safely says what to write there", async () => {
+  // Another way to write local/tool:0.
+  const strange = compose("0").replace("local/tool:0", '"local\\/tool:0"');
+  await expect(deploy(files("0", "", { "compose.yaml": strange })))
+    .rejects //
+    .toThrow(/Write local\/tool:\d{8}\.1 there yourself/);
+  const { state, changes } = await report();
+  expect(state).toBe("missing");
+  expect(changes!.problems).toEqual([]);
+  await deploy({ "compose.yaml": compose("0") });
+  expect((await report()).state).toBe("running");
+  await home.engine.remove("tool", { keepData: false });
+  expect(home.state("tool").standIns).toBeUndefined();
+  expect(await home.docker.versionsOf("local/tool")).toEqual([]);
+});
+
 test("a build that fails for a missing image leaves the app as it was", async () => {
   const commit = save(files("0", "", { "image/broken": "" }));
   await expect(home.engine.deploy("tool", commit)).rejects.toThrow("failed");
@@ -277,6 +294,34 @@ test("an image is only made of the folder, without secrets and without links tha
   await home.engine.check();
   await home.engine.findDue();
   expect((await report()).jobProblems).toMatchObject([{ job: "build" }]);
+});
+
+test("everybody can read the files in the image, whatever the agent does by default", async () => {
+  const modes: Record<string, string> = {};
+  const build = home.docker.build.bind(home.docker);
+  home.docker.build = async (options) => {
+    for (const path of ["", ...allIn(options.context)]) {
+      const { mode } = statSync(join(options.context, path));
+      modes[path] = (mode & 0o777).toString(8);
+    }
+    await build(options);
+  };
+  save(files("0", "", { "image/etc/deep/conf": "1" }));
+  const start = `${machine}/tool/image/start`;
+  home.repo.git("update-index", "--chmod=+x", start);
+  home.repo.git("commit", "--quiet", "--message", "A program");
+  const commit = home.repo.git("rev-parse", "HEAD");
+  // As the service of the agent has it.
+  const before = process.umask(0o077);
+  try {
+    await home.engine.deploy("tool", commit);
+  } finally {
+    process.umask(before);
+  }
+  expect(modes).toEqual({
+    ...{ "": "755", etc: "755", "etc/deep": "755", start: "755" },
+    ...{ Containerfile: "644", "etc/deep/conf": "644" },
+  });
 });
 
 test("a build can be stopped, and leaves no version behind", async () => {
