@@ -163,6 +163,10 @@ RUN set -eux; \
       zfs-mount.service zfs-zed.service zfs.target \
       greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \
     ln --symbolic /var/lib/snakeden/bin/snakeden /usr/bin/snakeden; \
+    # NUT needs these groups for the USB cable and its own folder. They are in the
+    # list of the base in /usr/lib, where nobody can be added to them.
+    for group in dialout tty; do echo "$(getent group "$group" | cut --delimiter : --fields 1-3):nut" >> /etc/group; done; \
+    id nut | grep dialout; \
     printf '%s\n' '/usr/lib/snakeden/snakeden system_u:object_r:bin_t:s0' \
       '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
       '/var/lib/snakeden/samba(/.*)? system_u:object_r:samba_var_t:s0' \
