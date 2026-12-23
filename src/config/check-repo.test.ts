@@ -206,6 +206,12 @@ users = ["sam"]
   ]);
 });
 
+test("the example of a machine has no values", () => {
+  expect(problemsWith({ "home/secrets.env.example": "KEY=hello" })).toEqual([
+    "home/secrets.env.example This file isn't encrypted and only lists names. Remove the value of KEY.",
+  ]);
+});
+
 test("an app on the allow list has to exist", () => {
   expect(
     problemsWith({

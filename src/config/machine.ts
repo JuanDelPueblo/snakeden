@@ -291,26 +291,47 @@ function checkTogether(machine: Machine, report: Report) {
   const { pools, network, registries, groups, users } = machine;
   const { snapshots, shares, exports, vms } = machine;
   const repeated = <T>(
-    what: string,
     entries: T[],
     valueOf: (entry: T) => string | number,
+    sentence: (value: string | number) => string,
   ) =>
     findRepeated(entries, valueOf, (value) =>
-      report(`${what} "${value}" twice. Change or remove one.`),
+      report(`${sentence(value)} Change or remove one.`),
     );
-  repeated("There is the registry", registries, ({ host }) => host);
-  repeated("There is the group", groups, ({ name }) => name);
-  repeated("Two groups have the number", groups, ({ gid }) => gid);
-  repeated("There is the user", users, ({ name }) => name);
-  repeated("Two users have the number", users, ({ uid }) => uid);
-  repeated("There is the share", shares, ({ name }) => name.toLowerCase());
-  repeated("There is the VM", vms, ({ name }) => name);
-  repeated("Two VMs have the address", vms, ({ mac }) => mac);
-  repeated("Two VMs have the disk", vms, ({ disk }) => disk);
+  const named = <T extends { name: string }>(entries: T[], what: string) =>
+    repeated(
+      entries,
+      ({ name }) => name.toLowerCase(),
+      (name) => `Two ${what} have the name "${name}".`,
+    );
+  named(groups, "groups");
+  named(users, "users");
+  named(shares, "shares");
+  named(vms, "VMs");
   repeated(
-    "There are snapshots of",
-    snapshots,
-    ({ dataset, schedule }) => `${dataset}, ${schedule}`,
+    groups,
+    ({ gid }) => gid,
+    (gid) => `Two groups have the number ${gid}.`,
+  );
+  repeated(
+    users,
+    ({ uid }) => uid,
+    (uid) => `Two users have the number ${uid}.`,
+  );
+  repeated(
+    vms,
+    ({ mac }) => mac,
+    (mac) => `Two VMs have the MAC address ${mac}.`,
+  );
+  repeated(
+    vms,
+    ({ disk }) => disk,
+    (disk) => `Two VMs use the disk ${disk}.`,
+  );
+  repeated(
+    registries,
+    ({ host }) => host,
+    (host) => `The registry ${host} is here twice.`,
   );
 
   const needPool = (what: string, pool: string | undefined) => {
