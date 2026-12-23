@@ -200,7 +200,7 @@ export function TargetCard({
           <Facts>
             <Next target={target} />
             {target.bytes !== undefined && (
-              <Fact name="Takes up">{formatBytes(target.bytes)}</Fact>
+              <Fact name="Space in use">{formatBytes(target.bytes)}</Fact>
             )}
             {target.freeBytes !== undefined && (
               <Fact name="Free">{formatBytes(target.freeBytes)}</Fact>
