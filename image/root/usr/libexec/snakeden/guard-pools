@@ -5,6 +5,7 @@
 set -eu
 /usr/libexec/snakeden/pools | while read -r pool; do
   folder="/var/mnt/$pool"
+  if zpool list "$pool" > /dev/null 2>&1 && ! /usr/libexec/snakeden/is-mountable "$pool"; then continue; fi
   if ! mountpoint --quiet "$folder"; then
     mkdir --parents "$folder"
     chattr +i "$folder"

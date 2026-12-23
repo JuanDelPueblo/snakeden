@@ -28,6 +28,12 @@ if [ -e /dev/disk/by-label/ANSWERS ]; then
   if [ -n "$(answer name)" ] && [ "$(answer data)" != keep ]; then options+=(--name "$(answer name)"); fi
   # Other parameters for the kernel, such as the console of a server.
   for argument in $(answer kernel); do options+=(--karg "$argument"); done
+  # If the sticks stay in, the machine would otherwise install itself again and again.
+  if [ "$(answer data)" = erase ] && lsblk --noheadings --raw --output PARTLABEL "$(answer disk)" 2> /dev/null | grep --quiet snakeden-system; then
+    say "SnakeDen is on this disk already, and nothing has changed. Take both sticks out and start again." \
+      'To install it anew and keep the data, write "data=keep". To lose the data, start with the first stick alone.' | tee /dev/console
+    exec sleep infinity
+  fi
   say "Installing with the answers from the stick."
   if "$install" --source "$source" --from "$target" "${options[@]}" 2>&1 | tee /dev/console; then
     systemctl poweroff

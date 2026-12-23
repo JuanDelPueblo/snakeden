@@ -27,7 +27,6 @@ healthy() {
 }
 kernel() { on uname -r; }
 status() { on bootc status --json > "$answers/$1.json"; }
-booted() { on bootc status --json | jq -r .status.booted.image.imageDigest; }
 received() { on 'cat /sys/class/net/e*/statistics/rx_bytes' | head -1; }
 allow_test_registry() {
   printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' | on 'cat > /etc/containers/registries.conf.d/50-test.conf'
