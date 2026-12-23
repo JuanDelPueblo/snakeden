@@ -263,7 +263,9 @@ function isVersionOf(image: string, to: string): boolean {
   return (
     name === readImage(image).name &&
     isTag(tag) &&
-    (digest === undefined || isDigest(digest))
+    (digest === undefined || isDigest(digest)) &&
+    // Nothing else is in it.
+    to === `${name}:${tag}${digest === undefined ? "" : `@${digest}`}`
   );
 }
 

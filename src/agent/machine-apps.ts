@@ -173,9 +173,19 @@ export class MachineApps {
   /** Asks the registries for newer versions. Without `again`, only when it's time for that. */
   async findNewer({ again = true } = {}): Promise<void> {
     if (!this.engine) return;
-    if (!(await this.engine.findNewer({ again }))) return;
-    await this.refresh();
-    this.tell();
+    const { hasNews, problems } = await this.engine.findNewer({ again });
+    if (hasNews) {
+      await this.refresh();
+      this.tell();
+    }
+    const [first, ...others] = problems;
+    // By itself, the machine tries again, and says so only when that goes on for a day.
+    if (!again || !first) return;
+    throw new AppProblem(
+      others.length === 0
+        ? first
+        : `${problems.length} images couldn't be checked. ${first}`,
+    );
   }
 
   canMakeSpace = async (): Promise<boolean> =>

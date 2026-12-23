@@ -1,4 +1,8 @@
-import { compareVersionNumbers, versionIn } from "../../config/newer-tags.ts";
+import {
+  compareVersionNumbers,
+  versionIn,
+  versionOf,
+} from "../../config/newer-tags.ts";
 import type { Release } from "./api.ts";
 
 const entities: Record<string, string> = {
@@ -32,13 +36,17 @@ export function describeReleases(
   from: string,
   to: string,
 ): { notes?: string; url?: string } {
-  const [old, next] = [versionIn(from), versionIn(to)];
+  const [old, next] = [versionOf(from), versionOf(to)];
   if (!old || !next) return {};
   const seen = new Set<string>();
   const wanted = releases
     .flatMap((release) => {
       const version = versionIn(release.tag_name);
       if (!version || release.draft) return [];
+      // One number alone says too little, as in "22-alpine3.20" or "RELEASE.2026-04-22".
+      if (next.length === 1 && release.tag_name.replace(/^v/, "") !== to) {
+        return [];
+      }
       const isTo = compareVersionNumbers(version, next) === 0;
       const isBetween =
         compareVersionNumbers(version, old) > 0 &&

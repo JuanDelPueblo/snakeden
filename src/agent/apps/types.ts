@@ -105,9 +105,9 @@ export interface AppEngine {
   findDue(): Promise<{ app: string; job: string }[]>;
   /**
    * Asks the registries for newer versions of the images in Git. Without `again`, only about those that
-   * nobody has asked about for some hours. Answers whether that has changed the reports.
+   * nobody has asked about for some hours.
    */
-  findNewer(options?: { again?: boolean }): Promise<boolean>;
+  findNewer(options?: { again?: boolean }): Promise<NewerLook>;
 
   logs(app: string, options?: LogOptions): Promise<AppLogLine[]>;
   /** Sends new lines as they come, until `signal` ends it. */
@@ -226,6 +226,13 @@ export type NewerImage = {
   isMajor?: boolean;
   /** The address of the repo that the image comes from, as it says itself. */
   source?: string;
+};
+
+export type NewerLook = {
+  /** Whether the reports say something else than before. */
+  hasNews: boolean;
+  /** One for each image that nobody could ask about. */
+  problems: string[];
 };
 
 export type ServiceReport = {

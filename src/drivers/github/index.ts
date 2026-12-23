@@ -133,6 +133,7 @@ export function githubDriver(
     for (const id of about.keys()) {
       if (!wanted.some((one) => one.id === id)) about.delete(id);
     }
+    let hasNews = false;
     for (const { id, images } of wanted) {
       const known = about.get(id);
       if (known?.notes || (known && now - known.askedAt < notesInterval)) {
@@ -167,8 +168,10 @@ export function githubDriver(
         ...(notes && { notes }),
         ...(found.size === 1 && first?.url && { url: first.url }),
       });
-      reportUpdates();
+      if (notes || first?.url) hasNews = true;
     }
+    // Once for all, because each report makes the den look at the files of these apps.
+    if (hasNews) reportUpdates();
   }
 
   let isReadingNotes = false;

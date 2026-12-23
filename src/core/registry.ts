@@ -109,6 +109,7 @@ export type Manifest = {
   config?: { digest: string };
 };
 export type ImageConfig = {
+  architecture?: string;
   config?: {
     Volumes?: Record<string, unknown> | null;
     ExposedPorts?: Record<string, unknown> | null;

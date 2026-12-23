@@ -13,7 +13,7 @@ import {
 } from "../../core/registry.ts";
 import { list, object, optional, text, whole } from "../shape.ts";
 import { readJson, shorten, writeSafely } from "../store.ts";
-import { AppProblem, type NewerImage } from "./types.ts";
+import { AppProblem, type NewerImage, type NewerLook } from "./types.ts";
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -69,7 +69,7 @@ export class NewerImages {
   /** Until when a registry wants to be left alone, by its name. */
   private readonly paused = new Map<string, number>();
   private readonly now: () => number;
-  private looking = Promise.resolve(false);
+  private looking: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: NewerImagesOptions) {
     this.file = join(options.folder, "newer-images.json");
@@ -102,23 +102,20 @@ export class NewerImages {
       : undefined;
   }
 
-  /**
-   * Asks about those that it's time for. With `again`, somebody waits for it and wants to know now. Answers
-   * whether it knows anything else than before.
-   */
-  look(images: string[], { again = false } = {}): Promise<boolean> {
+  /** Asks about those that it's time for. With `again`, somebody waits for it and wants to know now. */
+  look(images: string[], { again = false } = {}): Promise<NewerLook> {
     // Two at once would ask everything twice.
     const next = this.looking.then(() => this.lookNow(images, again));
-    this.looking = next.catch(() => false);
+    this.looking = next.catch(() => {});
     return next;
   }
 
-  private async lookNow(images: string[], again: boolean): Promise<boolean> {
+  private async lookNow(images: string[], again: boolean): Promise<NewerLook> {
     const wanted = new Set(
       images.filter((one) => !isLocalImage(one) && !one.includes("$")),
     );
     const due = [...wanted].filter((one) => again || this.isDue(one));
-    if (due.length === 0) return false;
+    if (due.length === 0) return { hasNews: false, problems: [] };
     const newsOf = () =>
       due.map((one) => [this.of(one), this.problemOf(one)] as const);
     const before = newsOf();
@@ -129,7 +126,7 @@ export class NewerImages {
     });
     const byRegistry = Map.groupBy(due, (one) => registryOf(one));
     // One that is down doesn't keep the others from answering.
-    await Promise.all(
+    const problems = await Promise.all(
       [...byRegistry].map(([host, own]) =>
         this.askOne(host, own, { auth: signIns.get(host), mayBeInside: true }),
       ),
@@ -138,7 +135,10 @@ export class NewerImages {
       if (!wanted.has(image)) this.known.delete(image);
     }
     this.save();
-    return !Bun.deepEquals(before, newsOf());
+    return {
+      hasNews: !Bun.deepEquals(before, newsOf()),
+      problems: problems.flat(),
+    };
   }
 
   private isDue(image: string): boolean {
@@ -153,12 +153,12 @@ export class NewerImages {
       : isOver(at, everyMs);
   }
 
-  /** One image after the other, so that no registry sees a crowd. */
+  /** One image after the other, so that no registry sees a crowd. Answers with a problem for each that failed. */
   private async askOne(
     host: string,
     images: string[],
     access: RegistryAccess,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const client = registryClient(this.options.registry);
     /** Several services can use one project in different versions. */
     const tags = new Map<string, Promise<string[]>>();
@@ -166,44 +166,44 @@ export class NewerImages {
       const { at = 0, problem } = this.known.get(image) ?? {};
       return Math.max(at, problem?.at ?? 0);
     };
+    const problems: string[] = [];
     // When it wants fewer requests, those that have waited longest come first the next time.
     for (const image of images.toSorted((a, b) => lastOf(a) - lastOf(b))) {
-      const until = this.paused.get(host) ?? 0;
-      if (until > this.now()) return;
-      const before = this.known.get(image) ?? { image };
-      try {
-        const { name, tag } = readImage(image);
-        const registry = client(name, access);
-        const all =
-          tags.get(name) ??
-          // A name such as "stable" has none after it.
-          (/\d/.test(tag ?? "") ? registry.tags() : Promise.resolve([]));
-        tags.set(name, all);
-        const news = await findNews(image, registry, all, before);
-        this.known.set(image, { image, at: this.now(), ...news });
-      } catch (error) {
-        const isBusy = error instanceof RegistryBusy;
-        if (isBusy) {
-          const waitMs = Math.min(error.againMs ?? hour, longestPauseMs);
-          this.paused.set(host, this.now() + waitMs);
-        }
-        const isKnown = error instanceof Problem;
-        if (!isKnown) console.error(`${image}:`, error);
-        const now = this.now();
-        const since = before.problem?.since ?? now;
-        // What follows is for somebody who has just pasted a file.
-        const [text = ""] = (isKnown &&
-          /^.+?\.(?=\s|$)/s.exec(error.message)) || [
-          "The registry can't be read.",
-        ];
-        // What was found before is still there.
-        this.known.set(image, {
-          ...before,
-          problem: { since, at: now, text: shorten(text, 900) },
-        });
-        if (isBusy) return;
+      if ((this.paused.get(host) ?? 0) > this.now()) {
+        problems.push(`${host} wants fewer requests.`);
+        continue;
       }
+      const before = this.known.get(image) ?? { image };
+      const { name, tag = "" } = readImage(image);
+      const registry = client(name, access);
+      const readTags = () => {
+        const all = tags.get(name) ?? registry.tags();
+        tags.set(name, all);
+        return all;
+      };
+      // A name such as "stable" has none after it.
+      const all = /\d/.test(tag) ? readTags : undefined;
+      const { error, ...news } = await findNews(image, registry, all, before);
+      const now = this.now();
+      if (error === undefined) {
+        this.known.set(image, { image, at: now, ...news });
+        continue;
+      }
+      if (error instanceof RegistryBusy) {
+        const waitMs = Math.min(error.againMs ?? hour, longestPauseMs);
+        this.paused.set(host, now + waitMs);
+      }
+      if (!(error instanceof Problem)) console.error(`${image}:`, error);
+      const text = shorten(describeProblem(error), 900);
+      const since = before.problem?.since ?? now;
+      this.known.set(image, {
+        ...{ image, ...(before.at !== undefined && { at: before.at }) },
+        ...news,
+        problem: { since, at: now, text },
+      });
+      problems.push(text);
     }
+    return problems;
   }
 
   private save(): void {
@@ -216,42 +216,57 @@ export class NewerImages {
   }
 }
 
+/** What follows the first sentence is for somebody who has just pasted a file. */
+const describeProblem = (error: unknown): string =>
+  (error instanceof Problem && /^.+?\.(?=\s|$)/s.exec(error.message)?.[0]) ||
+  "The registry can't be read.";
+
+/** With an `error`, the rest is what could be found, and otherwise what was known before. */
 async function findNews(
   image: string,
   registry: Registry,
-  /** Not awaited when the tag isn't a version. */
-  tags: Promise<string[]>,
+  /** Missing when the tag isn't a version. */
+  readTags: (() => Promise<string[]>) | undefined,
   before: Known,
-): Promise<Pick<Known, "next" | "major">> {
+): Promise<Pick<Known, "next" | "major"> & { error?: unknown }> {
   const { name, tag, digest } = readImage(image);
   // Only a digest names no version, and nothing says what comes after it.
   if (tag === undefined) return {};
-  const isGood = (next: string | undefined) =>
+  let error: unknown;
+  /** One version that can't be read doesn't hide the others. */
+  const describe = async (one: string | undefined) => {
     // Without a digest, a tag that moves on would say nothing.
-    next !== undefined &&
-    (digest !== undefined || !whyNotExact(`${name}:${next}`));
-  const { next, major } = newerTags(tag, await tags);
-  const describe = async (tag: string): Promise<Found | undefined> => {
-    const now = await registry.digest(tag);
-    const known = [before.next, before.major].find(
-      (one) => one?.tag === tag && one.digest === now,
-    );
-    return known ?? (await inspect(registry, tag, now));
+    const isGood = digest !== undefined || !whyNotExact(`${name}:${one}`);
+    if (one === undefined || !isGood) return undefined;
+    const known = [before.next, before.major].find((old) => old?.tag === one);
+    if (error instanceof RegistryBusy) return known;
+    try {
+      const now = await registry.digest(one);
+      if (one === tag && now === digest) return undefined;
+      return known?.digest === now ? known : await inspect(registry, one, now);
+    } catch (problem) {
+      error ??= problem;
+      return known;
+    }
   };
-  let follows = isGood(next) ? await describe(next!) : undefined;
-  if (!follows && digest !== undefined) {
-    // The same version can be built again, for example with a repaired library.
-    const now = await describe(tag);
-    if (now?.digest !== digest) follows = now;
+  let tags: string[] | undefined;
+  try {
+    tags = await readTags?.();
+  } catch (error) {
+    const { next, major } = before;
+    return { error, ...(next && { next }), ...(major && { major }) };
   }
-  const step = isGood(major) ? await describe(major!) : undefined;
-  return { ...(follows && { next: follows }), ...(step && { major: step }) };
+  const found = newerTags(tag, tags ?? []);
+  let next = await describe(found.next);
+  // The same version can be built again, for example with a repaired library. Some projects also delete old ones.
+  const canBeRebuilt = digest !== undefined && (!tags || tags.includes(tag));
+  if (!next && canBeRebuilt) next = await describe(tag);
+  const major = await describe(found.major);
+  return { ...(next && { next }), ...(major && { major }), error };
 }
 
-const architectures: Partial<Record<NodeJS.Architecture, string>> = {
-  x64: "amd64",
-  arm64: "arm64",
-};
+/** What Docker calls the processor of this machine. */
+const architecture = process.arch === "arm64" ? "arm64" : "amd64";
 
 /** Undefined when there is nothing for this machine, for example because it's still being published. */
 async function inspect(
@@ -262,20 +277,23 @@ async function inspect(
   const { manifest } = await registry.manifest(digest);
   const own = manifest.manifests?.find(
     ({ platform }) =>
-      platform?.os === "linux" &&
-      platform.architecture === architectures[process.arch],
+      platform?.os === "linux" && platform.architecture === architecture,
   );
   if (manifest.manifests && !own) return undefined;
   const { config } = own
     ? (await registry.manifest(own.digest)).manifest
     : manifest;
-  const labels =
-    config && (await registry.config(config.digest)).config?.Labels;
-  const source = labels?.["org.opencontainers.image.source"];
-  return { tag, digest, ...(isPage(source) && { source }) };
+  const about = config && (await registry.config(config.digest));
+  // An image that isn't a list says only here what it's for.
+  if ((about?.architecture ?? architecture) !== architecture) return undefined;
+  const labels = about?.config?.Labels;
+  const source = pageIn(labels?.["org.opencontainers.image.source"]);
+  return { tag, digest, ...(source && { source }) };
 }
 
-const isPage = (text: unknown): text is string =>
-  typeof text === "string" &&
-  text.length <= 300 &&
-  URL.parse(text)?.protocol === "https:";
+/** Written in the usual way, because `URL.parse` also takes addresses that others don't. */
+function pageIn(label: unknown): string | undefined {
+  const page = typeof label === "string" ? URL.parse(label) : null;
+  if (page?.protocol !== "https:" || page.href.length > 300) return undefined;
+  return page.href;
+}

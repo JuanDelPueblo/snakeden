@@ -4,15 +4,17 @@ import { placeOf, type RegistryOptions } from "./registry.ts";
 type Published = {
   /** The repo that the image says it comes from. */
   source?: string;
-  /** Without this one, it's an image for one kind of machine, such as those that somebody builds at home. */
   architectures?: string[];
+  /** For an image that somebody has built on one computer, for whatever that is. */
+  only?: string;
 };
 
 /** For tests: registries that keep their images in memory. */
 export class FakeRegistry {
   /** By host and path, then by tag. Digests lead there too. */
   private readonly images = new Map<string, Map<string, string>>();
-  private readonly contents = new Map<string, string>();
+  /** By digest. */
+  readonly contents = new Map<string, string>();
   private builds = 0;
   /** What was asked, for example "GET ghcr.io /v2/team/app/tags/list?n=1000", and what let it in. */
   readonly requests: { what: string; authorization?: string }[] = [];
@@ -27,7 +29,10 @@ export class FakeRegistry {
   pageSize = 1000;
 
   /** Puts an image there, also in the place of an older one with the same tag. Answers with its digest. */
-  publish(image: string, { source, architectures }: Published = {}): string {
+  publish(
+    image: string,
+    { source, architectures = ["amd64", "arm64"], only }: Published = {},
+  ): string {
     const { name, tag = "latest" } = readImage(image);
     const { host, path } = placeOf(name);
     const Labels = {
@@ -35,17 +40,19 @@ export class FakeRegistry {
       ...(source && { "org.opencontainers.image.source": source }),
     };
     const own = this.keep({
-      config: { digest: this.keep({ config: { Labels } }) },
+      config: {
+        digest: this.keep({
+          ...{ architecture: only ?? architectures[0], config: { Labels } },
+        }),
+      },
     });
     const digest =
-      architectures && architectures.length === 0
+      only !== undefined
         ? own
         : this.keep({
-            manifests: (architectures ?? ["amd64", "arm64"]).map(
-              (architecture) => ({
-                ...{ digest: own, platform: { os: "linux", architecture } },
-              }),
-            ),
+            manifests: architectures.map((architecture) => ({
+              ...{ digest: own, platform: { os: "linux", architecture } },
+            })),
           });
     const all = this.images.get(`${host}/${path}`) ?? new Map();
     this.images.set(`${host}/${path}`, all.set(tag, digest));

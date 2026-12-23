@@ -76,7 +76,12 @@ test("a version without an image for this machine waits", async () => {
   await images.look([`${wiki}:1.0`]);
   expect(images.of(`${wiki}:1.0`)).toEqual([]);
   // Somebody who builds at home often has only one kind.
-  registry.publish(`${wiki}:1.1`, { architectures: [] });
+  registry.publish(`${wiki}:1.1`, { only: "riscv64" });
+  await images.look([`${wiki}:1.0`], { again: true });
+  expect(images.of(`${wiki}:1.0`)).toEqual([]);
+  registry.publish(`${wiki}:1.1`, {
+    only: process.arch === "arm64" ? "arm64" : "amd64",
+  });
   await images.look([`${wiki}:1.0`], { again: true });
   expect(images.of(`${wiki}:1.0`)).toMatchObject([{ to: `${wiki}:1.1` }]);
 });
@@ -143,7 +148,8 @@ test("a registry that wants fewer requests gets none until its time is over", as
   await images.look(all);
   expect(registry.requests).toHaveLength(1);
   now += 1.5 * hour;
-  await images.look(all, { again: true });
+  const { problems } = await images.look(all, { again: true });
+  expect(problems).toEqual(Array(2).fill("docker.io wants fewer requests."));
   expect(registry.requests).toHaveLength(1);
   registry.busy.clear();
   now += hour;
@@ -180,4 +186,61 @@ test("images that were built here, or whose version is a variable, aren't asked 
     `wiki@sha256:${"a".repeat(64)}`,
   ]);
   expect(registry.requests).toEqual([]);
+});
+
+test("a tag that only moves on doesn't hide the versions of the same image", async () => {
+  const digest = registry.publish(`${wiki}:stable`);
+  registry.publish(`${wiki}:1.0`);
+  registry.publish(`${wiki}:1.1`);
+  await images.look([`${wiki}:stable@${digest}`, `${wiki}:1.0`]);
+  expect(images.of(`${wiki}:1.0`)).toMatchObject([{ to: `${wiki}:1.1` }]);
+});
+
+test("an image that has nothing new costs no download", async () => {
+  const digest = registry.publish(`${wiki}:1.0`);
+  await images.look([`${wiki}:1.0@${digest}`]);
+  const asked = registry.requests.map(({ what }) => what);
+  expect(asked.filter((what) => /^GET .*(manifests|blobs)/.test(what))).toEqual(
+    [],
+  );
+});
+
+test("a version that can't be read doesn't hide the others", async () => {
+  const digest = registry.publish(`${wiki}:1.0`);
+  const image = `${wiki}:1.0@${digest}`;
+  registry.publish(`${wiki}:1.1`);
+  const major = registry.publish(`${wiki}:2.0`);
+  registry.contents.delete(major);
+  const { problems } = await images.look([image]);
+  expect(problems).toHaveLength(1);
+  expect(images.of(image)).toMatchObject([
+    { to: expect.stringContaining(":1.1@") },
+  ]);
+  // An hour later, all of it is there.
+  registry.publish(`${wiki}:2.0`);
+  now += hour;
+  expect(await images.look([image])).toEqual({ hasNews: true, problems: [] });
+  expect(images.of(image)).toHaveLength(2);
+});
+
+test("a version that its project has deleted still gets a newer one", async () => {
+  registry.publish(`${wiki}:2.0`);
+  const image = `${wiki}:1.0@sha256:${"a".repeat(64)}`;
+  const { problems } = await images.look([image]);
+  expect(problems).toEqual([]);
+  expect(images.of(image)).toMatchObject([{ isMajor: true }]);
+});
+
+test("an odd address on an image is written in the usual way or left out", async () => {
+  const sourceOf = async (source: string) => {
+    registry.publish(`${wiki}:1.1`, { source });
+    await images.look([`${wiki}:1.0`], { again: true });
+    return images.of(`${wiki}:1.0`)[0]!.source;
+  };
+  registry.publish(`${wiki}:1.0`);
+  expect(await sourceOf(" https:github.com/team/wiki")).toBe(
+    "https://github.com/team/wiki",
+  );
+  expect(await sourceOf("javascript:alert(1)")).toBeUndefined();
+  expect(await sourceOf("team/wiki")).toBeUndefined();
 });

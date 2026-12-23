@@ -437,6 +437,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     },
 
     async findVersions() {
+      // The page says already that the machine is offline.
+      if (!link.isReady) return;
       await link.request(
         { kind: "find-newer" },
         {

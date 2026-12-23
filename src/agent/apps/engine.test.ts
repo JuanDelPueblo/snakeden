@@ -869,10 +869,10 @@ test("newer versions of what Git names are in the report, also from a private re
     "compose.yaml": wiki("1")["compose.yaml"]!.replace("wiki:1.0", image),
   });
   await deploy("1", files(`${name}:1.0`));
-  expect(await engine.findNewer()).toBeTrue();
+  expect((await engine.findNewer()).hasNews).toBeTrue();
   const newer = async () => (await engine.list())[0]!.newer;
   expect(await newer()).toEqual([{ image: `${name}:1.0`, to: `${name}:1.1` }]);
-  expect(await engine.findNewer({ again: true })).toBeFalse();
+  expect((await engine.findNewer({ again: true })).hasNews).toBeFalse();
 
   // Git counts, also while the app still runs the version before.
   registry.publish(`${name}:1.2`);

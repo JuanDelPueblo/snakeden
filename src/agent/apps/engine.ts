@@ -61,6 +61,7 @@ import {
   type AppReport,
   type AppResult,
   type LogOptions,
+  type NewerLook,
 } from "./types.ts";
 import { Volumes } from "./volumes.ts";
 
@@ -729,7 +730,7 @@ class Engine implements AppEngine {
     return due;
   }
 
-  async findNewer(options: { again?: boolean } = {}): Promise<boolean> {
+  async findNewer(options: { again?: boolean } = {}): Promise<NewerLook> {
     return await this.newerImages.look(await this.reports.images(), options);
   }
 

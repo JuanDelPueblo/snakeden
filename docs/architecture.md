@@ -264,7 +264,8 @@ Without a token, or in a [home den](home-den.md), nobody writes to Git, and no v
 
 `src/config/newer-tags.ts` compares the tags of an image. A newer one has to look like the one in Git:
 
-- What is before and after the numbers is the same. After `v1.2.3` comes `v1.2.4`, but not `1.2.4` or `v1.2.4-alpine`. The number of a build, such as the 2 in `1.2.3-2`, goes up like the others. So do numbers below the image, as in `18.4-alpine3.21`.
+- What is before and after the numbers is the same. After `v1.2.3` comes `v1.2.4`, but not `1.2.4` or `v1.2.4-alpine`. The number of a build, such as the 2 in `1.2.3-2`, goes up like the others.
+- It is built on the same thing. After `0.8.0-pg16` comes `0.8.1-pg16`, but never `0.8.1-pg17`, because PostgreSQL 17 can't open the data of 16. Smaller steps count, such as from `18.4-alpine3.20` to `18.4-alpine3.21`.
 - It has as many numbers. Only a version with two or more may gain or lose some, because many projects write `12.4` and then `12.4.1`. `1.28` doesn't count when there is also a `1.28.0`, because it moves on with each `1.28`.
 - It is higher. When a project takes a version back, nothing happens.
 - It is no try, such as `2.0.0-beta.1`. Whoever runs one gets the next one, and then the version itself.
@@ -283,7 +284,7 @@ The agent asks about each image every six hours, and within five minutes when Gi
 
 - It asks each registry for one image after the other, and several registries at the same time. One that is down doesn't keep the others from answering.
 - When a registry wants fewer requests, the agent leaves it alone for as long as it says, or for an hour.
-- After another problem, it tries again an hour later. When that goes on for a day, the page of the app says why.
+- After another problem, it tries again an hour later. When that goes on for a day, the page of the app says why. "Check for updates" says it at once.
 - It asks for the digest of a version with `HEAD`, which Docker Hub doesn't count as a download, and reads what an image is made of once.
 
 What a registry answers comes from outside:
@@ -291,6 +292,7 @@ What a registry answers comes from outside:
 - Only what can be a tag of Docker is read at all, so no answer can put a line into a Compose file. The den checks this again, and that the image is still the same one.
 - A sign-in goes only to the registry itself or to another host of the same site, as from `registry-1.docker.io` to `auth.docker.io`, and never without HTTPS. Another one gets the question without the password. A redirect to another host doesn't take the token along.
 - A registry in your home network counts, because your own file names it. Its answers can't lead to anything else there.
+- The address of a repo on an image is only shown when it begins with `https://`.
 - An answer may have 4 MB, and a list of tags 200 parts.
 - Neither the log nor a message has a token in it.
 
@@ -341,7 +343,6 @@ An update of SnakeDen itself ends the den in step 5. The agent goes on without i
 
 - The den doesn't follow `extends` and `include`, and changes only the `compose.yaml` of an app.
 - An image whose version is a variable, or that only a digest names, has no newer versions.
-- "Major" looks only at the first number of a tag, so `pg16-v1.0` after `pg16-v0.3` doesn't count as major.
 
 ### Rejected alternatives
 

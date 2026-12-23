@@ -174,7 +174,7 @@ test("a protected branch and a token without the right are named as the reason",
       : undefined,
   );
   await expect(save({ [films]: after })).rejects.toThrow(
-    "It needs Contents (read and write)",
+    "Give it Contents (read and write)",
   );
   expect(await github.file(films)).toBe(before);
   expect(await until(() => true)).toEqual([]);

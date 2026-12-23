@@ -41,6 +41,17 @@ test("an image that was released again brings its newest notes", () => {
   ]);
 });
 
+test("a version with one number only counts under its whole name", () => {
+  const releases = ["RELEASE.2026-05-01", "RELEASE.2026-04-22", "3.21.0"].map(
+    (name) => release(name),
+  );
+  expect(titles(releases, "RELEASE.2026-04-01", "RELEASE.2026-04-22")).toEqual([
+    "RELEASE.2026-04-22",
+  ]);
+  expect(titles(releases, "22-alpine3.20", "22-alpine3.21")).toBeUndefined();
+  expect(titles([release("v18")], "17", "18")).toEqual(["v18"]);
+});
+
 test("drafts and tries stay out, unless one is the version itself", () => {
   const releases = [
     release("v1.3.0", undefined, { draft: true }),

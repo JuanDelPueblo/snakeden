@@ -107,8 +107,16 @@ test("a machine joins, and the first app is installed from Git", async () => {
 
 test("a new version in the registry is offered, written into Git and installed", async () => {
   system.publish("wiki:2.0.0");
-  const check = await system.post("/api/apps/check-updates", {});
-  expect(await check.json()).toEqual({ count: 1 });
+  const check = async () => {
+    const answer = await system.post("/api/apps/check-updates", {});
+    return (await answer.json()) as { count?: number; problem?: string };
+  };
+  // An image that nobody can ask about isn't up to date.
+  expect(await check()).toEqual({
+    problem: "The registry doesn't have cleaner, or it's private.",
+  });
+  system.publish("cleaner:1.0.0");
+  expect(await check()).toEqual({ count: 1 });
   const done = await system.change("/api/apps/action", await update("2.0.0"));
   expect(done).toMatchObject({ status: "succeeded" });
   expect(done.title).toBe("Update Wiki to 2.0.0");

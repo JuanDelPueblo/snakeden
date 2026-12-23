@@ -171,7 +171,10 @@ export function appsApi(den: Den): Api {
         if (failed) throw (failed as PromiseRejectedResult).reason;
         const { apps } = state.read();
         return Response.json({
-          count: apps.filter(({ updates }) => updates !== undefined).length,
+          count: apps.filter(
+            ({ updateAvailable, updates }) =>
+              updateAvailable || updates?.some(({ settings }) => !settings),
+          ).length,
         });
       },
     },

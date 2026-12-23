@@ -9,11 +9,22 @@ type Version = {
   end: string;
   /** The numbers in it, for example of a build. */
   rest: bigint[];
+  /**
+   * What the image is built on, for example "pg16" in "0.8.1-pg16". With another one, the data of the app
+   * may not open anymore.
+   */
+  base: string;
+  /** The first number of a second version, for example 0 in "pg16-v0.3.0". */
+  inner?: string;
 };
 
 /** A registry can answer with anything. This is all that Docker allows in a tag. */
 export const isTag = (text: unknown): text is string =>
   typeof text === "string" && /^\w[\w.-]{0,127}$/.test(text);
+
+/** Words before a number that only counts builds or tries. */
+const counting =
+  /^(ls|r|rev|build|patch|p|post|hotfix|stable|release|alpha|beta|rc|pre|preview|dev|a|b|)$/i;
 
 const commit = /-[0-9a-f]{7,40}(?=-|$)/;
 
@@ -23,7 +34,14 @@ function readVersion(tag: string): Version | undefined {
   if (core === undefined) return undefined;
   // One that has only digits looks like the number of a build, and then the version is just left out.
   const words = end.replace(commit, (id) => (/[a-f]/.test(id) ? "-@" : id));
+  const first = [...words.matchAll(/([a-z]*)[-_.]?(\d+)[\d.]*/gi)] //
+    .map(([, word = "", number]) => ({ word: word.toLowerCase(), number }));
   return {
+    base: first
+      .filter(({ word }) => word !== "v" && !counting.test(word))
+      .map(({ word, number }) => word + number)
+      .join(" "),
+    inner: first.find(({ word }) => word === "v")?.number,
     start,
     core: core.split(".").map(BigInt),
     end: words.replace(/\d+/g, "#"),
@@ -44,11 +62,11 @@ const compare = (a: Version, b: Version) =>
 
 /** For example "-rc.1" or "b2", which come before the version itself. */
 const isTry = ({ end }: Version) =>
-  /^[-._]?(alpha|beta|rc|pre|preview|dev|a|b)[-._]?#?(\.#)*$/i.test(end);
+  /^[-._]?((alpha|beta|rc|pre|preview|dev)[-._]?#?|[ab]#)(\.#)*$/i.test(end);
 
 /** Whether one could follow the other by its form. */
 function isSameKind(now: Version, next: Version): boolean {
-  if (now.start !== next.start) return false;
+  if (now.start !== next.start || now.base !== next.base) return false;
   const isOut = isTry(now) && next.end === "";
   if (now.end !== next.end && !isOut) return false;
   // Many projects leave a zero at the end out. A single number is something else: it moves on.
@@ -73,13 +91,8 @@ function isTooSoon(now: Version, next: Version): boolean {
   return to - from < 7 * dayMs;
 }
 
-const isMajor = (now: Version, next: Version) => now.core[0] !== next.core[0];
-
-/** Whether the first number changes. */
-export function isMajorStep(from: string, to: string): boolean {
-  const [now, next] = [readVersion(from), readVersion(to)];
-  return !!now && !!next && isMajor(now, next);
-}
+const isMajor = (now: Version, next: Version) =>
+  now.core[0] !== next.core[0] || now.inner !== next.inner;
 
 /**
  * The highest tag after `tag`, without and with a step to another first number. A tag that isn't a version
@@ -125,7 +138,11 @@ export function newerTags(
   return { ...(next && { next }), ...(major && { major }) };
 }
 
-/** The version in any text, such as the name of a release, as numbers. */
+/** The numbers of the version in a tag. */
+export const versionOf = (tag: string): bigint[] | undefined =>
+  readVersion(tag)?.core;
+
+/** The version in any text, such as the name of a release. */
 export function versionIn(text: string): bigint[] | undefined {
   const [found] = /\d+(?:\.\d+)+/.exec(text) ?? /\d+/.exec(text) ?? [];
   return found?.split(".").map(BigInt);

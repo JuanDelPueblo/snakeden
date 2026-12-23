@@ -198,6 +198,7 @@ test("a version belongs to the image that Git has now, and is nothing but a vers
     "wiki:1.1.0\n    privileged: true",
     "wiki:1.1.0 # x",
     "wiki:1.1.0@sha256:short",
+    `wiki:1.1.0@sha256:${"a".repeat(64)}@junk`,
   ]) {
     expect(offer(to)).toBeUndefined();
   }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isMajorStep, isTag, newerTags } from "./newer-tags.ts";
+import { isTag, newerTags } from "./newer-tags.ts";
 
 const next = (tag: string, ...all: string[]) => newerTags(tag, all).next;
 
@@ -60,9 +60,26 @@ test("a step to another first number is told apart", () => {
   expect(newerTags("v5.9.1", ["v5.9.2", "v6.0.0", "v7.1.0"])).toEqual({
     ...{ next: "v5.9.2", major: "v7.1.0" },
   });
-  expect(isMajorStep("version-5.1", "version-6.0")).toBeTrue();
-  expect(isMajorStep("v5.1", "v5.2")).toBeFalse();
-  expect(isMajorStep("latest", "6")).toBeFalse();
+});
+
+test("what an image is built on stays the same", () => {
+  expect(newerTags("0.8.1-pg16", ["0.8.1-pg17", "0.9.0-pg17"])).toEqual({});
+  expect(next("0.8.0-pg16", "0.8.1-pg16", "0.8.1-pg17")).toBe("0.8.1-pg16");
+  expect(next("1.2.0-debian-12-r5", "1.2.0-debian-12-r6")).toBe(
+    "1.2.0-debian-12-r6",
+  );
+  expect(newerTags("1.2.0-debian-12-r5", ["1.2.1-debian-13-r0"])).toEqual({});
+  expect(next("5.1.2-r1-ls99", "5.1.2-r2-ls100")).toBe("5.1.2-r2-ls100");
+  // Here the version itself comes last.
+  const all = ["pg16-v0.4.0", "pg16-v1.0.0"];
+  expect(newerTags("pg16-v0.3.0", all)).toEqual({
+    ...{ next: "pg16-v0.4.0", major: "pg16-v1.0.0" },
+  });
+});
+
+test("a letter after the version is no try", () => {
+  expect(newerTags("1.1.1a", ["1.1.1", "1.1.0", "1.1.1b"])).toEqual({});
+  expect(next("1.2b3", "1.2b4", "1.2")).toBe("1.2");
 });
 
 test("who tries a version gets the next try, and then the version itself", () => {
