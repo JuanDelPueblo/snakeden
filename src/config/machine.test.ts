@@ -18,6 +18,7 @@ address = "192.0.2.10/24"
 gateway = "192.0.2.1"
 dns = ["1.1.1.1"]
 bridge = "br0"
+nic_offload = false
 
 [ups]
 shutdown_after = 300
@@ -39,12 +40,14 @@ groups = ["family"]
 dataset = "tank/photos"
 schedule = "0 3 * * *"
 keep = 28
+children = true
 
 [[share]]
 name = "Photos"
 path = "/mnt/tank/photos"
 users = ["sam"]
 writable = true
+clients = ["192.0.2.0/24"]
 
 [[export]]
 path = "/mnt/tank/projects"
@@ -56,6 +59,7 @@ name = "dev"
 cpus = 4
 memory = "16GiB"
 disk = "tank/vms/dev"
+from = "tank/old/dev@move"
 mac = "02:00:00:12:34:AB"
 `;
 
@@ -70,18 +74,27 @@ test("reads everything about a machine", () => {
         gateway: "192.0.2.1",
         dns: ["1.1.1.1"],
         bridge: "br0",
+        nicOffload: false,
       },
       ups: { shutdownAfter: 300 },
       registries: [{ host: "ghcr.io", user: "octocat" }],
       groups: [{ name: "family", gid: 1000 }],
       users: [{ name: "sam", uid: 1000, groups: ["family"] }],
-      snapshots: [{ dataset: "tank/photos", schedule: "0 3 * * *", keep: 28 }],
+      snapshots: [
+        {
+          dataset: "tank/photos",
+          schedule: "0 3 * * *",
+          keep: 28,
+          withChildren: true,
+        },
+      ],
       shares: [
         {
           name: "Photos",
           path: "/mnt/tank/photos",
           users: ["sam"],
           isWritable: true,
+          clients: ["192.0.2.0/24"],
         },
       ],
       exports: [
@@ -93,6 +106,7 @@ test("reads everything about a machine", () => {
           cpus: 4,
           memory: 16384,
           disk: "tank/vms/dev",
+          from: "tank/old/dev@move",
           mac: "02:00:00:12:34:ab",
           autostart: true,
         },
@@ -124,6 +138,13 @@ test.each([
   ['"tank/vms/dev"', '"tank"', "Write a ZFS volume with its pool"],
   ["cpus = 4", 'cpus = "4"', '"cpus" has to be a whole number'],
   ["writable = true", "writeable = true", '"writeable" isn\'t a setting'],
+  ['name = "Photos"', 'name = "homes"', "Samba keeps global, homes"],
+  ['path = "/mnt/tank/photos"', 'path = "/mnt/tank/%U"', '"path" isn\'t right'],
+  ['clients = ["192.0.2.0/24"]', 'clients = ["all"]', '"all" in clients'],
+  ['gateway = "192.0.2.1"', 'gateway = "2001:db8::1"', "of different kinds"],
+  ['"tank/old/dev@move"', '"tank/old/dev"', "Write the snapshot"],
+  ['"tank/old/dev@move"', '"tank/vms/dev@move"', "is made from itself"],
+  ['"tank/old/dev@move"', '"old/dev@move"', "in the same pool"],
   ["shutdown_after = 300", "", '[ups]: "shutdown_after" is missing'],
 ])("explains %s becoming %s", (from, to, problem) => {
   expect(full).toContain(from);
