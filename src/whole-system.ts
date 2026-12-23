@@ -18,6 +18,7 @@ import { machineCare } from "./drivers/agent/index.ts";
 import { FakeBootc, type FakeVersion } from "./agent/fake-bootc.ts";
 import { fakeGithub, token } from "./drivers/github/fake-github.ts";
 import { githubDriver } from "./drivers/github/index.ts";
+import type { Pace } from "./drivers/agent/pace.ts";
 import { start } from "./start.ts";
 
 export const machineId = "home-server";
@@ -32,19 +33,19 @@ export async function wholeSystem(
     environment = {},
     describeImage = async (image) => ({ image, volumes: [], ports: [] }),
     patienceMs = 15_000,
+    pace,
     isPushService,
     machinesToken,
-    graceMs,
   }: {
     environment?: Record<string, string>;
     describeImage?: DescribeImage;
     /** How long to wait for anything. Shorter than the limit of a test, so that it can say what is missing. */
     patienceMs?: number;
+    /** How long the den waits for its machines. */
+    pace?: Partial<Pace>;
     isPushService?: (endpoint: string) => boolean;
     /** With one, the machine reads Git over HTTP and has to sign in with it. */
     machinesToken?: string;
-    /** How long the machine may be away until the den gives up on it. */
-    graceMs?: number;
   } = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "whole-"));
@@ -97,7 +98,7 @@ export async function wholeSystem(
             ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
             // Everything here happens much more often.
             mostMessages: 2000,
-            ...(graceMs !== undefined && { graceMs }),
+            ...pace,
           },
         },
       );
@@ -315,6 +316,18 @@ export async function wholeSystem(
       const file = join(agentFolder, name);
       writeFileSync(file, "");
       return () => rmSync(file, { force: true });
+    },
+    /** Until then, the machine may not have heard of a change that somebody has begun. */
+    async untilJobRuns(): Promise<void> {
+      const end = Date.now() + patienceMs;
+      const isRunning = () =>
+        textsIn(join(agentFolder, "jobs")).some((text) =>
+          /"status": ?"running"/.test(text),
+        );
+      while (!isRunning()) {
+        if (Date.now() > end) throw notInTime("the start of the change");
+        await Bun.sleep(5);
+      }
     },
     /** Changes the pretend pool, network and UPS of the machine. */
     pretend(state: { ups?: string; hasPool?: boolean; isDenThere?: boolean }) {

@@ -5,6 +5,7 @@ import { formatDuration } from "@/web/format.ts";
 import { readDen, subscribe } from "@/web/live.ts";
 import {
   appSettingsPath,
+  automationsPath,
   backupsPath,
   installPath,
   targetPath,
@@ -19,6 +20,11 @@ const followed = new Set<string>();
 export function followOperation(id: string) {
   followed.add(id);
   announceFinished();
+}
+
+/** For a page that shows the end of this one itself. */
+export function forgetOperation(id: string) {
+  followed.delete(id);
 }
 
 subscribe(announceFinished);
@@ -50,6 +56,13 @@ function isOnScreen({ action, target, status }: Operation): boolean {
   const { pathname, search } = location;
   if (target.kind === "app" && pathname === appSettingsPath(target.id)) {
     return status !== "succeeded";
+  }
+  // The form of an automation stays, and shows how it ended.
+  if (
+    /^(add|change)-automation$/.test(action) &&
+    pathname.startsWith(`${automationsPath}/`)
+  ) {
+    return true;
   }
   // The page that installs an app stays until its end.
   if (action === "install" && pathname.startsWith(`${installPath()}/`)) {

@@ -9,6 +9,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { parseDiff } from "@/web/diff.ts";
 import type { Mistake } from "./compose-check.ts";
+import { keepsRunning } from "./keeps-running.ts";
 import { fileName, type Review } from "./review.ts";
 import { OtherChangesNote, Versions } from "./updates.tsx";
 
@@ -52,6 +53,7 @@ export function ChangesCard({
   const accepted = (app.updates ?? []).filter(
     (update) => update.accepted && !update.settings,
   );
+  const isCalm = keepsRunning(app, changed, secrets);
   const isNew = lines.length > 0 || secrets.length > 0;
   const isWrong = missing.length > 0 || mistakes.length > 0;
 
@@ -140,9 +142,11 @@ export function ChangesCard({
               {blocked ??
                 (isWrong
                   ? "Fix the problems above first."
-                  : app.state === "stopped"
-                    ? `${app.name} is stopped. Saving starts it.`
-                    : `Saving restarts ${app.name}.`)}
+                  : isCalm
+                    ? `${app.name} ${app.state === "stopped" ? "stays stopped" : "keeps running"}.`
+                    : app.state === "stopped"
+                      ? `${app.name} is stopped. Saving starts it.`
+                      : `Saving restarts ${app.name}.`)}
             </p>
             <Button
               disabled={blocked !== undefined || isWrong}

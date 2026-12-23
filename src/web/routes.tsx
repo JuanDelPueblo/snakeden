@@ -48,6 +48,8 @@ const screens: Record<string, Screen> = {
     import("@/features/vms/console-screen.tsx"),
   "/vms/:machine?/:name?": () => import("@/features/vms/screen.tsx"),
   "/automations": () => import("@/features/automations/screen.tsx"),
+  "/automations/add": () => import("@/features/automations/edit-screen.tsx"),
+  "/automations/change": () => import("@/features/automations/edit-screen.tsx"),
   "/activity/:view?": () => import("@/features/activity/screen.tsx"),
   "/notifications/:id?": () =>
     import("@/features/notifications/notification-screen.tsx"),

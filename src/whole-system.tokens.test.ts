@@ -34,7 +34,7 @@ beforeEach(async () => {
       [`${machineId}/machine.toml`]: "",
       [`${machineId}/snakeden/compose.yaml`]: plain,
     },
-    { machinesToken: firstReader, graceMs: 1000 },
+    { machinesToken: firstReader, pace: { graceMs: 1000, awayMs: 1000 } },
   );
   system.github.allow(firstReader, "read");
   await system.join();

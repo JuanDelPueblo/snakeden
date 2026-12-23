@@ -1,28 +1,18 @@
-import { traefikFile } from "../../config/app.ts";
-import { checkApp } from "../../config/check-app.ts";
 import { readEncryptedValues } from "../../config/sops.ts";
-import { readTraefik } from "../../config/traefik.ts";
-import { whyTooClose } from "../../core/below-den.ts";
-import { contentId } from "../../core/content-id.ts";
 import type { Den } from "../../core/den.ts";
-import {
-  changedInGit,
-  moreChanges,
-  type NewVersion,
-  Problem,
-  type Progress,
-} from "../../core/drivers.ts";
+import { changedInGit, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
 import type { App, Operation } from "../../core/types.ts";
 import { type AccessInfo, readAccess } from "./access.ts";
+import { keepsRunning } from "./keeps-running.ts";
 import {
-  isCompose,
-  isEncrypted,
-  isValues,
-  placeOf,
-  ownFiles,
-} from "./settings-files.ts";
-import { changedImages, findMistakes } from "./compose-check.ts";
+  checkNewFiles,
+  findAppInGit,
+  readTexts,
+  saveNewFiles,
+  type SaveOptions,
+} from "./save-files.ts";
+import { isEncrypted, isValues } from "./settings-files.ts";
 
 /** One file behind an app, as the page of its settings gets it. */
 export type SettingsFile = {
@@ -48,7 +38,6 @@ export type AppSettings = {
   access?: AccessInfo;
 };
 
-const timeoutMs = 60 * 60_000;
 const longestText = 200_000;
 /** All of them go to the machine in one message, in which strange characters take more room. */
 const longestSecrets = 64 * 1024;
@@ -59,65 +48,20 @@ export const settingsWords = (name: string) => ({
   action: "settings",
 });
 
-type Wanted = {
+type Wanted = SaveOptions & {
   files: { file: string; seen: string; text: string }[];
   secrets: { name: string; value: string }[];
   /** The id of the other changes that the person has seen. */
   otherChanges?: unknown;
-  /**
-   * Called when the app has started with them. Until then, the machine may still go back to the ones from
-   * before.
-   */
-  onInstalled?: () => void;
-  /** What Git has already is right too, and the app starts with it. Otherwise that's a mistake. */
-  maySame?: true;
 };
 
 /** Reads and changes the files in Git that an app is made from. */
-export function appSettings({ state, operations }: Den) {
-  function findApp(id: string) {
-    const found = state.find("apps", id);
-    if (!found) throw new Problem("This app doesn't exist anymore.", 404);
-    const { entry: app, driver } = found;
-    const git = state.findFiles(app);
-    if (!git) {
-      throw new Problem(
-        `The settings of ${app.name} can't be changed here.`,
-        409,
-      );
-    }
-    const files = git.files.toSorted(
-      (a, b) =>
-        placeOf(a.file) - placeOf(b.file) || a.file.localeCompare(b.file),
-    );
-    return { app, driver, git: { ...git, files } };
-  }
-
-  type Git = ReturnType<typeof findApp>["git"];
-  /** Those that are text. A picture or a long list isn't something to change here. */
-  async function readFiles({ files, driver }: Git) {
-    const read = files.filter(({ file }) => !isEncrypted(file));
-    const found = await Promise.all(
-      read.map(({ file }) =>
-        driver
-          .readFiles([file])
-          .then(([one]) => one)
-          .catch((error: unknown) => {
-            const isOwn = ownFiles.length > placeOf(file);
-            if (error instanceof Problem && error.status === 409 && !isOwn) {
-              return undefined;
-            }
-            throw error;
-          }),
-      ),
-    );
-    return found.flatMap((one) => one ?? []);
-  }
-
+export function appSettings(den: Den) {
+  const { state } = den;
   return {
     /** The names of the secrets of an app. */
     async secretNames(id: string): Promise<string[]> {
-      const { git } = findApp(id);
+      const { git } = findAppInGit(state, id);
       const values = git.files.find(({ file }) => isValues(file));
       if (!values) return [];
       const [encrypted] = await git.driver.readFiles([values.file]);
@@ -125,12 +69,12 @@ export function appSettings({ state, operations }: Den) {
     },
 
     async read(id: string): Promise<AppSettings> {
-      const { app, driver, git } = findApp(id);
+      const { app, driver, git } = findAppInGit(state, id);
       // New settings install whatever else Git has, so the page needs to know about that.
       void driver.checkFiles(id);
       const values = git.files.find(({ file }) => isValues(file));
       const [found, [encrypted], access] = await Promise.all([
-        readFiles(git),
+        readTexts(git),
         values ? git.driver.readFiles([values.file]) : [],
         // The other settings don't need it.
         readAccess(app, git.driver).catch(() => undefined),
@@ -154,8 +98,8 @@ export function appSettings({ state, operations }: Den) {
 
     /** Saves them in Git and starts to use them. Throws a `Problem` when something speaks against it. */
     async save(id: string, wanted: Wanted): Promise<Operation> {
-      const { app, driver, git } = findApp(id);
-      const { secrets } = wanted;
+      const { app, driver, git } = findAppInGit(state, id);
+      const { secrets, otherChanges, onInstalled, maySame } = wanted;
       const changes = [...wanted.files];
       for (const { file } of changes) {
         const own = git.files.find((one) => one.file === file);
@@ -173,11 +117,11 @@ export function appSettings({ state, operations }: Den) {
           );
         }
       }
-      requireSeen(app, wanted);
+      requireSeen(app, otherChanges);
 
       const values = git.files.find(({ file }) => isValues(file));
       const before = [
-        ...(await readFiles(git)),
+        ...(await readTexts(git)),
         // Its names tell whether every variable has a value.
         ...(values ? await git.driver.readFiles([values.file]) : []),
       ];
@@ -194,96 +138,42 @@ export function appSettings({ state, operations }: Den) {
       }
       // The machine has looked at Git for the secrets, so it may know more by now. What was saved here
       // before is no surprise, and gets installed along with the rest.
-      const now = findApp(id);
-      requireSeen(now.app, wanted);
-      const { undeployed } = now.git;
+      const now = findAppInGit(state, id);
+      requireSeen(now.app, otherChanges);
       const after = before.map((one) => {
         const change = changes.find(({ file }) => file === one.file);
         if (change && change.seen !== one.version) throw changedInGit();
         return { file: one.file, text: change?.text ?? one.text };
       });
-      const [mistake] = findMistakes(
-        after.filter(isCompose),
-        before.filter(isCompose),
+      checkNewFiles(den, now, { before, after });
+      const isCalm = keepsRunning(
+        app,
+        changes.map(({ file, text }) => ({
+          path: file,
+          before: before.find((one) => one.file === file)?.text ?? "",
+          after: text,
+        })),
+        secrets,
       );
-      if (mistake) {
-        const place = mistake.line ? `Line ${mistake.line}: ` : "";
-        throw new Problem(place + mistake.text, 422);
-      }
-      const [problem] = findProblems(app.id, git.files, after, before);
-      if (problem) throw new Problem(problem, 422);
-      const known = hostsIn(before);
-      const tooClose = whyTooClose(
-        state.read().dens,
-        hostsIn(after).filter((host) => !known.includes(host)),
-      );
-      if (tooClose) throw new Problem(tooClose, 422);
-      const files = changes.filter(
-        ({ text, seen }) => contentId(text) !== seen,
-      );
-      const words = settingsWords(app.name);
-      const about = {
-        ...words,
-        target: { kind: "app" as const, id: app.id, name: app.name },
-        timeoutMs,
-      };
-      if (files.length === 0) {
-        if (!wanted.maySame) {
-          throw new Problem("Git has exactly these settings already.", 409);
-        }
-        // They were saved, and the app didn't get to start with them.
-        return operations.start(about, async (progress) => {
-          const action = undeployed ? "update" : "restart";
-          await driver.changeApp(app.id, action, progress);
-          wanted.onInstalled?.();
-        });
-      }
-
-      const images = changedImages(
-        after.filter(isCompose),
-        before.filter(isCompose),
-      );
-      /** Known once Git has the settings. */
-      let saved = "";
-      const install = (progress: Progress): NewVersion => ({
-        files: files.map(({ file }) => file),
-        images,
-        undeployed,
-        settings: {
-          contents: Object.fromEntries(
-            files.map(({ file, text }) => [file, contentId(text)]),
-          ),
-          findIn: async (commit) =>
-            saved === "" ? undefined : git.driver.findSettings(saved, commit),
+      return saveNewFiles(
+        den,
+        now,
+        { before, after, changes },
+        settingsWords(app.name),
+        {
+          ...(isCalm && { leavesStopped: true }),
+          ...(onInstalled && { onInstalled }),
+          ...(maySame && { maySame }),
         },
-        accept: async (replaces) => {
-          saved = await git.driver.saveSettings(
-            // A name can come from a label, and this has to stay one line.
-            {
-              files,
-              message: words.title.replace(/\s+/g, " "),
-              images,
-              replaces,
-            },
-            progress,
-          );
-        },
-        arrived: () => git.driver.updateArrived(saved),
-      });
-      return operations.start(about, async (progress) => {
-        await driver.changeApp(app.id, "update", progress, install(progress));
-        wanted.onInstalled?.();
-      });
+      );
     },
   };
 }
 
 /** Throws when the machine would also install changes that nobody has looked at. */
-function requireSeen(app: App, wanted: Wanted): void {
-  const { otherChanges } = app.settingsInGit ?? {};
-  if (otherChanges && otherChanges.id !== wanted.otherChanges) {
-    throw moreChanges(app.name);
-  }
+function requireSeen({ name, settingsInGit }: App, seen: unknown): void {
+  const { otherChanges } = settingsInGit ?? {};
+  if (otherChanges && otherChanges.id !== seen) throw moreChanges(name);
 }
 
 export function settingsApi(den: Den): Api {
@@ -306,48 +196,6 @@ export function settingsApi(den: Den): Api {
       },
     },
   };
-}
-
-type Text = { file: string; text: string };
-
-/** The addresses that Traefik leads to the app. */
-const hostsIn = (files: Text[]) =>
-  files.flatMap(({ file, text }) => {
-    if (!file.endsWith(`/${traefikFile}`)) return [];
-    const read = readTraefik(text);
-    return "traefik" in read
-      ? read.traefik.routers.flatMap(({ hosts }) => hosts)
-      : [];
-  });
-
-/**
- * What the machine would refuse. Something that was wrong before doesn't count, because the app runs with
- * it. Files that nobody can read here are empty for the checks.
- */
-function findProblems(
-  appId: string,
-  all: { file: string }[],
-  after: Text[],
-  before: Text[],
-): string[] {
-  const check = (texts: Text[]) => {
-    const pathOf = (file: string) =>
-      file.replace(/^[^:]*:/, "").slice(appId.length + 1);
-    const files = new Map([
-      ...all.map(({ file }) => [pathOf(file), ""] as const),
-      ...texts.map(({ file, text }) => [pathOf(file), text] as const),
-    ]);
-    return checkApp(appId, files).flatMap(({ level, file, line, text }) => {
-      const name = file.slice(appId.length + 1);
-      // The den hasn't read these, so the machine checks them.
-      if (level !== "error" || name.startsWith("secrets/")) return [];
-      return { text, place: line ? `${name}, line ${line}` : name };
-    });
-  };
-  const known = new Set(check(before).map(({ text }) => text));
-  return check(after)
-    .filter(({ text }) => !known.has(text))
-    .map(({ place, text }) => `${place}: ${text}`);
 }
 
 function readSecrets(value: unknown): { name: string; value: string }[] {

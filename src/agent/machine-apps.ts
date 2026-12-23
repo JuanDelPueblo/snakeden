@@ -258,6 +258,10 @@ export class MachineApps {
       apps: this.apps,
       files: this.main?.files ?? new Map(),
       nextRuns: this.schedules.next(this.apps),
+      automations: {
+        // The one that the schedules go by.
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
     });
   }
 

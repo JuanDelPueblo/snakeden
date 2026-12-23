@@ -120,7 +120,10 @@ export function resumeChanges({ state, operations }: Den): void {
       continue;
     }
     const ending =
-      action === "settings" ? { ...version, takeBack: undefined } : version;
+      // Whoever has changed them wants to correct them.
+      action === "settings" || action.endsWith("-automation")
+        ? { ...version, takeBack: undefined }
+        : version;
     operations.resume(
       id,
       async (progress) => {

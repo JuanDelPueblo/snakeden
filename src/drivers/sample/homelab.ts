@@ -26,6 +26,7 @@ import type {
   SystemDisk,
   Vm,
 } from "../../core/types.ts";
+import { automationsIn, sampleTimeZone } from "./automations.ts";
 import { sampleBackups } from "./backups.ts";
 import { fileOf, filesOf } from "./files.ts";
 import {
@@ -68,6 +69,8 @@ export type Homelab = {
   machineFiles: Map<string, string>;
   /** How often each app was started from its files. That stands for the commit that it runs. */
   starts: Map<string, number>;
+  /** Whether the next new version of an app that runs doesn't work. */
+  nextUpdateFails?: boolean;
 };
 export type SampleSystem = {
   system: MachineSystem;
@@ -75,7 +78,12 @@ export type SampleSystem = {
   /** The version of the system that runs. */
   version: { id: string; name: string };
 };
-export type Proposal = { update: ProposedUpdate; notes?: string };
+export type Proposal = {
+  update: ProposedUpdate;
+  notes?: string;
+  /** What Git had before it was accepted, by the name of the file. */
+  before?: Map<string, string>;
+};
 
 const GB = 1e9;
 const TB = 1e12;
@@ -88,7 +96,7 @@ export const home = "home-server";
 const cloud = "cloud-server";
 const workshop = "workshop-server";
 const backup = "backup-server";
-const garage = "garage-server";
+export const garage = "garage-server";
 
 /** This one ignores every request to shut down. */
 export const stubbornVm = "Old accounting";
@@ -140,6 +148,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
       app.usage = { memoryBytes, cores: ((i * 7) % 30) / 100 };
     }
     if (app.state === "unknown") continue;
+    app.automations = { timeZone: sampleTimeZone() };
     app.earlier = [2 * day, 16 * day].map((age, step) => ({
       id: `earlier-${step}`,
       at: ago(age + i * hour),
@@ -185,10 +194,15 @@ export function buildHomelab(kind: SampleKind): Homelab {
     backups: sampleBackups([home, cloud, garage], allApps, kind === "calm"),
     alerts: alerts(),
     storageAlerts: storageAlerts(),
-    automations: automations(),
+    automations: [
+      ...automations(),
+      ...allApps.flatMap((app) =>
+        automationsIn(app, files.get(app.id), lastRuns),
+      ),
+    ],
     configSources: configSources(),
     proposals: proposals(),
-    undeployed: new Map([[nextcloud, memoryChange(files)]]),
+    undeployed: new Map([[grafana, clockChange(files)]]),
     files,
     machineFiles: new Map([
       [machineFile(home), sampleSettings],
@@ -262,6 +276,11 @@ export function setAppState(app: App, state: RunState): void {
 
 /** SnakeDen itself, and what leads people to it. */
 const isNeeded = ({ name }: App) => name === "Caddy" || name === "SnakeDen";
+
+/** The app works again. */
+export function forgetTrouble(homelab: Homelab, { id }: App): void {
+  homelab.alerts = homelab.alerts.filter(({ appId }) => appId !== id);
+}
 
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
 export function withActions(app: App, proposals: Proposal[]): App {
@@ -723,7 +742,7 @@ function apps(): App[] {
       "uptime-kuma": "louislam/uptime-kuma:2",
     }),
     app(cloud, "Linkding", "Reading", "Pages to read later", {
-      linkding: "sissbruecker/linkding:1.44.2",
+      linkding: "local/linkding:v1.44.2",
     }),
     app(cloud, "Planka", "Household", "Lists of what is to do", {
       planka: "ghcr.io/plankanban/planka:2.0.0",
@@ -787,27 +806,26 @@ function apps(): App[] {
   ];
 }
 
-const nextcloud = `${home}/nextcloud`;
+const grafana = `${home}/grafana`;
 
-const memoryChange = (files: Homelab["files"]): Undeployed => ({
-  id: "memory",
+const clockChange = (files: Homelab["files"]): Undeployed => ({
+  id: "clock",
   files: [
     {
-      path: `${nextcloud}/compose.yaml`,
-      url: `https://github.com/example/homelab/blob/main/${nextcloud}/compose.yaml`,
-      diff: `@@ -2,5 +2,5 @@
-   image: nextcloud:32-apache
-   restart: unless-stopped
-   environment:
--    PHP_MEMORY_LIMIT: 512M
-+    PHP_MEMORY_LIMIT: 1024M
-     TRUSTED_PROXIES: 192.0.2.0/24`,
+      path: `${grafana}/compose.yaml`,
+      url: `https://github.com/example/homelab/blob/main/${grafana}/compose.yaml`,
+      diff: `@@ -3,6 +3,6 @@
+     image: grafana/grafana:12.3.1
+     restart: unless-stopped
+     environment:
+-      TZ: UTC
++      TZ: Europe/Zurich
+     volumes:
+       - /mnt/tank/apps/grafana/grafana:/data`,
     },
   ],
   contents: {
-    [fileOf(nextcloud)]: contentId(
-      files.get(nextcloud)!.get(fileOf(nextcloud))!,
-    ),
+    [fileOf(grafana)]: contentId(files.get(grafana)!.get(fileOf(grafana))!),
   },
 });
 
@@ -874,6 +892,10 @@ Turn off apps that don't support version 33 yet. The first start converts the da
       ["2.2.15", "2.2.16"],
       { problem: "One of its checks failed. Look at it before you go on." },
     ),
+    propose(44, grafana, { grafana: "grafana/grafana:12.3.2" }, [
+      "12.3.1",
+      "12.3.2",
+    ]),
   ];
 }
 
@@ -1063,31 +1085,26 @@ function storageAlerts(): Alert[] {
 
 export const cleanUpProblem = "Workshop server is offline.";
 
-const linkding = {
-  repo: "https://github.com/example/linkding",
-  ref: "newest tag",
-};
+/** What some automations of apps have done already. */
+const lastRuns: Automation[] = [
+  {
+    ...{ id: `${cloud}/linkding/build`, name: "", running: false },
+    lastRun: {
+      ...{ startedAt: ago(2 * day + 4 * minute), at: ago(2 * day) },
+      succeeded: true,
+    },
+  },
+  {
+    id: `${home}/nextcloud/run.look-for-new-files`,
+    ...{ name: "", running: false },
+    lastRun: {
+      ...{ startedAt: ago(9 * hour + 50_000), at: ago(9 * hour) },
+      succeeded: true,
+    },
+  },
+];
 
-/** What the last run of an automation has said. */
-export const sampleLog = (id: string): string[] =>
-  id.endsWith("/build")
-    ? [
-        "#1 [internal] load build definition from Dockerfile",
-        "#2 [1/4] FROM docker.io/library/python:3.13-slim",
-        "#3 [2/4] COPY requirements.txt .",
-        "#4 [3/4] RUN pip install -r requirements.txt",
-        "#4 12.40 Successfully installed django-5.2.8 waitress-3.0.2",
-        "#5 [4/4] COPY . .",
-        "#6 exporting to image",
-        "#6 naming to local/linkding:v1.44.2 done",
-      ]
-    : [
-        "Starting scan for user 1 out of 2 (sam)",
-        "Starting scan for user 2 out of 2 (kim)",
-        "| Folders | Files | Errors | Elapsed time |",
-        "| 412     | 18204 | 0      | 00:00:47     |",
-      ];
-
+/** Those that belong to no app. */
 function automations(): Automation[] {
   const nextAt = (hours: number) => {
     const next = new Date();
@@ -1126,31 +1143,6 @@ function automations(): Automation[] {
       schedule: "Every day at 04:00",
       nextRunAt: nextAt(4),
       lastRun: { at: ago(7 * hour), succeeded: false, problem: cleanUpProblem },
-    },
-    {
-      ...{ id: `${cloud}/linkding/build`, appId: `${cloud}/linkding` },
-      ...{ name: "Build Linkding in Linkding", shortName: "Build Linkding" },
-      running: false,
-      ...{ canStop: true, hasLog: true },
-      waitsFor: linkding,
-      builds: { ...linkding, newest: "v1.44.2" },
-      lastRun: {
-        ...{ startedAt: ago(2 * day + 4 * minute), at: ago(2 * day) },
-        succeeded: true,
-      },
-    },
-    {
-      ...{ id: `${home}/nextcloud/scan`, appId: `${home}/nextcloud` },
-      name: "Look for new files in Nextcloud",
-      shortName: "Look for new files",
-      running: false,
-      ...{ canStop: true, hasLog: true },
-      schedule: "Every day at 02:00",
-      nextRunAt: nextAt(2),
-      lastRun: {
-        ...{ startedAt: ago(9 * hour + 50_000), at: ago(9 * hour) },
-        succeeded: true,
-      },
     },
     {
       id: "test-restore",

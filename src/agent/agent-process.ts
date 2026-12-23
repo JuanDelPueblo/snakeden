@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readMachine } from "../config/machine.ts";
+import { reportSender } from "./report-sender.ts";
 import type { Access, RepoAccess } from "./access.ts";
 import { type AgeKey, keyFileIn } from "./age-key.ts";
 import type { BackupsOptions } from "./backups/backups.ts";
@@ -79,29 +80,27 @@ export async function runAgent(
   const tell = (message: AgentMessage) => {
     for (const { connection } of lines()) connection.send(message);
   };
-  /** How many reports with a new look for updates were sent. */
-  let looks = 0;
   /** Reads everything and sends it to both dens. Throws when that isn't possible. */
-  async function sendReport(findUpdates: boolean): Promise<void> {
-    const before = looks;
-    const found = await reporter.read({ findUpdates });
-    disks = new Map(found.disks.map((disk) => [disk.id, disk]));
-    const changed = await changedFiles.listSome().catch((error: unknown) => {
-      report("compare the files of the system")(error);
-      return undefined;
-    });
-    const read = parseReport({
-      ...found,
-      ...(changed && { changedFiles: changed }),
-      agentVersion,
-      architecture: options.architecture,
-      jobs: requests.list(),
-    });
-    // Another one has overtaken it with a newer look for updates.
-    if (!findUpdates && before !== looks) return;
-    if (findUpdates) looks++;
-    for (const { connection } of lines()) connection.sendReport(read);
-  }
+  const sendReport = reportSender({
+    async read(findUpdates) {
+      const found = await reporter.read({ findUpdates });
+      const changed = await changedFiles.listSome().catch((error: unknown) => {
+        report("compare the files of the system")(error);
+        return undefined;
+      });
+      return parseReport({
+        ...found,
+        ...(changed && { changedFiles: changed }),
+        agentVersion,
+        architecture: options.architecture,
+        jobs: requests.list(),
+      });
+    },
+    send(read) {
+      disks = new Map(read.disks.map((disk) => [disk.id, disk]));
+      for (const { connection } of lines()) connection.sendReport(read);
+    },
+  });
   let isReading = false;
   /** One at a time. Whoever connects meanwhile gets the one that is being read. */
   async function reportSoon(): Promise<void> {
@@ -257,6 +256,7 @@ export async function runAgent(
         { fresh: true },
       ),
     timing: options.timing?.apps,
+    now: options.now,
   });
   const ownFiles = () =>
     readMachineFiles({
@@ -550,6 +550,8 @@ export type AgentOptions = {
   changed?: ConnectionOptions["changed"];
   /** The same for the den at home. */
   homeChanged?: ConnectionOptions["changed"];
+  /** The clock of the automations. Only tests change it. */
+  now?: () => number;
   timing?: {
     reportMs?: number;
     connection?: ConnectionOptions["timing"];

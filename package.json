@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "NODE_ENV=development bun --watch --no-clear-screen src/main.ts",
     "build": "NODE_ENV=production bun scripts/build.ts",
+    "build:demo": "NODE_ENV=production bun scripts/build-demo.ts",
     "start": "NODE_ENV=production bun dist/main.js",
     "check:types": "bun check",
     "check:lint": "bun lint --no-script --max-warnings=0",
@@ -20,13 +21,17 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
+    "@noble/hashes": "^2.5.1",
     "@playwright/test": "1.63.0",
     "@types/bun": "^1.5.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
     "@types/web-push": "^3.6.4",
     "bun-plugin-tailwind": "^0.1.2",
-    "shadcn": "^4.24.1"
+    "shadcn": "^4.24.1",
+    "smol-toml": "^1.9.1",
+    "sql.js": "^1.17.0"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

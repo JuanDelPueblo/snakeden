@@ -99,7 +99,19 @@ When the app isn't on the machine, it's deployed with this data. Data that was i
 
 ## Jobs
 
-A job runs in a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log, without the values of `secrets.env`.
+A job runs a command in a container of the app that runs already, or has a service with a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log, without the values of `secrets.env`.
+
+`docker exec` starts a command in a container, but Docker can't end it: when its client goes away, the command goes on. So `src/agent/docker/exec.ts` ends it as root, among the processes of the machine:
+
+- Each run has an id of its own, which is in the environment of the shell around the command. That shell stays until the command ends, because some programs overwrite or empty their environment.
+- What carries the id belongs to the run, and so does everything that comes from it: children, and whoever is in a session that one of them has begun. The agent remembers each process that it has found, because nothing leads to some of them once their parents are gone.
+- It knows a process by its number and its start, and looks again before each signal. So it never ends another one that got the same number.
+- Each one gets SIGTERM once, and SIGKILL after ten seconds. One that waits in Linux itself, such as for a network folder that is gone, ends only after that. The app and the other apps don't wait for it, and its number is in the log.
+- The client of `docker exec` can end before the command, for example when Docker restarts. If the shell around the command is still there then, the agent ends the run and says that the connection was lost.
+
+The state of the app names the run until it's over. "Stop", the limit of six hours and the next start of the agent end only a run that is still there. What a command leaves running after its own end belongs to the app, for example a daemon that it has restarted.
+
+A commit can change nothing but jobs. `differOnlyInAutomations` in `src/config/change-automations.ts` finds that out from the files of both versions. The agent then checks the new version and downloads its images as always, but replaces only `app.toml` and `compose.yaml` and writes down the new version. The app isn't stopped, and there is no snapshot, because nothing touches its data. A kill in between leaves files of both versions next to each other. That does no harm: only what is written down says which jobs run, and the next try writes the files again.
 
 A [build](automations.md#build-an-image-on-the-machine) is a job too. `src/agent/apps/builds.ts` gets the code, and `src/agent/docker/builder.ts` runs BuildKit in a container with limits:
 
