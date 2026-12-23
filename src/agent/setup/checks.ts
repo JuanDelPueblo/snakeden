@@ -111,7 +111,7 @@ export async function checkInternet(
   );
   if (isOff) {
     return [
-      `The clock of this machine is wrong. It says ${new Date(now()).toUTCString()}. Correct it with: timedatectl set-ntp true`,
+      `The clock of this machine is wrong and says ${new Date(now()).toUTCString()}. Correct it with: timedatectl set-ntp true`,
     ];
   }
   // Neither GitHub nor its registry answers over IPv6.

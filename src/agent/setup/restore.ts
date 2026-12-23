@@ -25,11 +25,11 @@ export async function askTarget(
 ): Promise<string | undefined> {
   const target = await answers.need("SNAKEDEN_RESTORE", {
     suggestion: targets[0],
-    before: `This machine has no data for ${apps.join(", ")}. Setup can restore it from its newest backup. There can be backups in: ${targets.join(", ")}.`,
+    before: `This machine has no data for ${apps.join(", ")}. Setup can restore it from its newest backup. Places that may have one: ${targets.join(", ")}.`,
     check: (target) =>
       target === "no" || targets.includes(target)
         ? undefined
-        : `There is no place called ${target}. There is: ${targets.join(", ")}.`,
+        : `No place is called ${target}. Type one of these: ${targets.join(", ")}.`,
   });
   return target === "no" ? undefined : target;
 }

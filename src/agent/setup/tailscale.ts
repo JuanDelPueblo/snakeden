@@ -54,7 +54,7 @@ export async function signInToTailscale(
   });
   if (code !== 0) {
     throw new AgentProblem(
-      `Tailscale couldn't sign in. It says: ${error.trim().split("\n").at(-1)}`,
+      `Tailscale couldn't sign in: ${error.trim().split("\n").at(-1)}`,
     );
   }
   // The address can come a moment later.

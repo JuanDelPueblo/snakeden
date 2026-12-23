@@ -42,7 +42,7 @@ export async function renewTokens(
   if (!isWriterOver && !isReaderOver) return false;
 
   say(
-    "GitHub doesn't accept a token of SnakeDen anymore. It has probably ended.",
+    "GitHub doesn't accept a token of SnakeDen anymore. The token has probably ended.",
   );
   const answers = new Answers({
     ...{ environment: options.environment, file: options.file, say },

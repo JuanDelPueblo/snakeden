@@ -178,12 +178,12 @@ function explain(name: string, error: string): Error {
   }
   if (/returned error: 403|permission.* denied/i.test(error)) {
     return new AgentProblem(
-      `The token may not change ${name}. It needs the permission Contents (read and write).`,
+      `The token may not change ${name}. Give it the permission Contents (read and write).`,
     );
   }
   if (/repository .* not found/i.test(error)) {
     return new AgentProblem(
-      `There is no repository ${name}, or the token can't see it.`,
+      `The repository ${name} doesn't exist, or the token can't see it.`,
     );
   }
   if (
