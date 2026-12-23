@@ -300,6 +300,15 @@ test("the page that sets up a machine notices when it's done", async ({
   await expect(card(page, "System updates")).toBeVisible();
 });
 
+test("a machine without apps offers to install one", async ({ page }) => {
+  const machine = { ...shed, capabilities: ["apps" as const] };
+  const show = await openShed(page, { machines: [machine], apps: [] });
+  const install = card(page, "Apps").getByRole("link", { name: "Install app" });
+  await expect(install).toHaveAttribute("href", "/install");
+  await show({ machines: [{ ...machine, online: false }], apps: [] });
+  await expect(install).toBeHidden();
+});
+
 test("requests carry what the person saw, and a refusal stays in the question", async ({
   page,
 }) => {
