@@ -7,51 +7,36 @@ import { countProblems, type FoundProblem } from "@/web/problems.ts";
 
 /**
  * What is wrong, each entry leading to where it can be looked into. The title alone says what it is, and
- * the page behind the link has the rest. An entry that leads nowhere has its explanation right here.
+ * the page behind the link has the rest.
  */
 export function ProblemList({
   problems,
   withHeading = true,
-  here,
 }: {
   problems: FoundProblem[];
   /** Turn this off where the page itself already says how many there are. */
   withHeading?: boolean;
-  /** The page that this list is on. An entry that leads there isn't a link. */
-  here?: string;
 }) {
   const list = (
     <ShowMore items={problems} limit={5} what="problems">
       {(shown) => (
         <List label={withHeading ? undefined : "Problems"}>
-          {shown.map(({ id, level, title, text, since, href }) => {
-            const isLink = href !== here;
-            const detail = isLink ? undefined : text;
-            /** Next to the title, where an explanation follows below it. */
-            const atTop = detail ? "self-start" : undefined;
-            return (
-              <ListRow
-                key={id}
-                href={isLink ? href : undefined}
-                icon={
-                  <LevelIcon
-                    level={level}
-                    className={atTop && `${atTop} mt-0.5`}
-                  />
-                }
-                title={title}
-                detail={detail}
-                trailing={
-                  since && (
-                    <RowTime className={atTop}>
-                      <span className="sr-only">Since </span>
-                      <RelativeTime at={since} />
-                    </RowTime>
-                  )
-                }
-              />
-            );
-          })}
+          {shown.map(({ id, level, title, since, href }) => (
+            <ListRow
+              key={id}
+              href={href}
+              icon={<LevelIcon level={level} />}
+              title={title}
+              trailing={
+                since && (
+                  <RowTime>
+                    <span className="sr-only">Since </span>
+                    <RelativeTime at={since} />
+                  </RowTime>
+                )
+              }
+            />
+          ))}
         </List>
       )}
     </ShowMore>

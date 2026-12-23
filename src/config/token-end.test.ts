@@ -21,13 +21,13 @@ test("a token is worth a word two weeks before its end", () => {
   const soon = at("2027-01-06T12:00:00Z");
   expect(soon).toEqual({
     level: "warning",
-    title: "GITHUB_TOKEN ends soon",
-    text: "GitHub stops accepting this token on 20 January 2027. Create a new one on GitHub. Save it.",
+    title: "GITHUB_TOKEN ends on 20 January 2027",
+    text: "Create a new token on GitHub. Save it.",
     since: "2027-01-06T12:00:00.000Z",
   });
   // The same words each day, so that it rings only once.
   expect(at("2027-01-19T12:00:00Z")).toEqual(soon);
   expect(at("2027-01-20T12:00:00Z")).toMatchObject({
-    ...{ level: "critical", title: "GITHUB_TOKEN has ended" },
+    ...{ level: "critical", title: "GITHUB_TOKEN ended on 20 January 2027" },
   });
 });

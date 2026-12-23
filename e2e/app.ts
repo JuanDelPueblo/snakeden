@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 export { expect, test };
 
@@ -16,6 +16,40 @@ export async function logIn(page: Page, path = "/") {
 
 export const title = (page: Page, name: string) =>
   page.getByRole("heading", { level: 1, name, exact: true });
+
+/** The tile of an app, which is the entry of the list and not only the link in it. */
+export const tileOf = (page: Page, name: string) =>
+  page.locator(`li:has([data-opens][title="${name}"])`);
+
+/** Puts a finger on something and leaves it there, which no click of Playwright does. */
+export async function finger(page: Page, on: Locator) {
+  // Not only into the window, because the bottom bar covers a part of it.
+  await on.evaluate((one) => one.scrollIntoView({ block: "center" }));
+  const { x, y, width, height } = (await on.boundingBox())!;
+  return touchAt(page, { x: x + width / 2, y: y + height / 2 });
+}
+
+/** The same for a place in the window. */
+export async function touchAt(page: Page, at: { x: number; y: number }) {
+  const session = await page.context().newCDPSession(page);
+  const touch = (type: string, touchPoints: { x: number; y: number }[]) =>
+    session.send("Input.dispatchTouchEvent", {
+      type: type as "touchStart",
+      // A finger is wider than a point, and the browser looks for what it means.
+      touchPoints: touchPoints.map((one) => ({
+        ...{ ...one, radiusX: 12, radiusY: 12 },
+      })),
+    });
+  await touch("touchStart", [at]);
+  return {
+    /** A second finger, this far from the first one. */
+    join: (dx: number, dy: number) =>
+      touch("touchStart", [at, { x: at.x + dx, y: at.y + dy }]),
+    move: (dx: number, dy: number) =>
+      touch("touchMove", [{ x: at.x + dx, y: at.y + dy }]),
+    up: () => touch("touchEnd", []),
+  };
+}
 
 type Say = (path: string, type: string, data: unknown) => void;
 

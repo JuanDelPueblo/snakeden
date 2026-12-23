@@ -4,6 +4,7 @@ import { type ReactNode, useId, useState } from "react";
 
 /** One thing in a `List` that opens to show more about it. */
 export function ExpandableRow({
+  anchor,
   icon,
   title,
   detail,
@@ -14,6 +15,8 @@ export function ExpandableRow({
   onOpen,
   children,
 }: {
+  /** What an address ends with to lead here. */
+  anchor?: string;
   icon?: ReactNode;
   title: ReactNode;
   /** A quieter second line. */
@@ -30,7 +33,7 @@ export function ExpandableRow({
   const [open, setOpen] = useState(startsOpen);
   const id = useId();
   return (
-    <li className={className}>
+    <li id={anchor} className={cn(anchor && "scroll-mt-20", className)}>
       <button
         type="button"
         aria-expanded={open}

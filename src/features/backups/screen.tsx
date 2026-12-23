@@ -1,6 +1,5 @@
 import { cn } from "cn";
 import { ArchiveIcon, PlusIcon } from "lucide-react";
-import { useEffect } from "react";
 import { Link } from "wouter";
 import type { Machine, MachineBackups } from "@/core/types.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
@@ -12,6 +11,7 @@ import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
+import { usePlace } from "@/web/navigation.ts";
 import { addBackupPath } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
 import { ItemsCard } from "./items-card.tsx";
@@ -30,10 +30,7 @@ export default function BackupsScreen() {
   const rest = parts.filter(({ own }) => own.targets.length === 0);
 
   // The browser looks for the place in the address before it is on the page.
-  useEffect(() => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (known && id) document.getElementById(id)?.scrollIntoView();
-  }, [known]);
+  usePlace(known);
 
   return (
     <>

@@ -22,6 +22,7 @@ export function InUseCard({
   if (!isBusyKnown && storage.length === 0) return null;
   return (
     <SectionCard
+      id="in-use"
       title="In use"
       description={isOld && !isRestarting && "Before the machine went offline"}
     >

@@ -32,7 +32,17 @@ A screen does not deal with lost connections. The shell says that the connection
 
 `useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Unread messages alone only give the badge a dot.
 
-The title of a problem must be enough on its own, because `ProblemList` shows nothing else for an entry that leads to another page. Name the thing and what is wrong with it, for example "Prowlarr in Media is stopped" and not "Media has a problem". `text` is for a reason or a next step that the title has no room for. Leave it out when it would only repeat the title. The page behind the link shows it.
+The title of a problem must be enough on its own, because lists and notifications show nothing else. Say in one short line what is wrong with which thing, for example "Prowlarr in Media is stopped" or "Home server has 25 minutes left on battery". Leave out advice that everybody knows, such as to check a cable.
+
+Facts that the title has no room for, such as "12 damaged sectors", belong on the page that the entry leads to:
+
+- Most pages have them already, because they are part of the state.
+- Anything else goes into the `text` of the alert. The page of the app shows it. For a machine, that is the row of the disk or the card "System", and for a token of the den the connection in the settings. The command line also prints it.
+- An alert about a machine leads to one card with `part`, and one about a disk opens its row. `usePlace` finds the place that the address names after "#". `SectionCard` and `StateCard` take it as `id`.
+
+A device hears "Resolved: " and the title when an alert is over. Where that sounds wrong, give the alert an `endTitle`, such as "Home server is back on mains power".
+
+"SnakeDen's disk is full" is the only notification with a second line. It says that no others arrive, which nobody could know.
 
 ## Change something
 
@@ -45,40 +55,42 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 
 ## Choose a component
 
-| For                                          | Use                                                               |
-| -------------------------------------------- | ----------------------------------------------------------------- |
-| A group with a heading                       | `SectionCard`                                                     |
-| One list or an empty page without a heading  | `Card`                                                            |
-| Things of the same kind                      | `List` with `ListRow`, in a card without padding                  |
-| When something in a row happened             | `RowTime` in `trailing`                                           |
-| A row that opens to show more below it       | `ExpandableRow`                                                   |
-| A list that can get long                     | `ShowMore`                                                        |
-| Typing to narrow or search a list            | `SearchField`                                                     |
-| Narrowing a list to one of several things    | `Choice`                                                          |
-| Narrowing a list with a single button        | `FilterButton`                                                    |
-| A list with nothing in it                    | `EmptyState`                                                      |
-| The state of an app, a service or a VM       | `StateBadge`                                                      |
-| The first card on the page of an app or a VM | `StateCard` with `Fact` entries                                   |
-| The same for the system of a machine         | `StateCard` with a `title`                                        |
-| What was last done to an app, VM or machine  | `RecentChanges`                                                   |
-| A change in a list of changes                | `OperationRow`                                                    |
-| Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`, and with `parts`    |
-| The last hour of a machine                   | `UsageChart`                                                      |
-| Everything that is in use on a machine       | `MachineUsage`, with one `MachineUsageLegend` on the page         |
-| A moment                                     | `RelativeTime`                                                    |
-| The picture of an app or bookmark            | `AppIcon`                                                         |
-| A link in text to a page of the app          | `TextLink`                                                        |
-| What changes in a file, line by line         | `DiffView` with `parseDiff`                                       |
-| Something wrong, next to what it is about    | `ProblemNote`                                                     |
-| Everything that is wrong now                 | `ProblemList` with `useProblems()`                                |
-| A field of a form, with its label and hint   | `Field`, `Select`, `SwitchField` and `OptionCard` from `form.tsx` |
-| A page with a form that starts a change      | `useChangeForm`, which also asks before somebody leaves           |
-| Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`                      |
-| The same for apps, automations and config    | `AppsOutdatedNote`                                                |
-| An `EmptyState` for one of those             | `NoneLoaded` around it, which knows if it's true                  |
-| The result of something the person did       | `toast.add`                                                       |
-| An address whose app or machine is gone      | `NotFoundScreen`                                                  |
-| Sizes, dates and durations in a sentence     | The functions in `src/web/format.ts`                              |
+| For                                          | Use                                                                |
+| -------------------------------------------- | ------------------------------------------------------------------ |
+| A group with a heading                       | `SectionCard`                                                      |
+| One list or an empty page without a heading  | `Card`                                                             |
+| Things of the same kind                      | `List` with `ListRow`, in a card without padding                   |
+| When something in a row happened             | `RowTime` in `trailing`                                            |
+| A row that opens to show more below it       | `ExpandableRow`                                                    |
+| A list that can get long                     | `ShowMore`                                                         |
+| Typing to narrow or search a list            | `SearchField`                                                      |
+| Narrowing a list to one of several things    | `Choice`                                                           |
+| Narrowing a list with a single button        | `FilterButton`                                                     |
+| A list with nothing in it                    | `EmptyState`                                                       |
+| The state of an app, a service or a VM       | `StateBadge`                                                       |
+| The first card on the page of an app or a VM | `StateCard` with `Fact` entries                                    |
+| The same for the system of a machine         | `StateCard` with a `title`                                         |
+| What was last done to an app, VM or machine  | `RecentChanges`                                                    |
+| A change in a list of changes                | `OperationRow`                                                     |
+| Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`, and with `parts`     |
+| The last hour of a machine                   | `UsageChart`                                                       |
+| Everything that is in use on a machine       | `MachineUsage`, with one `MachineUsageLegend` on the page          |
+| A moment                                     | `RelativeTime`                                                     |
+| The picture of an app or bookmark            | `AppIcon`, and with `framed` where pictures stand below each other |
+| The state of an app on its picture           | `StateMark`, with the word next to it at least for screen readers  |
+| A menu that opens when a finger stays        | `useLongPress`                                                     |
+| A link in text to a page of the app          | `TextLink`                                                         |
+| What changes in a file, line by line         | `DiffView` with `parseDiff`                                        |
+| Something wrong, next to what it is about    | `ProblemNote`                                                      |
+| Everything that is wrong now                 | `ProblemList` with `useProblems()`                                 |
+| A field of a form, with its label and hint   | `Field`, `Select`, `SwitchField` and `OptionCard` from `form.tsx`  |
+| A page with a form that starts a change      | `useChangeForm`, which also asks before somebody leaves            |
+| Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`                       |
+| The same for apps, automations and config    | `AppsOutdatedNote`                                                 |
+| An `EmptyState` for one of those             | `NoneLoaded` around it, which knows if it's true                   |
+| The result of something the person did       | `toast.add`                                                        |
+| An address whose app or machine is gone      | `NotFoundScreen`                                                   |
+| Sizes, dates and durations in a sentence     | The functions in `src/web/format.ts`                               |
 
 `src/web/components/ui` holds components from [shadcn/ui](https://ui.shadcn.com) in the `base-nova` style, which builds on Base UI. Add one with `bunx shadcn add <name>`. Some have local changes, such as larger buttons for fingers, so do not overwrite them.
 
@@ -90,7 +102,8 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Colour never carries a meaning alone. An icon or a word says the same.
 - Screens work from 320 px wide. The sidebar gives way to the bottom bar below 768 px. Check long names and 200% zoom.
 - Lay out a row by the width of its card with container queries such as `@3xl:`, not by the width of the window. With the sidebar open, a tablet has less room for a row than its window suggests.
-- Nothing depends on hovering. A tooltip may only repeat or refine what is already there.
+- Nothing depends on hovering. A tooltip may only repeat or refine what is already there. A control that waits for a mouse, such as the menu on a tile of Home, also appears with the focus of the keyboard, moves nothing, and takes no taps while it's invisible. Another way leads to the same place.
+- Nothing depends on a long press either, because nobody sees that it exists. It opens the same as other pages do.
 - A contrast theme of the device removes shadows and replaces the colours of backgrounds. The rules at the end of `styles.css` draw a line around what is chosen and what has the focus. Anything else that only a background shows needs a class for `forced-colors`.
 - Everything that can be tapped answers on at least 44 by 44 pixels on a touch screen. The components in `ui` do this by themselves, some of them with an invisible edge.
 - The Back button of a phone closes what lies over the page. The question of `confirm` and every `DropdownMenu` do this by themselves. Anything else that opens over a page calls `useCloseOnBack`.
@@ -98,6 +111,23 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
 
 A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.
+
+## The tiles on Home
+
+All groups share one grid. A group takes whole columns, and neither its edge nor its padding takes room from them: the space is inside the tiles. So the tiles stand below each other across all groups, at every width. Each picture has a plate of the same size, whatever its own shape is.
+
+A tap or a click opens the app. `TileMenu` has everything else: the state of the app, the way to its page, and its actions.
+
+- With a mouse or the keyboard, a button with three dots appears on the tile and opens it as a menu.
+- With a finger or a pen, a long press opens it as a sheet at the bottom.
+
+Both show the same list. Both decide by the pointer and not by the device, so a laptop with a touch screen has both. `:hover` can't tell them apart: it also counts a finger, and before the browser looks for what the finger has hit. Screen readers find the button at any time. For the finger, the browser's own menu for links stays away. For the mouse, it stays as it is.
+
+Nobody has to know about the menu to get to the page of an app. The list "Apps", the search and the page of the machine lead there, and so does a tap on the tile of an app that is stopped or offline.
+
+Bookmarks have neither a page nor actions here, so they have no button, and a long press on one opens the menu of the browser.
+
+## Pictures
 
 Many app icons are black, so `AppIcon` puts them on a light plate in the dark theme. It can only look at the colours of a picture whose site allows that (CORS). The others get a thin light edge.
 
@@ -111,9 +141,9 @@ These colours say nothing about how full something is. A bar that is nearly full
 
 ## Write text
 
+- Don't start a sentence, a title or a label with "It", "What", a vague "This", "Here's" or "There is". Name the thing, or leave the words out: "25 minutes left on battery". Short questions such as "What changed?" are fine.
 - Write short, plain sentences in sentence case. Use contractions. Leave out jokes, exclamation marks, emoji and "we".
 - Where SnakeDen has its own word for something, use that one. They are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath). Common technical words such as port, container, network and DNS are fine, and better than a roundabout phrase.
-- Never start a sentence, a title or a label with "It" or "What". Name the thing.
 - Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
 - Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
 - Give the same thing the same name everywhere. Values "couldn't be loaded", apps have "logs", and what a person does to an app or a VM is a "change".
@@ -131,7 +161,7 @@ These colours say nothing about how full something is. A bar that is nearly full
 - Call the program on the machine "SnakeDen's program", never "agent".
 - Send back what the person saw: `updates.available.id`, `bootId`, `previous.id` and the apps from the question. The den decides whether it is still true.
 - `isUp(app)` decides which apps the question before a restart names. The den counts with the same function.
-- Alerts about an app, a VM or a pool lead to the page of that. Those about backups lead to their page, those about shares and earlier states to Storage, and all others about a machine lead here.
+- Alerts about an app, a VM or a pool lead to the page of that. Those about backups lead to their page, those about shares and earlier states to Storage, and all others about a machine lead to a card here.
 
 The page that adds a machine keeps the name in its address. The command isn't kept anywhere, because it holds a secret. After a reload, one click makes a new one, and the one before stops working.
 
