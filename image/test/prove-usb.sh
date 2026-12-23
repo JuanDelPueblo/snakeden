@@ -30,7 +30,6 @@ on 'zpool create -R /mnt -O mountpoint=/tank -O xattr=sa -O acltype=posix tank /
 say "Bring the den and the service"
 on 'mkdir -p /var/lib/snakeden/bin /var/lib/snakeden/usb/tmp; cat > /var/lib/snakeden/bin/bun; chmod 700 /var/lib/snakeden/bin/bun; restorecon -R /var/lib/snakeden/bin' < "$(command -v bun)"
 tar --create --gzip --directory ../.. package.json tsconfig.json src node_modules | on 'tar --extract --gzip --directory /var/lib/snakeden/usb'
-on 'journalctl --rotate -q; auditctl -m "the disks begin" > /dev/null'
 
 say "Use the disks"
 done=0
