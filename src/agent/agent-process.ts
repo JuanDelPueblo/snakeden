@@ -12,6 +12,7 @@ import {
 } from "./changed-files.ts";
 import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
 import { HomeDns, type HomeDnsOptions } from "./home-dns.ts";
+import { TokenEnds, type TokenEndsOptions } from "./token-ends.ts";
 import { startLocalServer } from "./local.ts";
 import { followApp, LogStreams } from "./log-feed.ts";
 import { MachineApps, type MachineAppsOptions } from "./machine-apps.ts";
@@ -206,6 +207,7 @@ export async function runAgent(
     // Git may have something else for the machine too.
     async checked() {
       void homeDns.look().catch(report("look after the names at home"));
+      void tokenEnds.look().catch(report("ask when a token ends"));
       await own.lookAgain();
     },
     runByItself: (app, job) =>
@@ -216,13 +218,14 @@ export async function runAgent(
       ),
     timing: options.timing?.apps,
   });
+  const readFiles = () =>
+    readMachineFiles({
+      ...{ run, root: folder, machine: state.machineId },
+      ...{ keyFile: keyFileIn(folder), temporary: runtimeFolder },
+    });
   const own = new OwnMachine({
     folder,
-    readFiles: () =>
-      readMachineFiles({
-        ...{ run, root: folder, machine: state.machineId },
-        ...{ keyFile: keyFileIn(folder), temporary: runtimeFolder },
-      }),
+    readFiles,
     makeSettings: (readConfig) =>
       options.makeSettings(readConfig, () => {
         const repo = access.repo();
@@ -234,9 +237,15 @@ export async function runAgent(
       }),
     more: () => {
       const dns = homeDns.state();
-      return dns ? { dns } : {};
+      const tokens = tokenEnds.state();
+      return { ...(dns && { dns }), ...(tokens.length > 0 && { tokens }) };
     },
     tell: (state) => tell({ type: "machine", machine: state }),
+  });
+  const tokenEnds = new TokenEnds({
+    readFiles,
+    changed: () => own.hasMore(),
+    ...options.timing?.tokens,
   });
   const homeDns = new HomeDns({
     ...{ run, root: folder, machine: state.machineId, docker: options.docker },
@@ -460,5 +469,6 @@ export type AgentOptions = {
     disksMs?: number;
     holdMs?: number;
     dns?: Partial<HomeDnsOptions>;
+    tokens?: Pick<TokenEndsOptions, "api">;
   };
 };

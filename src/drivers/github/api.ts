@@ -1,3 +1,4 @@
+import { readTokenEnd } from "../../config/token-end.ts";
 import { Problem } from "../../core/drivers.ts";
 import { certificateProblem } from "../certificates.ts";
 
@@ -70,6 +71,7 @@ const whole = <T>(reading: Promise<T>): Promise<T> =>
 
 /** Asks GitHub about one repository. */
 export function connect(api: string, repo: string, token: string) {
+  let endsAt: string | undefined;
   async function request(
     path: string,
     { accept = "application/vnd.github+json", ...options }: Options = {},
@@ -89,6 +91,8 @@ export function connect(api: string, repo: string, token: string) {
     } catch (error) {
       throw new RequestError("No answer", undefined, false, { cause: error });
     }
+    // After the end, GitHub doesn't say it anymore.
+    if (response.status !== 401) endsAt = readTokenEnd(response.headers);
     if (response.ok) return response;
     // Something between the den and GitHub may answer without any JSON.
     const reply = (await response.json().catch(() => undefined)) as
@@ -116,6 +120,8 @@ export function connect(api: string, repo: string, token: string) {
   }
 
   return {
+    /** When the token ends, as an ISO date. Known after the first answer. */
+    tokenEnd: () => endsAt,
     get: async <T>(path: string) =>
       (await whole((await request(path)).json())) as T,
     file: async (path: string, ref: string) => {

@@ -180,3 +180,19 @@ test("a pool says early that it gets full, and doesn't change its mind at once",
     ...["warning", undefined],
   ] as never);
 });
+
+test("the end of a token that only a machine has is shown and told", async () => {
+  const cloud = await joinDen(den);
+  const agent = await agentOf(den, cloud);
+  const endsAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
+  const tokens = [{ name: "REGISTRY_PASSWORD_GHCR_IO", endsAt }];
+  agent.send({ type: "machine", machine: own({ tokens }) });
+  await untilState(den, ({ alerts }) => alerts.length > 0);
+  const { alerts, connections } = den.den.state.read();
+  expect(alerts[0]).toMatchObject({
+    ...{ level: "warning", machineId: "cloud-server" },
+    title: "REGISTRY_PASSWORD_GHCR_IO ends soon on Cloud server",
+    text: expect.stringContaining("next to cloud-server/machine.toml"),
+  });
+  expect(connections.flatMap(({ tokens }) => tokens ?? [])).toEqual(tokens);
+});

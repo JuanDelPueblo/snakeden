@@ -2,6 +2,7 @@
  * The words that SnakeDen uses for everything it shows. Drivers translate vendor replies into these
  * types, and nothing outside a driver knows about ntfy or GitHub.
  */
+import type { TokenEnd } from "../config/token-end.ts";
 
 /** What a machine can do. Screens check for these, never for a vendor or operating system. */
 export type Capability = "apps" | "storage" | "vms";
@@ -627,6 +628,8 @@ export type Connection = {
   answeredAt?: string;
   /** A sentence for people, set when the state is "failed". */
   problem?: string;
+  /** When its tokens end, for those that do. */
+  tokens?: TokenEnd[];
 };
 
 /** Everything that the browser shows live. The den sends whole keys, never parts of them. */

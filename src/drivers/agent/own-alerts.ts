@@ -1,4 +1,6 @@
 import type { OwnState, Report } from "../../agent/protocol.ts";
+import { registryTodo } from "../../agent/token-ends.ts";
+import { aboutTokenEnd } from "../../config/token-end.ts";
 import type { Alert, Level, Pool } from "../../core/types.ts";
 import { vmIdOf } from "./own.ts";
 
@@ -34,6 +36,12 @@ export function aboutMachine(
         : [],
     ),
     ...aboutDns(id, name, own.dns),
+    ...(own.tokens ?? []).flatMap((one) => {
+      const found = aboutTokenEnd(one, registryTodo(id), now);
+      if (!found) return [];
+      const title = `${found.title} on ${name}`;
+      return { ...found, title, key: `token/${one.name}` };
+    }),
     ...aboutVms(id, name, own.vms),
     ...aboutNews(id, name, own.news, report, pools, now),
   ];

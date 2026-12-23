@@ -225,7 +225,7 @@ Two drivers work together here. The GitHub driver is an `UpdatesDriver`. The oth
    | Commit statuses       | Read           | Checks of Renovate and other services                 |
    | Actions               | Read           | Checks that run as workflows in GitHub                |
 
-   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose, and Connections in Settings then says so.
+   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. Connections in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
 
 3. Set `GITHUB_REPO` and `GITHUB_TOKEN`. If Renovate runs under another account than `renovate[bot]`, set `GITHUB_BOT` to its name.
 

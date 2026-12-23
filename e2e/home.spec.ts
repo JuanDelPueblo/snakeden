@@ -298,3 +298,11 @@ test("a machine leads from the list of all to its own page", async ({
   await page.getByRole("main").getByRole("link", { name: "Machines" }).click();
   await expect(title(page, "Machines")).toBeVisible();
 });
+
+test("the settings say when the tokens for Git end", async ({ page }) => {
+  await logIn(page, "/settings");
+  await expect(page.getByText(/^GITHUB_TOKEN ends on .*20\d\d/)).toBeVisible();
+  await expect(
+    page.getByText(/^GITHUB_MACHINES_TOKEN ends on .*20\d\d/),
+  ).toBeVisible();
+});

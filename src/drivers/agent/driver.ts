@@ -89,7 +89,10 @@ export function agentDriver(
       },
     };
     tell({
-      connection: { state: "connected" },
+      connection: {
+        state: "connected",
+        ...(own?.tokens && { tokens: own.tokens }),
+      },
       machines: [{ ...last, online: true }],
       pools,
       alerts,

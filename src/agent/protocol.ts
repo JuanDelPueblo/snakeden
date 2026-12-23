@@ -763,6 +763,8 @@ const ownState = object({
       pausedUntil: optional(date),
     }),
   ),
+  /** The tokens of GitHub in the secrets of this machine that end some day. */
+  tokens: optional(list(object({ name: text(200), endsAt: date }), 20)),
   vms: list(
     object({
       name: vmName,
