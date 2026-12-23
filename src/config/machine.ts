@@ -23,6 +23,8 @@ export type Machine = {
     dns: string[];
     /** The bridge that holds the address. VMs connect to it. */
     bridge?: string;
+    /** False when the network card must not cut and join packets itself, because it hangs then. */
+    nicOffload: boolean;
   };
   ups?: { shutdownAfter: number };
   /** Places with images that need a sign-in, such as private ones on ghcr.io. */
@@ -34,13 +36,21 @@ export type Machine = {
     /** The first group owns what the user makes. */
     groups: string[];
   }[];
-  snapshots: { dataset: string; schedule: string; keep: number }[];
+  snapshots: {
+    dataset: string;
+    schedule: string;
+    keep: number;
+    /** Also of every dataset below it. */
+    withChildren: boolean;
+  }[];
   /** Folders for computers, over SMB. */
   shares: {
     name: string;
     path: string;
     users: string[];
     isWritable: boolean;
+    /** Addresses and networks that may use it. Empty means the network that the machine is in. */
+    clients: string[];
   }[];
   /** Folders for one client, over NFS. */
   exports: {
@@ -57,6 +67,11 @@ export type Machine = {
     memory: number;
     /** A ZFS volume such as "tank/vms/dev", or the full path of a file. */
     disk: string;
+    /**
+     * The snapshot of a ZFS volume, such as "tank/vms/dev@move". When the disk isn't there yet, it's made
+     * as a clone of it, so the old disk stays as it is.
+     */
+    from?: string;
     mac: string;
     /** Starts with the machine. */
     autostart: boolean;
@@ -93,8 +108,10 @@ const datasets = {
   hint: "Write the dataset with its pool, such as tank/photos.",
 };
 const folders = {
-  is: (path: string) => path.startsWith("/mnt/") && isPlain(path),
-  hint: "Write a full path below /mnt without a slash at the end, such as /mnt/tank/photos.",
+  // Samba and NFS give a meaning to these characters.
+  is: (path: string) =>
+    path.startsWith("/mnt/") && isPlain(path) && !/[\p{Cc}"\\%]/u.test(path),
+  hint: "Write a full path below /mnt without a slash at the end, such as /mnt/tank/photos. It can't have \", % or a backslash in it.",
 };
 const disks = {
   is: (text: string) =>
@@ -102,6 +119,18 @@ const disks = {
       ? isPlain(text)
       : /^[^/]+\/./.test(text) && datasets.is(text),
   hint: "Write a ZFS volume with its pool, such as tank/vms/dev, or the full path of a file.",
+};
+const snapshots = {
+  is: (text: string) => {
+    const [volume = "", name = "", ...rest] = text.split("@");
+    return (
+      volume.includes("/") &&
+      datasets.is(volume) &&
+      /^[\w.:-]+$/.test(name) &&
+      rest.length === 0
+    );
+  },
+  hint: "Write the snapshot of a ZFS volume, such as tank/vms/dev@move.",
 };
 const isPlain = (path: string) =>
   posix.normalize(path) === path && !path.endsWith("/");
@@ -114,7 +143,10 @@ const addresses = { is: isIp, hint: "Write an address such as 192.0.2.1." };
 const withSize = (text: string) => {
   const [address = "", size = ""] = text.split("/");
   const isRight =
-    /^\d+$/.test(size) && Number(size) <= (address.includes(":") ? 128 : 32);
+    /^\d+$/.test(size) &&
+    // A smaller number would mean half of the internet or more.
+    Number(size) >= 8 &&
+    Number(size) <= (address.includes(":") ? 128 : 32);
   return isIp(address) && isRight;
 };
 const networkAddress = {
@@ -191,22 +223,28 @@ export function readMachine(text: string, report: Report): Machine {
       table.text("schedule", scheduleRule),
     );
     const keep = table.need("keep", table.number("keep", amounts));
+    const withChildren = table.boolean("children") ?? false;
     return dataset && schedule && keep
-      ? { dataset, schedule, keep }
+      ? { dataset, schedule, keep, withChildren }
       : undefined;
   });
   readAll(file, "share", "name", machine.shares, (table) => {
     const name = table.need(
       "name",
       table.text("name", {
-        is: (value) => /^[\w -]{1,40}$/.test(value),
-        hint: "Use letters, digits, spaces and dashes, 40 at most.",
+        is: (value) =>
+          /^[\w-]([\w -]{0,38}[\w-])?$/.test(value) &&
+          !/^(global|homes|printers)$/i.test(value),
+        hint: "Use letters, digits, spaces and dashes, 40 at most. Samba keeps global, homes and printers for itself.",
       }),
     );
     const path = table.need("path", table.text("path", folders));
     const users = table.need("users", table.texts("users", accounts))!;
     const isWritable = table.boolean("writable") ?? false;
-    return name && path ? { name, path, users, isWritable } : undefined;
+    const allowed = table.texts("clients", clients);
+    return name && path
+      ? { name, path, users, isWritable, clients: allowed }
+      : undefined;
   });
   readAll(file, "export", "path", machine.exports, (table) => {
     const path = table.need("path", table.text("path", folders));
@@ -241,12 +279,21 @@ function readNetwork(table: Table): Machine["network"] {
   const gateway = table.need("gateway", table.text("gateway", addresses));
   const dns = table.need("dns", table.texts("dns", addresses))!;
   const bridge = table.text("bridge", {
-    is: (value) => /^[a-z][a-z0-9-]{0,14}$/.test(value),
-    hint: "Use lower case letters and digits, 15 at most, such as br0.",
+    is: (value) =>
+      /^[a-z][a-z0-9-]{0,14}$/.test(value) &&
+      // The firewall lets in everything from networks with the first names, and the others are taken.
+      !/^(br-|docker|tailscale|veth|tap|lo$)/.test(value),
+    hint: "Use lower case letters and digits, 15 at most, such as br0. Names of Docker and Tailscale, such as br-1 and docker0, are taken.",
   });
+  const nicOffload = table.boolean("nic_offload") ?? true;
   table.finish();
   if (!address || !gateway) return undefined;
-  return { address, gateway, dns, ...(bridge && { bridge }) };
+  if (address.includes(":") !== gateway.includes(":")) {
+    table.report(
+      '"address" and "gateway" are of different kinds. Use IPv4 or IPv6 for both.',
+    );
+  }
+  return { address, gateway, dns, ...(bridge && { bridge }), nicOffload };
 }
 
 function readVm(table: Table): Machine["vms"][number] | undefined {
@@ -260,6 +307,7 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     }),
   );
   const disk = table.need("disk", table.text("disk", disks));
+  const from = table.text("from", snapshots);
   const mac = table.need(
     "mac",
     table.text("mac", {
@@ -275,10 +323,15 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     cpus,
     memory: memory.endsWith("GiB") ? size * 1024 : size,
     disk,
+    ...(from && { from }),
     mac: mac.toLowerCase(),
     autostart,
   };
 }
+
+/** The name of the value in secrets.env that holds the password of a user for shares. */
+export const sharePasswordName = (user: string) =>
+  `SHARE_PASSWORD_${user.toUpperCase().replaceAll("-", "_")}`;
 
 /** The name of the value in secrets.env next to machine.toml with the password for a registry. */
 export const registrySecretOf = (host: string) =>
@@ -302,7 +355,7 @@ export function secretsOf({ registries, shares }: Machine) {
       about: `the password or token of ${user} for ${host}`,
     })),
     ...[...users].map((user) => ({
-      name: `SHARE_PASSWORD_${user.toUpperCase().replaceAll("-", "_")}`,
+      name: sharePasswordName(user),
       about: `the password that ${user} opens shares with`,
     })),
   ];
@@ -351,6 +404,12 @@ function checkTogether(machine: Machine, report: Report) {
     (disk) => `Two VMs use the disk ${disk}.`,
   );
   repeated(
+    snapshots,
+    ({ dataset, schedule }) =>
+      `${dataset} at "${schedule.trim().split(/\s+/).join(" ")}"`,
+    (entry) => `There are two [[snapshots]] of ${entry}.`,
+  );
+  repeated(
     registries,
     ({ host }) => host,
     (host) => `The registry ${host} is here twice.`,
@@ -367,7 +426,19 @@ function checkTogether(machine: Machine, report: Report) {
   for (const { path } of [...shares, ...exports]) {
     needPool(`The folder ${path}`, poolOf(path));
   }
-  for (const { name, disk } of vms) {
+  for (const { name, disk, from } of vms) {
+    if (from) {
+      const [volume = ""] = from.split("@");
+      if (disk.startsWith("/") || disk.split("/")[0] !== from.split("/")[0]) {
+        report(
+          `The disk of the VM ${name} can't be made from ${from}. Both have to be ZFS volumes in the same pool.`,
+        );
+      } else if (disk === volume) {
+        report(
+          `The disk of the VM ${name} is made from itself. Give "disk" another name than ${volume}.`,
+        );
+      }
+    }
     needPool(
       `The disk of the VM ${name}`,
       disk.startsWith("/") ? poolOf(disk) : disk.split("/")[0],

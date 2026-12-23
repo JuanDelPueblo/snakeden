@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, engine-main, backups]
+    branches: [main, backups]
   pull_request:
 
 permissions:
@@ -83,8 +83,12 @@ jobs:
         include:
           - part: life
             tests: real.test.ts docker.test.ts
-          - part: targets
+          - part: disks
             tests: real-targets.test.ts
+            only: a disk|full target|one at a time|while a long
+          - part: other targets
+            tests: real-targets.test.ts
+            only: ^(?!.*(a disk|full target|one at a time|while a long))
           - part: odd things
             tests: real-oddities.test.ts
           - part: kills between programs

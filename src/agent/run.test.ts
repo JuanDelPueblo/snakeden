@@ -13,6 +13,13 @@ test("both outputs and the exit code come back, in a plain language", async () =
   });
 });
 
+test("a program reads what it's given, and one that doesn't want it can end", async () => {
+  const { out } = await run(["cat"], { input: "a secret\n" });
+  expect(out).toBe("a secret\n");
+  const input = "x".repeat(1_000_000);
+  expect((await run(["false"], { input })).code).toBe(1);
+});
+
 test("a program that isn't there says so", async () => {
   await expect(run(["snakeden-does-not-exist"])).rejects.toMatchObject({
     code: "ENOENT",

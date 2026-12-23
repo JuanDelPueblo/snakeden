@@ -486,16 +486,25 @@ networks: { proxy: { external: true } }
       async () => {
         const secret = join(layoutOf(root).app(app).secrets, "secret");
         expect(existsSync(secret)).toBe(true);
-        const compose = `services:
+        const compose = (command: string, volume: string) => `services:
   web:
     image: ${images[0]}
     init: true
-    command: sh -c "rm -rf /data/sub && ln -s ${layoutOf(root).app(app).secrets} /data/sub; ls /sub; exec sleep 1000"
-    volumes: ["\${APP_DATA}:/data", "\${APP_DATA}/sub:/sub"]
+    command: sh -c "${command}; exec sleep 1000"
+    volumes: ["${volume}"]
 `;
-        const files = { "compose.yaml": compose, "traefik.yaml": undefined };
-        await engine.deploy(silent, repo.save(silent, files));
-        await expect(engine.restart(silent)).rejects.toThrow("sub is a link");
+        const plant = `ln -s ${layoutOf(root).app(app).secrets} /data/sub`;
+        const first = {
+          "compose.yaml": compose(plant, "${APP_DATA}:/data"),
+          "traefik.yaml": undefined,
+        };
+        await engine.deploy(silent, repo.save(silent, first));
+        const next = {
+          "compose.yaml": compose("ls /sub", "${APP_DATA}/sub:/sub"),
+        };
+        await expect(
+          engine.deploy(silent, repo.save(silent, next)),
+        ).rejects.toThrow("sub is a link");
         const logs = await engine.logs(silent);
         expect(logs.map(({ text }) => text)).not.toContain("secret");
         await engine.remove(silent, { keepData: false });
