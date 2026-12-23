@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, vms-shares]
+    branches: [main]
   pull_request:
 
 permissions:
