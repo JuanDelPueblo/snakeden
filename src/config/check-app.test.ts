@@ -264,6 +264,38 @@ test("only the shared network comes from outside", () => {
   ]);
 });
 
+test("only Traefik and the den are in the network of the den", () => {
+  const with_ = (image: string, networks: string) =>
+    problemsOf({
+      "compose.yaml": `services:
+  web:
+    image: ${image}
+    networks: ${networks}
+networks: { proxy: { external: true }, inner: { external: true, name: den } }
+`,
+    });
+  const den = "ghcr.io/example/snakeden:1.0.0";
+  expect(with_(den, "[inner]")).toEqual([]);
+  expect(with_(den, "[proxy]")).toEqual([
+    'compose.yaml:4 Somebody who breaks into an app in the network proxy could read your password on its way from Traefik to SnakeDen. Replace "proxy" with "den" in this file. Traefik has to be in the network den before that. The lines are in docs/config-repo.md of SnakeDen, under "The network den".',
+  ]);
+  expect(with_(den, "[proxy, inner]")).toHaveLength(1);
+  expect(with_("wiki:1.0.0", "[proxy]")).toEqual([]);
+  expect(with_("wiki:1.0.0", "[proxy, inner]")).toEqual([
+    'compose.yaml:4 Only Traefik and SnakeDen may be in the network den, because passwords pass through it. Use "proxy".',
+  ]);
+
+  const traefik = (address: string) =>
+    with_("traefik:v3.8.3", `{ proxy: {}, inner: ${address} }`);
+  expect(traefik("{ ipv4_address: 172.30.254.2 }")).toEqual([]);
+  for (const wrong of ["{}", "{ ipv4_address: 172.30.254.3 }"]) {
+    expect(traefik(wrong)[0]).toContain('Write "ipv4_address: 172.30.254.2"');
+  }
+  expect(inCompose("networks: [den]", "networks:\n  den:\n")[0]).toContain(
+    'The network den is there already. Add "external: true"',
+  );
+});
+
 test("a job doesn't start with the app", () => {
   const job = (rest: string) => ({
     "compose.yaml": `${compose("")}  clean:\n    image: a/b:1.0\n${indent(rest, 4)}\n`,

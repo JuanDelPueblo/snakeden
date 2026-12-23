@@ -125,8 +125,49 @@ Keep these things in mind:
 - Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
 - The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
 - `proxy` is `172.30.255.0/24`. Traefik can have the fixed address `172.30.255.2` for apps that trust only their proxy. All other addresses come from `172.30.255.128/25`.
+- The network `den` is only for Traefik and SnakeDen itself. [The network `den`](#the-network-den) has the lines.
 - The agent makes the folders that you mount from `APP_DATA` and `APP_CACHE`. A new folder begins as Docker begins a new volume: with the files that the image has at that place, and with their owners and rights. If `app.toml` has an `owner`, or the service that mounts the folder has a `user` with numbers, everything in the folder belongs to that user instead. An empty folder belongs to the user of the image, if that is a number. Otherwise it belongs to root.
 - The labels `homepage.name`, `homepage.group`, `homepage.icon`, `homepage.description` and `homepage.href` say how the app appears in SnakeDen. They are the ones of the start page [Homepage](https://gethomepage.dev/), and icons have the same short names.
+
+### The network `den`
+
+Traefik ends the encryption and speaks to SnakeDen without it. In a network that both share with other apps, somebody who breaks into one of those apps could pose as SnakeDen there, and read your password. So SnakeDen has a network of its own, with nobody but Traefik. The agent makes it, and setup writes everything below by itself.
+
+If your files are from before that, the checks say so. Change them in this order:
+
+1. Add the network to the `compose.yaml` of Traefik, next to `proxy`. The address has to be this one, because SnakeDen believes only what comes from there.
+
+   ```yaml
+   services:
+     traefik:
+       networks:
+         proxy:
+           ipv4_address: 172.30.255.2
+         den:
+           ipv4_address: 172.30.254.2
+
+   networks:
+     proxy:
+       external: true
+     den:
+       external: true
+   ```
+
+2. In the `compose.yaml` of SnakeDen, replace `proxy` with `den`. For a [home den](home-den.md), Traefik on its machine needs the same lines, and SnakeDen changes the file of the home den with its next version after that.
+
+   ```yaml
+   services:
+     snakeden:
+       networks: [den]
+
+   networks:
+     den:
+       external: true
+   ```
+
+3. Update Traefik first, and SnakeDen after that. In the other order, nobody can open SnakeDen until Traefik has its update.
+
+SnakeDen can't reach other apps by the name of their service then. If ntfy runs on the same machine, give SnakeDen its web address, such as `NTFY_URL: https://ntfy.example.com`. To keep the messages on the machine even if that name leads somewhere else, add `extra_hosts: ["ntfy.example.com:172.30.254.2"]` to the service of SnakeDen. Don't add SnakeDen to `proxy` for it, not even as a second network: that opens the hole again.
 
 ## app.toml
 
@@ -335,12 +376,13 @@ The agent runs the same checks again before it changes an app, and refuses one w
 - secrets that aren't encrypted, or that are encrypted for another machine
 - `include`, `extends`, profiles other than `job`, and networks from elsewhere, because the checks can't see behind them
 - a router without a service, or a service that Traefik can't reach
+- SnakeDen in the network `proxy`, and any other app than Traefik in the network `den`
 - a folder below `/mnt` that isn't covered by `needs`
 - a backup into the folder that it is of, a copy of a VM in the same pool, and targets without their password or sign-in
 - settings that don't exist in `app.toml` and `machine.toml`
 - two apps on a machine that provide the same, a login without its middleware, and a machine that asks its own Pi-hole for names
 
-Between the apps of one machine, they also refuse the same port, the same web address, the same name in the network `proxy`, and the same name for Traefik.
+Between the apps of one machine, they also refuse the same port, the same web address, the same name in the networks `proxy` and `den`, and the same name for Traefik.
 
 Docker Compose itself judges the rest of a Compose file. Let it read each one in your workflow too, with `docker compose config --quiet`.
 

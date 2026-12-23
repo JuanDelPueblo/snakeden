@@ -400,6 +400,7 @@ test("a machine can be thrown out while its apps run", async ({ page }) => {
   await page.getByRole("button", { name: "Remove it anyway" }).click();
   const dialog = question(page, "Remove Shed anyway?");
   await expect(dialog).toContainText("Its apps keep running");
+  await expect(dialog).toContainText("replace its tokens for GitHub");
   const remove = dialog.getByRole("button", { name: "Remove machine" });
   await remove.click();
   await expect(dialog.getByRole("alert")).toContainText("Try again.");
