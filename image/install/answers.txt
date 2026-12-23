@@ -1,18 +1,20 @@
 # The answers for one machine, for an installation without a screen. Put this
 # file as answers.txt on a USB stick whose file system has the label ANSWERS, and
 # leave that stick in the machine next to the one with the installer. The machine
-# installs itself and switches itself off.
+# installs itself and switches itself off. Then take both sticks out.
 
 # The whole disk, from /dev/disk/by-id. Never sda or sdb, which can be another
-# disk at the next start.
+# disk at the next start. "ls -l /dev/disk/by-id" on any Linux on the machine
+# shows the names.
 disk=/dev/disk/by-id/DISK
 
-# "erase" makes the disk empty first. "keep" replaces only the system and leaves
+# "erase" makes the disk empty first, unless SnakeDen is on it already. "keep" replaces only the system and leaves
 # the data of the apps, the name, the keys and the network of the machine.
 # Without either, only an empty disk is accepted.
 data=
 
 name=HOSTNAME
 
-# The key of the person who may log in as root. There is no password.
+# The public key of the person who may log in as root. There is no password. With
+# "keep", it's added to those from before, and may be empty.
 key=SSH_KEY

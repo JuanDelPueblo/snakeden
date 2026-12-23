@@ -55,13 +55,13 @@ for version in unsigned signed-wrong; do
 done
 
 say "Only download an update, and restart for another reason"
-old="$(on uname -r)"
+old="$(booted)"
 tag signed-right
 on bootc upgrade --download-only 2>&1 | tail -2
 status downloaded-only
 [ "$(jq .status.staged.downloadOnly "$answers/downloaded-only.json")" = true ] || fail "Nothing waits as only downloaded"
 vm_reboot; vm_settled
-[ "$(on uname -r)" = "$old" ] || fail "An update that was only downloaded has started"
+[ "$(booted)" = "$old" ] || fail "An update that was only downloaded has started"
 status after-download-only
 on 'grub2-editenv - list; journalctl -b -1 -o cat --no-pager -u greenboot-set-rollback-trigger -u ostree-finalize-staged; journalctl -b -o cat --no-pager -u greenboot-healthcheck' | tee "$answers/after-download-only.txt"
 if on 'grub2-editenv - list' | grep -E '^(boot_counter|greenboot_next_deployment_id)='; then fail "The bootloader counts starts without an update"; fi
@@ -74,12 +74,12 @@ on bootc upgrade --from-downloaded 2>&1 | tail -2
 status from-downloaded
 [ "$(jq .status.staged.downloadOnly "$answers/from-downloaded.json")" = false ] || fail "The downloaded update does not wait for the next start"
 vm_reboot; vm_settled
-[ "$(on uname -r)" != "$old" ] || fail "The signed update did not start"
+[ "$(booted)" != "$old" ] || fail "The signed update did not start"
 result "Update that is signed with the right key" "downloaded, then installed and started"
 
 say "Go back to a dated version by its digest, and return"
 digest_of() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$REGISTRY/$NAME:$1"; }
-new="$(on uname -r)"
+new="$(booted)"
 if on bootc switch --quiet "$name@$(digest_of unsigned)" > "$answers/switch-unsigned.txt" 2>&1; then fail "The machine switches to an image without a signature"; fi
 tail -1 "$answers/switch-unsigned.txt"
 result "Switching to an image without a signature" "refused: $(tail -1 "$answers/switch-unsigned.txt" | cut -c1-200)"
@@ -87,11 +87,11 @@ on bootc switch --quiet "$name@$(digest_of signed-old)"
 status switched-to-digest-staged
 vm_reboot; vm_settled
 status switched-to-digest
-[ "$(on uname -r)" = "$old" ] || fail "The dated version does not run"
+[ "$(booted)" = "$(digest_of signed-old)" ] || fail "The dated version does not run"
 on bootc switch --quiet "$name:stable"
 vm_reboot; vm_settled
 status switched-back
-[ "$(on uname -r)" = "$new" ] || fail "The machine does not come back to stable"
+[ "$(booted)" = "$new" ] || fail "The machine does not come back to stable"
 [ "$(jq -r .status.booted.image.image.image "$answers/switched-back.json")" = "$name:stable" ] || fail "The machine follows something else"
 result "To a dated version by its digest and back to stable, with signatures" yes
 vm_stop
