@@ -6,7 +6,6 @@ import {
   type NewVersion,
   Problem,
   type Progress,
-  type VmsDriver,
 } from "../../core/drivers.ts";
 import { secretsFile } from "../../config/app.ts";
 import type {
@@ -25,47 +24,13 @@ import {
   sourceIdOf,
 } from "./apps.ts";
 import type { Link } from "./link.ts";
-import { vmIdOf } from "./own.ts";
+import { applyToMachine } from "./machines-driver.ts";
 import { longestMs, type Pace } from "./pace.ts";
 
 const verbs = { add: "Adding", change: "Changing", remove: "Removing" };
 
 type Changes = NonNullable<ReportedApp["changes"]>;
 type Actions = Omit<AppsDriver, "id" | "name" | "run">;
-
-/** What the den does with the VMs of one machine. */
-export const agentVms = (
-  link: Link,
-  pace: Pace,
-): Pick<VmsDriver, "changeVm"> => ({
-  async changeVm(vmId, action, progress) {
-    requireSingle(link);
-    const vm = link.own?.vms.find(
-      ({ name }) => vmId === vmIdOf(link.id, { name }),
-    );
-    if (!vm) throw new Problem("This VM doesn't exist anymore.", 404);
-    let last = action === "start" ? "Starting" : "Shutting down";
-    progress.step(last);
-    const id = randomUUID();
-    progress.continues?.(id);
-    await link.request(
-      { kind: "control-vm", vm: vm.name, action },
-      {
-        onStep(title) {
-          // The page names the VM already.
-          const step = title.replace(` ${vm.name}`, "");
-          if (step === last) return;
-          last = step;
-          progress.step(step);
-        },
-        limitMs: pace.changeMs,
-        late: `${link.name} still hasn't finished. Check the VM.`,
-        awayMs: pace.awayMs,
-      },
-      id,
-    ).done;
-  },
-});
 
 export const agentDns = (
   link: Link,
@@ -335,33 +300,6 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     );
   }
 
-  /** Makes the machine what its machine.toml says, one step for each change. */
-  async function applyToMachine(
-    seen: string,
-    progress: Progress,
-    /** Whether changes of apps follow. */
-    isPart: boolean,
-  ): Promise<void> {
-    requireSingle(link);
-    const id = randomUUID();
-    progress.continues?.(id, isPart);
-    let last: string | undefined;
-    await link.request(
-      { kind: "apply-machine", seen },
-      {
-        onStep(title) {
-          if (title === last) return;
-          last = title;
-          progress.step(title);
-        },
-        limitMs: pace.changeMs,
-        late: `${machine} still hasn't finished. Check the machine.`,
-        awayMs: pace.awayMs,
-      },
-      id,
-    ).done;
-  }
-
   /** Installs what Git has now, as the person has seen it. */
   async function installChanges(
     app: ReportedApp,
@@ -529,7 +467,10 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       if (look && look.changes.length > 0) {
         progress.step(`Changing ${machine}`);
         try {
-          await applyToMachine(look.id, progress, changing.length > 0);
+          await applyToMachine(
+            ...([link, pace, look.id, progress] as const),
+            changing.length > 0,
+          );
         } catch (error) {
           if (!(error instanceof Problem) || !link.isReady) throw error;
           problems.push(error.message);

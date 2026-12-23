@@ -1,3 +1,4 @@
+import { halfProperty } from "../machine/vm-states.ts";
 import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
 import { BackupProblem } from "./types.ts";
@@ -45,6 +46,11 @@ export class VmCopies {
     if ((await zfs.property(disk, "type")) !== "volume") {
       throw new BackupProblem(
         `The disk ${disk} isn't there. Check that its pool is open.`,
+      );
+    }
+    if ((await zfs.property(disk, halfProperty)) === "yes") {
+      throw new BackupProblem(
+        `${vm.name} is going back to an earlier state, so its disk is incomplete. The next backup copies it.`,
       );
     }
     const known = await zfs.marksOf(to);

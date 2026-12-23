@@ -7,6 +7,8 @@ const paths = [
   ...["/api/install/plan", "/api/install/start"],
   ...["/api/keys/ask", "/api/keys/find", "/api/keys/allow"],
   ...["/api/keys/refuse", "/api/keys/remove", "/api/keys/end"],
+  ...["/api/passkeys/begin", "/api/passkeys/add"],
+  ...["/api/passkeys/rename", "/api/passkeys/remove"],
   ...["/api/notifications/sources", "/api/notifications/devices"],
   ...["/api/notifications/devices/change", "/api/apps/settings"],
   ...["/api/notifications/devices/remove", "/api/backups/targets"],

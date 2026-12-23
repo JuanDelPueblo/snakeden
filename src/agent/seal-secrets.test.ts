@@ -7,6 +7,7 @@ import { ConfigRepo } from "./apps/config-repo.ts";
 import { layoutOf } from "./apps/layout.ts";
 import { TestRepo } from "./apps/test-machine.ts";
 import { run, type Run } from "./run.ts";
+import { contentId } from "../core/content-id.ts";
 import { sealSecrets } from "./seal-secrets.ts";
 
 let folder: string;
@@ -64,12 +65,21 @@ test.skipIf(!Bun.which("sops"))(
     const compose = "services: {}\n";
     const first = repo.save("wiki", { "compose.yaml": compose });
     const strange = 'quotes " and $HOME and\nanother = line\\n ';
-    const text = await seal(first, { ONE: "first secret", TWO: strange });
+    const { text, seen } = await seal(first, {
+      ONE: "first secret",
+      TWO: strange,
+    });
     expect(text).toMatch(/^ONE=ENC\[/);
     expect(open(text)).toEqual({ ONE: "first secret", TWO: strange });
+    expect(seen).toBeUndefined();
 
     const second = repo.save("wiki", { "secrets.env": text });
-    const next = await seal(second, { TWO: "second secret", THREE: strange });
+    const { text: next, seen: before } = await seal(second, {
+      TWO: "second secret",
+      THREE: strange,
+    });
+    // Nobody may put it over a file that has something newer.
+    expect(before).toBe(contentId(text));
     expect(open(next)).toEqual({
       ...{ ONE: "first secret", TWO: "second secret" },
       THREE: strange,

@@ -54,6 +54,48 @@ const parts: Record<
     what: "the last changes",
     at: "of",
   },
+  "save-state": {
+    plain: "save",
+    doing: "Saving",
+    done: "Saved",
+    what: "the state",
+    at: "of",
+  },
+  "undo-state": {
+    plain: "go back",
+    doing: "Going back",
+    done: "Went back",
+    what: "to an earlier state",
+    at: "of",
+  },
+  "delete-state": {
+    plain: "delete",
+    doing: "Deleting",
+    done: "Deleted",
+    what: "an earlier state",
+    at: "of",
+  },
+  "add-share": {
+    plain: "add",
+    doing: "Adding",
+    done: "Added",
+    what: "a share",
+    at: "on",
+  },
+  "change-share": {
+    plain: "change",
+    doing: "Changing",
+    done: "Changed",
+    what: "a share",
+    at: "on",
+  },
+  "remove-share": {
+    plain: "remove",
+    doing: "Removing",
+    done: "Removed",
+    what: "a share",
+    at: "on",
+  },
   /** After a restart that also ended the den. */
   check: {
     plain: "check",

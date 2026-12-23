@@ -4,7 +4,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,8 +32,16 @@ export type FakeDataset = {
   canMount?: "noauto" | "off";
   /** The disk that it's a copy of. */
   copyOf?: string;
+  /** Of a volume, in GiB. */
+  size?: number;
+  /** Until it's complete, as the agent says. */
+  isUnfinished?: boolean;
+  /** It's being made what it was. */
+  isHalf?: boolean;
 };
 type FakeSnapshot = {
+  /** Of the disk of a VM, with the reason. */
+  saved?: string;
   schedule?: string;
   source?: string;
   clones?: string;
@@ -40,7 +50,7 @@ type FakeSnapshot = {
 
 /** The programs that change nothing. A kill in one of them leaves nothing behind. */
 const readers =
-  /^(realpath|getent|upsc|journalctl|testparm|ip -json|ping|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
+  /^(realpath|getent|upsc|journalctl|testparm|ip -json|ping|find|qemu-img info|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
 
 /** A machine whose programs exist only in memory. Its files are in a folder. */
 export class TestMachine {
@@ -78,6 +88,13 @@ export class TestMachine {
   storagePools = new Set<string>();
   /** What was asked of Incus, except for questions. */
   incusChanges: string[] = [];
+  /** How large a disk each image needs, in bytes. */
+  imageSize = 3 * 2 ** 30;
+  /** Where each VM is, as its neighbours know. */
+  addresses = new Map<string, string>();
+  private readonly consoles = new Set<{ close(): void }>();
+  /** What the consoles have heard. */
+  typed: string[] = [];
   refusesToStop = false;
   /** Two VMs ran on one disk at the same time, which destroys it. */
   sharedDisk = false;
@@ -120,9 +137,26 @@ export class TestMachine {
     );
     // It stays behind when the process was killed.
     rmSync(this.paths.incus, { force: true });
-    this.server = Bun.serve({
+    this.server = Bun.serve<{ isControl: boolean }>({
       unix: this.paths.incus,
-      fetch: (request) => this.answerIncus(request),
+      fetch: (request, server) => {
+        const { pathname, searchParams } = new URL(request.url);
+        if (!pathname.endsWith("/websocket")) return this.answerIncus(request);
+        const isControl = searchParams.get("secret") === "secret-control";
+        server.upgrade(request, { data: { isControl } });
+        return undefined;
+      },
+      websocket: {
+        open: (socket) => {
+          this.consoles.add(socket);
+          if (!socket.data.isControl) socket.send(Buffer.from("login: "));
+        },
+        close: (socket) => void this.consoles.delete(socket),
+        message: (socket, message) => {
+          this.typed.push(String(message));
+          if (!socket.data.isControl) socket.send(Buffer.from(message));
+        },
+      },
     });
   }
 
@@ -154,10 +188,17 @@ export class TestMachine {
     }
   }
 
+  private devices = 0;
+  private placeOf = (volume: string) => join(this.paths.dev, "zvol", volume);
+
+  /** A device with a number, and the link to it that udev makes. */
   private makeVolume(path: string) {
-    const link = join(this.paths.dev, "zvol", path);
+    const link = this.placeOf(path);
     mkdirSync(dirname(link), { recursive: true });
-    writeFileSync(link, "");
+    const device = join(this.paths.dev, `zd${16 * this.devices++}`);
+    writeFileSync(device, "");
+    rmSync(link, { force: true });
+    symlinkSync(device, link);
   }
 
   /** The agent, as it is after its start. */
@@ -237,6 +278,22 @@ export class TestMachine {
           (row) => !rest[1] || row.startsWith(`${rest[1]}:`),
         );
         return found.length > 0 ? good(`${found.join("\n")}\n`) : bad("", 2);
+      }
+      case "find": {
+        const { stdout } = Bun.spawnSync([program, ...rest]);
+        return good(stdout.toString());
+      }
+      case "install":
+        mkdirSync(last);
+        return good();
+      case "qemu-img": {
+        if (rest[0] === "info") {
+          return good(JSON.stringify({ "virtual-size": this.imageSize }));
+        }
+        const volume = last.split("/dev/zvol/")[1]!;
+        if (!this.datasets.has(volume)) return bad("No such device");
+        writeFileSync(last, readFileSync(rest.at(-2)!));
+        return good();
       }
       case "realpath": {
         const { exitCode, stdout, stderr } = Bun.spawnSync([program, ...rest]);
@@ -437,6 +494,13 @@ export class TestMachine {
             ? good(`${last}\n`)
             : bad("dataset does not exist");
         }
+        if (rest.includes("name,available")) {
+          return good(
+            [...this.pools.keys()]
+              .map((name) => `${name}\t${500 * 2 ** 30}\n`)
+              .join(""),
+          );
+        }
         return good(
           [...this.datasets]
             .map(([name, { type, isMounted, isLocked, keyOf, canMount }]) =>
@@ -453,6 +517,21 @@ export class TestMachine {
             .join("\n"),
         );
       case "get":
+        if (rest.includes("snakeden:saved")) {
+          return good(
+            [...this.snapshots]
+              .filter(([name]) => rest.includes(name.split("@")[0]!))
+              .map(([name, { saved = "-" }]) => `${name}\t${saved}\n`)
+              .join(""),
+          );
+        }
+        if (rest.includes("volsize")) {
+          const { size } = this.datasets.get(last) ?? {};
+          return good(`${(size ?? 32) * 2 ** 30}\n`);
+        }
+        if (rest.includes("snakeden:unfinished")) {
+          return good(this.datasets.get(last)?.isUnfinished ? "yes\n" : "-\n");
+        }
         if (rest.includes("snakeden:copy-of")) {
           return good(
             [...this.datasets]
@@ -487,11 +566,73 @@ export class TestMachine {
           return bad(
             `cannot create snapshot '${taken}': dataset already exists`,
           );
-        const schedule = rest[rest.indexOf("-o") + 1]!.split("=")[1]!;
-        for (const one of names) this.snapshots.set(one, { schedule });
+        const [property, value] = rest[rest.indexOf("-o") + 1]!.split("=");
+        if (property === "snakeden:saved") {
+          this.snapshots.set(last, { saved: value });
+          const content = readFileSync(this.placeOf(last.split("@")[0]!));
+          writeFileSync(`${this.placeOf(last)}.hidden`, content);
+          return good();
+        }
+        for (const one of names) this.snapshots.set(one, { schedule: value });
+        return good();
+      }
+      case "set":
+        if (rest[0] === "snakeden:half=yes") {
+          this.datasets.get(last)!.isHalf = true;
+          return good();
+        }
+        if (rest[0] === "snapdev=visible") {
+          for (const name of this.snapshots.keys()) {
+            const place = this.placeOf(name);
+            if (!name.startsWith(`${last}@`)) continue;
+            if (!existsSync(`${place}.hidden`)) continue;
+            writeFileSync(place, readFileSync(`${place}.hidden`));
+          }
+          return good();
+        }
+        this.datasets.get(last)!.size = Number.parseInt(
+          rest[0]!.split("=")[1]!,
+        );
+        return good();
+      case "inherit":
+        if (rest[0] === "snapdev") return good();
+        if (rest[0] === "snakeden:half") {
+          delete this.datasets.get(last)!.isHalf;
+          return good();
+        }
+        delete this.datasets.get(last)!.isUnfinished;
+        return good();
+      case "rename": {
+        const [from = ""] = rest;
+        if (existsSync(this.placeOf(last))) {
+          return bad(`cannot rename to '${last}': dataset already exists`);
+        }
+        this.datasets.set(last, this.datasets.get(from)!);
+        this.datasets.delete(from);
+        renameSync(this.placeOf(from), this.placeOf(last));
         return good();
       }
       case "destroy":
+        if (this.datasets.get(last)?.type) {
+          const own = [...this.snapshots.keys()].filter((one) =>
+            one.startsWith(`${last}@`),
+          );
+          if (own.length > 0 && !rest.includes("-r")) {
+            return bad(`cannot destroy '${last}': volume has children`);
+          }
+          const isOpen = [...this.instances.values()].some(
+            ({ status, devices }) =>
+              status !== "Stopped" &&
+              Object.values(devices).some(
+                ({ source }) => source === `/dev/zvol/${last}`,
+              ),
+          );
+          if (isOpen) return bad(`cannot destroy '${last}': dataset is busy`);
+          for (const one of own) this.snapshots.delete(one);
+          this.datasets.delete(last);
+          rmSync(this.placeOf(last));
+          return good();
+        }
         if (rest.length > 1 || !last.includes("@"))
           throw new Error(`Destroyed ${rest.join(" ")}`);
         if (this.snapshots.get(last)?.clones)
@@ -509,6 +650,15 @@ export class TestMachine {
           }
           // As the real one: it's mounted, over whatever is in the folder with its name.
           this.datasets.set(parent, { isMounted: true });
+        }
+        if (rest.includes("-V")) {
+          this.datasets.set(last, {
+            type: "volume",
+            size: Number.parseInt(rest[rest.indexOf("-V") + 1]!),
+            isUnfinished: rest.includes("snakeden:unfinished=yes"),
+          });
+          this.makeVolume(last);
+          return good();
         }
         if (action === "create") {
           const isOff = rest.includes("canmount=off");
@@ -675,10 +825,42 @@ export class TestMachine {
           error ? { status_code: 400, err: error } : { status_code: 200 },
         );
       }
+      if (pathname.endsWith("/state")) {
+        const name = pathname.split("/")[3]!;
+        const address = this.addresses.get(name);
+        const { lan } = this.instances.get(name)?.devices ?? {};
+        const one = { family: "inet", address, scope: "global" };
+        const own = { hwaddr: lan?.hwaddr, addresses: address ? [one] : [] };
+        const lo = { family: "inet", address: "127.0.0.1", scope: "local" };
+        return sync({ network: { enp5s0: own, lo: { addresses: [lo] } } });
+      }
       const instance = this.instances.get(basename(pathname));
       return instance ? sync(instance) : missing();
     }
-    const body = (await request.json()) as Record<string, unknown>;
+    if (pathname.endsWith("/console")) {
+      const { force } = (await request.json()) as { force?: boolean };
+      // Whoever has the only line keeps it, or loses it.
+      if (this.consoles.size > 0 && !force) {
+        return Response.json({
+          ...{ type: "error", error_code: 400 },
+          error:
+            "This console is already connected. Force is required to take it over.",
+        });
+      }
+      for (const socket of this.consoles) socket.close();
+      this.consoles.clear();
+      const fds = { "0": "secret-text", control: "secret-control" };
+      return Response.json({
+        type: "async",
+        metadata: { id: "console", metadata: { fds } },
+        operation: "/1.0/operations/console",
+      });
+    }
+    const body = (await request.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    if (request.method === "DELETE") body.action = "delete";
     const words =
       pathname.replace("/1.0/", "") + (body.action ? ` ${body.action}` : "");
     const error = await this.withKill(`incus ${words}`, () => {
@@ -727,6 +909,10 @@ export class TestMachine {
     }
     const isState = path.endsWith("/state");
     const instance = this.instances.get(path.split("/")[3]!)!;
+    if (!isState && body.action === "delete") {
+      this.instances.delete(instance.name);
+      return undefined;
+    }
     if (isState) {
       if (body.action === "stop" && this.refusesToStop)
         return "context deadline exceeded";

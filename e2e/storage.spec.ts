@@ -1,4 +1,5 @@
-import { expect, logIn, speakForDen, test } from "./app.ts";
+import type { Page } from "@playwright/test";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("the shares and earlier states of a machine are below its pools", async ({
   page,
@@ -77,4 +78,73 @@ test("a pool that is missing and a change that failed say what to do", async ({
     page.getByText('"Change the network" didn\'t work'),
   ).toBeVisible();
   await expect(page.getByText("The old settings are back.")).toBeVisible();
+});
+
+/** Another test may change the same machine right now, and then the page says so. */
+async function saveWith(page: Page, name: string) {
+  await expect(async () => {
+    const button = page.getByRole("button", { name });
+    if (await button.isEnabled({ timeout: 500 }).catch(() => false)) {
+      await button.click({ timeout: 1000 });
+    }
+    await expect(title(page, "Storage")).toBeVisible({ timeout: 8000 });
+  }).toPass({ timeout: 40_000 });
+}
+
+test("a folder is shared, changed and taken back", async ({
+  page,
+  isMobile,
+}) => {
+  const name = "Desk share";
+  // Both sizes share one den, and a machine does one thing at a time.
+  test.skip(isMobile);
+  const person = "kim";
+  const patience = { timeout: 20_000 };
+  test.setTimeout(60_000);
+  await logIn(page, "/storage");
+  const shares = page.getByRole("region", { name: "Shares" });
+  await shares.getByRole("link", { name: "Share a folder" }).click();
+  await expect(title(page, "Share a folder")).toBeFocused();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Folder").fill("/mnt/tank/new");
+  await expect(page.getByText("This folder is new.")).toBeVisible();
+  const save = page.getByRole("button", { name: "Share folder" });
+  await expect(save).toBeDisabled();
+  await page.getByLabel("Another person").fill("Not a name");
+  const add = page.getByRole("button", { name: "Add person" });
+  await expect(add).toBeDisabled();
+  await page.getByLabel("Another person").fill(person);
+  await add.click();
+  await page.getByRole("checkbox", { name: "sam" }).check();
+  await page.getByLabel(`Password for ${person}`).fill("correct horse");
+
+  // Whoever leaves now is asked first.
+  await page.getByRole("link", { name: "Storage" }).first().click();
+  const leave = page.getByRole("alertdialog", {
+    name: "Leave without saving?",
+  });
+  await leave.getByRole("button", { name: "Cancel" }).click();
+  await saveWith(page, "Share folder");
+  // The rest hides behind "Show all" when there are many.
+  await expect(shares.getByRole("link", { name })).toBeVisible();
+  await expect(shares).toContainText(`For sam and ${person}`);
+
+  await shares.getByRole("link", { name }).click();
+  await expect(page.getByRole("checkbox", { name: person })).toBeChecked();
+  await page.getByRole("switch", { name: "They can change files" }).click();
+  await saveWith(page, "Save share");
+  await expect(
+    shares.getByRole("listitem").filter({ hasText: name }),
+  ).toContainText("read only");
+
+  await shares.getByRole("link", { name }).click();
+  await page.getByRole("button", { name: "Remove share" }).click();
+  const question = page.getByRole("alertdialog", { name: `share ${name}?` });
+  await expect(question).toContainText("Its files stay.");
+  await expect(async () => {
+    const button = question.getByRole("button", { name: "Remove share" });
+    if (await button.isVisible()) await button.click({ timeout: 1000 });
+    await expect(title(page, "Storage")).toBeVisible({ timeout: 2000 });
+  }).toPass(patience);
+  await expect(shares.getByRole("link", { name })).toBeHidden(patience);
 });
