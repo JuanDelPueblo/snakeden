@@ -74,6 +74,10 @@ If an app should run and doesn't start, for example because another program hold
 
 The agent always removes containers and never only stops them. Otherwise, Docker could start half of a change by itself when the machine starts.
 
+### An install
+
+An [install](installing.md) in the app is a deploy of a folder that the den has added to Git a moment before. The machine encrypts its passwords before that, for a folder that Git doesn't have yet.
+
 ## Data from a backup
 
 The backups can hand the engine a folder with other data, and the commit of the version that belongs to it. The engine then does the same as for a deploy, with this data in the place of the app's: a snapshot first, the way back when the app doesn't work with it, and an undo later. The version that was left doesn't count as failed.

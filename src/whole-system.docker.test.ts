@@ -39,6 +39,13 @@ function docker(command: string[], input?: string): string {
   return stdout.toString().trim();
 }
 
+function build(version: string) {
+  docker(
+    ["build", "--quiet", "--tag", image(version), "-"],
+    `FROM ${base}\nRUN echo ${version} > /version\nENTRYPOINT ["sh", "-c", ${JSON.stringify(program)}]\n`,
+  );
+}
+
 const wiki = (version: string): Files => ({
   [`${appId}/compose.yaml`]: `services:
   web:
@@ -55,9 +62,15 @@ const wiki = (version: string): Files => ({
 `,
 });
 
+/** Installed from a pasted file. */
+const pasted = `${app}-pasted`;
+
 function removeAll() {
-  const label = `label=com.docker.compose.project=${app}`;
-  for (const kind of ["container", "network"]) {
+  for (const [project, kind] of [app, pasted].flatMap((one) => [
+    [one, "container"] as const,
+    [one, "network"] as const,
+  ])) {
+    const label = `label=com.docker.compose.project=${project}`;
     const all = kind === "container" ? ["--all"] : [];
     const ids = docker([kind, "ls", ...all, "--quiet", "--filter", label]);
     const force = kind === "container" ? ["--force"] : [];
@@ -69,12 +82,7 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
   let system: WholeSystem;
   beforeAll(async () => {
     removeAll();
-    for (const version of ["1.0.0", "1.1.0", "1.1.9"]) {
-      docker(
-        ["build", "--quiet", "--tag", image(version), "-"],
-        `FROM ${base}\nRUN echo ${version} > /version\nENTRYPOINT ["sh", "-c", ${JSON.stringify(program)}]\n`,
-      );
-    }
+    for (const version of ["1.0.0", "1.1.0", "1.1.9"]) build(version);
     system = await wholeSystem(
       {
         [`${machineId}/machine.toml`]: "",
@@ -208,5 +216,48 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
     expect(docker(["ps", "--all", "--filter", `name=${app}-`, "--quiet"])).toBe(
       "",
     );
+  }, 120_000);
+
+  const install = async (version: string) => {
+    // The agent has removed it together with the last app that used it.
+    build(version);
+    const wanted = {
+      ...{ machine: machineId, name: "Linktest pasted", answers: {} },
+      updatesItself: false,
+      compose: `services:
+  web:
+    image: ${image(version)}
+    environment: { PASSWORD: "it's $$5" }
+    volumes: ["data:/data"]
+volumes: { data: }
+`,
+    };
+    const plan = await system.post("/api/install/plan", wanted);
+    const { id } = (await plan.json()) as { id: string };
+    return await system.change("/api/install/start", { ...wanted, plan: id });
+  };
+
+  test("installs a pasted file, and leaves nothing of one that doesn't work", async () => {
+    const failed = await install("1.1.9");
+    expect(failed.status).toBe("failed");
+    expect(failed.problem).toEndWith("is left on the machine or in Git.");
+    const containers = ["ps", "--all", "--filter", `name=${pasted}-`, "-q"];
+    expect(docker(containers)).toBe("");
+    const folder = join(system.agentFolder, "apps", pasted);
+    expect(existsSync(folder)).toBeFalse();
+
+    expect(await install("1.0.0")).toMatchObject({ status: "succeeded" });
+    const file = (name: string) =>
+      readFileSync(join(folder, "data", name), "utf8");
+    expect(file("versions")).toBe("1.0.0\n");
+    expect(file("password")).toBe("it's $5\n");
+    expect(docker(["volume", "ls", "--quiet"])).not.toContain(pasted);
+
+    const { installed } = system.app(pasted)(await system.read())!;
+    await system.change("/api/apps/remove", {
+      ...{ id: `${machineId}/${pasted}`, installed, keepData: false },
+      fromGit: true,
+    });
+    expect(docker(containers)).toBe("");
   }, 120_000);
 });

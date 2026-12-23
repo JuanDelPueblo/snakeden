@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { isMap, isPair, isScalar, isSeq, Scalar, visit, YAMLMap } from "yaml";
 import { isFreeName } from "../../../config/app.ts";
+import { variablesIn } from "../../../config/data.ts";
 import { readImage, whyNotExact } from "../../../config/image.ts";
 import { type DescribeImage, Problem } from "../../../core/drivers.ts";
 import { findMistakes, isSecret, passwordIn } from "../compose-check.ts";
@@ -43,8 +44,10 @@ type Options = {
 };
 
 const longest = 200_000;
+/** Many files have a list whose entries are all behind "#". Without them, the list goes away here. */
+const isEmptyList = /^This list of \w+ is empty\./;
 const inData =
-  "SnakeDen copies them before each update, and backups have them.";
+  "SnakeDen makes a copy before each update, and backups have it too.";
 
 /**
  * Turns what isn't allowed here into what is, and asks for what the file doesn't say. Nothing in the
@@ -61,7 +64,9 @@ export async function readOwnFile(
   });
   if (text.trim() === "") return wrong("Paste a Compose file.");
   if (text.length > longest) return wrong("This file is too long.");
-  const found = findMistakes([{ file: "", text }], []);
+  const found = findMistakes([{ file: "", text }], []).filter(
+    ({ text: sentence }) => !isEmptyList.test(sentence),
+  );
   if (found.length > 0) {
     return {
       mistakes: found
@@ -94,7 +99,17 @@ type Resolved = { text: string; unknown?: Unknown };
 
 /** Databases and the like. Nobody opens those with a browser. */
 const helpers =
-  /(^|\/)(postgres|postgis|mariadb|mysql|mongo|redis|valkey|memcached|rabbitmq|elasticsearch|opensearch|meilisearch)\b/;
+  /(^|\/)(postgres|postgis|pgvector|mariadb|mysql|mongo|redis|valkey|memcached|rabbitmq|elasticsearch|opensearch|meilisearch|clickhouse[\w-]*|influxdb|qdrant)\b/;
+
+/** What many projects call the service or the image that has nothing else in its name. */
+const plainNames =
+  /^(app|application|backend|frontend|main|server|service|web|webapp|webserver|www|latest)$/i;
+
+/** Stands for a password that somebody has to choose, and everybody knows it. */
+const isPlaceholder = (value: string) =>
+  /^(change|replace|your|enter|insert|please)[-_ ]?(me|this|it|with|a|your|random|secure|super|long|secret|password)?\b.*$|^<.*>$|^(x{3,}|\*{3,}|todo|secret|password|example)$/i.test(
+    value,
+  );
 
 class Reading {
   readonly mistakes: AnswerMistake[] = [];
@@ -107,12 +122,18 @@ class Reading {
   private readonly root: YAMLMap;
   private readonly services: { name: string; service: YAMLMap }[];
   private readonly env: Map<string, string>;
+  /** The variables that the file itself names. */
+  private readonly used: Set<string>;
   private readonly wasNamed: string | undefined;
   /** What the labels for Traefik say, by service. */
   private readonly routes = new Map<string, { host?: string; port?: number }>();
   private readonly listens = new Map<string, number[]>();
   private readonly images = new Map<string, string>();
   private owner: string | undefined;
+  /** The names of passwords that are asked for, by what stands for them in the file. */
+  private readonly chosen = new Map<string, string>();
+  /** Services whose port the file opens. */
+  private readonly published = new Set<string>();
 
   constructor(
     text: string,
@@ -121,18 +142,24 @@ class Reading {
     this.document = parse(text);
     resolveAliases(this.document);
     this.root = this.document.contents as unknown as YAMLMap;
+    this.used = new Set(variablesIn(text).map(({ name }) => name));
     this.wasNamed = textOf(this.root.get("name", true));
     this.services = pairsOf(this.root.get("services", true)).flatMap(
       ([name, service]) => (isMap(service) ? [{ name, service }] : []),
     );
     this.env = readEnv(options.env);
+    for (const { service } of this.services) {
+      for (const [key, value] of pairsOf(service)) {
+        if (value === null || (isScalar(value) && value.value === null)) {
+          service.delete(key);
+        }
+      }
+    }
   }
 
   async read(): Promise<void> {
     this.readTop();
-    for (const { name, service } of this.services) {
-      this.takeEnvFile(name, service);
-    }
+    for (const { service } of this.services) this.takeEnvFile(service);
     if (this.mistakes.length > 0) return;
     this.hideTypedSecrets();
     this.fillVariables();
@@ -155,7 +182,10 @@ class Reading {
         const port = this.routes.get(name)?.port ?? this.listens.get(name)?.[0];
         const isRouted = this.routes.has(name);
         const rank =
-          (isRouted ? 4 : 0) + (port ? 2 : 0) + (helpers.test(image) ? 0 : 1);
+          (isRouted ? 8 : 0) +
+          (helpers.test(image) ? 0 : 4) +
+          (this.published.has(name) ? 2 : 0) +
+          (port ? 1 : 0);
         return { name, rank, ...(port && { port }) };
       })
       .sort((a, b) => b.rank - a.rank)
@@ -165,7 +195,7 @@ class Reading {
     return {
       template: {
         id: "own",
-        name: readable(this.wasNamed ?? main?.name ?? "app"),
+        name: readable(this.wasNamed ?? this.nameOf(main?.name)),
         questions: this.questions,
         secrets: [...this.secrets.values()],
         compose: write(this.document),
@@ -176,6 +206,17 @@ class Reading {
       ...(address && { address }),
       changes: this.changes,
     };
+  }
+
+  /** Guesses how people call the app that a service belongs to. */
+  private nameOf(service = "app"): string {
+    const found = this.services.find(({ name }) => name === service);
+    const image = textOf(found?.service.get("image", true)) ?? "";
+    const parts = readImage(image).name.split("/").reverse();
+    const names = [...parts.slice(0, 2), service];
+    // A dot belongs to the address of a registry.
+    const isName = (one: string) => one && !/[.:]/.test(one);
+    return names.find((one) => isName(one) && !plainNames.test(one)) ?? service;
   }
 
   private wrong(text: string, field = "compose") {
@@ -226,7 +267,7 @@ class Reading {
   }
 
   /** With `env_file`, a service gets everything that is in there. */
-  private takeEnvFile(name: string, service: YAMLMap) {
+  private takeEnvFile(service: YAMLMap) {
     const node = service.get("env_file", true) as unknown;
     if (node === undefined) return;
     const entries = isSeq(node) ? node.items : [node];
@@ -235,7 +276,7 @@ class Reading {
     );
     if (this.env.size === 0) {
       this.wrong(
-        `${name} takes its settings from ${names.join(" and ")}. Paste what is in it too.`,
+        `The file takes settings from ${names.join(" and ")}. Paste what is in it too.`,
         "env",
       );
       return;
@@ -243,8 +284,10 @@ class Reading {
     service.delete("env_file");
     const known = new Set(this.settingsOf(service).map((one) => one.name));
     const list = collectionAt(service, "environment", () => new YAMLMap());
-    for (const key of this.env.keys()) {
+    for (const [key, value] of this.env) {
       if (known.has(key)) continue;
+      // Long lists of what one could set would hide what is set.
+      if (value === "" && !this.used.has(key)) continue;
       // As a variable, it takes the same way as one that the file names itself.
       const text = `\${${key}}`;
       if (isMap(list)) setEntry(list, key, textNode(text));
@@ -287,13 +330,18 @@ class Reading {
   /** Keeps a password, and says by which name the file reaches it. The same value needs only one. */
   private keep(name: string, value: string): string {
     const same = [...this.secrets.values()].find((one) => one.value === value);
-    if (same) return same.name;
+    const asked = this.chosen.get(value);
+    if (same || asked) return same?.name ?? asked!;
     const plain = name.toUpperCase().replace(/\W/g, "_");
     const start =
       /^[A-Z_]/.test(plain) && isFreeName(plain) ? plain : `APP_${plain}`;
     let free = start;
-    for (let i = 2; this.secrets.has(free); i++) free = `${start}_${i}`;
-    this.secrets.set(free, { name: free, length: 32, value });
+    const taken = () => [...this.secrets.keys(), ...this.chosen.values()];
+    for (let i = 2; taken().includes(free); i++) free = `${start}_${i}`;
+    if (isPlaceholder(value)) {
+      this.chosen.set(value, free);
+      this.askForPassword(free);
+    } else this.secrets.set(free, { name: free, length: 32, value });
     return free;
   }
 
@@ -304,9 +352,11 @@ class Reading {
       this.settingsOf(service),
     );
     for (const { name, value, set } of settings) {
-      if (value.includes("$") || !isSecret(name, value)) continue;
-      set(`\${${this.keep(name, value)}}`);
-      hidden.add(name);
+      // Two dollar signs stand for one, and a single one for a variable.
+      if (value.replaceAll("$$", "").includes("$")) continue;
+      if (!isSecret(name, value)) continue;
+      set(`\${${this.keep(name, value.replaceAll("$$", "$"))}}`);
+      if (!isPlaceholder(value)) hidden.add(name);
     }
     for (const { name, value, set } of settings) {
       const password = passwordIn(value);
@@ -381,16 +431,19 @@ class Reading {
         if (whole === "$$") return whole;
         const name = (plain ?? braced) as string;
         if (name === "PWD") return ".";
-        if (this.secrets.has(name) || ownVariables.includes(name)) {
-          return `\${${name}}`;
-        }
         const given = this.env.get(name);
+        const isKept =
+          !given &&
+          (this.secrets.has(name) || [...this.chosen.values()].includes(name));
+        if (isKept || ownVariables.includes(name)) return `\${${name}}`;
         const isUnset =
-          given === undefined || (given === "" && sign?.[0] === ":");
+          given === undefined ||
+          (given === "" &&
+            (sign?.[0] === ":" || isSecret(name, "secret value")));
         if (sign?.endsWith("+")) return isUnset ? "" : (rest as string);
         if (!isUnset) {
           if (isSecret(name, given)) {
-            kept.add(name);
+            if (!isPlaceholder(given)) kept.add(name);
             return `\${${this.keep(name, given)}}`;
           }
           filled.add(name);
@@ -706,6 +759,7 @@ class Reading {
       for (const entry of itemsOf(list)) {
         const { container, protocol, published } = portOf(entry);
         if (container && protocol === "tcp") {
+          this.published.add(name);
           this.listens.set(name, [
             ...(this.listens.get(name) ?? []),
             container,
@@ -741,9 +795,7 @@ class Reading {
         if (isFloating) {
           setText(node, facts.image);
           const { name: whole, tag } = readImage(facts.image);
-          fixed.push(
-            `${whole.split("/").at(-1)}${facts.version ? " " : ":"}${tag}`,
-          );
+          fixed.push(`${whole.split("/").at(-1)} ${tag}`);
         }
         this.images.set(name, facts.image);
         if (!this.listens.has(name)) {
@@ -782,7 +834,7 @@ class Reading {
     );
     if (fixed.length > 0) {
       this.change(
-        `Each image has the exact version of today: ${fixed.sort().join(", ")}.`,
+        `Each image stays at the version of today: ${fixed.sort().join(", ")}.`,
         "Otherwise nobody could go back to it when a new one doesn't work.",
       );
     }

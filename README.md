@@ -20,6 +20,8 @@ Open http://localhost:4400 and log in with the password `snakeden`.
 ## More
 
 - [Architecture](docs/architecture.md): how it works, and every setting.
+- [Installing apps](docs/installing.md): from the catalog, or from a Compose file.
+- [Writing a template](docs/templates.md): how an app gets into the catalog.
 - [Machines](docs/machines.md): the program on each server, and how a server joins.
 - [The command line](docs/command-line.md): what you can do on a server itself, also without the web app.
 - [System image](docs/system-image.md): the system that the servers run.

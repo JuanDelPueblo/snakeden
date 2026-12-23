@@ -90,10 +90,10 @@ test("a version that only the environment names counts when it's the same image"
 
 test("an image that isn't there says so", async () => {
   const { describe } = registry({}, []);
-  expect(describe("registry.example.com/team/app:1.0")).rejects.toThrow(
+  await expect(describe("registry.example.com/team/app:1.0")).rejects.toThrow(
     "There's no such version of the image",
   );
-  expect(describe("registry.example.com/Team App")).rejects.toThrow(
+  await expect(describe("registry.example.com/Team App")).rejects.toThrow(
     "isn't the name of an image",
   );
 });

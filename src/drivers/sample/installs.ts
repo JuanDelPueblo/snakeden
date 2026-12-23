@@ -18,8 +18,8 @@ import type { Wait } from "./index.ts";
 const place = (path: string) => gitFile("example/homelab", "main", path);
 const pathOf = (file: string) => file.replace(/^[^:]*:/, "");
 
-/** An app with this name never works, so that a failed install can be tried too. */
-const broken = "broken";
+/** An app whose name begins like this never works, so that a failed install can be tried too. */
+const broken = /\/broken(-|$)/;
 
 /** Traefik is on every machine, but not in the list of apps, which is long enough. */
 const traefik = `services:
@@ -108,7 +108,7 @@ export function sampleInstalls(
       await wait(1500);
       progress.step("Waiting until it works");
       await wait(1500);
-      if (appId.endsWith(`/${broken}`)) {
+      if (broken.test(appId)) {
         homelab.apps = homelab.apps.filter((one) => one !== app);
         report();
         throw new Problem(`${app.name} ends again and again.`);

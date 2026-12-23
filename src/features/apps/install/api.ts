@@ -136,7 +136,17 @@ export const installApi =
       "/api/install/site": {
         async GET(request) {
           const id = new URL(request.url).searchParams.get("machine") ?? "";
-          const site = siteOf(await surroundingsOf(connect(id)));
+          let connected;
+          try {
+            connected = connect(id);
+          } catch (error) {
+            // To try again wouldn't help, unlike with a machine that is off.
+            if (!(error instanceof Problem) || error.status !== 409)
+              throw error;
+            const none = { taken: [], hosts: [], pools: [] };
+            return Response.json({ ...none, problem: error.message });
+          }
+          const site = siteOf(await surroundingsOf(connected));
           return Response.json(site satisfies InstallSite);
         },
       },

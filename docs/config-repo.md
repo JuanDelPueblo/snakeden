@@ -2,6 +2,8 @@
 
 One private repository on GitHub says what runs on which machine. SnakeDen installs what is on its branch `main`, and nothing else. [How the agent runs apps](apps.md) explains what happens on the machine. This page describes the folders and files in it, every setting, and what the checks refuse. `src/config` reads and checks them.
 
+You don't have to write an app by hand. [Installing apps](installing.md) explains how SnakeDen does that from its catalog or from a Compose file that you paste.
+
 ## Folders
 
 ```

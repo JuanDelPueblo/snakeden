@@ -118,7 +118,7 @@ test("floating versions become the ones of today, and exact ones stay", async ()
   expect(found.template.compose).toContain(`image: node:24.1.0@${digest}`);
   expect(found.template.compose).toContain("image: private/tool:1.2.3\n");
   expect(whatOf(found)).toEqual([
-    "Each image has the exact version of today: node 24.1.0.",
+    "Each image stays at the version of today: node 24.1.0.",
   ]);
   // An app with a user of its own has to own its folders.
   expect(found.template.settings).toBe('owner = "1000:1000"\n');
@@ -144,6 +144,7 @@ test("passwords leave the file, wherever they are in it", async () => {
   const { template } = await accept(
     `${service(`environment:
   - DB_PASSWORD=hunter2
+  - APP_KEY=it's $$5
   - DATABASE_URL=postgres://app:hunter2@db/app
   - OTHER_URL=redis://:s%40cret@cache
   - PASSWORD_MIN_LENGTH=8
@@ -155,6 +156,7 @@ test("passwords leave the file, wherever they are in it", async () => {
   );
   expect(template.secrets.map(({ name, value }) => [name, value])).toEqual([
     ["DB_PASSWORD", "hunter2"],
+    ["APP_KEY", "it's $5"],
     ["SECRET", "a: b #c"],
     ["OTHER_URL_PASSWORD", "s@cret"],
   ]);
@@ -355,4 +357,53 @@ H=
     ...{ A: "1", B: "two words", C: "quoted # not a comment" },
     ...{ D: "$A literally", E: "12", F: "x", H: "" },
   });
+});
+
+test("a password that everybody knows is asked for, once for all its places", async () => {
+  const { template } = await accept(
+    `${service("environment: { DB_PASSWORD: changeme, KEY_FILE: /x }")}  db:
+    image: db:1.0
+    restart: always
+    environment: { POSTGRES_PASSWORD: changeme, ADMIN_PASSWORD: "\${ADMIN_PASSWORD}" }
+`,
+    "ADMIN_PASSWORD=<your password>",
+  );
+  expect(template.questions.map(({ id, kind }) => [id, kind])).toEqual([
+    ["DB_PASSWORD", "password"],
+    ["ADMIN_PASSWORD", "password"],
+  ]);
+  expect(template.secrets).toEqual([]);
+  expect(template.compose).toContain('POSTGRES_PASSWORD: "${DB_PASSWORD}"');
+});
+
+test("lists with nothing in them go away", async () => {
+  const { template } = await accept(
+    service("environment:\n  # A: 1\nports:\ncommand: run"),
+  );
+  expect(template.compose).toBe(service("command: run"));
+});
+
+test("only settings with a value come out of a long .env", async () => {
+  const { template } = await accept(
+    service("env_file: [.env]\ncommand: run ${WANTED}"),
+    "A=1\nB=\nWANTED=\n",
+  );
+  expect(template.compose).toContain('A: "1"');
+  expect(template.compose).not.toContain("B:");
+  expect(template.compose).toContain('WANTED: ""');
+});
+
+test("the app is called as people know it, and databases aren't what they open", async () => {
+  const nameFor = async (image: string, name = "web") =>
+    (
+      await accept(`services:
+  db: { image: "postgres:18.1", ports: ["5432:5432"], restart: always }
+  ${name}: { image: "${image}", ports: ["80:80"], restart: always }
+`)
+    ).template.name;
+  expect(await nameFor("ghcr.io/x/paper-less:1.0")).toBe("Paper less");
+  expect(await nameFor("vaultwarden/server:1.0")).toBe("Vaultwarden");
+  expect(await nameFor("ghcr.io/server:1.0", "notes")).toBe("Notes");
+  const named = await accept(`name: photos\n${service("")}`);
+  expect(named.template.name).toBe("Photos");
 });

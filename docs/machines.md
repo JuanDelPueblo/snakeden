@@ -96,7 +96,7 @@ These are about apps. Each names the app by its folder in the config repo:
 | `remove-app`   | Whether to keep the data, the version that the person saw                        | Takes the app off the machine                                                                                                                                      |
 | `run-job`      | The name of an automation                                                        | Runs it, and waits for its end                                                                                                                                     |
 | `follow-logs`  | A service, how many lines                                                        | Sends the last lines and then each new one, until the den sends `stop-logs`                                                                                        |
-| `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, and sends back the encrypted file                                                                       |
+| `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, or into a new one, and sends back the encrypted file                                                    |
 
 There is no request that carries a command, a script, a path or an address to download from, and none may be added. Everything that runs comes from the main branch of the config repo. A new one gets its own entry in `Request`, its own check, and its own function in `src/agent/requests.ts`.
 

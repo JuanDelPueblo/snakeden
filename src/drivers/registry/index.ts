@@ -1,5 +1,6 @@
 import { lookup as lookUp } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readImage, whyNotExact } from "../../config/image.ts";
 import { type ImageFacts, Problem } from "../../core/drivers.ts";
 
@@ -11,6 +12,8 @@ type Options = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The addresses behind a name. */
   lookup?: (host: string) => Promise<string[]>;
+  /** How long to wait before the second try when a registry is busy. */
+  pauseMs?: number;
 };
 
 /** The addresses that only a home network, the machine itself or nobody has. */
@@ -94,6 +97,7 @@ export function describeImages({
   fetch: request = fetch,
   lookup = async (host) =>
     (await lookUp(host, { all: true })).map(({ address }) => address),
+  pauseMs = 2_000,
 }: Options = {}): (image: string) => Promise<ImageFacts> {
   async function requireOutside({ protocol, hostname }: URL): Promise<void> {
     const name = hostname.replace(/^\[|\]$/g, "");
@@ -147,7 +151,8 @@ export function describeImages({
     let token: string | undefined;
 
     async function ask(what: string, accept?: string): Promise<Response> {
-      for (let tries = 0; ; tries++) {
+      let hasWaited = false;
+      for (;;) {
         const response = await get(`https://${host}/v2/${path}/${what}`, {
           ...(accept && { Accept: accept }),
           ...(token && { Authorization: `Bearer ${token}` }),
@@ -155,9 +160,15 @@ export function describeImages({
         if (response.ok) return response;
         const challenge = response.headers.get("www-authenticate") ?? "";
         await response.body?.cancel();
-        if (response.status === 401 && tries === 0) {
+        if (response.status === 401 && !token) {
           token = await login(challenge);
           if (token) continue;
+        }
+        const isBusy = response.status === 429 || response.status >= 500;
+        if (isBusy && !hasWaited) {
+          hasWaited = true;
+          await sleep(pauseMs);
+          continue;
         }
         throw refused(response.status);
       }
