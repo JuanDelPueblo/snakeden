@@ -126,9 +126,20 @@ test("a value with quotes and odd characters comes back as it was", () => {
   }
 });
 
+test("keys in quotes are keys like all others", () => {
+  // Names of files have a dot, so nobody can write them without.
+  const secrets = `[secret_files]\n# Only for the app\n"push.json" = "1000:1000"\n'a b' = "1:1"\n`;
+  const added = addTable(secrets, "job", { name: "Tidy up" });
+  expect(added).toBe(`${secrets}\n[[job]]\nname = "Tidy up"\n`);
+  const quoted = '[[share]]\n"name" = "Media" # as before\n';
+  const changed = changeTable(quoted, media, { name: "Films" });
+  expect(changed).toBe('[[share]]\n"name" = "Films" # as before\n');
+  expect(removeTable(quoted, media)).toBe("");
+});
+
 test.each([
   ["tables in one line", 'share = [{ name = "Media" }]\n'],
-  ["a key in quotes", '[[share]]\n"name" = "Media"\n'],
+  ["a key that needs a backslash", '[[share]]\nname = "Media"\n"a\\tb" = 1\n'],
   ["a key with a dot", '[[share]]\nname = "Media"\na.b = 1\n'],
   [
     "a text over several lines",
