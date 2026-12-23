@@ -5,7 +5,7 @@
  * bun scripts/build-agent.ts [--only x64]
  * bun scripts/build-agent.ts new-key
  */
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -92,10 +92,14 @@ async function build(only: string | undefined): Promise<void> {
       `Built the agent for ${architecture}, version ${agentVersion}, ${megabytes} MB, ${signer ? "signed" : "not signed"}`,
     );
   }
-  await copyFile(
-    join(root, "src/agent/install.sh"),
-    join(output, "install.sh"),
+  const script = await Bun.file(join(root, "src/agent/install.sh")).text();
+  // With it, the script knows when the program on a machine is the right one already.
+  const ready = script.replace(
+    /^wanted=''$/m,
+    `wanted='snakeden ${agentVersion}'`,
   );
+  if (ready === script) fail("Couldn't find the place for the version.");
+  await Bun.write(join(output, "install.sh"), ready);
   await Bun.write(
     join(output, "releases.json"),
     `${JSON.stringify({ version: agentVersion, programs }, null, 2)}\n`,
@@ -107,8 +111,18 @@ async function compile(architecture: Architecture): Promise<Uint8Array> {
   const target =
     architecture === "x64" ? "bun-linux-x64-baseline" : "bun-linux-arm64";
   const outfile = join(output, `snakeden-${architecture}`);
+  // `snakeden setup` starts the den of this version. A build without them can only be told which one.
+  const { SNAKEDEN_VERSION, SNAKEDEN_COMMIT } = process.env;
   await Bun.build({
     entrypoints: [join(root, "src/agent/main.ts")],
+    define: {
+      ...(SNAKEDEN_VERSION && {
+        SNAKEDEN_VERSION: JSON.stringify(SNAKEDEN_VERSION),
+      }),
+      ...(SNAKEDEN_COMMIT && {
+        SNAKEDEN_COMMIT: JSON.stringify(SNAKEDEN_COMMIT),
+      }),
+    },
     // Not minified, because the log shows the lines around an error.
     compile: {
       target,

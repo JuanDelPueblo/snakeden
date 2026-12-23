@@ -253,6 +253,8 @@ const isActive = async (profiles: Profile[], run: Run) => {
   return profiles.every(({ uuid }) => active.includes(uuid));
 };
 
+export const networkTitle = "Change the network";
+
 export async function lookAtNetwork(
   { network }: Pick<Machine, "network">,
   run: Run,
@@ -277,7 +279,7 @@ export async function lookAtNetwork(
   if (isWritten && (await isActive(profiles, run))) return found;
   const { address, gateway, dns, bridge, nicOffload } = network;
   found.changes.push({
-    title: "Change the network",
+    title: networkTitle,
     details: [
       `The address is ${address}, and the router ${gateway}.`,
       ...(dns.length > 0 ? [`Names are looked up at ${dns.join(", ")}.`] : []),
@@ -468,18 +470,25 @@ async function keep(run: Run, memory: Memory, paths: Paths): Promise<void> {
   memory.update({ card: trial.card, trial: undefined });
 }
 
-/** After a kill: settings that the den was reached with stay, and all others go. */
+/**
+ * After a kill: settings that the den was reached with stay, and all others go. The answer says which,
+ * and is missing when nothing was being tried.
+ */
 export async function recoverNetwork(
   run: Run,
   memory: Memory,
   paths: Paths,
   { pauseMs = 3_000 }: Pick<NetworkOptions, "pauseMs">,
-): Promise<void> {
+): Promise<"kept" | "back" | undefined> {
   const { trial } = memory.read();
-  if (!trial) return;
+  if (!trial) return undefined;
   const has = (folder: string) =>
     trial.files.every((file) => existsSync(join(folder, file)));
   const isComplete = has(lastingFolder(paths)) || has(trialFolder(paths));
-  if (trial.phase === "proven" && isComplete) await keep(run, memory, paths);
-  else await goBack(run, memory, paths, pauseMs);
+  if (trial.phase === "proven" && isComplete) {
+    await keep(run, memory, paths);
+    return "kept";
+  }
+  await goBack(run, memory, paths, pauseMs);
+  return "back";
 }

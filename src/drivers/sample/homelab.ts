@@ -10,13 +10,25 @@ import type {
   Bookmark,
   ConfigSource,
   Machine,
+  MachineBackups,
   MachineSystem,
   Pool,
   RunState,
+  Share,
+  SnapshotSchedule,
   SystemDisk,
   Vm,
 } from "../../core/types.ts";
+import { sampleBackups } from "./backups.ts";
 import { fileOf, filesOf } from "./files.ts";
+import {
+  calmUps,
+  folderAlerts,
+  machineChanges,
+  sampleShares,
+  sampleSnapshots,
+  sampleUps,
+} from "./folders.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -27,6 +39,9 @@ export type Homelab = {
   bookmarks: Bookmark[];
   vms: Vm[];
   pools: Pool[];
+  shares: Share[];
+  snapshots: SnapshotSchedule[];
+  backups: MachineBackups[];
   alerts: Alert[];
   storageAlerts: Alert[];
   automations: Automation[];
@@ -69,12 +84,19 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 export function buildHomelab(kind: SampleKind): Homelab {
   if (kind === "empty") {
     return {
-      machines: machines().filter(({ id }) => id === home),
+      machines: machines()
+        .filter(({ id }) => id === home)
+        .map(({ ups: _, ...machine }) => machine),
       systems: new Map([[home, homeSystem()]]),
       apps: [],
       bookmarks: [],
       vms: [],
       pools: [],
+      shares: [],
+      snapshots: [],
+      backups: sampleBackups([home], [], true).map((one) => ({
+        ...{ ...one, hasPassword: false, targets: [], items: [] },
+      })),
       alerts: [],
       storageAlerts: [],
       automations: [],
@@ -142,6 +164,9 @@ export function buildHomelab(kind: SampleKind): Homelab {
     ],
     vms: vms(),
     pools: pools(),
+    shares: sampleShares(home),
+    snapshots: sampleSnapshots(home),
+    backups: sampleBackups([home, cloud, garage], allApps, kind === "calm"),
     alerts: alerts(),
     storageAlerts: storageAlerts(),
     automations: automations(),
@@ -160,6 +185,7 @@ function calm(homelab: Homelab): Homelab {
     machine.online = true;
     delete machine.offlineSince;
     delete machine.canSetUpAgain;
+    if (machine.ups) machine.ups = calmUps();
   }
   for (const { system, alerts } of homelab.systems.values()) {
     alerts.length = 0;
@@ -190,6 +216,7 @@ function calm(homelab: Homelab): Homelab {
     delete pool.advice;
     for (const disk of pool.disks) disk.condition = "healthy";
   }
+  for (const share of homelab.shares) delete share.problem;
   for (const automation of homelab.automations) {
     if (automation.lastRun) {
       automation.lastRun = { at: automation.lastRun.at, succeeded: true };
@@ -248,6 +275,7 @@ function machines(): Machine[] {
       cpuUse: 0.18,
       memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
       startedAt: ago(41 * day),
+      ups: sampleUps(),
     },
     {
       id: cloud,
@@ -952,6 +980,7 @@ function storageAlerts(): Alert[] {
       text: "Replace the disk.",
       since: ago(5 * hour),
     },
+    ...folderAlerts(home, source),
   ];
 }
 
@@ -1019,6 +1048,7 @@ function configSources(): ConfigSource[] {
       name: "Git for Home server",
       ...shared,
       changes: [
+        ...machineChanges(),
         {
           id: "jellyfin",
           kind: "change",

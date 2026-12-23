@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Job, Request } from "./protocol.ts";
 import { type Machine, Requests, runJob } from "./requests.ts";
+import { NeedsAgreement } from "./machine-backups.ts";
 import { JobStore } from "./store.ts";
 import { AgentProblem, type SystemUpdater } from "./system.ts";
 import { until } from "./test-den.ts";
@@ -55,15 +56,45 @@ beforeEach(() => {
         await changing[request.app]?.promise;
         return `${request.app} is new`;
       },
-      hold: async () => {
-        held.push("hold");
-        return () => void held.push("let go");
-      },
+      hold: async () => () => {},
       seal: async ({ values }) => `${values[0]!.name}=ENC[]`,
       endingOf: async ({ app }) =>
         app === "wiki"
           ? { status: "succeeded", note: "It went well." }
           : { status: "failed", problem: "The version before runs again." },
+    },
+    tellListed: (id) => void done.push(`listed ${id}`),
+    tellEntries: (id) => void done.push(`entries ${id}`),
+    tellSealedBackup: (id) => void done.push(`sealed backup ${id}`),
+    backups: {
+      async work({ kind, target }, step) {
+        step(`Working on ${target}`);
+        done.push(`${kind} ${target}`);
+        await changing[target]?.promise;
+        return undefined;
+      },
+      stop: async (target) => void done.push(`stop ${target}`),
+      list: async () => ({ targets: [] }),
+      browse: async () => ({ entries: [] }),
+      seal: async () => ({}),
+      hold: async () => {
+        held.push("hold");
+        changing.drive?.reject(new AgentProblem("It was stopped."));
+        return () => void held.push("let go");
+      },
+    },
+    own: {
+      change: async (request, step) => {
+        const what = request.kind === "control-vm" ? request.vm : "machine";
+        step(`Changing ${what}`);
+        done.push(`change ${what}`);
+        await changing[what]?.promise;
+      },
+      changesNetwork: (seen) => seen === "network",
+      endingOf: async ({ kind }) =>
+        kind === "apply-machine"
+          ? { status: "succeeded" }
+          : { status: "failed", problem: "Look at the VM." },
     },
   };
 });
@@ -233,7 +264,7 @@ test("a job whose process is gone has failed", async () => {
   expect(failed.problem).toContain("stopped before it was done");
   // Afterwards the next one can start.
   await requests.receive("two", update, fresh);
-  expect(running.has("two")).toBe(true);
+  await until(() => running.has("two"));
 });
 
 test("passes on why it failed, but no details of a surprise", async () => {
@@ -327,4 +358,157 @@ test("a secret is in no record", async () => {
   expect(JSON.stringify([told, requests.list(), jobs.list()])).not.toContain(
     "hunter2",
   );
+});
+
+const apply = (seen = "look") => ({ kind: "apply-machine" as const, seen });
+const stopVm = (vm: string) => ({
+  ...{ kind: "control-vm" as const, vm, action: "stop" as const },
+});
+
+test("the machine changes next to its apps, but each VM only once at a time", async () => {
+  const { requests, last } = service();
+  changing.machine = Promise.withResolvers();
+  changing.dev = Promise.withResolvers();
+  await requests.receive("apply", apply(), fresh);
+  await requests.receive("vm", stopVm("dev"), fresh);
+  await requests.receive("other", stopVm("other"), fresh);
+  await requests.receive("app", change("wiki"), fresh);
+  await until(() => last("app")?.status === "succeeded");
+  await until(() => last("other")?.status === "succeeded");
+  expect(held).toEqual([]);
+  expect(last("apply")).toMatchObject({ step: "Changing machine" });
+
+  await requests.receive("again", apply(), fresh);
+  expect(last("again")?.problem).toContain("already being applied");
+  await requests.receive("same", stopVm("dev"), fresh);
+  expect(last("same")?.problem).toContain("This VM is still busy");
+  await requests.receive("update", update, fresh);
+  expect(last("update")?.problem).toContain("This machine is still busy");
+
+  changing.machine.resolve();
+  changing.dev.resolve();
+  await until(() => last("apply")?.status === "succeeded");
+  await until(() => last("vm")?.status === "succeeded");
+  await requests.receive("later", update, fresh);
+  expect(last("later")?.status).not.toBe("failed");
+});
+
+test("no app changes while the network does", async () => {
+  const { requests, last } = service();
+  changing.wiki = Promise.withResolvers();
+  await requests.receive("app", change("wiki"), fresh);
+  await requests.receive("early", apply("network"), fresh);
+  expect(last("early")?.problem).toContain("Apps are being changed");
+  changing.wiki.resolve();
+  await until(() => last("app")?.status === "succeeded");
+
+  changing.machine = Promise.withResolvers();
+  await requests.receive("apply", apply("network"), fresh);
+  await until(() => held.length === 1);
+  await requests.receive("late", change("wiki"), fresh);
+  expect(last("late")?.problem).toContain("This machine is still busy");
+  expect(held).toEqual(["hold"]);
+  changing.machine.resolve();
+  await until(() => last("apply")?.status === "succeeded");
+  await until(() => held.at(-1) === "let go");
+});
+
+test("a change of the machine that was interrupted ends with what became of it", async () => {
+  jobs.add("apply", apply(), true);
+  jobs.add("vm", stopVm("dev"), true);
+  const { last } = service();
+  await until(() => last("apply") && last("vm"));
+  expect(last("apply")).toMatchObject({ status: "succeeded" });
+  expect(last("vm")).toMatchObject({
+    ...{ status: "failed", problem: "Look at the VM." },
+  });
+});
+
+const backUp = { kind: "back-up" as const, target: "drive" };
+
+test("a backup ends when the system needs the machine, and nothing waits for it", async () => {
+  const { requests, last, running } = service();
+  changing.drive = Promise.withResolvers();
+  await requests.receive("backup", backUp, fresh);
+  await requests.receive("app", change("wiki"), fresh);
+  await until(() => last("app")?.status === "succeeded");
+  expect(last("backup")).toMatchObject({ step: "Working on drive" });
+  await requests.receive("update", update, fresh);
+  await until(() => running.has("update"));
+  await until(() => last("backup")?.status === "failed");
+  expect(last("backup")?.problem).toBe("It was stopped.");
+  await requests.receive("late", backUp, fresh);
+  expect(last("late")?.problem).toContain("still busy");
+});
+
+test("no update of the system interrupts somebody who restores files", async () => {
+  const { requests, last } = service();
+  changing.usb = Promise.withResolvers();
+  const files = { backup: "00000001", path: "a/b" };
+  const restore = { kind: "restore-files" as const, target: "usb", ...files };
+  await requests.receive("files", restore, fresh);
+  await requests.receive("update", update, fresh);
+  expect(last("update")?.problem).toContain("still busy");
+  await requests.receive("network", apply("network"), fresh);
+  expect(last("network")?.problem).toContain("being restored");
+  changing.usb.resolve();
+  await until(() => last("files")?.status === "succeeded");
+});
+
+test("a backup that a restart has ended says so, and a long one stays in the list", async () => {
+  jobs.add("lost", backUp, true);
+  const { requests, last } = service();
+  // The first report has it.
+  await until(() => jobs.read("lost")?.status === "failed");
+  expect(jobs.read("lost")?.problem).toContain("so this was stopped");
+
+  changing.drive = Promise.withResolvers();
+  await requests.receive("long", backUp, fresh);
+  for (let i = 0; i < 25; i++) {
+    await requests.receive(`app-${i}`, change(`wiki-${i}`), fresh);
+    await until(() => last(`app-${i}`)?.status === "succeeded");
+    await requests.receive(`read-${i}`, { kind: "check-apps" }, fresh);
+  }
+  const list = requests.list();
+  expect(list).toHaveLength(20);
+  expect(list.some(({ id }) => id === "long")).toBe(true);
+  changing.drive.resolve();
+});
+
+test("a backup that isn't whole asks before anything changes", async () => {
+  machine.apps.change = async () => {
+    throw new NeedsAgreement(
+      "One file is missing.",
+      "One file is missing. Hm.",
+    );
+  };
+  const { requests, last } = service();
+  const from = { target: "usb", backup: "00000001", version: "now" as const };
+  const request = { kind: "restore-app" as const, app: "wiki", ...from };
+  await requests.receive("one", request, fresh);
+  await until(() => last("one")?.status === "failed");
+  expect(last("one")).toMatchObject({
+    ...{ asks: "One file is missing.", problem: "One file is missing. Hm." },
+  });
+});
+
+test("a start that takes long doesn't lose what was interrupted", async () => {
+  jobs.add("app", change("wiki"), true);
+  jobs.add("own", apply(), true);
+  const requests = new Requests({
+    ...{ jobs, machine, tell() {}, timing: { watchMs: 2, lostMs: 10 } },
+    runner: { start: async () => {}, isRunning: async () => false },
+  });
+  const stopping = new AbortController();
+  const watching = requests.watch(stopping.signal);
+  stops.push(async () => {
+    stopping.abort();
+    await watching;
+  });
+  // The pools are unlocked and the apps recover first.
+  await Bun.sleep(60);
+  expect(jobs.list().every(({ status }) => status === "running")).toBe(true);
+  await requests.settle();
+  expect(jobs.read("app")).toMatchObject({ note: "It went well." });
+  expect(jobs.read("own")).toMatchObject({ status: "succeeded" });
 });

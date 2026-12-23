@@ -251,3 +251,47 @@ test("the next den goes on with a change whose driver knows how, and nobody dist
   });
   expect(state.read().operations).toHaveLength(2);
 });
+
+test("a change that somebody has stopped is no failure", async () => {
+  const { operations, latest } = setUp();
+  const target = { kind: "backup" as const, id: "home/drive", name: "Drive" };
+  const run = (action: string) => {
+    const { promise, reject } = Promise.withResolvers<void>();
+    operations.start(
+      { title: "Something", action, target, timeoutMs: 1000 },
+      (progress) => (progress.step("Copying"), promise),
+    );
+    return async () => {
+      reject(new Problem("It ended."));
+      await Bun.sleep(1);
+      return latest();
+    };
+  };
+  const end = run("back-up");
+  operations.expectStop(target, ["back-up"]);
+  const stopped = await end();
+  expect(stopped).toMatchObject({
+    ...{ status: "stopped", steps: [{ title: "Copying", status: "stopped" }] },
+  });
+  expect(stopped).not.toHaveProperty("problem");
+
+  // What can't be stopped fails, and so does what somebody couldn't stop.
+  const restoring = run("restore-machine");
+  operations.expectStop(target, ["back-up"]);
+  expect(await restoring()).toMatchObject({ status: "failed" });
+  const going = run("back-up");
+  operations.expectStop(target, ["back-up"])();
+  expect(await going()).toMatchObject({
+    ...{ status: "failed", problem: "It ended." },
+  });
+});
+
+test("a step that the machine names again isn't shown twice", async () => {
+  const { operations, latest } = setUp();
+  operations.start(restart(), async (progress) => {
+    progress.step("Stopping");
+    progress.step("Stopping");
+  });
+  await Bun.sleep(1);
+  expect(latest()?.steps).toHaveLength(1);
+});

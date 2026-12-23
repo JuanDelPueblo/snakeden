@@ -1,4 +1,5 @@
 import type { AppUsage } from "../apps/types.ts";
+import type { LocalState } from "../local.ts";
 import type { AppsState, Job, ReportedApp, Request } from "../protocol.ts";
 import { AgentProblem } from "../system.ts";
 import type { Client } from "./client.ts";
@@ -88,10 +89,12 @@ function findApp({ apps }: AppsState, name: string): ReportedApp {
 }
 
 /** Sends a request, shows its steps, and says how it ended. */
-async function carryOut(
+export async function carryOut(
   { client, terminal, json }: Options,
   request: Request,
   done: string,
+  /** Whether a failure is no end, because something else follows. */
+  goesOn: (job: Job) => boolean = () => false,
 ): Promise<number> {
   let step: string | undefined;
   const job = await client.request(request, (job: Job) => {
@@ -100,6 +103,7 @@ async function carryOut(
     terminal.error(step);
   });
   const isDone = job.status === "succeeded";
+  if (!isDone && goesOn(job)) return 1;
   if (json) terminal.out(JSON.stringify(job));
   else if (isDone) terminal.out([done, job.note].filter(Boolean).join(" "));
   else terminal.error(job.problem ?? "It didn't work.");
@@ -126,17 +130,18 @@ export async function changeApp(
 }
 
 /** Asks Git, and answers with what it has now. */
-async function lookAtGit({ client }: Options): Promise<AppsState> {
+export async function askGit({ client }: Options): Promise<LocalState> {
   const { status, problem } = await client.request({ kind: "check-apps" });
   if (status !== "succeeded") {
     throw new AgentProblem(problem ?? "The config repo can't be read.");
   }
-  return (await client.requireState()).apps;
+  return await client.requireState();
 }
 
 export async function checkGit(options: Options): Promise<number> {
   const { terminal, json } = options;
-  const state = await lookAtGit(options);
+  const { apps: state, machine } = await askGit(options);
+  const own = machine.look?.changes.length ?? 0;
   if (json) {
     terminal.out(JSON.stringify(state));
     return 0;
@@ -144,11 +149,18 @@ export async function checkGit(options: Options): Promise<number> {
   const changed = state.apps.filter(
     ({ changes, goneFromGit }) => changes || goneFromGit,
   );
-  if (changed.length === 0) {
+  if (changed.length === 0 && own === 0) {
     terminal.out("Everything runs as Git has it.");
     return 0;
   }
-  terminal.out(changed.map((app) => describeChanges(app)).join("\n\n"));
+  const parts = changed.map((app) => describeChanges(app));
+  if (own > 0) {
+    const what = own === 1 ? "1 change" : `${own} changes`;
+    parts.unshift(
+      `Git has ${what} for the machine itself. "snakeden machine" shows them.`,
+    );
+  }
+  terminal.out(parts.join("\n\n"));
   return 0;
 }
 
@@ -179,7 +191,11 @@ export async function updateApp(
   name: string,
 ): Promise<number> {
   const { terminal, json } = options;
-  const { id: app, changes, ...rest } = findApp(await lookAtGit(options), name);
+  const {
+    id: app,
+    changes,
+    ...rest
+  } = findApp((await askGit(options)).apps, name);
   if (!changes) {
     const says = rest.goneFromGit
       ? `Git doesn't have ${app} any more.`

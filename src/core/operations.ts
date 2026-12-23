@@ -1,6 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { databaseProblem } from "./database.ts";
-import { PartlyDone, Problem, type Progress } from "./drivers.ts";
+import {
+  NeedsAgreement,
+  PartlyDone,
+  Problem,
+  type Progress,
+} from "./drivers.ts";
 import { logError } from "./log.ts";
 import type { LiveState } from "./state.ts";
 import type { Operation, TargetKind } from "./types.ts";
@@ -13,16 +18,19 @@ export type NewOperation = Pick<
   timeoutMs: number;
   /** What another den has to know to go on with it, besides what the driver tells it. */
   context?: Record<string, string>;
+  restores?: Operation["restores"];
 };
 
 /** An operation of an earlier den that may still go on. */
 export type Unfinished = Pick<Operation, "id" | "action" | "target"> & {
   /** As the driver gave it to `Progress.continues`. */
   job: string;
+  /** Whether more would have followed after it. */
+  isPart?: boolean;
   context: Record<string, string>;
 };
 type Kept = Operation & {
-  continuation?: Pick<Unfinished, "job" | "context">;
+  continuation?: Pick<Unfinished, "job" | "isPart" | "context">;
 };
 
 type Row = { operation: string };
@@ -39,6 +47,8 @@ export class Operations {
   private unfinished: Kept[] = [];
   /** Finished ones, newest first. */
   private recent: Operation[];
+  /** Those that somebody is stopping. */
+  private readonly stopping = new WeakSet<Kept>();
   /** Those whose newest state isn't in the database yet. */
   private readonly unsaved = new Set<Kept>();
   private saveTimer: Timer | undefined;
@@ -59,9 +69,31 @@ export class Operations {
     this.publish();
   }
 
+  /**
+   * Somebody is about to stop what runs for this target, if it's one of these actions. When it ends
+   * without success now, that is what they wanted. The answer is for when it couldn't be stopped.
+   */
+  expectStop(
+    target: Pick<Operation["target"], "kind" | "id">,
+    actions: string[],
+  ): () => void {
+    const operation = this.running.get(`${target.kind} ${target.id}`);
+    if (!operation || !actions.includes(operation.action)) return () => {};
+    this.stopping.add(operation);
+    return () => this.stopping.delete(operation);
+  }
+
   /** Returns at once. The operation goes on by itself and never rejects. */
   start(
-    { title, action, target, timeoutMs, automatic, context = {} }: NewOperation,
+    {
+      title,
+      action,
+      target,
+      timeoutMs,
+      automatic,
+      restores,
+      context = {},
+    }: NewOperation,
     run: (progress: Progress) => Promise<void>,
   ): Operation {
     const lock = lockOf({ target });
@@ -83,6 +115,7 @@ export class Operations {
       steps: [],
       startedAt: new Date().toISOString(),
       ...(automatic && { automatic }),
+      ...(restores && { restores }),
     };
     this.save(operation);
     this.carryOut(operation, run, timeoutMs, context);
@@ -136,13 +169,16 @@ export class Operations {
         this.save(operation);
         this.publish();
       },
-      continues: (job) => {
+      continues: (job, isPart) => {
         if (operation.status !== "running") return;
-        operation.continuation = { job, context };
+        operation.continuation = { job, context, ...(isPart && { isPart }) };
         this.save(operation);
       },
       step: (stepTitle, { restartsDen } = {}) => {
         if (operation.status !== "running") return;
+        const last = operation.steps.at(-1);
+        // The machine names it again to the den that goes on with a change.
+        if (last?.status === "running" && last.title === stepTitle) return;
         finishStep(operation, "succeeded");
         if (operation.steps.length === mostSteps) operation.steps.pop();
         operation.steps.push({
@@ -214,10 +250,14 @@ export class Operations {
       finishStep(operation, "succeeded");
       operation.status = "succeeded";
     } catch (error) {
-      finishStep(operation, "failed");
-      operation.status = "failed";
+      const isStopped = this.stopping.has(operation);
+      finishStep(operation, isStopped ? "stopped" : "failed");
+      operation.status = isStopped ? "stopped" : "failed";
       if (error instanceof PartlyDone) operation.outcome = error.outcome;
-      if (error instanceof Problem || error instanceof PartlyDone) {
+      if (error instanceof NeedsAgreement) operation.asks = error.asks;
+      if (isStopped && error instanceof Problem) {
+        delete operation.problem;
+      } else if (error instanceof Problem || error instanceof PartlyDone) {
         operation.problem = error.message;
       } else {
         operation.problem =
@@ -321,7 +361,7 @@ function withoutNote({ continuation: _, ...operation }: Kept): Operation {
 
 function finishStep(
   operation: Operation,
-  status: "succeeded" | "failed",
+  status: "succeeded" | "failed" | "stopped",
 ): void {
   const step = operation.steps.at(-1);
   if (step?.status === "running") step.status = status;

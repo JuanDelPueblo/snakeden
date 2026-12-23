@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { AppUsage } from "../apps/types.ts";
+import type { ListedBackups } from "../backup-shapes.ts";
 import { type LocalState, socketIn } from "../local.ts";
 import type { Job, LogLine, Request } from "../protocol.ts";
 import { AgentProblem } from "../system.ts";
@@ -25,6 +26,11 @@ export class Client {
 
   usage(): Promise<Record<string, AppUsage>> {
     return this.get("/usage");
+  }
+
+  /** The backups of an app, as each target lists them. */
+  backups(app: string): Promise<ListedBackups> {
+    return this.get(`/backups?${new URLSearchParams({ app })}`);
   }
 
   /** Calls `tell` each time the job has changed, and answers with how it ended. */

@@ -1,6 +1,7 @@
 import {
   type AppFiles,
   type AppsDriver,
+  type BackupsDriver,
   type Driver,
   type DriverUpdate,
   Problem,
@@ -27,6 +28,9 @@ const ownedKeys = [
   "bookmarks",
   "vms",
   "pools",
+  "shares",
+  "snapshots",
+  "backups",
   "alerts",
   "automations",
   "configSources",
@@ -38,6 +42,7 @@ type Owners = {
   automations: AppsDriver;
   configSources: AppsDriver;
   vms: VmsDriver;
+  backups: BackupsDriver;
 };
 /** What a driver of that kind can do. */
 const abilities = {
@@ -45,6 +50,7 @@ const abilities = {
   automations: "runAutomation",
   configSources: "applyConfig",
   vms: "changeVm",
+  backups: "backUp",
 } satisfies { [K in keyof Owners]: keyof Owners[K] };
 
 type Source = {
@@ -86,6 +92,9 @@ export class LiveState {
       bookmarks: [],
       vms: [],
       pools: [],
+      shares: [],
+      snapshots: [],
+      backups: [],
       alerts: [],
       automations: [],
       configSources: [],

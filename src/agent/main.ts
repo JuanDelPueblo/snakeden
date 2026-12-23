@@ -10,12 +10,21 @@ import {
 } from "./age-key.ts";
 import { runAgent } from "./agent-process.ts";
 import { createAppEngine } from "./apps/engine.ts";
+import { createFirewall } from "./apps/firewall.ts";
+import { Queue } from "./apps/queue.ts";
+import { createBackups } from "./backups/backups.ts";
 import { bootcUpdater } from "./bootc.ts";
 import { countStates } from "./command/apps.ts";
+import { describeUps } from "./command/machine.ts";
 import { Client } from "./command/client.ts";
 import { runCompose } from "./command/compose.ts";
-import { isAppCommand, readCommand, runAppCommand } from "./command/index.ts";
+import {
+  isServiceCommand,
+  readCommand,
+  runServiceCommand,
+} from "./command/index.ts";
 import { denAddress } from "./connection.ts";
+import { createMachineSettings } from "./machine/settings.ts";
 import { join, Usage } from "./join.ts";
 import {
   type Architecture,
@@ -50,6 +59,8 @@ import {
   waitForConnection,
   writeStatus,
 } from "./service.ts";
+import { setUp } from "./setup/index.ts";
+import { askInTerminal } from "./setup/terminal.ts";
 import { askOnTerminal } from "./terminal.ts";
 import { addressesOf, dataFolder, JobStore, Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
@@ -72,14 +83,30 @@ Apps
   run <app> <job>            Run an automation now
   compose <app> <command>    Use Docker Compose with the files of an app
 
+Backups
+  backups [app]              Show how the backups are, or list those of an app
+  backup [target]            Back up now
+  restore <app> [id]         Restore the data of an app, or list its backups
+                             --then: also run its version from then
+                             --anyway: even if files are missing in it
+  restore --all <target>     After a new installation: bring all apps back
+
 Machine
   status                     Show how this machine is
+  setup                      Make this the first machine, or bring it back after
+                             it was installed again. --again: the second one
+  machine                    Show what differs from its machine.toml, and its
+                             shares, snapshots and UPS
+  apply                      Make this machine what its machine.toml says
+  vms                        List the VMs
+  vm <start|stop|restart> <vm>
+                             Start, shut down or restart a VM
   join <address> <key>       Join a den, with the key from "Add machine"
                              --key: give this machine its old key for secrets
   address <address>          Use another address of the same den
   repo [address]             Show the config repo, or use another one
   key                        Show the public key for secrets
-  leave                      Leave the den and remove this program
+  leave                      Leave the den
   version                    Show the version of this program
 
 --json gives an answer for programs.`;
@@ -107,9 +134,20 @@ const machine: Machine = {
   report: onlyInService,
   testDisk: onlyInService,
   tellSealed: onlyInService,
+  tellListed: onlyInService,
+  tellEntries: onlyInService,
+  tellSealedBackup: onlyInService,
+  backups: {
+    ...{ work: onlyInService, stop: onlyInService, list: onlyInService },
+    ...{ browse: onlyInService, seal: onlyInService, hold: onlyInService },
+  },
   apps: {
     ...{ check: onlyInService, change: onlyInService, hold: onlyInService },
     ...{ seal: onlyInService, endingOf: onlyInService },
+  },
+  own: {
+    ...{ change: onlyInService, changesNetwork: onlyInService },
+    endingOf: onlyInService,
   },
   restart: restartMachine,
   async replaceProgram(program, step) {
@@ -145,6 +183,7 @@ async function runService(): Promise<number> {
   process.on("unhandledRejection", (error) =>
     console.error("An error was not handled:", error),
   );
+  const firewallChanges = new Queue();
   try {
     await runAgent(
       {
@@ -156,7 +195,15 @@ async function runService(): Promise<number> {
           createAppEngine({
             ...{ machine, repo, root: dataFolder },
             keyFile: keyFileIn(dataFolder),
+            firewall: createFirewall(run, undefined, firewallChanges),
           }),
+        makeBackups: (machine, files, engine) =>
+          createBackups({
+            ...{ machine, files, engine, root: dataFolder },
+            keyFile: keyFileIn(dataFolder),
+          }),
+        makeSettings: (readConfig, reachDen) =>
+          createMachineSettings({ readConfig, reachDen, firewallChanges }),
         changed(address) {
           try {
             const connected = address !== undefined;
@@ -196,11 +243,7 @@ async function joinHere(
   secret: string,
   asksForKey: boolean,
 ): Promise<number> {
-  if (!runsSnakeDen()) {
-    throw new AgentProblem(
-      "This machine doesn't run SnakeDen's system. Install that first.",
-    );
-  }
+  requireSnakeDen();
   const given = asksForKey ? await askForKey() : undefined;
   const code = await join(address, secret, {
     // The service needs it from its first moment on.
@@ -221,6 +264,47 @@ async function joinHere(
     },
   });
   return code;
+}
+
+async function setUpHere(given: {
+  again?: unknown;
+  answers?: unknown;
+  yes?: unknown;
+}): Promise<number> {
+  requireSnakeDen();
+  let file: string | undefined;
+  if (typeof given.answers === "string") {
+    try {
+      file = readFileSync(given.answers, "utf8");
+    } catch {
+      throw new AgentProblem(`The file ${given.answers} can't be read.`);
+    }
+  }
+  const service = {
+    ...{ stop: stopService, restart: restartService, install: installService },
+    isConnected: async () =>
+      (await serviceIsRunning()) &&
+      (await waitForConnection(3_000)) !== undefined,
+  };
+  return await setUp({
+    ...{ run, root: dataFolder, store, access, client },
+    temporary: `${runtimeFolder}-setup`,
+    service: { ...service, isRunning: serviceIsRunning },
+    async join(address, key) {
+      await join(address, key, { store, service });
+    },
+    say: terminal.out,
+    ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askInTerminal }),
+    ...{ environment: process.env, file },
+    ...{ yes: given.yes === true, again: given.again === true },
+  });
+}
+
+function requireSnakeDen(): void {
+  if (runsSnakeDen()) return;
+  throw new AgentProblem(
+    "This machine doesn't run SnakeDen's system. Install that first.",
+  );
 }
 
 /** The key that this machine had before it was installed anew. */
@@ -324,10 +408,13 @@ async function showStatus(json: boolean): Promise<number> {
       JSON.stringify({
         ...{ joined: true, machine: state.machineId, version, connected },
         ...{ den: addressesOf(state), running, apps: local?.apps },
+        own: local?.machine,
       }),
     );
     return connected ? 0 : 1;
   }
+  const changes = local?.machine.look?.changes.length ?? 0;
+  const ups = local?.machine.ups;
   const facts = [
     ["Machine", state.machineId],
     ["Den", addressesOf(state).join(", ")],
@@ -339,6 +426,15 @@ async function showStatus(json: boolean): Promise<number> {
     ],
     ["Version", `${version}`],
     ...(local ? [["Apps", countStates(local.apps)]] : []),
+    ...(changes > 0
+      ? [
+          [
+            "Changes",
+            `${changes} in Git for this machine, see "snakeden machine"`,
+          ],
+        ]
+      : []),
+    ...(ups ? [["UPS", describeUps(ups)]] : []),
     ...(local?.apps.problem ? [["Problem", local.apps.problem]] : []),
     ...running.map(({ kind, app, step }) => [
       "Running",
@@ -351,6 +447,18 @@ async function showStatus(json: boolean): Promise<number> {
   return connected ? 0 : 1;
 }
 
+const flagsOf: Record<
+  string,
+  Record<string, { type: "boolean" | "string" }>
+> = {
+  join: { key: { type: "boolean" } },
+  setup: {
+    again: { type: "boolean" },
+    answers: { type: "string" },
+    yes: { type: "boolean" },
+  },
+};
+
 async function main([command = "", ...values]: string[]): Promise<number> {
   if (["help", "--help", "-h"].includes(command)) {
     terminal.out(usage);
@@ -359,6 +467,7 @@ async function main([command = "", ...values]: string[]): Promise<number> {
   const expected: Record<string, string[]> = {
     agent: [],
     join: ["address", "key"],
+    setup: [],
     job: ["id"],
     trial: ["version"],
     address: ["address"],
@@ -369,7 +478,7 @@ async function main([command = "", ...values]: string[]): Promise<number> {
     version: [],
   };
   const isKnown = Object.hasOwn(expected, command);
-  if (!isKnown && !isAppCommand(command) && command !== "compose") {
+  if (!isKnown && !isServiceCommand(command) && command !== "compose") {
     throw new Usage(usage);
   }
   if (!architecture) {
@@ -386,10 +495,9 @@ async function main([command = "", ...values]: string[]): Promise<number> {
   }
   if (command === "compose") return await compose(values);
   if (!isKnown) {
-    return await runAppCommand(command, values, { client, terminal });
+    return await runServiceCommand(command, values, { client, terminal });
   }
-  const flags: Record<string, { type: "boolean" }> =
-    command === "join" ? { key: { type: "boolean" } } : {};
+  const flags = flagsOf[command] ?? {};
   const { names, given } = readCommand(
     ...([command, values, expected[command]!, flags] as const),
   );
@@ -400,6 +508,8 @@ async function main([command = "", ...values]: string[]): Promise<number> {
       return await runService();
     case "join":
       return await joinHere(first, second, given.key === true);
+    case "setup":
+      return await setUpHere(given);
     case "job":
       return (await runJob(first, { jobs, machine })) ? 0 : 1;
     case "trial":

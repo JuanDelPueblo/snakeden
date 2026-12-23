@@ -33,6 +33,31 @@ export type Machine = {
   };
   /** Its agent doesn't answer or lost its key, so another command can set it up again. */
   canSetUpAgain?: true;
+  /** The battery that keeps it running without power, when it looks after one. */
+  ups?: Ups;
+  /** What the last change of its settings couldn't do, for as long as it's still to do. */
+  failedChanges?: {
+    /** ISO date */
+    at: string;
+    changes: { title: string; problem: string }[];
+  };
+};
+
+export type Ups = {
+  /** For example "APC Back-UPS ES 700G". */
+  name?: string;
+  power: "outlet" | "battery" | "unknown";
+  /** ISO date, since when it runs on battery. */
+  since?: string;
+  isLow: boolean;
+  needsNewBattery: boolean;
+  /** In percent. */
+  charge?: number;
+  runtimeSeconds?: number;
+  /** How much of what it can give is used, in percent. */
+  load?: number;
+  /** Why nobody knows how it is. */
+  problem?: string;
 };
 
 /** What only a program on the machine itself can know. It stays as it was while that is silent. */
@@ -255,6 +280,8 @@ export type Vm = {
   memoryBytes: number;
   startsWithMachine: boolean;
   actions: VmAction[];
+  /** Why it doesn't run or can't be changed, where the machine knows. */
+  problem?: string;
 };
 export type VmAction = "start" | "stop" | "restart";
 
@@ -282,6 +309,40 @@ export type Pool = {
   contents: { label: string; bytes: number; appId?: string }[];
 };
 
+/** A folder that a machine shares with others. */
+export type Share = {
+  /** "<machine id>/<name>" */
+  id: string;
+  machineId: string;
+  /** Missing for one that has only its folder, because a single client uses it. */
+  name?: string;
+  path: string;
+  /** Those who can open it: users, or the address of a client. */
+  clients: string[];
+  /** The clients can also change what is in it. */
+  isWritable: boolean;
+  /** Why nobody can use it now. */
+  problem?: string;
+};
+
+/** When a machine saves how a folder was, so that older versions of files can come back. */
+export type SnapshotSchedule = {
+  /** "<machine id>/<folder>/<schedule>" */
+  id: string;
+  machineId: string;
+  /** For example "tank/photos". */
+  folder: string;
+  /** In words, for example "Every day at 04:00". */
+  schedule: string;
+  /** How many stay. */
+  keep: number;
+  /** ISO dates */
+  lastAt?: string;
+  nextAt?: string;
+  /** Why the last one failed. */
+  problem?: string;
+};
+
 export type Disk = {
   name: string;
   model?: string;
@@ -289,6 +350,106 @@ export type Disk = {
   kind: "hdd" | "ssd" | "unknown";
   condition: "healthy" | "failed" | "unknown";
   temperatureC?: number;
+};
+
+/** What a machine copies to other places, and where. There is one entry for each machine that can do it. */
+export type MachineBackups = {
+  /** That of the machine. */
+  id: string;
+  machineId: string;
+  /** Why there are fewer than somebody has asked for. */
+  problem?: string;
+  /** Where the copies go. Empty until somebody has set up the first one. */
+  targets: BackupTarget[];
+  /** Everything that could be lost, also what has no backup. */
+  items: BackupItem[];
+  /** There is a password for the backups already, which all targets of the machine share. */
+  hasPassword: boolean;
+  /** Pools that a copy could go to. */
+  pools: string[];
+  /** Disks that somebody has plugged in and that nothing uses. */
+  disks: { uuid: string; name: string; sizeBytes: number }[];
+};
+
+export type BackupTarget = {
+  /** "<machine id>/<name>" */
+  id: string;
+  /** For example "Google Drive". */
+  name: string;
+  kind: "cloud" | "server" | "folder" | "disk";
+  /** What runs now. */
+  busy?: { step: string; startedAt: string };
+  /** The last time that everything was copied without a problem, as an ISO date. */
+  goodAt?: string;
+  last?: {
+    at: string;
+    succeeded: boolean;
+    /** Somebody or a restart has ended it. */
+    interrupted?: true;
+    message?: string;
+  };
+  /** ISO date. Missing for a disk that somebody has to plug in. */
+  nextAt?: string;
+  /** Only for a disk that somebody plugs in. */
+  disk?: { isThere: boolean; seenAt?: string; mayBeRemoved: boolean };
+  /** What the backups take there. */
+  bytes?: number;
+  freeBytes?: number;
+  /** When all of it was last read again, as an ISO date. */
+  checkedAt?: string;
+  /** The last try to restore something from it. */
+  test?: { at: string; succeeded: boolean; message: string };
+  problems: BackupProblem[];
+};
+
+export type BackupProblem = {
+  kind: "late" | "failed" | "damaged" | "test" | "away" | "clock";
+  /** What is wrong and what to do. */
+  text: string;
+  /** Backups with a date that can't be right. They can be deleted. */
+  backups?: string[];
+};
+
+/** What is copied and restored as one. */
+export type BackupItem = {
+  /** "app:wiki", "folder:/mnt/tank/photos", "vm:dev" or "machine" */
+  id: string;
+  kind: "app" | "folder" | "vm" | "machine";
+  name: string;
+  /** Set for an app that is on the machine. */
+  appId?: string;
+  /** The newest good copy in each place that it goes to. */
+  copies: { target: string; at?: string; bytes?: number }[];
+  /** Somebody has decided that it needs none. */
+  isLeftOut?: true;
+  /** Why it can't be copied now. */
+  problem?: string;
+  /** What isn't in the copies, although somebody may think so. */
+  note?: string;
+};
+
+/** One copy of one item, as a target has listed it. */
+export type Backup = {
+  id: string;
+  target: string;
+  /** ISO date */
+  at: string;
+  /** That of the `BackupItem`. */
+  item: string;
+  bytes?: number;
+  files?: number;
+  /** Something is missing in it. */
+  isIncomplete?: true;
+  /** Its date can't be right. */
+  isFromFuture?: true;
+};
+
+/** Something in a folder of a backup. */
+export type BackupEntry = {
+  name: string;
+  kind: "file" | "folder" | "other";
+  bytes?: number;
+  changedAt?: string;
 };
 
 export type Level = "info" | "warning" | "critical";
@@ -304,8 +465,11 @@ export type Alert = {
   poolId?: string;
   /** The disk that it is about, one of `MachineSystem.disks`. */
   diskId?: string;
+  /** The VM that it is about. */
+  vmId?: string;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
+  isAboutBackups?: true;
   source: ConnectionId;
   level: Level;
   title: string;
@@ -337,9 +501,13 @@ export type Automation = {
 export type ConfigChange = {
   /** Names exactly this change, so that nobody agrees to another. */
   id: string;
-  kind: "add" | "change" | "remove";
-  /** What changes, for example "Jellyfin on Home server". */
+  /** "machine" is for its own settings, such as a share. The title then says what is done. */
+  kind: "add" | "change" | "remove" | "machine";
+  /** What changes, for example "Jellyfin on Home server", or "Add the user sam". */
   title: string;
+  details?: string[];
+  /** What stops for a moment, or can't be undone. */
+  warning?: string;
   /** Unified diff text. */
   diff?: string;
   /** What speaks against it, in words for people. */
@@ -355,7 +523,10 @@ export type ConfigSource = {
   /** When Git was last asked for news, as an ISO date, where the driver can tell. */
   checkedAt?: string;
   changes: ConfigChange[];
+  /** Why the changes can't be known. */
   problem?: string;
+  /** What a person has to do in Git or on the machine. Everything else can be applied without it. */
+  open?: string[];
 };
 
 /** For example "ntfy" or "agent:<machine id>". */
@@ -381,6 +552,9 @@ export type DenState = {
   bookmarks: Bookmark[];
   vms: Vm[];
   pools: Pool[];
+  shares: Share[];
+  snapshots: SnapshotSchedule[];
+  backups: MachineBackups[];
   alerts: Alert[];
   automations: Automation[];
   configSources: ConfigSource[];
@@ -402,7 +576,17 @@ export type NotificationCount = {
   diskIsFull?: true;
 };
 
-export type TargetKind = "app" | "vm" | "automation" | "config" | "machine";
+export type TargetKind =
+  | "app"
+  | "vm"
+  | "automation"
+  | "config"
+  | "machine"
+  /**
+   * `id` is that of a `BackupTarget`. With "/files" at the end, files come back from there, which can
+   * happen while something else runs.
+   */
+  | "backup";
 
 /** One change that SnakeDen made or is making. Every change goes through this. */
 export type Operation = {
@@ -411,7 +595,8 @@ export type Operation = {
   /** In words, for example "Restart Jellyfin". */
   title: string;
   target: { kind: TargetKind; id: string; name: string };
-  status: "running" | "succeeded" | "failed" | "interrupted";
+  /** "stopped" is what somebody wanted, so it's no bad news. */
+  status: "running" | "succeeded" | "failed" | "interrupted" | "stopped";
   steps: OperationStep[];
   startedAt: string;
   finishedAt?: string;
@@ -422,13 +607,17 @@ export type Operation = {
   problem?: string;
   /** Takes the place of the usual words when it failed only in part. */
   outcome?: string;
+  /** Nothing has changed yet. Whoever wants it anyway agrees to exactly this. */
+  asks?: string;
+  /** Which backup an app gets its data from, for whoever agrees to `asks`. */
+  restores?: { target: string; backup: string; version: "now" | "then" };
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
 };
 
 export type OperationStep = {
   title: string;
-  status: "waiting" | "running" | "succeeded" | "failed";
+  status: "waiting" | "running" | "succeeded" | "failed" | "stopped";
   /** This step ends the den itself, so a den that starts again proves that it worked. */
   restartsDen?: true;
 };

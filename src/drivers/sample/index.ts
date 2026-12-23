@@ -13,6 +13,7 @@ import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, Machine } from "../../core/types.ts";
+import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
@@ -59,6 +60,7 @@ export function sampleHomelab(
     drivers: [
       apps,
       storageDriver(homelab, wait),
+      backupsDriver(homelab, wait, () => apps.publish()),
       ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
@@ -361,8 +363,9 @@ function appsDriver(
       if (source.commit?.id !== commit) throw newerChanges();
       source.checkedAt = new Date().toISOString();
       for (const change of [...source.changes]) {
+        const { kind, title } = change;
         const verb = { add: "Adding", change: "Changing", remove: "Removing" };
-        progress.step(`${verb[change.kind]} ${change.title}`);
+        progress.step(kind === "machine" ? title : `${verb[kind]} ${title}`);
         await wait(1500);
         source.changes = source.changes.filter((one) => one !== change);
         reportConfig();
@@ -394,7 +397,8 @@ function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
           const change = Math.round(Math.random() * 2 - 1);
           disk.temperatureC = clamp(disk.temperatureC + change, 33, 46);
         }
-        report({ pools: homelab.pools });
+        const { pools, shares, snapshots } = homelab;
+        report({ pools, shares, snapshots });
         await wait(15_000);
       }
     },
