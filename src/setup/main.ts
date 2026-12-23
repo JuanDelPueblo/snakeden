@@ -4,6 +4,7 @@ import { Problem } from "../core/drivers.ts";
 import { hideInLog, hideSecrets, logError } from "../core/log.ts";
 import {
   answersFile,
+  askInstallApps,
   askTakeOver,
   readAnswers,
   readAnswersFile,
@@ -14,7 +15,7 @@ import { checkMachine, tailscaleAddress } from "./checks.ts";
 import { withLock } from "./compose.ts";
 import { findExisting, needsCloudflareToken } from "./existing.ts";
 import { host } from "./host.ts";
-import { newSteps } from "./install.ts";
+import { installsKomodo, newSteps } from "./install.ts";
 import { secretFiles } from "./layout.ts";
 import { hideSaved, protectStep } from "./secrets.ts";
 import { apply, type Planned, plan } from "./steps.ts";
@@ -124,6 +125,10 @@ async function install({
   });
   const existing = await findParts();
   values = await askTakeOver(values, existing, ask);
+  const isForeign =
+    existing.komodo !== undefined &&
+    !(await installsKomodo(folder, toAnswers(values).machine, existing.komodo));
+  values = await askInstallApps(values, isForeign, ask);
 
   const answers = toAnswers(values);
   const setup: Setup = { folder, version, timezone, host, say, answers };

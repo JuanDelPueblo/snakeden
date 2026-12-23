@@ -23,7 +23,7 @@ const foreign = entry("attic/notes");
 const films = entry("home/films", "films");
 
 /** A Komodo that reads `paths` of a repository with these files and has the app from the attic. */
-function setUp(paths: string[], files: Record<string, string>) {
+function setUp(paths: string[], files: Record<string, string>, isAdmin = true) {
   const stack = (name: string, run_directory: string) => ({
     id: name,
     name,
@@ -65,6 +65,7 @@ function setUp(paths: string[], files: Record<string, string>) {
     ],
   };
   const client = {
+    getUser: async () => ({ admin: isAdmin }),
     read: async (type: string) => replies[type] ?? [],
   } as unknown as Client;
   const installs = appInstalls(
@@ -157,4 +158,38 @@ test("a Compose file that another app uses too stays", async () => {
   expect(await plan(at("home/films/compose.yaml"))).toEqual({
     [at("all.toml")]: films,
   });
+});
+
+test("a machine whose Docker is silent has no list of what it runs", async () => {
+  const refusal = {
+    status: 500,
+    server: "komodo",
+    result: { error: "error trying to connect", trace: [] },
+  };
+  const client = {
+    getUser: async () => ({ admin: true }),
+    read: async (type: string) => {
+      if (type === "InspectContainer") throw refusal;
+      return type === "ListServers"
+        ? [{ id: "s1", name: "home", info: { state: "Ok" } }]
+        : [];
+    },
+  } as unknown as Client;
+  const { usersOf } = appInstalls(
+    client,
+    { name: repo },
+    [{ id: "home", name: "Home", komodoServer: "home" }],
+    () => [],
+    () => {},
+  );
+  expect(await usersOf("home", "/srv/apps/notes").catch(String)).toBe(
+    "Problem: Docker doesn't answer. Restart the machine if this lasts.",
+  );
+});
+
+test("a removal that Komodo would refuse at its end isn't even offered", async () => {
+  const plan = setUp(["home"], composeFiles, false);
+  expect(await plan().catch(String)).toBe(
+    "Problem: SnakeDen can't remove apps, because only an admin of Komodo can do that. In Komodo, open Settings, then Users, and make the user of SnakeDen's key an admin.",
+  );
 });

@@ -44,7 +44,9 @@ function isOnScreen({ action, target, status }: Operation): boolean {
     return status !== "succeeded";
   }
   // The page of a machine closes when it is gone.
-  if (action === "remove" && status === "succeeded") return false;
+  const isGone =
+    target.kind === "machine" && action === "remove" && status === "succeeded";
+  if (isGone) return false;
   return (
     target.kind !== "config" && pathname === targetPath(target) && search === ""
   );

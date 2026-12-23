@@ -340,3 +340,70 @@ test("config that can't be read says why, not only that it failed", () => {
   expect(problem).toContain("Could not connect to server");
   expect(problem).not.toContain("Cloning into");
 });
+
+test("a password that was typed into Komodo is hidden on both sides of a change", () => {
+  const stack = (level: string, pin: string, extra = "") => `[[stack]]
+name = "notes"
+[stack.config]
+webhook_secret = "same-secret"
+environment = """
+LEVEL=${level}
+PIN=${pin}
+${extra}"""
+`;
+  const translate = (proposed: string, config: object) =>
+    translateSync(
+      {
+        name: "home",
+        config,
+        info: {
+          resource_updates: [
+            {
+              target: { type: "Stack", id: "1" },
+              data: {
+                type: "Update",
+                data: { current: stack("info", "old-pin"), proposed },
+              },
+            },
+          ],
+          pending_error: "",
+        },
+      } as never,
+      { machines: new Map(), apps: new Map() },
+    ).changes[0]!;
+  const next = stack("info", "new-pin", "TOKEN=new-token\n");
+  for (const config of [
+    { file_contents: "x" },
+    { files_on_host: true, repo: "me/homelab" },
+  ]) {
+    const { diff, id } = translate(next, config);
+    const lines = diff!.split("\n");
+    expect(diff).not.toMatch(/old-pin|new-pin|new-token|same-secret|info/);
+    expect(lines).toContain(" LEVEL=[hidden]");
+    expect(lines).toContain("-PIN=[hidden]");
+    expect(lines).toContain("+PIN=[new value hidden]");
+    expect(lines).toContain("+TOKEN=[new value hidden]");
+    // Nobody agrees to another value, although it looks the same.
+    const other = stack("info", "other-pin", "TOKEN=new-token\n");
+    expect(translate(other, config).diff).toBe(diff);
+    expect(translate(other, config).id).not.toBe(id);
+    expect(translate(next, config).id).toBe(id);
+  }
+  // What Git has can be read there too.
+  for (const config of [{ repo: "me/homelab" }, { linked_repo: "config" }]) {
+    expect(translate(next, config).diff).toContain("+PIN=new-pin");
+  }
+
+  // The reader of such a text quotes the line that it can't read.
+  const { problem } = translateSync(
+    {
+      name: "home",
+      config: { file_contents: "x" },
+      info: { pending_error: 'TOML parse error: password = "new-pin' },
+    } as never,
+    { machines: new Map(), apps: new Map() },
+  );
+  expect(problem).toBe(
+    "The config couldn't be read. Open Home in Komodo to see why.",
+  );
+});

@@ -39,6 +39,7 @@ import {
   type Typed,
 } from "./form.ts";
 import { canInstall, mistakesIn, useCatalog, useSite } from "./load.ts";
+import { NotReady } from "./not-ready.tsx";
 import { OwnFile } from "./own-file.tsx";
 import { Review } from "./review.tsx";
 import type {
@@ -62,7 +63,9 @@ export default function InstallScreen() {
       <>
         <PageHeader title="Install app" back={back} />
         <Card>
-          <EmptyState title="No machine can install apps yet" />
+          <EmptyState title="No machine can install apps yet">
+            <NotReady />
+          </EmptyState>
         </Card>
       </>
     );
@@ -490,6 +493,9 @@ function PlaceCard({
             options={hosts.map(({ id, name }) => ({ value: id, label: name }))}
           />
         )}
+        <p className="text-sm text-muted-foreground empty:hidden">
+          <NotReady />
+        </p>
         {isReady && (
           <>
             <TextField

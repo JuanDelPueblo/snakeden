@@ -48,7 +48,13 @@ function startKomodo() {
       { id: "s1", name: "Cloud server", info: { state: "Ok" } },
     ] as Fields[],
     users: [
-      { ...id("u1"), username: "admin", enabled: true, admin: true },
+      {
+        ...id("u1"),
+        username: "admin",
+        enabled: true,
+        admin: true,
+        super_admin: true,
+      },
     ] as Fields[],
     accounts: [] as Fields[],
     repos: [] as Fields[],
@@ -100,6 +106,10 @@ function startKomodo() {
         enabled,
         create_server_permissions: create_servers,
       });
+      return {};
+    },
+    UpdateUserAdmin({ admin }) {
+      state.users[1]!.admin = admin;
       return {};
     },
     CreateApiKeyForServiceUser: () => newKey("snakeden"),
@@ -249,6 +259,7 @@ const setup = (answers: Partial<Answers> = {}) =>
 const steps = (answers?: Partial<Answers>) =>
   komodoSteps(setup(answers), place, {
     file: "cloud-server/snakeden/compose.yaml",
+    installsApps: async () => answers?.installApps ?? false,
   });
 const run = (answers?: Partial<Answers>) => apply(steps(answers), () => {});
 
@@ -348,6 +359,49 @@ test("adds only the right that is missing", async () => {
   await run();
   expect(komodo.state.changes).toEqual(["UpdateUserBasePermissions"]);
   expect(user.create_server_permissions).toBe(true);
+});
+
+test("makes the user an administrator only when it installs apps", async () => {
+  await run();
+  const user = komodo.state.users[1]!;
+  expect(user.admin).toBeFalsy();
+  komodo.state.changes = [];
+  const wish = { installApps: true };
+  expect(await plan(steps(wish))).toMatchObject([
+    { sentences: [expect.stringContaining("an administrator, so that")] },
+  ]);
+  await run(wish);
+  expect(komodo.state.changes).toEqual(["UpdateUserAdmin"]);
+  expect(user.admin).toBe(true);
+  expect(await plan(steps(wish))).toEqual([]);
+  // Someone may have done it by hand.
+  user.create_server_permissions = false;
+  expect(await plan(steps())).toEqual([]);
+});
+
+test("a new user has its other rights before it's an administrator", async () => {
+  const wish = { installApps: true };
+  await run(wish);
+  const { changes, users } = komodo.state;
+  expect(users[1]).toMatchObject({
+    admin: true,
+    create_server_permissions: true,
+  });
+  expect(Object.keys(users[1]!.all)).toHaveLength(8);
+  expect(changes.indexOf("UpdateUserAdmin")).toBeGreaterThan(
+    changes.lastIndexOf("UpdatePermissionOnResourceType"),
+  );
+});
+
+test("says who can make the user an administrator when setup can't", async () => {
+  komodo.state.users[0]!.super_admin = false;
+  await expect(run({ installApps: true })).rejects.toThrow(
+    /setup uses "admin".*"Make Admin".*SNAKEDEN_INSTALL_APPS=no/,
+  );
+  expect(komodo.state.changes).not.toContain("UpdateUserAdmin");
+  komodo.state.users[1]!.admin = true;
+  await run({ installApps: true });
+  expect(await plan(steps({ installApps: true }))).toEqual([]);
 });
 
 test("saves a new token of the config repo", async () => {

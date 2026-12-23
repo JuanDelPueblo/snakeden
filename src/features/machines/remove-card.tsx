@@ -8,7 +8,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useDen } from "@/web/live.ts";
 import { thrownOut, useMachineChange } from "./changes.ts";
-import { whatToStop } from "./words.ts";
+import { joinNames, whatToStop } from "./words.ts";
 
 const leaveCommand = (
   <code className="block rounded-lg bg-muted px-3 py-2 font-mono text-[0.8125rem] [overflow-wrap:anywhere] select-all">
@@ -25,6 +25,12 @@ export function RemoveCard({ machine }: { machine: Machine }) {
   // Nobody can stop anything on a machine that is off, so it can go with all that ran there.
   const own = useDen("apps")?.filter(({ machineId }) => machineId === id) ?? [];
   const apps = own.filter(({ state }) => state !== "stopped");
+  const kept = (useDen("installs") ?? []).filter(
+    ({ machineId, state }) => machineId === id && state === "kept",
+  );
+  const keptNote =
+    kept.length > 0 &&
+    `The kept data of ${joinNames(kept.map((one) => one.name))} stays on it too.`;
   const isInUse = apps.length > 0 && !isOffline;
   // It also has a problem while it takes too long.
   const canThrowOut = isInUse || operation?.problem !== undefined;
@@ -63,11 +69,17 @@ export function RemoveCard({ machine }: { machine: Machine }) {
             onClick={() =>
               confirm({
                 title: `Remove ${name}?`,
-                description: isOffline
-                  ? "Its apps, their data and SnakeDen's program stay on it. To remove the program, run this on the machine:"
-                  : own.length > 0
-                    ? "Its apps and their data stay on it, but you can't see or start them here anymore."
-                    : undefined,
+                description:
+                  [
+                    !isOffline &&
+                      own.length > 0 &&
+                      "Its apps and their data stay on it, but you can't see or start them here anymore.",
+                    keptNote,
+                    isOffline &&
+                      "Its apps, their data and SnakeDen's program stay on it. To remove the program, run this on the machine:",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined,
                 details: isOffline && leaveCommand,
                 action: "Remove machine",
                 destructive: true,

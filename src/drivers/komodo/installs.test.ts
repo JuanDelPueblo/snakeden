@@ -7,6 +7,7 @@ import {
   addHouse,
   addSetup,
   diaryFile,
+  diaryImage,
   houseFiles,
   peripheryFiles,
   pushDiaryImage,
@@ -16,6 +17,7 @@ import {
   startKomodo,
   stopKomodo,
   testData,
+  startMachine,
   type TestKomodo,
   until,
 } from "../../../scripts/test-komodo.ts";
@@ -46,11 +48,17 @@ import type {
 import { configApi } from "../../features/config/api.ts";
 import { fakeGithub, token } from "../github/fake-github.ts";
 import { githubDriver } from "../github/index.ts";
+import { peripheryKey } from "../../helper/periphery.ts";
+import { translateSync } from "./config.ts";
 import { komodoDriver } from "./index.ts";
 import { helperPrefix, nameOf } from "./jobs.ts";
 import { ownSync } from "./layout.ts";
+import type { MachineEntry } from "./read.ts";
+import { komodoServers } from "./servers.ts";
 
-const machines = [{ id: "home", name: "Home server", komodoServer: "home" }];
+const machines: MachineEntry[] = [
+  { id: "home", name: "Home server", komodoServer: "home" },
+];
 
 /** Files that jobs and apps make belong to root, so a container has to look at them. */
 const files = "dentest-files";
@@ -136,6 +144,7 @@ async function startHouse(
   name: string,
   declares: "each app" | "all apps" | "nothing",
   storage?: DataDriver,
+  joined: MachineEntry[] = [],
 ) {
   const repo = { name: `home/${name}`, provider: "git" };
   const github = await fakeGithub(
@@ -147,16 +156,17 @@ async function startHouse(
   else await addHouse(komodo, name, declares);
   const database = openTestDatabase();
   const stopping = new AbortController();
-  const apps = komodoDriver({ ...komodo, machines, repo });
+  const list = new MachineList(
+    [...machines, ...joined].map((one) => ({ ...one, system: "debian" })),
+  );
+  const apps = komodoDriver({ ...komodo, machines: list.entries, repo });
   const git = githubDriver(
     { repo: repo.name, token, bot: "renovate[bot]", database, api: github.api },
     50,
   );
   const den = startDen(
     {
-      machines: new MachineList(
-        machines.map((one) => ({ ...one, system: "debian" })),
-      ),
+      machines: list,
       drivers: [apps, git, ...(storage ? [storage] : [])],
       database,
     },
@@ -213,7 +223,8 @@ async function startHouse(
     file: (path: string) => github.file(path).catch(() => undefined),
     app: (id: string) => stateOf().apps.find((one) => one.id === id),
     install: (id: string) => stateOf().installs.find((one) => one.id === id),
-    machine: () => stateOf().machines[0],
+    machine: (machineId = "home") =>
+      stateOf().machines.find((one) => one.id === machineId),
     config: () => stateOf().configSources.find(({ id }) => id === name),
     sent: () => sent,
     /** Runs something to its end. */
@@ -257,7 +268,7 @@ async function startHouse(
 }
 type House = Awaited<ReturnType<typeof startHouse>>;
 
-/** Which containers there are and since when, without those of the app under test. */
+/** Which containers of this test there are and since when, without those of the app under test. */
 async function othersOnMachine(own: string) {
   const ids = (await $`docker ps -aq --no-trunc`.text()).trim().split("\n");
   const lines =
@@ -271,9 +282,10 @@ async function othersOnMachine(own: string) {
       // One of the homelab fails on purpose and starts again all the time.
       .filter(
         (line) =>
+          // Something else may use the same Docker meanwhile.
+          line.startsWith("/dentest-") &&
           !line.startsWith(`/${own}-`) &&
-          !line.startsWith("/dentest-crashing-") &&
-          !line.startsWith(`/${helperPrefix}`),
+          !line.startsWith("/dentest-crashing-"),
       )
       .sort()
   );
@@ -744,6 +756,116 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
     }
   }, 600_000);
 
+  test("the first app of a machine that joined gets a place next to the others", async () => {
+    const loft: MachineEntry = {
+      id: "loft",
+      name: "Loft",
+      komodoServer: "loft",
+      joined: true,
+    };
+    const house = await startHouse(komodo, "joined", "each app", undefined, [
+      loft,
+    ]);
+    const { client } = komodo;
+    const machine = await startMachine("loft", [`${diaryImage}:1.0`]);
+    const others = await othersOnMachine("dentest-diary");
+    const host = komodoServers(komodo);
+    const site = () => house.ask<InstallForm>("/api/install/site?machine=loft");
+    const appId = "loft/dentest-diary";
+    try {
+      expect((await site()).problem).toBe(
+        "Loft isn't ready for apps yet. Try again in a few minutes.",
+      );
+      const access = await host.prepare(
+        "loft",
+        await peripheryKey(machine.place),
+      );
+      await machine.connect({ ...access, coreUrl: "http://core:9120" });
+      await until(
+        "the machine",
+        async () => house.machine("loft")?.online === true,
+        60,
+      );
+
+      // It has a Docker of its own, so nothing there shows an address, a network or a folder for data.
+      const form = await site();
+      expect(form).toMatchObject({
+        address: "number",
+        places: [{ path: "/srv/apps" }],
+        takenNames: expect.arrayContaining(["dentest-joined-reader"]),
+      });
+      expect(form.problem).toBeUndefined();
+      const request = {
+        ...diary,
+        machine: "loft",
+        address: "192.0.2.9",
+        number: 28080,
+        place: "/srv/apps",
+        answers: { PASSWORD: secret },
+      };
+      const plan = await house.ask<InstallPlan>("/api/install/plan", request);
+      expect(plan.files).toMatchObject([
+        { path: "loft/dentest-diary/compose.yaml", isNew: true },
+        { path: "loft/dentest-diary/komodo.toml", isNew: true },
+      ]);
+      expect(plan.files[1]!.text).toContain('server = "loft"');
+      expect(plan.notes.join()).toContain("It reads the folder loft");
+      const done = await house.run("/api/install/start", {
+        ...request,
+        plan: plan.id,
+      });
+      expect(done.problem).toBeUndefined();
+
+      const inspected = JSON.parse(await machine.docker("inspect", container));
+      expect(inspected[0].State.Health.Status).toBe("healthy");
+      expect(inspected[0].HostConfig.PortBindings["80/tcp"][0].HostPort).toBe(
+        "28080",
+      );
+      const pages = "/srv/apps/dentest-diary/pages/pages";
+      const onLoft = async (script: string) =>
+        (await $`docker exec dentest-loft sh -c ${script}`.quiet()).stdout
+          .toString()
+          .trim();
+      expect(await onLoft(`cat ${pages}`)).toBe("1.0");
+      // Nothing was started or written on the machine with Komodo.
+      expect(await inspect(container, "{{.Id}}")).toBe("");
+      expect(await othersOnMachine("dentest-diary")).toEqual(others);
+      const syncs = await client.read("ListFullResourceSyncs", {});
+      expect(
+        syncs.find(({ name }) => name === ownSync)?.config?.resource_path,
+      ).toEqual(["loft"]);
+      // The config of the other machines, which deletes what it doesn't have, leaves it alone.
+      await client.execute_and_poll("RunSync", { sync: "joined" });
+      expect(
+        (await client.read("ListStacks", {})).map(({ name }) => name),
+      ).toContain("dentest-diary");
+
+      await until("the app", async () => house.app(appId) !== undefined);
+      const passwords = `find ${machine.place.root} -name .env`;
+      expect(await onLoft(passwords)).toContain("loft/dentest-diary/.env");
+      const removal = await house.ask<Removal>(`/api/apps/removal?id=${appId}`);
+      expect(removal.data?.bytes).toBeGreaterThan(0);
+      const removed = await house.run("/api/apps/remove", {
+        id: appId,
+        seen: removal.id,
+        deleteData: true,
+      });
+      expect(removed.problem).toBeUndefined();
+      expect(await onLoft("ls -A /srv/apps")).toBe("");
+      expect(await onLoft(passwords)).toBe("");
+      expect(
+        await house.file("loft/dentest-diary/compose.yaml"),
+      ).toBeUndefined();
+      expect(await client.read("ListVariables", {})).toEqual([]);
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
+    } finally {
+      await host.remove("loft").catch(() => {});
+      await machine.stop();
+      await client.write("DeleteResourceSync", { id: ownSync }).catch(() => {});
+      await house.stop();
+    }
+  }, 600_000);
+
   test("another app with the same name is left alone, and an empty config file can be used again", async () => {
     const house = await startHouse(komodo, "other", "all apps");
     const { client } = komodo;
@@ -1110,5 +1232,73 @@ for i in $(seq 40); do head -c 40000000 /dev/urandom > ${copies}/db/$i; done; ch
     expect(await site("home/folders", { ...komodo, ...keys })).toContain(
       "make the user of SnakeDen's key an admin",
     );
+    const { installs } = komodoDriver({
+      ...komodo,
+      ...keys,
+      machines,
+      repo: { name: "home/folders", provider: "git" },
+    });
+    // Before anything is stopped or removed from Git.
+    const removal = installs!.planRemoval("home/x", async () => undefined);
+    expect(await removal.catch(String)).toContain(
+      "SnakeDen can't remove apps, because only an admin of Komodo can do that.",
+    );
+  }, 60_000);
+
+  test("a password that is typed into the config in Komodo isn't shown", async () => {
+    const { client } = komodo;
+    const app = (pin: string) => `[[stack]]
+name = "typed"
+[stack.config]
+server = "home"
+environment = """
+PIN=${pin}
+"""
+`;
+    await client.write("CreateStack", {
+      name: "typed",
+      config: { server_id: "home", environment: "PIN=pin-before" },
+    });
+    await client.write("CreateResourceSync", {
+      name: "typed",
+      config: {
+        file_contents: `${app("pin-after")}
+[[stack]]
+name = "typed-new"
+[stack.config]
+environment = """
+API_TOKEN=token-new
+"""
+`,
+      },
+    });
+    try {
+      const names = { machines: new Map(), apps: new Map() };
+      const read = async () =>
+        client.write("RefreshResourceSyncPending", { sync: "typed" });
+      const raw = await read();
+      const said = JSON.stringify(raw.info);
+      for (const one of ["pin-before", "pin-after", "token-new"]) {
+        expect(said).toContain(one);
+      }
+      const { changes } = translateSync(raw, names);
+      expect(changes).toHaveLength(2);
+      const shown = JSON.stringify(changes);
+      expect(shown).not.toMatch(/pin-|token-new/);
+      expect(shown).toContain("+PIN=[new value hidden]");
+      expect(shown).toContain("+API_TOKEN=[new value hidden]");
+
+      await client.write("UpdateResourceSync", {
+        id: "typed",
+        config: { file_contents: 'password = "pin-after' },
+      });
+      const { problem } = translateSync(await read(), names);
+      expect(problem).toBe(
+        "The config couldn't be read. Open Typed in Komodo to see why.",
+      );
+    } finally {
+      await client.write("DeleteResourceSync", { id: "typed" });
+      await client.write("DeleteStack", { id: "typed" });
+    }
   }, 60_000);
 });

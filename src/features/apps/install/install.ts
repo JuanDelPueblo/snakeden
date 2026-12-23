@@ -1,5 +1,6 @@
 import {
   type GitChange,
+  PartlyDone,
   Problem,
   type Progress,
 } from "../../../core/drivers.ts";
@@ -381,7 +382,8 @@ async function checkAddress(
   }
   const { host, port } = new URL(made.url);
   const machine = den.state.read().machines.find((one) => one.id === machineId);
-  throw new Problem(
+  throw new PartlyDone(
+    `${title} was installed, but its address doesn't work yet`,
     `${title} runs, but nothing answers at ${host} yet. ${
       port
         ? "Check that this is the machine's address and that nothing blocks the number."

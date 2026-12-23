@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Problem } from "../core/drivers.ts";
 import { hideSecrets } from "../core/log.ts";
 import {
+  askInstallApps,
   askTakeOver,
   readAnswers,
   readAnswersFile,
@@ -250,6 +251,7 @@ test.each([
   ["SNAKEDEN_PASSWORD", "too short"],
   ["SNAKEDEN_LISTEN", "nobody"],
   ["SNAKEDEN_KOMODO_ADMIN", "--help"],
+  ["SNAKEDEN_INSTALL_APPS", "maybe"],
   ["SNAKEDEN_ACME_SERVER", "https://192.0.2.1/${HOME}"],
   ["SNAKEDEN_ACME_CA", "/root/ca.pem:/etc"],
   ["SNAKEDEN_DNS_RESOLVERS", "192.0.2.1"],
@@ -283,5 +285,18 @@ test("a takeover is asked only for what setup didn't install", async () => {
   const decided = await askTakeOver(values, foreign, ask);
   expect(toAnswers(decided)).toMatchObject({ takeOver: true });
   expect(await askTakeOver(decided, foreign, ask)).toEqual(decided);
+  expect(questions).toHaveLength(1);
+});
+
+test("only a Komodo of someone else needs an answer before SnakeDen may install apps", async () => {
+  const values = await read({ environment: complete });
+  expect(toAnswers(values).installApps).toBeUndefined();
+  const { ask, questions } = person("");
+  expect(await askInstallApps(values, false, ask)).toEqual(values);
+  // Without a terminal, nobody has agreed.
+  expect(await askInstallApps(values, true)).toEqual(values);
+  const decided = await askInstallApps(values, true, ask);
+  expect(toAnswers(decided)).toMatchObject({ installApps: false });
+  expect(await askInstallApps(decided, true, ask)).toEqual(decided);
   expect(questions).toHaveLength(1);
 });

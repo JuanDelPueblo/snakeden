@@ -87,6 +87,42 @@ export function findLayout(neighbours: Neighbour[]): Layout | undefined {
   };
 }
 
+/** An app is in the folder of its machine, which has one of these names. */
+type Named = { id: string; komodoServer: string };
+
+/**
+ * The layout for a machine that has no app in the repository yet. It exists only when all other machines
+ * agree: each has a folder with its own name, and those are next to each other.
+ */
+export function findFirstLayout(
+  machine: Named,
+  others: { machine: Named; apps: Neighbour[] }[],
+): Layout | undefined {
+  const known = others.flatMap(({ machine: own, apps }) => {
+    const layout = findLayout(apps);
+    return layout ? [{ own, layout }] : [];
+  });
+  const [first] = known;
+  if (!first) return undefined;
+  const above = dirname(first.layout.parent);
+  const key = (["id", "komodoServer"] as const).find((one) =>
+    known.every(
+      ({ own, layout: { parent } }) =>
+        basename(parent) === own[one] && dirname(parent) === above,
+    ),
+  );
+  if (!key) return undefined;
+  const parent = join(above, machine[key]);
+  const isTaken = others
+    .flatMap(({ apps }) => apps)
+    .some(({ paths }) => paths.some((path) => dirname(path) === parent));
+  if (isTaken) return undefined;
+  const usual = mostCommon(
+    known.map(({ layout: { parent: _, ...rest } }) => rest),
+  )!;
+  return { ...usual, parent };
+}
+
 /**
  * The layout for an app whose Compose file has its place already. The other apps may have moved since.
  * Undefined when they come from another branch, because one commit can't have both.
@@ -160,12 +196,14 @@ export const ownSync = "snakeden-apps";
 
 /**
  * Chooses what reads the declaration of a new app. `countIn` tells how many of the machine's apps a file
- * declares. With `missing`, the den has to make its own one, or only let it read one more folder.
+ * declares. With `missing`, the den has to make its own one, or only let it read one more folder. A
+ * declaration never goes into one of the folders in `foreign`, which belong to other machines.
  */
 export function chooseSync(
   syncs: SyncPlace[],
   layout: Layout,
   countIn: (text: string) => number,
+  foreign: string[] = [],
 ): SyncPlace & { missing?: "folder" | "all" } {
   const [best] = syncs
     .filter(({ id, branch }) => id !== ownSync && branch === layout.branch)
@@ -175,7 +213,13 @@ export function chooseSync(
         (sum, { text }) => sum + countIn(text),
         0,
       );
-      return place ? { sync, count, isFile: Number("file" in place) } : [];
+      const isForeign =
+        place !== undefined &&
+        "file" in place &&
+        foreign.some((folder) => isIn(place.file, folder));
+      return place && !isForeign
+        ? { sync, count, isFile: Number("file" in place) }
+        : [];
     })
     .sort((a, b) => b.count - a.count || b.isFile - a.isFile);
   if (best) return best.sync;

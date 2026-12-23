@@ -14,9 +14,12 @@ export type ConfigNames = {
 };
 
 export function translateSync(
-  { name, info }: Types.ResourceSync,
+  { name, info, config }: Types.ResourceSync,
   names: ConfigNames,
 ): ConfigSource {
+  const { files_on_host, linked_repo, repo } = config ?? {};
+  const isTyped =
+    config !== undefined && (files_on_host || !(linked_repo || repo));
   const commit = info?.pending_hash || info?.last_sync_hash;
   // The error itself only says that there are other errors when Git or a file can't be read.
   const error =
@@ -35,9 +38,14 @@ export function translateSync(
               : info?.last_sync_message) ?? "",
         }
       : undefined,
-    changes: info ? changes(info, names) : [],
+    changes: info ? changes(info, names, isTyped) : [],
     problem: error
-      ? `The config couldn't be read. ${usefulPart(error)}`
+      ? `The config couldn't be read. ${
+          // The reason can quote a line of it.
+          isTyped
+            ? `Open ${readableName(name)} in Komodo to see why.`
+            : usefulPart(error)
+        }`
       : undefined,
   };
 }
@@ -45,18 +53,19 @@ export function translateSync(
 function changes(
   info: Types.ResourceSyncInfo,
   names: ConfigNames,
+  isTyped: boolean,
 ): ConfigChange[] {
-  const found: ConfigChange[] = [];
+  const found: (ConfigChange & { content?: string })[] = [];
   for (const { target, data } of info.resource_updates ?? []) {
-    const one = change(target.type, target.id, data, names);
+    const one = change(target.type, target.id, data, names, isTyped);
     // Komodo would remove whatever isn't in Git, but nobody has to know about the den's own helpers.
     if (!one.id.startsWith(`Stack/${helperPrefix}`)) found.push(one);
   }
   for (const data of info.variable_updates ?? []) {
-    found.push(change("Variable", "", data, names));
+    found.push(change("Variable", "", data, names, isTyped));
   }
   for (const data of info.user_group_updates ?? []) {
-    found.push(change("UserGroup", "", data, names));
+    found.push(change("UserGroup", "", data, names, isTyped));
   }
 
   // An app can also be started again without a change of its own, for example after a new commit.
@@ -71,8 +80,10 @@ function changes(
     });
   }
   // The same entry can change to something else between the look and the click.
-  return found.map((one) =>
-    one.diff ? { ...one, id: `${one.id}/${contentId(one.diff)}` } : one,
+  return found.map(({ content, ...one }) =>
+    one.diff && content
+      ? { ...one, id: `${one.id}/${contentId(content)}` }
+      : one,
   );
 }
 
@@ -96,7 +107,9 @@ function change(
   targetId: string,
   { type: action, data }: Types.DiffData,
   names: ConfigNames,
-): ConfigChange {
+  /** Komodo or a machine has the text of the config, and not Git. */
+  isTyped: boolean,
+): ConfigChange & { content?: string } {
   const current = "current" in data ? data.current : "";
   const proposed = "proposed" in data ? data.proposed : "";
   const entry = parseEntry(proposed || current);
@@ -110,17 +123,30 @@ function change(
     const server = entry.config?.server ?? entry.config?.server_id;
     if (server) title += ` on ${names.machines.get(server) ?? server}`;
   }
+  // Komodo 2.3 gives the value of a secret in plain text here.
+  const isSecret = [current, proposed].some((side) =>
+    /^is_secret = true/m.test(side),
+  );
+  const diff = isSecret
+    ? undefined
+    : unifiedDiff(
+        hideValues(current, isTyped ? "" : proposed, "[hidden]"),
+        isTyped
+          ? hideValues(proposed, "", "[new value hidden]", current)
+          : proposed,
+      );
   return {
     id: `${type}/${name}`,
     kind:
       action === "Create" ? "add" : action === "Delete" ? "remove" : "change",
     title,
-    // Komodo 2.3 gives the value of a secret in plain text here.
-    diff: [current, proposed].some((side) => /^is_secret = true/m.test(side))
-      ? undefined
-      : unifiedDiff(hideValues(current, proposed), proposed),
+    diff,
+    // Nobody can guess a hidden value from an id that has something random in it.
+    content: isTyped ? `${salt}\n${current}\n${proposed}` : diff,
   };
 }
+
+const salt = crypto.randomUUID();
 
 /** Each line in these can hold a secret, such as `DB_PASSWORD=...`. */
 const secretFields = /^(environment|build_args|secret_args|arguments) = """$/;
@@ -129,12 +155,19 @@ const secretNames =
 
 /**
  * Passwords and keys are typed into Komodo to keep them out of Git. So a line that can hold one
- * loses its value here, unless Git has the same line.
+ * loses its value here, unless Git has the same line. Lines that are also in `before` get the plain mark,
+ * so that they look the same on both sides.
  */
-function hideValues(current: string, proposed: string): string {
-  const inGit = new Set(proposed.split("\n"));
+function hideValues(
+  text: string,
+  git: string,
+  mark: string,
+  before = "",
+): string {
+  const inGit = new Set(git.split("\n"));
+  const isOld = new Set(before.split("\n"));
   let inSecretField = false;
-  const lines = current.split("\n").map((line) => {
+  const lines = text.split("\n").map((line) => {
     // Komodo doesn't escape quotes, but always puts the last ones on a line of their own.
     if (line === '"""') {
       inSecretField = false;
@@ -146,7 +179,7 @@ function hideValues(current: string, proposed: string): string {
     ) {
       // Base64 can end in "=", so a name counts only with something else behind it.
       const name = line.match(/^\s*(- )?[\w.-]+\s*[:=]\s*(?=[^\s=])/)?.[0];
-      return `${name ?? ""}[hidden]`;
+      return `${name ?? ""}${isOld.has(line) ? "[hidden]" : mark}`;
     }
     return line;
   });

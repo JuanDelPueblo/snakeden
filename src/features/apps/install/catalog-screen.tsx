@@ -13,6 +13,7 @@ import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { installPath } from "@/web/paths.ts";
 import { canInstall, useCatalog } from "./load.ts";
+import { NotReady } from "./not-ready.tsx";
 import type { CatalogEntry } from "./shared.ts";
 
 export default function CatalogScreen() {
@@ -28,7 +29,9 @@ export default function CatalogScreen() {
           <EmptyState
             icon={<BoxesIcon />}
             title="No machine can install apps yet"
-          />
+          >
+            <NotReady />
+          </EmptyState>
         </Card>
       )}
     </>

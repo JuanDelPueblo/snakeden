@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KomodoClient, Types } from "komodo_client";
 import { noGitConfig } from "../src/drivers/github/fake-github.ts";
+import { startPeriphery } from "../src/helper/periphery.ts";
+import type { KomodoAccess } from "../src/helper/protocol.ts";
 
 const version = process.env.KOMODO_VERSION || "2.4.0";
 const image = "python:3-alpine";
@@ -573,7 +575,7 @@ export async function addSetup(
   }
 }
 
-const diaryImage = `${registry}/dentest-diary`;
+export const diaryImage = `${registry}/dentest-diary`;
 
 /**
  * An app that keeps something. It writes its version into its data, refuses data from a newer version,
@@ -661,6 +663,71 @@ export async function serveRepo(folder: string, name: string) {
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
+}
+
+/**
+ * A second machine with a Docker of its own, on which Periphery starts as on one that joins. Its Docker
+ * knows nothing of the one that has Komodo. `images` are taken from there.
+ */
+export async function startMachine(name: string, images: string[]) {
+  const container = `dentest-${name}`;
+  // Docker in Docker puts an empty /tmp of its own over that of the computer.
+  const folder = await mkdtemp("/var/tmp/dentest-");
+  const root = join(folder, "komodo");
+  const certificates = join(folder, "certificates");
+  const run = join(folder, "run");
+  await $`mkdir -p ${root} ${certificates} ${run}`;
+  await $`docker run -d --privileged --name ${container} --network ${komodoNetwork} -v ${folder}:${folder} -v ${run}:/var/run -v /etc/ssl/certs:/etc/ssl/certs:ro docker:dind dockerd --host=unix:///var/run/docker.sock`.quiet();
+  const socket = `unix://${run}/docker.sock`;
+  const own = { ...process.env, DOCKER_HOST: socket };
+  await until(
+    "the second Docker",
+    async () =>
+      (await $`docker info`.env(own).quiet().nothrow()).exitCode === 0,
+    60,
+  );
+  for (const one of [image, ...images]) {
+    await $`docker image inspect ${one} || docker pull ${one}`.quiet();
+    await $`docker save -o ${folder}/image.tar ${one}`.quiet();
+    await $`docker load -i ${folder}/image.tar`.env(own).quiet();
+  }
+  const addressOf = async (one: string) =>
+    (
+      await $`docker inspect ${project}-${one}-1 --format ${"{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"}`.text()
+    ).split(" ")[0]!;
+  const place = {
+    root,
+    container: "snakeden-periphery",
+    certificates,
+    patienceMs: 90_000,
+  };
+  return {
+    place,
+    /** Runs a command in its Docker. */
+    docker: async (...args: string[]) =>
+      (await $`docker ${args}`.env(own).quiet()).stdout.toString().trim(),
+    /** Does what the helper does there, for a server that Komodo has already. */
+    async connect(access: KomodoAccess) {
+      const coreUrl = `http://${await addressOf("core")}:9120`;
+      const before = process.env.DOCKER_HOST;
+      process.env.DOCKER_HOST = socket;
+      try {
+        await startPeriphery({ ...access, coreUrl }, place);
+      } finally {
+        if (before === undefined) delete process.env.DOCKER_HOST;
+        else process.env.DOCKER_HOST = before;
+      }
+      const hosts = `echo ${await addressOf("git")} git >> /etc/hosts`;
+      await $`docker exec ${place.container} sh -c ${hosts}`.env(own).quiet();
+    },
+    async stop() {
+      await $`docker rm -f -v ${container}`.quiet().nothrow();
+      // Much of it belongs to root.
+      await $`docker run --rm -v /var/tmp:/host ${image} rm -rf /host/${folder.split("/").at(-1)!}`
+        .quiet()
+        .nothrow();
+    },
+  };
 }
 
 /** An app that somebody started by hand, which Komodo only sees running. */

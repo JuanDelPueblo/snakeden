@@ -25,10 +25,14 @@ export type DenPlace = {
   branch?: () => Promise<string>;
   /** The seconds until SnakeDen has to be healthy. Default: 180 */
   patience?: number;
+  /** Whether SnakeDen gets an administrator's rights in Komodo, which it needs to install apps. Default: no */
+  installsApps?: () => Promise<boolean>;
 };
 
 /** The name of the user, the stack and the Compose project of the den. */
 const den = "snakeden";
+
+const makeAdmin = `Make the user "${den}" in Komodo an administrator, so that SnakeDen can install and remove apps`;
 
 const deployIt = `Deploy it as the stack "${den}" in Komodo`;
 
@@ -73,6 +77,10 @@ export function komodoSteps(
     (await ask(client.read("ListUsers", {}))).find(
       ({ username }) => username === den,
     );
+
+  /** Someone else may have given the user these rights. Setup never takes them away. */
+  const lacksAdmin = async (user: Types.User) =>
+    !user.admin && ((await denPlace.installsApps?.()) ?? false);
 
   const denKeyWorks = async (url: string) =>
     (await komodo.userOf(url, secretFiles.den))?.username === den;
@@ -219,17 +227,21 @@ export function komodoSteps(
         const access = await komodo.access();
         const user = access && (await findDenUser(access.client));
         if (!user) {
-          return [`Create the user "${den}" in Komodo, with an API key`];
+          return [
+            `Create the user "${den}" in Komodo, with an API key`,
+            ...((await denPlace.installsApps?.()) ? [makeAdmin] : []),
+          ];
         }
         return [
           ...(user.enabled ? [] : [`Enable the user "${den}" in Komodo`]),
-          ...(user.create_server_permissions
+          ...(user.create_server_permissions || user.admin
             ? []
             : [`Let the user "${den}" in Komodo add machines`]),
           ...missingRights(user).map(
             ({ type }) =>
               `Give the user "${den}" in Komodo its rights for ${type}`,
           ),
+          ...((await lacksAdmin(user)) ? [makeAdmin] : []),
           ...((await denKeyWorks(access.url))
             ? []
             : [`Create an API key for the user "${den}" in Komodo`]),
@@ -246,7 +258,7 @@ export function komodoSteps(
             }),
           ));
         const user_id = idOf(user);
-        if (!user.enabled || !user.create_server_permissions) {
+        if (!user.enabled || !(user.create_server_permissions || user.admin)) {
           await ask(
             client.write("UpdateUserBasePermissions", {
               user_id,
@@ -265,19 +277,29 @@ export function komodoSteps(
             }),
           );
         }
-        if (await denKeyWorks(url)) return;
-        if (user.config.type !== "Service") {
+        if (!(await denKeyWorks(url))) {
+          if (user.config.type !== "Service") {
+            throw new Problem(
+              `The user "${den}" in Komodo isn't a service user, so setup can't create a key for it. Rename that user in Komodo.`,
+            );
+          }
+          const { key, secret } = await ask(
+            client.write("CreateApiKeyForServiceUser", { user_id, name: den }),
+          );
+          await writeSecrets(folder, secretFiles.den, {
+            KOMODO_KEY: key,
+            KOMODO_SECRET: secret,
+          });
+        }
+        // Last, because Komodo doesn't change the other rights of an administrator.
+        if (!(await lacksAdmin(user))) return;
+        const own = await komodo.userOf(url, secretFiles.komodoAdmin);
+        if (!own?.super_admin) {
           throw new Problem(
-            `The user "${den}" in Komodo isn't a service user, so setup can't create a key for it. Rename that user in Komodo.`,
+            `Only the first administrator of Komodo can make the user "${den}" an administrator, and setup uses "${own?.username}". Log in to Komodo as the first one, open Settings, then Users, choose "${den}" and press "Make Admin". If SnakeDen doesn't have to install apps, set SNAKEDEN_INSTALL_APPS=no instead.`,
           );
         }
-        const { key, secret } = await ask(
-          client.write("CreateApiKeyForServiceUser", { user_id, name: den }),
-        );
-        await writeSecrets(folder, secretFiles.den, {
-          KOMODO_KEY: key,
-          KOMODO_SECRET: secret,
-        });
+        await ask(client.write("UpdateUserAdmin", { user_id, admin: true }));
       },
     },
     {

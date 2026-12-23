@@ -103,7 +103,7 @@ Any of them can also stand in a file, one `NAME=value` on each line without quot
 
 You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
 
-1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. To install and remove apps, make it an admin, because Komodo lets only admins store passwords. Whoever has its key then controls everything in Komodo. Without installs, it does not need to be an admin.
+1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. To install and remove apps, press "Make Admin" on its page, because Komodo lets only admins store passwords. Komodo accepts that only from its first administrator. Whoever has the key of this user, or gets into SnakeDen, then controls everything in Komodo and every machine that it manages. Without installs, it does not need to be an admin. Taking back an update then works only if the data of the app stays as it is and its machine still has the old version.
 2. Skip this step for an admin. Otherwise, on the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them. It then also takes a part that ended without an error for a finished job, and shows the app as running. To [add machines in SnakeDen](machines.md#what-komodo-needs-for-this), also turn on "Create Server Permission".
 3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
 4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough to show everything and to control VMs. To install, undo and remove apps there, also add Dataset Write, Dataset Delete, Snapshot Write and Snapshot Delete. TrueNAS can't limit these four to the folder of the apps: whoever has the key can delete any dataset or snapshot on the machine and export the keys of encrypted ones. This is `TRUENAS_KEY`.
@@ -142,7 +142,7 @@ Prepare this once:
    SNAKEDEN_COMMIT=[[SNAKEDEN_COMMIT]]
    ```
 
-3. In Komodo, create an API key for your own account, which must be an admin. Komodo lets only admins change variables, so the key of the service user from "First start" doesn't work here. Leave that one in the den, which needs no admin.
+3. In Komodo, create an API key for your own account, which must be an admin. Komodo lets only admins change variables, so the key of the service user from "First start" works here only if you made that user an admin. Use a key of your own in any case, so that you can delete either one without the other.
 4. On your computer, put `KOMODO_URL` and the new `KOMODO_KEY` and `KOMODO_SECRET` into the ignored file `.env` in this repository. `bun dev` still shows the sample system, unless `DEN_URL` is set too.
 
 Then run this for each deploy:

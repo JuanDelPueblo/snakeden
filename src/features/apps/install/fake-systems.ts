@@ -81,6 +81,8 @@ export class Systems {
   canCopy = true;
   /** The storage system never answers, so it knows nothing about the rights either. */
   isStorageAway = false;
+  /** The machine is off. Its apps are still known. */
+  isOffline = false;
   /** The copy is complete, and the job ended before it was in place. */
   isHalfSwapped = false;
   /** Other changes in Git that the app doesn't run. */
@@ -188,14 +190,16 @@ export class Systems {
       id,
       machineId: machine.id,
       name: id.slice(id.indexOf("/") + 1),
-      state: isDown ? "stopped" : "running",
-      services: isDown
-        ? []
-        : Object.entries(images).map(([name, image]) => ({
-            name,
-            image,
-            state: "running" as const,
-          })),
+      state: this.isOffline ? "unknown" : isDown ? "stopped" : "running",
+      // Without containers, the real system names what the next start would bring.
+      services: Object.entries(
+        isDown ? imagesIn([this.composeOf(id) ?? ""]) : images,
+      ).map(([name, image]) => ({
+        name,
+        image,
+        state: isDown ? ("stopped" as const) : ("running" as const),
+      })),
+      ...(isDown && { startInstalls: true as const }),
       links: [],
       updateAvailable: true,
       actions: isDown ? ["start"] : ["stop", "restart", "update"],
@@ -617,6 +621,7 @@ type Reply<Answer> = Answer & {
 
 export type Session = {
   den: Den;
+  machines: MachineList;
   context: Context;
   stop: () => void;
   get: <Path extends keyof Answers>(
@@ -638,11 +643,12 @@ export function startSession(
 ): Session {
   const stopping = new AbortController();
   const { apps, git, storage } = systems.connect();
+  const machines = new MachineList([
+    { ...machine, system: "debian", komodoServer: "home" },
+  ]);
   const den = startDen(
     {
-      machines: new MachineList([
-        { ...machine, system: "debian", komodoServer: "home" },
-      ]),
+      machines,
       drivers: [
         apps,
         git,
@@ -697,6 +703,7 @@ export function startSession(
   const post: Session["post"] = send;
   return {
     den,
+    machines,
     context,
     stop: () => stopping.abort(),
     get,

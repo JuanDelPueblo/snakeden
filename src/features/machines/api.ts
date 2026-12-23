@@ -68,6 +68,44 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
       return system;
     }
 
+    /** For what stops everything on the machine, or takes it away. */
+    function refuseDuringChanges({ id }: Machine): void {
+      const other = state
+        .read()
+        .operations.find(
+          ({ status, target }) =>
+            status === "running" && target.id.startsWith(`${id}/`),
+        );
+      if (!other) return;
+      throw new Problem(
+        `"${other.title}" is still running. Try again when it's done.`,
+        409,
+      );
+    }
+
+    /** Afterwards, nobody could go on with these here. */
+    function refuseUnfinished({ id, name }: Machine): void {
+      const { installs, apps } = state.read();
+      const goesBack = apps.find(
+        ({ machineId, undo }) => machineId === id && undo?.unfinished,
+      );
+      if (goesBack) {
+        throw new Problem(
+          `${goesBack.name} is going back to an older version. Finish or stop that first.`,
+          409,
+        );
+      }
+      const left = installs.find(
+        (one) => one.machineId === id && one.state !== "kept",
+      );
+      if (!left) return;
+      const what = left.state === "removing" ? "removal" : "install";
+      throw new Problem(
+        `The ${what} of ${left.name} on ${name} isn't finished. Finish it first${what === "install" ? ", or remove the app" : ""}.`,
+        409,
+      );
+    }
+
     function start(
       { id, name }: Machine,
       action: keyof typeof patience,
@@ -122,6 +160,8 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
               409,
             );
           }
+          // An update of Docker stops everything for a moment.
+          refuseDuringChanges(machine);
           return start(
             machine,
             "install-updates",
@@ -138,18 +178,7 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           const seen = textField(body, "seen");
           const apps = textList(body, "apps");
           open(machine);
-          const other = state
-            .read()
-            .operations.find(
-              ({ status, target }) =>
-                status === "running" && target.id.startsWith(`${machine.id}/`),
-            );
-          if (other) {
-            throw new Problem(
-              `"${other.title}" is still running. Try again when it's done.`,
-              409,
-            );
-          }
+          refuseDuringChanges(machine);
           return start(
             machine,
             "restart",
@@ -248,6 +277,8 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           if (online !== false) {
             // This throws while the system that knows the apps hasn't answered yet.
             state.find("apps", id);
+            refuseDuringChanges(machine);
+            refuseUnfinished(machine);
             const apps = state
               .read()
               .apps.filter(

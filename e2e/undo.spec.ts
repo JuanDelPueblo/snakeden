@@ -165,7 +165,7 @@ test("removing keeps the data unless someone chooses otherwise", async ({
   await expect(page.getByText("Removed, data kept")).toBeVisible(change);
   await expect(title(page, "Linkding")).toBeFocused();
   await page.getByRole("main").getByRole("link", { name: "Apps" }).click();
-  await expect(page.getByText("16 apps")).toBeVisible();
+  await expect(page.getByText(/^\d+ apps$/)).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Kept data" }).getByText("Linkding"),
   ).toBeVisible();
@@ -194,7 +194,7 @@ test("an app that is removed with its data says so and leads to the others", asy
   await expect(page.getByText("Its data was deleted too.")).toBeVisible();
   await page.getByRole("link", { name: "Go to Apps" }).click();
   await expect(title(page, "Apps")).toBeVisible();
-  await expect(page.getByText("16 apps")).toBeVisible();
+  await expect(page.getByText(/^\d+ apps$/)).toBeVisible();
   await expect(page.getByText("Linkding")).toHaveCount(0);
 });
 

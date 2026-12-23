@@ -90,8 +90,14 @@ const rules = {
     optional: true,
     meaning:
       "Whether setup moves the Compose files of Traefik and Komodo into the config repo",
-    read: (value) =>
-      ({ yes: "yes", y: "yes", no: "no", n: "no" })[value.toLowerCase()],
+    read: yesOrNo,
+    mistake: 'must be "yes" or "no".',
+  },
+  SNAKEDEN_INSTALL_APPS: {
+    optional: true,
+    meaning:
+      "Whether SnakeDen may install and remove apps, for which it becomes an administrator in Komodo",
+    read: yesOrNo,
     mistake: 'must be "yes" or "no".',
   },
   SNAKEDEN_KOMODO_ADMIN: {
@@ -262,6 +268,26 @@ export async function askTakeOver(
   };
 }
 
+/** Only for a Komodo that setup didn't install, because its owner may not want to give so many rights. */
+export async function askInstallApps(
+  values: Values,
+  isForeign: boolean,
+  ask?: Ask,
+): Promise<Values> {
+  if (!isForeign || values.SNAKEDEN_INSTALL_APPS || !ask) return values;
+  const question =
+    "Setup didn't install the Komodo on this machine. Answer yes to let SnakeDen install and remove apps with it. SnakeDen then becomes an administrator there, so whoever gets into SnakeDen controls every machine that this Komodo manages";
+  return {
+    ...values,
+    SNAKEDEN_INSTALL_APPS: await askFor(
+      "SNAKEDEN_INSTALL_APPS",
+      ask,
+      "no",
+      question,
+    ),
+  };
+}
+
 export function toAnswers(values: Values): Answers {
   const need = (name: AnswerName) => {
     const value = values[name];
@@ -278,6 +304,9 @@ export function toAnswers(values: Values): Answers {
     listen: need("SNAKEDEN_LISTEN") === "tailscale" ? "tailscale" : "everyone",
     takeOver: values.SNAKEDEN_TAKE_OVER === "yes",
     password: maybe("SNAKEDEN_PASSWORD"),
+    installApps: values.SNAKEDEN_INSTALL_APPS
+      ? values.SNAKEDEN_INSTALL_APPS === "yes"
+      : undefined,
     komodoAdmin: maybe("SNAKEDEN_KOMODO_ADMIN"),
     komodoServer: maybe("SNAKEDEN_KOMODO_SERVER"),
     certificates: {
@@ -409,6 +438,10 @@ function explain(mistakes: string[], missing: AnswerName[]): string {
     );
   }
   return parts.join("\n\n");
+}
+
+function yesOrNo(value: string): string | undefined {
+  return { yes: "yes", y: "yes", no: "no", n: "no" }[value.toLowerCase()];
 }
 
 function matching(pattern: RegExp) {

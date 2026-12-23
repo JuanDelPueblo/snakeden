@@ -130,6 +130,7 @@ export class Records {
   /** The apps that an operation works on now. */
   private readonly working = new Set<string>();
   private published = "";
+  private canJot = true;
 
   constructor(
     private readonly database: Database,
@@ -141,13 +142,7 @@ export class Records {
   /** Follows the live state, because what other systems do can end the offer to go back. */
   follow(signal: AbortSignal): void {
     const stop = this.state.subscribe((json) => {
-      if (!json.includes('"apps":')) return;
-      try {
-        this.publish();
-      } catch (error) {
-        // On a full disk, for example. The next news tries again.
-        logError("Couldn't note what an app runs", error);
-      }
+      if (json.includes('"apps":')) this.publish();
     });
     signal.addEventListener("abort", stop);
   }
@@ -324,7 +319,7 @@ export class Records {
     const held = new Map<string, string>();
     const goingBack = new Set<string>();
     for (const app of this.state.read().apps) {
-      this.watch(app);
+      this.jot(() => this.watch(app));
       const note = this.offered(app);
       if (note?.images) undo.set(app.id, this.describeUndo(app, note));
       if (note?.undo) goingBack.add(app.id);
@@ -336,7 +331,7 @@ export class Records {
       const { appId, isOver, undo: started } = note;
       if (isOver || !started?.isDown) continue;
       if (!this.working.has(appId) && this.isGone(appId)) {
-        this.write({ ...note, isOver: true });
+        this.jot(() => this.write({ ...note, isOver: true }));
         continue;
       }
       goingBack.add(appId);
@@ -383,6 +378,20 @@ export class Records {
     if (json === this.published) return;
     this.published = json;
     this.state.setRecords(next);
+  }
+
+  /**
+   * For what the den notes by itself. On a full disk it can wait for the next news, and nothing that
+   * somebody has asked for may fail because of it.
+   */
+  private jot(note: () => void): void {
+    try {
+      note();
+      this.canJot = true;
+    } catch (error) {
+      if (this.canJot) logError("Couldn't note what an app runs", error);
+      this.canJot = false;
+    }
   }
 
   /** Without publishing it. */
@@ -518,10 +527,18 @@ export function neverRan(app: App, note: UndoNote): boolean {
   return areThere && compareImages(app, note) === "old";
 }
 
-/** Undefined when nobody can tell the version of every part. */
+/** Undefined when nobody can tell the version that every part runs, or ran before it was stopped. */
 export function runningImages({
   services,
+  state,
+  startInstalls,
 }: App): Record<string, string> | undefined {
+  // Without containers, these are the versions that Git has, which may never have run.
+  const isOnlyWanted =
+    startInstalls ||
+    state === "unknown" ||
+    (state === "starting" && services.every((one) => one.state === "stopped"));
+  if (isOnlyWanted) return undefined;
   const isKnown = services.every(
     ({ image }) => image && !image.startsWith("sha256:"),
   );

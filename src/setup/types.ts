@@ -18,6 +18,11 @@ export type Answers = {
   password?: string;
   /** An administrator of a Komodo that exists, if its own settings don't name one. */
   komodoAdmin?: string;
+  /**
+   * Whether the den becomes an administrator in Komodo, which it needs to install apps. When nobody has
+   * decided, only in a Komodo that setup installed.
+   */
+  installApps?: boolean;
   /** The name that a Komodo that exists has for this machine, if it has several servers. */
   komodoServer?: string;
   /** Never asked. Only for another certificate authority, and for tests. */

@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answersFit, renovateFiles } from "./install.ts";
-import { traefikFile } from "./layout.ts";
-import type { Answers, Setup } from "./types.ts";
+import { answersFit, installsKomodo, renovateFiles } from "./install.ts";
+import { komodoFile, ownProxy, traefikFile } from "./layout.ts";
+import type { Answers, Existing, Setup } from "./types.ts";
 
 let folder = "";
 const path = "cloud-server/traefik/compose.yaml";
@@ -74,4 +74,27 @@ test("Renovate's settings are found wherever they can be", () => {
     expect(renovateFiles.test(file)).toBe(true);
   }
   expect(renovateFiles.test("cloud-server/renovate/compose.yaml")).toBe(false);
+});
+
+test("a Komodo that moved into the config repo stays someone else's", async () => {
+  const machine = "Cloud server";
+  const komodo = (ours: boolean): Existing => ({
+    part: "komodo",
+    ours,
+    files: [],
+    services: [],
+  });
+  const isOwn = (found?: Existing) => installsKomodo(folder, machine, found);
+  expect(await isOwn()).toBe(true);
+  expect(await isOwn(komodo(true))).toBe(false);
+
+  const file = join(folder, "repo/cloud-server/komodo/compose.yaml");
+  await Bun.write(file, komodoFile(setupFor({}), ownProxy));
+  expect(await isOwn()).toBe(true);
+  expect(await isOwn(komodo(true))).toBe(true);
+  expect(await isOwn(komodo(false))).toBe(false);
+
+  await Bun.write(file, "services: { core: { env_file: compose.env } }");
+  expect(await isOwn()).toBe(false);
+  expect(await isOwn(komodo(true))).toBe(false);
 });

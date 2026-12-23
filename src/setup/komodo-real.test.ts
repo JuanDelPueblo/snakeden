@@ -7,6 +7,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "../drivers/komodo/api.ts";
+import { finish } from "../drivers/komodo/changes.ts";
+import { translateSync } from "../drivers/komodo/config.ts";
 import { host } from "./host.ts";
 import { komodoSteps, serverName } from "./komodo.ts";
 import {
@@ -45,8 +47,16 @@ let folder: string;
 let setup: Setup;
 let healthcheck = "test -s /config/machines.toml && test -r $$DEN_SECRETS";
 let extraMachines = "";
+/** What a config source in Komodo reads. */
+let resources = "";
+let installsApps = false;
 
-const steps = () => komodoSteps(setup, place, { file, patience: 30 });
+const steps = () =>
+  komodoSteps(setup, place, {
+    file,
+    patience: 30,
+    installsApps: async () => installsApps,
+  });
 const planned = async () =>
   (await plan(steps())).map(({ step, sentences }) => [step.id, ...sentences]);
 const run = () => apply(steps(), () => {});
@@ -91,6 +101,7 @@ async function pushDen() {
     join(work, "cloud-server/snakeden/machines.toml"),
     machinesFile(setup.answers, "Cloud server") + extraMachines,
   );
+  await Bun.write(join(work, "resources.toml"), resources);
   await $`git init -q -b main && git add . && git -c user.name=Test -c user.email=test@example.com commit -qm Change`
     .cwd(work)
     .quiet();
@@ -211,6 +222,19 @@ describe.skipIf(!process.env.SETUP_TEST)(`a real Komodo ${version}`, () => {
     await expect(
       den.write("UpdateStack", { id: stack!.id, config: { auto_pull: true } }),
     ).rejects.toBeDefined();
+    // Only an administrator can install and remove apps.
+    await expect(
+      den.write("CreateVariable", { name: "SETUPTEST", value: "x" }),
+    ).rejects.toBeDefined();
+    await expect(
+      den.write("CreateStack", {
+        name: "setuptest-app",
+        config: { server_id: server!.id },
+      }),
+    ).rejects.toBeDefined();
+    await expect(
+      den.write("DeleteStack", { id: stack!.id }),
+    ).rejects.toBeDefined();
   }, 30_000);
 
   test("Komodo doesn't store the secrets of the den", async () => {
@@ -240,6 +264,102 @@ describe.skipIf(!process.env.SETUP_TEST)(`a real Komodo ${version}`, () => {
     await run();
     expect(await planned()).toEqual([]);
   }, 60_000);
+
+  test("makes the user of an older den an administrator", async () => {
+    const id = await denId();
+    installsApps = true;
+    expect(await planned()).toEqual([
+      ["komodo-user", expect.stringContaining("an administrator")],
+    ]);
+    await run();
+    expect(await planned()).toEqual([]);
+    expect(await denId()).toBe(id);
+    const den = await client(secretFiles.den);
+    expect(await den.getUser()).toMatchObject({
+      username: "snakeden",
+      admin: true,
+      super_admin: false,
+    });
+    // Without the wish, the right stays.
+    installsApps = false;
+    expect(await planned()).toEqual([]);
+    installsApps = true;
+  }, 60_000);
+
+  test("an administrator's key brings no password into what the den shows", async () => {
+    const den = await client(secretFiles.den);
+    const [server] = await den.read("ListServers", {});
+    const secrets = ["stored-secret", "typed-secret", "hook-secret"];
+    const name = "setuptest-app";
+    await den.write("CreateVariable", {
+      name: "SETUPTEST",
+      value: "stored-secret",
+      is_secret: true,
+    });
+    const { _id } = await den.write("CreateStack", {
+      name,
+      config: {
+        server_id: server!.id,
+        file_contents: `services:\n  app:\n    image: ${image}\n    env_file: .env\n`,
+        environment: "TYPED='typed-secret [[SETUPTEST]]",
+        webhook_secret: "hook-secret",
+      },
+    });
+    // Compose repeats the value because its last quote is missing.
+    const problem = await finish(den, () =>
+      den.execute("DeployStack", { stack: name }),
+    ).catch(String);
+    expect(problem).toContain("[hidden]");
+
+    resources = `[[stack]]
+name = "${name}"
+[stack.config]
+server = "${server!.name}"
+file_contents = "services: {}"
+
+[[variable]]
+name = "SETUPTEST"
+value = ""
+is_secret = false
+`;
+    await pushDen();
+    const sync = await den.write("CreateResourceSync", {
+      name: "setuptest-sync",
+      config: {
+        linked_repo: "config",
+        resource_path: ["resources.toml"],
+        include_variables: true,
+      },
+    });
+    const refresh = () =>
+      den.write("RefreshResourceSyncPending", { sync: sync.name });
+    let pending = await refresh();
+    // For some seconds, Komodo gives its last answer from Git again.
+    for (let i = 0; i < 10 && !pending.info?.resource_updates?.length; i++) {
+      await Bun.sleep(3000);
+      pending = await refresh();
+    }
+    // Komodo itself hides nothing from an administrator.
+    expect(JSON.stringify(pending)).toContain("typed-secret");
+    const shown = translateSync(pending, {
+      machines: new Map(),
+      apps: new Map(),
+    });
+    expect(shown.changes.map(({ title }) => title)).toEqual([
+      expect.stringContaining("app"),
+      "Variable SETUPTEST",
+    ]);
+    for (const secret of secrets) {
+      expect(problem).not.toContain(secret);
+      expect(JSON.stringify(shown)).not.toContain(secret);
+    }
+
+    await den.write("DeleteResourceSync", { id: sync.name });
+    await den.write("DeleteStack", { id: _id!.$oid });
+    await den.write("DeleteVariable", { name: "SETUPTEST" });
+    // The next test makes a commit, and Komodo has only just looked at Git.
+    await Bun.sleep(5500);
+  }, 120_000);
 
   test("starts the den again after a change of only its machine list", async () => {
     extraMachines = "\n# Changed\n";

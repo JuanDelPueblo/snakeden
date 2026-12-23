@@ -56,6 +56,7 @@ import { readableName } from "./labels.ts";
 import {
   chooseSync,
   findDataFolder,
+  findFirstLayout,
   findLayout,
   type Layout,
   layoutAt,
@@ -82,6 +83,8 @@ type Site = {
   /** The apps on this machine and on others whose files are in the repository. */
   neighbours: RepoApp[];
   others: RepoApp[];
+  /** The other machines of the den that have such apps. */
+  otherMachines: { machine: MachineEntry; apps: RepoApp[] }[];
   syncs: SyncPlace[];
   removing: RemovingSync[];
 };
@@ -315,17 +318,29 @@ export function appInstalls(
   }
 
   async function look(machineId: string): Promise<Site> {
-    const [server, { stacks, apps, sources, removing }] = await Promise.all([
-      reach(machineId),
-      readRepo(),
-    ]);
+    const [server, { stacks, apps, sources, removing }, servers] =
+      await Promise.all([
+        reach(machineId),
+        readRepo(),
+        asked(client.read("ListServers", all)),
+      ]);
     const isHere = ({ server_id }: { server_id: string }) =>
       server_id === server.id;
+    const otherMachines = servers.flatMap(({ id, name }) => {
+      const machine = machines.find(
+        ({ komodoServer }) => komodoServer === name,
+      );
+      const own = apps.filter(({ server_id }) => server_id === id);
+      return machine && id !== server.id && own.length > 0
+        ? [{ machine, apps: own }]
+        : [];
+    });
     return {
       server,
       stacks,
       neighbours: apps.filter(isHere),
       others: apps.filter((app) => !isHere(app)),
+      otherMachines,
       syncs: sources,
       removing,
     };
@@ -343,28 +358,42 @@ export function appInstalls(
     sync: ReturnType<typeof chooseSync>;
   } {
     const { machine } = site.server;
-    const layout = findLayout(site.neighbours);
+    const isFirst = site.neighbours.length === 0;
+    const layout = isFirst
+      ? findFirstLayout(machine, site.otherMachines)
+      : findLayout(site.neighbours);
     if (!layout) {
-      const byMachine = Map.groupBy(site.others, ({ server_id }) => server_id);
-      const example = [...byMachine.values()]
-        .map(findLayout)
+      const example = site.otherMachines
+        .map(({ apps }) => findLayout(apps))
         .find((one) => one !== undefined);
       throw new Problem(
         `SnakeDen doesn't know where the files of ${machine.name} belong in ${repoName}, because no app there has a folder of its own in it. Add a first app by hand, ${
           example
             ? `like the ones in ${example.parent || repoName}`
-            : "for example as home/films/compose.yaml"
+            : `for example as ${machine.id}/films/compose.yaml`
         }, and the next ones go next to it.`,
         409,
       );
     }
-    const names = new Set(site.neighbours.map(({ name }) => name));
-    const sync = chooseSync(
-      site.syncs,
-      layout,
-      (text) => declaredApps(text).filter(({ name }) => names.has(name)).length,
+    const countIn = counterFor(site);
+    if (!isFirst)
+      return { layout, sync: chooseSync(site.syncs, layout, countIn) };
+    const foreign = site.otherMachines.flatMap(
+      ({ apps }) => findLayout(apps)?.parent || [],
     );
-    return { layout, sync };
+    const sync = chooseSync(site.syncs, layout, countIn, foreign);
+    // It may delete whatever it doesn't have itself, and then only it can have the new app.
+    return removalProblem(site.removing, sync, layout)
+      ? { layout, sync: chooseSync(site.syncs, layout, countIn) }
+      : { layout, sync };
+  }
+
+  /** Counts the apps next to a new one in a file. The first app of a machine goes to those of the others. */
+  function counterFor({ neighbours, others }: Site) {
+    const known = neighbours.length > 0 ? neighbours : others;
+    const names = new Set(known.map(({ name }) => name));
+    return (text: string) =>
+      declaredApps(text).filter(({ name }) => names.has(name)).length;
   }
 
   /**
@@ -411,19 +440,12 @@ export function appInstalls(
       text,
     }));
 
-  async function needAdmin() {
-    // Komodo's client would wait for this answer forever.
-    const user = await asked(
-      Promise.race([
-        client.getUser(),
-        Bun.sleep(30_000).then(() => {
-          throw new Problem("Komodo doesn't answer. Check that it's running.");
-        }),
-      ]),
-    );
+  /** Asked before each first change, because Komodo refuses others only at the last one. */
+  async function needAdmin(what: string) {
+    const user = await asked(client.getUser());
     if (user.admin) return;
     throw new Problem(
-      "SnakeDen can't store passwords in Komodo, because only an admin can do that. In Komodo, open Settings, then Users, and make the user of SnakeDen's key an admin.",
+      `SnakeDen can't ${what}, because only an admin of Komodo can do that. In Komodo, open Settings, then Users, and make the user of SnakeDen's key an admin.`,
       409,
     );
   }
@@ -486,7 +508,10 @@ export function appInstalls(
         409,
       );
     const existing = await findStack(name);
-    if (!existing) await makeSync(server.machineId);
+    if (!existing) {
+      await needAdmin("install apps");
+      await makeSync(server.machineId);
+    }
     const entry = existing
       ? await findDeclared(name, has).catch(() => undefined)
       : await waitFor(
@@ -667,7 +692,7 @@ export function appInstalls(
       const composeFile = (name: string) =>
         gitFile(repoName, "main", join(name, "compose.yaml"));
       try {
-        await needAdmin();
+        await needAdmin("install apps");
         const site = await look(machineId);
         const { layout, sync } = needPlace(site);
         refuseRemoval(site, sync, layout);
@@ -735,6 +760,7 @@ export function appInstalls(
     },
 
     async plan({ machineId, name, composeFile, secrets }, read) {
+      await needAdmin("install apps");
       const site = await look(machineId);
       const { layout: usual, sync } = needPlace(site);
       const layout = layoutAt(usual, composeFile);
@@ -770,9 +796,7 @@ export function appInstalls(
           read(gitFile(repoName, layout.branch, path)),
         ),
       );
-      const names = new Set(site.neighbours.map((one) => one.name));
-      const countIn = (content: string) =>
-        declaredApps(content).filter((one) => names.has(one.name)).length;
+      const countIn = counterFor(site);
       const [best] = shared
         .filter((one) => one !== undefined)
         .sort((a, b) => countIn(b.text) - countIn(a.text));
@@ -799,6 +823,7 @@ export function appInstalls(
     secretProblem,
 
     async addSecrets(values, mark) {
+      await needAdmin("install apps");
       const variables = await asked(client.read("ListVariables", {}));
       for (const [name, value] of Object.entries(values)) {
         if (variables.some((one) => one.name === name)) {
@@ -858,6 +883,7 @@ export function appInstalls(
     },
 
     async planRemoval(appId, read, composeFile) {
+      await needAdmin("remove apps");
       // The app that has this name now can be another one than the one with these files.
       const [, machineId = "", ownName = ""] =
         /^([^/]*)\/(.*)$/s.exec(appId) ?? [];
@@ -958,6 +984,7 @@ export function appInstalls(
 
     takeDown(appId) {
       return changing(async () => {
+        await needAdmin("remove apps or put their data back");
         const { machineId, name } = komodoNameOf(appId);
         const stack = await findStack(name);
         if (!stack) return;
@@ -1018,6 +1045,7 @@ export function appInstalls(
     },
 
     async usersOf(machineId, path, exceptAppId) {
+      await needAdmin("work with the files of apps");
       return looks.usersOf(await reach(machineId), path, exceptAppId);
     },
 
@@ -1057,6 +1085,7 @@ export function appInstalls(
     },
 
     async runFolderJob(machineId, id, job) {
+      await needAdmin("work with the files of apps");
       try {
         return await jobs.run(await reach(machineId), id, job);
       } catch (error) {

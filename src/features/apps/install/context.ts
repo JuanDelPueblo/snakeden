@@ -34,13 +34,24 @@ export function startFor(
   );
 }
 
-/** Refuses while another change of this app runs, before anything is written down for a new one. */
+/** These changes of a machine stop what runs on it, or take it away. */
+const stopsMachine = ["restart", "install-updates", "remove"];
+
+/**
+ * Refuses while another change of this app runs, or one of its machine that would cut this one off. Asked
+ * before anything is written down for a new change.
+ */
 export function refuseBusy({ den }: Context, id: string): void {
+  const [machineId] = id.split("/", 1);
   const other = den.state
     .read()
     .operations.find(
-      ({ status, target }) =>
-        status === "running" && target.kind === "app" && target.id === id,
+      ({ status, target, action }) =>
+        status === "running" &&
+        ((target.kind === "app" && target.id === id) ||
+          (target.kind === "machine" &&
+            target.id === machineId &&
+            stopsMachine.includes(action))),
     );
   if (other) {
     throw new Problem(

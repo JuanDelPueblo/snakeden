@@ -4,6 +4,7 @@ import { learnAddress, type Reachable } from "./address.ts";
 import { placesInConfig } from "./containers.ts";
 import {
   chooseSync,
+  findFirstLayout,
   findDataFolder,
   findLayout,
   type Layout,
@@ -456,4 +457,79 @@ volumes: { data: { name: project_data }, cache: null }
     managed: ["project_data", "cache"],
   });
   expect(placesInConfig("a: [")).toBe(undefined);
+});
+
+test("a machine without apps gets the folder that the others have for theirs", () => {
+  const garage = { id: "garage", komodoServer: "garage" };
+  const home = {
+    machine: { id: "home-server", komodoServer: "home" },
+    apps: [
+      app("films", "home-server/films/docker-compose.yaml"),
+      app("photos", "home-server/photos/docker-compose.yaml"),
+    ],
+  };
+  const cloud = {
+    machine: { id: "cloud", komodoServer: "vps" },
+    apps: [app("traefik", "cloud/traefik/compose.yaml")],
+  };
+  expect(findFirstLayout(garage, [home, cloud])).toEqual({
+    parent: "garage",
+    fileName: "docker-compose.yaml",
+    branch: "main",
+    source: { linked_repo: "apps" },
+  });
+  // They can be named after the servers in Komodo, and be in a folder of their own.
+  const of = (path: string, machine = home.machine) => ({
+    machine,
+    apps: [app("films", path)],
+  });
+  const attic = { id: "attic-server", komodoServer: "attic" };
+  expect(
+    findFirstLayout(attic, [of("machines/home/films/compose.yaml")]),
+  ).toMatchObject({ parent: "machines/attic" });
+
+  // Nobody can tell from these.
+  for (const others of [
+    [],
+    [of("apps/films/compose.yaml")],
+    [of("films/compose.yaml")],
+    [home, of("vps/films/compose.yaml", cloud.machine)],
+    [home, of("machines/cloud/films/compose.yaml", cloud.machine)],
+    // The folder belongs to an app.
+    [
+      {
+        ...home,
+        apps: [...home.apps, app("garage", "garage/compose.yaml")],
+      },
+    ],
+  ]) {
+    expect(findFirstLayout(garage, others)).toBeUndefined();
+  }
+});
+
+test("the first app of a machine isn't declared among those of another one", () => {
+  const sync = (id: string, resourcePath: string[]): SyncPlace => ({
+    id,
+    branch: "main",
+    resourcePath,
+    tags: [],
+    files: [{ path: "x.toml", text: "films" }],
+  });
+  const garage: Layout = {
+    parent: "garage",
+    fileName: "compose.yaml",
+    branch: "main",
+    source: { linked_repo: "apps" },
+  };
+  const choose = (syncs: SyncPlace[]) =>
+    chooseSync(syncs, garage, () => 1, ["home"]);
+  expect(choose([sync("house", ["home"])])).toMatchObject({
+    id: ownSync,
+    resourcePath: ["garage"],
+    missing: "all",
+  });
+  expect(choose([sync("house", ["home", "config"])]).id).toBe(ownSync);
+  expect(choose([sync("all", ["."])]).id).toBe("all");
+  expect(choose([sync("all", ["komodo"])]).id).toBe("all");
+  expect(choose([sync("all", ["komodo/apps.toml"])]).id).toBe("all");
 });

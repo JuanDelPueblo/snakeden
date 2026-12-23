@@ -74,6 +74,7 @@ In Cloudflare, open the DNS records of the domain and add an A record with the n
    6. The token of the config repo
    7. A password for SnakeDen, which can be empty
    8. Whether to move Traefik and Komodo into the config repo, only if [they are there already](#if-traefik-or-komodo-are-there-already)
+   9. Whether SnakeDen may install and remove apps, only if Komodo is there already. [What SnakeDen may do in Komodo](#what-snakeden-may-do-in-komodo) explains what that means.
 
 4. Read the plan. Setup has changed nothing until here, except for Docker if you agreed to it.
 5. Answer `y` to go on. The end looks like this:
@@ -119,19 +120,20 @@ sudo sh setup.sh --yes --answers answers
 sudo rm answers
 ```
 
-| Answer                      | Meaning                                                                                                                                               |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SNAKEDEN_MACHINE`          | The name of this machine. Its folder in the config repo has the same name in lower case, with dashes instead of spaces. Default: the host name.       |
-| `SNAKEDEN_DOMAIN`           | SnakeDen gets the name `den` below it, and Komodo the name `komodo`                                                                                   |
-| `SNAKEDEN_LISTEN`           | `tailscale` if only devices in your Tailscale network can open the apps, otherwise `everyone`. Default: `tailscale` if Tailscale runs on the machine. |
-| `SNAKEDEN_CLOUDFLARE_TOKEN` | The token from step 1. Not needed if Traefik is there already.                                                                                        |
-| `SNAKEDEN_REPO`             | The config repo as `owner/name`, or the full address of a repository that isn't on GitHub                                                             |
-| `SNAKEDEN_REPO_TOKEN`       | The token from step 2                                                                                                                                 |
-| `SNAKEDEN_PASSWORD`         | The password for SnakeDen, at least 12 characters. Setup makes one if it is missing.                                                                  |
-| `SNAKEDEN_INSTALL_DOCKER`   | `yes` to install Docker if it is missing. `--yes` does the same.                                                                                      |
-| `SNAKEDEN_TAKE_OVER`        | `yes` to move an existing Traefik and Komodo into the config repo. Default: `no`.                                                                     |
-| `SNAKEDEN_KOMODO_ADMIN`     | An administrator of an existing Komodo, if setup can't find one                                                                                       |
-| `SNAKEDEN_KOMODO_SERVER`    | The name of this machine in an existing Komodo, if setup can't tell which one it is                                                                   |
+| Answer                      | Meaning                                                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SNAKEDEN_MACHINE`          | The name of this machine. Its folder in the config repo has the same name in lower case, with dashes instead of spaces. Default: the host name.                                                                      |
+| `SNAKEDEN_DOMAIN`           | SnakeDen gets the name `den` below it, and Komodo the name `komodo`                                                                                                                                                  |
+| `SNAKEDEN_LISTEN`           | `tailscale` if only devices in your Tailscale network can open the apps, otherwise `everyone`. Default: `tailscale` if Tailscale runs on the machine.                                                                |
+| `SNAKEDEN_CLOUDFLARE_TOKEN` | The token from step 1. Not needed if Traefik is there already.                                                                                                                                                       |
+| `SNAKEDEN_REPO`             | The config repo as `owner/name`, or the full address of a repository that isn't on GitHub                                                                                                                            |
+| `SNAKEDEN_REPO_TOKEN`       | The token from step 2                                                                                                                                                                                                |
+| `SNAKEDEN_PASSWORD`         | The password for SnakeDen, at least 12 characters. Setup makes one if it is missing.                                                                                                                                 |
+| `SNAKEDEN_INSTALL_DOCKER`   | `yes` to install Docker if it is missing. `--yes` does the same.                                                                                                                                                     |
+| `SNAKEDEN_TAKE_OVER`        | `yes` to move an existing Traefik and Komodo into the config repo. Default: `no`.                                                                                                                                    |
+| `SNAKEDEN_INSTALL_APPS`     | `yes` to let SnakeDen [install and remove apps](#what-snakeden-may-do-in-komodo) as an administrator in Komodo, otherwise `no`. Default: `yes` for a Komodo that setup installs, `no` for one that is there already. |
+| `SNAKEDEN_KOMODO_ADMIN`     | An administrator of an existing Komodo, if setup can't find one                                                                                                                                                      |
+| `SNAKEDEN_KOMODO_SERVER`    | The name of this machine in an existing Komodo, if setup can't tell which one it is                                                                                                                                  |
 
 The same names work as environment variables. `sudo` removes them unless you use `sudo -E`.
 
@@ -156,6 +158,36 @@ Before you agree, read the two Compose files and make sure that no password or t
 If setup can't do that safely, it says what it found and changes nothing. To use Traefik and Komodo as they are, answer `no` or set `SNAKEDEN_TAKE_OVER=no`.
 
 Setup doesn't change where such a Traefik listens. If you want only your Tailscale devices to open SnakeDen, let Traefik listen only at the Tailscale address before you run setup. Otherwise setup stops and says so.
+
+## What SnakeDen may do in Komodo
+
+SnakeDen uses Komodo with a user of its own, named `snakeden`. To install and remove apps, this user has to be an administrator in Komodo, because only an administrator can store passwords there.
+
+**An administrator's key controls every machine.** Komodo can start anything with full rights on each machine that it manages. So whoever has the key of SnakeDen, or gets into SnakeDen, controls everything in Komodo and all of these machines. The key is in `/etc/snakeden/secrets/apps/snakeden.env`, which only root can open, and SnakeDen never sends it to a browser. Choose a strong password for SnakeDen.
+
+- **Setup installs Komodo:** setup makes the user an administrator. If you set up SnakeDen before it could install apps, the next run of setup does this, and its plan says so.
+- **Komodo is there already:** setup asks, and the default is `no`. Without a terminal, the user gets no more rights, unless the answers file has `SNAKEDEN_INSTALL_APPS=yes`.
+
+Without an administrator's rights, everything else works: SnakeDen shows, starts, stops and updates apps, changes their settings, and adds machines. These things don't work:
+
+- Installing and removing apps, also apps without a password
+- Taking back an update when the data of the app has to be put back too, or when its machine doesn't have the old version anymore
+
+To allow it later, write this line into a file named `answers`:
+
+```text
+SNAKEDEN_INSTALL_APPS=yes
+```
+
+Then run setup with it:
+
+```bash
+sudo sh setup.sh --answers answers
+```
+
+Only the first administrator of a Komodo can make others administrators. If setup uses another one, it stops and says so. Then log in to Komodo as the first administrator, open Settings, then Users, choose `snakeden` and press "Make Admin".
+
+To take the rights back, first run setup with `SNAKEDEN_INSTALL_APPS=no` in the file. Then press "Take Admin" on the same page in Komodo, and run setup once more with `sudo sh setup.sh`. It gives the user the smaller rights if they are missing.
 
 ## Add another machine
 
@@ -191,6 +223,7 @@ If an update is interrupted, run the same command again. It keeps a version that
 
 ## Troubleshooting
 
+- **"SnakeDen can't store passwords in Komodo, because only an admin can do that."**: SnakeDen isn't an administrator in Komodo. [What SnakeDen may do in Komodo](#what-snakeden-may-do-in-komodo) says what that means and how to change it.
 - **"Another program uses port 443, which Traefik needs."**: another web server runs on the machine. Find it with `sudo ss -ltnp 'sport = :443'`, stop it, and run setup again. If Docker isn't installed yet, the message names the program.
 - **"Cloudflare doesn't accept the token."**: create a new one as in [step 1](#1-create-a-cloudflare-token), and run setup again with it.
 - **"The Cloudflare token doesn't see the domain example.com."**: the token is for another domain, or the permission Zone, Zone, Read is missing.

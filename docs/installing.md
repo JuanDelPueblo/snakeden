@@ -20,6 +20,8 @@ The table `app_records` has one entry for each app that the den installed. It ho
 
 The entry is written before anything is made, so nothing that the den makes is ever without an entry. A second entry for the same app is refused.
 
+If the den loses its database, it goes on from the backup of the last day. An install that was unfinished then may be done by now, and "Try again" finds everything in its place. An app that was installed since then is one that the den didn't install, so its data is never deleted here. What the den knows of copies and blocked versions is also a day old. It looks for a copy before it uses one, and never deletes one that it doesn't remember.
+
 ## Installing
 
 1. The browser asks for the plan of an install. The den checks the answers and says what it would write: the files, the folder of the data, the names of the secrets and the address. The plan has an id made from all of it.
@@ -53,6 +55,14 @@ Komodo 2.3 writes the value of a new variable into its own history, which only a
 
 The den looks at how the other apps on the machine are laid out. If their Compose files are in folders of their own with one common parent, such as `home/jellyfin/compose.yaml`, the new app gets a folder next to them. The declaration goes where a resource sync of Komodo reads it. If something is missing, for example a sync that reads this repository, the den says what, and doesn't guess.
 
+A machine that joined has no app in the repository at first, so nothing there shows where its files go. The den then looks at the other machines. If each of them has a folder with its own name, such as `home/jellyfin/compose.yaml` for the machine `home`, the new machine gets one next to those. The name is the id of the machine, or its name in Komodo if the others use that. If the others don't agree, the den asks for a first app by hand. The declaration never goes into the folder of another machine, unless a resource sync there would otherwise delete the new app.
+
+### Machines that come and go
+
+[Machines that join by themselves](machines.md) can get apps once Komodo reaches them. Until then, the page for a new app says what is missing. A machine without Traefik gives its apps a number instead of a name, and data goes to `/srv/apps`.
+
+While an app is being installed, removed or taken back, the den refuses to restart its machine, to update its system or to remove it, and the other way around. Going back to the system before is allowed, because it only counts after a restart. A machine with an unfinished install or removal can be removed only while it's offline, or with "Remove it anyway". Kept data stays on it, and the question before the removal says so. The entry stays in the list, because a machine that joins again under the same name may still have the data. "Remove from list" ends it.
+
 ## Data
 
 Each app that the den installs has one folder, and everything that it writes is below it. On a machine with TrueNAS that folder is a dataset, so it has its own snapshots and its own size. Elsewhere it's a folder.
@@ -82,6 +92,8 @@ The data of an app that the den didn't install is never deleted, because it does
 When the data of an app is a dataset of its own, an update takes a snapshot of it. This happens after every check of the update has passed and right before the version goes into Git, because until then the update can still be refused. If the snapshot fails, the update stops and nothing has changed.
 
 The den also notes the images that Git had before. An update that continues after a failure keeps this note. It takes a new snapshot if all containers still run the old images, because people used the app since the first one, and keeps the first snapshot otherwise. Once an update has worked, the den deletes its own snapshots from the updates before it.
+
+An app without containers starts from what Git has, so "Start" can bring another version too. The den then does the same as for an update: it refuses a version from which somebody went back, and takes a snapshot first if the version is another one than the data was last used with.
 
 Without a dataset, or without the right to take snapshots, there is no snapshot. The update runs as before, and going back changes only the version. A TrueNAS that hasn't answered since the den started can't say whether that right is there. If the den has taken a snapshot on that machine before, it refuses the update until TrueNAS answers.
 
@@ -115,7 +127,7 @@ The den can't keep other tools from installing a blocked version. If someone mer
 
 ## Removing an app
 
-The browser first asks what a removal would take away. The answer has an id, and the den refuses the removal if that has changed. Before the first step, the den writes down the removal and the choice about the data, also for an app that it didn't install. A removal that stops in the middle is an `Install` with the state `removing`, and goes on with the same choice. If the data is still to be deleted, continuing asks again.
+The browser first asks what a removal would take away. The answer has an id, and the den refuses the removal if that has changed. If the den's user in Komodo isn't an admin, the first answer says so already, because Komodo would refuse only the last step. The same goes for an app whose machine doesn't answer. Before the first step, the den writes down the removal and the choice about the data, also for an app that it didn't install. A removal that stops in the middle is an `Install` with the state `removing`, and goes on with the same choice. If the data is still to be deleted, continuing asks again.
 
 1. The app is stopped and its containers are removed.
 2. One commit removes its files and its declaration from Git. A declaration in a file with other apps is cut out of the text, and the den checks that everything else in the file reads the same as before.
@@ -125,6 +137,28 @@ The browser first asks what a removal would take away. The answer has an id, and
 A removal that keeps the data is refused while an undo has swapped only half of the files, because the data would stay as a mix. A removal that deletes the data may go on.
 
 A removal never makes anything. If an install stopped before the den learned what TrueNAS had made, the removal only looks for it. Data that can't be deleted here, for example because something else uses it, can be forgotten instead. That ends the entry and touches neither the folder nor the secrets, and the den says where the folder is.
+
+## A later step: folders without jobs
+
+On a machine with SnakeDen's own program, the helper from [Machines that join by themselves](machines.md), the work with folders could be requests to that program instead of jobs that Komodo starts. None of this is built. It would take five new requests, each with an entry of its own in the closed list:
+
+| Request     | What it would do                                                                                                                   |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `make`      | Makes the folder of an app with its mark, the folders in it and their owner. It continues with a folder that has the mark already. |
+| `measure`   | Tells how much a folder takes and how much space is free.                                                                          |
+| `copy-back` | Replaces the files in a folder with those of a copy. It goes on after it was cut off, and never copies twice for the same request. |
+| `stop-copy` | Gives up a copy that isn't complete yet, and says whether the folder still has the files from before.                              |
+| `delete`    | Deletes a folder that has the mark of the app.                                                                                     |
+
+They would name the app and its mark. The program would find the folder in a list that it keeps itself, because the protocol allows no request with a path. `make` is the exception: it needs a place for new data, so the machine itself would have to say which places are allowed.
+
+This would improve three things:
+
+- **One look and one lock.** Today, the den asks which containers use a folder, and then starts the job. Something could start in between, and the job can only check once more. The program could ask Docker and begin the work while it holds a lock, and stop if a container opens the folder at the same moment.
+- **No downloads.** A job needs an image with the tools for its work. A machine without a connection to the internet can't get it, and the first job on a new machine waits for it. The program is there already.
+- **Copies before updates on plain disks.** Today, only a machine with TrueNAS has a copy to go back to. The program could stop the app and copy its folder before an update, or have the file system share the blocks if it can, as Btrfs and XFS do. Going back would then bring the data back on these machines too.
+
+Machines without the program would keep the jobs, so both ways would have to follow the same rules about marks, links and other file systems.
 
 ## Requests
 

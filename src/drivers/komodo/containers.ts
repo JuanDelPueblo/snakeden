@@ -1,7 +1,13 @@
 import { normalize } from "node:path/posix";
 import type { Types } from "komodo_client";
 import { Problem } from "../../core/drivers.ts";
-import { type Client, isMissing, requestProblem } from "./api.ts";
+import { dockerSilent } from "./alerts.ts";
+import {
+  type Client,
+  isMissing,
+  QuotedProblem,
+  requestProblem,
+} from "./api.ts";
 import type { KnownApp } from "./apps.ts";
 import { helperPrefix, isInside, type JobServer } from "./jobs.ts";
 import { inTurns } from "./read.ts";
@@ -74,7 +80,11 @@ export function containerLooks(
     await reach(server.machineId);
     if (list.length === 0) {
       await inspect("snakeden").catch((error: unknown) => {
-        if (!isMissing(error)) throw requestProblem(error);
+        if (isMissing(error)) return;
+        const problem = requestProblem(error);
+        throw problem instanceof QuotedProblem
+          ? new Problem(dockerSilent("").text, 409, { cause: error })
+          : problem;
       });
     }
     return found;

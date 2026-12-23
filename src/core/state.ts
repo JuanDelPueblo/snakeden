@@ -500,6 +500,9 @@ export class LiveState {
   refuseHeld(appId?: string): void {
     for (const [id, reason] of this.records.held) {
       if (appId !== undefined && id !== appId) continue;
+      // Nothing can start there, or finish what was begun.
+      const [machineId] = id.split("/", 1);
+      if (!this.machines.some((one) => one.id === machineId)) continue;
       // Nothing can bring back an app that is on its way back and was deleted somewhere else meanwhile.
       if (this.isGoingBack(id) && !this.find("apps", id)) continue;
       throw new Problem(reason, 409);

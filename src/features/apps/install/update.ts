@@ -26,11 +26,15 @@ export type Tracked = {
   worked: () => Promise<void>;
 };
 
-/** Undefined when nothing has to be remembered. An update without `version` installs what Git has. */
+/**
+ * Undefined when nothing has to be remembered. An update without `version` installs what Git has, and so
+ * does a start of an app without containers, which only counts when that is something else than before.
+ */
 export function trackUpdate(
   context: Context,
   app: App,
   version?: ProposedUpdate,
+  isStart = false,
 ): Tracked | undefined {
   const { records, den } = context;
   const { state } = den;
@@ -46,27 +50,49 @@ export function trackUpdate(
     return note;
   };
 
+  /** The app has it already, so a full disk can't make this a failed update anymore. */
+  const changeLate = (more: Partial<UndoNote>) => {
+    try {
+      return change(more);
+    } catch (error) {
+      logError(`Couldn't note the update of ${app.name}`, error);
+      return undefined;
+    }
+  };
+
   return {
     async before(progress) {
+      // Nothing runs that could tell what has written the data.
+      const last = isStart ? records.get(app.id)?.images : undefined;
+      const hasNews = app.settingsInGit?.otherChanges !== undefined;
+      if (isStart && !last && !hasNews) return;
+      let found = isStart
+        ? // Komodo can start it from its own copy while Git is away.
+          await findImages(state, app, version, last ?? {}).catch(
+            (): Found => ({ inGit: {} }),
+          )
+        : undefined;
+      if (found && !found.images && !hasNews) return;
       const place = storage
         ? await findData(installs, storage, app.id)
         : undefined;
       if (storage && !place?.data) refuseWithoutStorage(context, app, storage);
       // Nothing can be kept, so this update is none of the den's business. Git may even be away.
       if (!version && !place?.data) return;
-      const found = await findImages(state, app, version);
+      found ??= await findImages(state, app, version);
       const now = findNow(state, app);
-      const [last] = records.notes(app.id);
+      const [newest] = records.notes(app.id);
       // An update of the den itself ends before anyone can say that it worked.
       const hasWorked =
-        last?.isInGit &&
-        !last.worked &&
+        !isStart &&
+        newest?.isInGit &&
+        !newest.worked &&
         now.state === "running" &&
         now.services.every(({ name, image }) => {
-          const step = last.images?.[name];
+          const step = newest.images?.[name];
           return !step || sameImage(image, step.to);
         });
-      if (hasWorked) await cleanUp(context, app, last);
+      if (hasWorked) await cleanUp(context, app, newest);
       const same = records
         .notes(app.id)
         .find(
@@ -116,12 +142,12 @@ export function trackUpdate(
       });
     },
 
-    accepted: () => void change({ isInGit: true }),
+    accepted: () => void changeLate({ isInGit: true }),
 
-    arrived: () => void change({ isInGit: true, hasRun: true }),
+    arrived: () => void changeLate({ isInGit: true, hasRun: true }),
 
     async worked() {
-      const note = change({ isInGit: true, worked: true });
+      const note = changeLate({ isInGit: true, worked: true });
       if (note) await cleanUp(context, app, note);
     },
   };
@@ -177,14 +203,14 @@ async function findImages(
   state: LiveState,
   app: App,
   version: ProposedUpdate | undefined,
+  running: Record<string, string> = Object.fromEntries(
+    findNow(state, app).services.map(({ name, image }) => [name, image]),
+  ),
 ): Promise<Found> {
   const git = state.findFiles(app);
   if (!git) return { inGit: {} };
   const files = await git.driver.readFiles(git.files.map(({ file }) => file));
   const inGit = imagesIn(files.map(({ text }) => text));
-  const running = Object.fromEntries(
-    findNow(state, app).services.map(({ name, image }) => [name, image]),
-  );
   const steps: ImageSteps = {};
   for (const [service, to] of Object.entries(version?.images ?? inGit)) {
     // Git may have the new one already, and then only the app itself tells what was there before.

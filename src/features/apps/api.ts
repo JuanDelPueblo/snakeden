@@ -96,14 +96,17 @@ export function appsApi(den: Den, installs?: Context): Api {
         if (otherChanges && otherChanges.id !== body.otherChanges) {
           throw moreChanges(app.name);
         }
-        if (action === "update") {
+        // This start makes the app from what Git has, just like an update.
+        const installsGit =
+          action === "update" || (action === "start" && app.startInstalls);
+        if (installsGit) {
           await refuseBlockedInGit(state, app, version?.update.images);
           // Going back or a removal can have begun while Git was asked.
           state.refuseHeld(app.id);
         }
         const tracked =
-          action === "update" && installs
-            ? trackUpdate(installs, app, version?.update)
+          installsGit && installs
+            ? trackUpdate(installs, app, version?.update, action === "start")
             : undefined;
         const { verb, timeoutMs } = actions[action];
         const operation = operations.start(

@@ -58,6 +58,8 @@ const komodo = process.env.KOMODO_VERSION || versions.komodo;
 const oldKomodo = "2.3.4";
 const password = "only-for-this-test";
 const vmScript = join(import.meta.dir, "vm/vm.sh");
+/** In the plan when the den's user becomes an administrator. */
+const makesAdmin = "in Komodo an administrator";
 const secondVm = "setup-test-attic";
 
 const started = Date.now();
@@ -178,6 +180,7 @@ async function testClean(on: Machine, world: World, setup: RunSetup) {
     "it prints the address",
     first.out.includes("https://den.example.org"),
   );
+  expect("SnakeDen may install apps", first.out.includes(makesAdmin));
   for (const secret of [
     password,
     ...Object.entries(world.answers)
@@ -358,6 +361,10 @@ async function testExisting(on: Machine, world: World, setup: RunSetup) {
   expect("setup works", used.code === 0);
   if (used.code !== 0) return;
   expect("it leaves their containers alone", (await theirs()) === before);
+  expect(
+    "SnakeDen gets no administrator's rights in their Komodo",
+    !used.out.includes(makesAdmin),
+  );
   await openDen(on, world);
   await nothingToDo("with what was there");
 

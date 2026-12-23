@@ -42,6 +42,30 @@ import { updatePart } from "./update.ts";
 
 type Found = { traefik?: Existing; komodo?: Existing };
 
+const komodoFileOf = (machine: string) =>
+  `${machineFolder(machine)}/komodo/compose.yaml`;
+
+/** The Compose file of Komodo that setup knows. */
+const readKomodoFile = async (folder: string, path: string) =>
+  (await readRepoFile({ folder }, path)) ??
+  (await Bun.file(appliedFile(folder, "komodo"))
+    .text()
+    .catch(() => undefined));
+
+/**
+ * Whether the Komodo that is there comes from setup, or a new one will. One that moved into the config
+ * repo stays someone else's.
+ */
+export async function installsKomodo(
+  folder: string,
+  machine: string,
+  komodo?: Existing,
+): Promise<boolean> {
+  if (komodo && !komodo.ours) return false;
+  const file = await readKomodoFile(folder, komodoFileOf(machine));
+  return file === undefined ? !komodo : file.includes(secretFiles.komodo);
+}
+
 /** Everything between a clean machine and a den that opens. */
 export function newSteps(setup: Setup, found: Found): Step[] {
   const { answers, host } = setup;
@@ -59,7 +83,7 @@ export function newSteps(setup: Setup, found: Found): Step[] {
         { ...ownKomodo("komodo-core-1"), network: (await proxy()).network };
   const files: Record<Part, string> = {
     traefik: `${machine}/traefik/compose.yaml`,
-    komodo: `${machine}/komodo/compose.yaml`,
+    komodo: komodoFileOf(answers.machine),
   };
   const den = `${machine}/snakeden/compose.yaml`;
   const machines = `${machine}/snakeden/machines.toml`;
@@ -101,6 +125,9 @@ export function newSteps(setup: Setup, found: Found): Step[] {
     file: den,
     // Only while planning is there no copy yet that could tell.
     branch: () => repoBranch(setup).catch(() => "main"),
+    installsApps: async () =>
+      answers.installApps ??
+      installsKomodo(setup.folder, answers.machine, found.komodo),
   });
   return [
     madeSecrets(setup, own("komodo") ? files.komodo : undefined),
@@ -179,11 +206,7 @@ function madeSecrets(setup: Setup, komodoPath?: string): Step {
   /** A Komodo that was taken over has its secrets elsewhere. */
   async function needsKomodo() {
     if (!komodoPath) return false;
-    const file =
-      (await readRepoFile(setup, komodoPath)) ??
-      (await Bun.file(appliedFile(folder, "komodo"))
-        .text()
-        .catch(() => undefined));
+    const file = await readKomodoFile(folder, komodoPath);
     return file === undefined || file.includes(secretFiles.komodo);
   }
   async function missing() {

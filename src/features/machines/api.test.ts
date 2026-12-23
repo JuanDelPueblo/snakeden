@@ -324,3 +324,56 @@ test("an invitation needs a name that people and addresses can use", async () =>
   await withoutApps.post("invite", { id: "garage" });
   expect(withoutApps.asked).toEqual([["invite", { id: "garage" }]]);
 });
+
+test("a machine isn't taken away from an app that is being changed", async () => {
+  const running = {
+    title: "Install Photos",
+    action: "install",
+    target: { kind: "app" as const, id: "garage/photos", name: "Photos" },
+    timeoutMs: 1e6,
+  };
+  const { refused, operations, asked } = setUp({ joined: true });
+  operations.start(running, () => new Promise(() => {}));
+  const busy = `409 "Install Photos" is still running. Try again when it's done.`;
+  expect(await refused("remove", {})).toBe(busy);
+  expect(await refused("restart", { seen: "boot", apps: [] })).toBe(busy);
+  // It can bring a new Docker, which stops everything for a moment.
+  expect(await refused("updates/install", { seen: "list" })).toBe(busy);
+  expect(asked).toEqual([]);
+  // This one only counts after a restart.
+  expect(await refused("go-back", { seen: "old" })).toBe("accepted");
+});
+
+test("a machine stays while something on it isn't finished", async () => {
+  const left = (state: "unfinished" | "removing" | "kept", online = true) => {
+    const den = setUp({ joined: true, online });
+    den.state.setRecords({
+      installs: [
+        {
+          id: "garage/photos",
+          machineId: "garage",
+          name: "Photos",
+          state,
+          has: [],
+          since: "",
+        },
+      ],
+      undo: new Map(),
+      blocked: new Map(),
+      dataBytes: new Map(),
+      held: new Map(),
+      goingBack: new Set(),
+      firstSteps: new Map(),
+    });
+    return den.refused("remove", {});
+  };
+  expect(await left("unfinished")).toBe(
+    "409 The install of Photos on Garage isn't finished. Finish it first, or remove the app.",
+  );
+  expect(await left("removing")).toBe(
+    "409 The removal of Photos on Garage isn't finished. Finish it first.",
+  );
+  // The question before says that this stays.
+  expect(await left("kept")).toBe("accepted");
+  expect(await left("unfinished", false)).toBe("accepted");
+});

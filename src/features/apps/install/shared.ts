@@ -1,4 +1,19 @@
+import type { Machine } from "../../../core/types.ts";
+
 /** What the browser and the den say to each other about installing and removing. */
+
+/** Why a machine that was added here can't get apps yet. Others are ready, or never will be. */
+export function whyNotReady({
+  name,
+  joined,
+  capabilities,
+  canGetApps,
+}: Machine): string | undefined {
+  if (!joined || capabilities.includes("apps")) return undefined;
+  return canGetApps
+    ? `${name} can't run apps yet. Open its page and choose "Set up apps".`
+    : `${name} isn't ready for apps yet. Try again in a few minutes.`;
+}
 
 export type CatalogEntry = {
   /** The name of its folder in `templates`. */

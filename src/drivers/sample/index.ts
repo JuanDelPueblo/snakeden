@@ -109,10 +109,7 @@ function appsDriver(
     report({
       machines: homelab.machines
         .filter((machine) => machine.online !== null)
-        .map(({ capabilities: _, ...machine }) => ({
-          ...machine,
-          capabilities: ["apps"],
-        })),
+        .map((machine) => ({ ...machine })),
     });
 
   function findApp(id: string) {

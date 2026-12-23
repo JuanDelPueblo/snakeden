@@ -21,12 +21,13 @@ import {
   warningsFor,
 } from "./own-compose.ts";
 import { type Made, pathOf, type Records } from "./records.ts";
-import type {
-  AnswerMistake,
-  CatalogEntry,
-  InstallForm,
-  InstallPlan,
-  InstallRequest,
+import {
+  type AnswerMistake,
+  type CatalogEntry,
+  type InstallForm,
+  type InstallPlan,
+  type InstallRequest,
+  whyNotReady,
 } from "./shared.ts";
 import {
   checkAnswers,
@@ -77,7 +78,8 @@ export function needInstaller({ state }: Den, machineId: string) {
   const found = state.findInstaller(machineId);
   if (!found) {
     throw new Problem(
-      `Apps can't be installed on ${machine.name}, because its apps don't come from files in Git.`,
+      whyNotReady(machine) ??
+        `Apps can't be installed on ${machine.name}, because its apps don't come from files in Git.`,
       409,
     );
   }

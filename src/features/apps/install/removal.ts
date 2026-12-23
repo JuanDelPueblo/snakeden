@@ -2,6 +2,7 @@ import {
   type AppData,
   type AppInstalls,
   type GitChange,
+  PartlyDone,
   Problem,
   type Progress,
   type UpdatesDriver,
@@ -52,6 +53,13 @@ async function findFacts(context: Context, id: string): Promise<Facts> {
     title: app!.name,
     icon: app!.icon,
   };
+  if (app?.state === "unknown") {
+    const machine = findMachine(context, machineId);
+    throw new Problem(
+      `${title} can't be removed now, because ${machine?.name ?? "its machine"} doesn't answer. Try again when it does.`,
+      409,
+    );
+  }
   const isLeft = record !== undefined && records.isLeft(record);
   const isForeign = isOther(context, record);
   if (app && !isForeign && (!record || record.has.includes("app"))) {
@@ -105,11 +113,24 @@ function isOther(context: Context, record: AppRecord | undefined): boolean {
   return app !== undefined && context.records.isForeign(record!, app);
 }
 
+const findMachine = ({ den }: Context, machineId: string) =>
+  den.state.read().machines.find(({ id }) => id === machineId);
+
 /** What a removal would take away. */
 export async function describeRemoval(
   context: Context,
   id: string,
 ): Promise<Removal> {
+  const lost = context.records.get(id);
+  if (lost && !findMachine(context, lost.machineId)) {
+    return {
+      id: "",
+      files: [],
+      secrets: 0,
+      data: { keptBecause: "Its machine isn't in SnakeDen anymore." },
+      forget: whatIsLost(lost),
+    };
+  }
   const { key, changes, data, secrets, record } = await findFacts(context, id);
   if (record?.made && data?.bytes !== undefined) {
     // Nothing else measures a plain folder.
@@ -150,13 +171,27 @@ function canForget(
 }
 
 function whatStays(
-  { den }: Context,
+  context: Context,
   { machineId, made }: AppRecord,
   secrets: number,
 ): string {
-  const machine = den.state.read().machines.find(({ id }) => id === machineId);
+  const machine = findMachine(context, machineId);
   const passwords = secrets > 0 ? " Its passwords stay too." : "";
   return `The folder ${made!.data!.path} stays on ${machine?.name ?? "its machine"}.${passwords}`;
+}
+
+/** The same when its machine was removed from the den, so that nothing there can be looked at. */
+function whatIsLost({ made, has }: AppRecord): string {
+  const isThere = has.includes("app") || has.includes("files");
+  return [
+    has.includes("data") && made?.data
+      ? `The folder ${made.data.path} stays on that machine.`
+      : "What is on that machine stays there.",
+    isThere && "Files in Git stay too.",
+    has.includes("secrets") && "Its passwords stay in Komodo.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Ends an entry without touching anything. Resolves to a sentence about what stays behind. */
@@ -166,7 +201,11 @@ export async function forgetLeft(
 ): Promise<string> {
   const { records } = context;
   refuseBusy(context, id);
-  needRecord(context, id);
+  const lost = needRecord(context, id);
+  if (!findMachine(context, lost.machineId)) {
+    endEntry(records, id);
+    return whatIsLost(lost);
+  }
   const { data, secrets, record } = await findFacts(context, id);
   refuseBusy(context, id);
   if (!record || !canForget(context, record, data)) {
@@ -181,12 +220,16 @@ export async function forgetLeft(
       409,
     );
   }
+  endEntry(records, id);
+  return whatStays(context, record, secrets);
+}
+
+function endEntry(records: Context["records"], id: string): void {
   records.together(() => {
     records.allow(id);
     for (const note of records.notes(id)) records.removeNote(note.id);
     records.remove(id);
   });
-  return whatStays(context, record, secrets);
 }
 
 const staysFor = (record: AppRecord | undefined) =>
@@ -488,7 +531,13 @@ async function remove(
   progress: Progress,
 ): Promise<void> {
   const { records, den } = context;
-  const { title, machineId, made, removal } = needRemoval(context, id);
+  const {
+    title,
+    machineId,
+    made,
+    removal,
+    has: before,
+  } = needRemoval(context, id);
   const { installs, git } = needInstaller(den, machineId);
   const has = (one: AppRecord["has"][number]) =>
     needRemoval(context, id).has.includes(one);
@@ -546,6 +595,12 @@ async function remove(
         ...record,
         removal: { ...record.removal, hasFailed: true },
       });
+      if (error instanceof Problem && before.includes("app")) {
+        throw new PartlyDone(
+          `${title} was removed, but its data wasn't deleted`,
+          error.message,
+        );
+      }
       throw error;
     }
     isGone("data");
@@ -559,9 +614,7 @@ async function remove(
 
   const { leftover } = needRemoval(context, id).removal;
   if (leftover) {
-    const machine = den.state
-      .read()
-      .machines.find((one) => one.id === machineId);
+    const machine = findMachine(context, machineId);
     // Nothing is left to do here, so this is only the last thing that the list of steps says.
     progress.step(
       `Delete ${leftover} on ${machine?.name ?? machineId} by hand. It has the app's old passwords.`,

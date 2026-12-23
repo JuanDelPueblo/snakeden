@@ -159,7 +159,7 @@ The helper chooses by asking the machine and not by a setting.
 
 ## Removing a machine
 
-The den refuses to remove a machine while apps run on it. Otherwise it asks the helper to leave and waits until it has confirmed that, takes the server out of Komodo, and forgets the key. Docker and the data of apps stay on the machine. An offline machine can be removed too. Its helper is refused from then on, and `sudo snakeden-helper leave` cleans it up. A server in Komodo that the den didn't make stays there, and the den says so.
+The den refuses to remove a machine while apps run on it, or while an install or a removal there isn't finished. Otherwise it asks the helper to leave and waits until it has confirmed that, takes the server out of Komodo, and forgets the key. Docker and the data of apps stay on the machine. An offline machine can be removed too. Its helper is refused from then on, and `sudo snakeden-helper leave` cleans it up. A server in Komodo that the den didn't make stays there, and the den says so.
 
 A machine in wrong hands could keep an app running or make up a change that never ends, so that it can't be removed this way. `POST /api/machines/expel` therefore checks nothing and waits for nothing: it first forgets the key and closes the connection, ends every change on the machine, and only then takes it out of Komodo and the list. If Komodo fails, the machine stays in the list without a key, and it can be tried again.
 
