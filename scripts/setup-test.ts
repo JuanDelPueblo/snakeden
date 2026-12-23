@@ -207,22 +207,14 @@ async function startEverything() {
       .quiet();
   }
   const pebble =
-    "ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef";
-  // The registry refuses some downloads for no reason, and gives them a moment later.
-  await waitFor(
-    "the image of Pebble",
-    async () => {
-      const { exitCode } = await $`docker pull --quiet ${pebble}`
-        .quiet()
-        .nothrow();
-      if (exitCode !== 0) await Bun.sleep(3000);
-      return exitCode === 0;
-    },
-    5,
-  );
-  const id = (await $`docker create ${pebble}`.text()).trim();
-  await $`docker cp ${id}:/app ${place("pebble")}`.quiet();
-  await $`docker rm ${id}`.quiet();
+    "https://github.com/letsencrypt/pebble/releases/download/v2.10.3/pebble-linux-amd64.tar.gz";
+  const checksum =
+    "7e33cf3e426b67e9e647c44e8cc91683caa8ab331f7a99e5e27fcee291c4c7e2";
+  await $`curl -fsSL --retry 5 -o ${place("pebble.tar.gz")} ${pebble}`;
+  const packed = await Bun.file(place("pebble.tar.gz")).bytes();
+  const found = new Bun.CryptoHasher("sha256").update(packed).digest("hex");
+  if (found !== checksum) throw new Error("Pebble has another checksum.");
+  await $`tar -xzf ${place("pebble.tar.gz")} -C ${folder} --strip-components 3 pebble-linux-amd64/linux/amd64/pebble`;
 
   say("Starting the pretend internet");
   serveWayOut();
