@@ -55,7 +55,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
   let foreign: Record<string, string> = {};
 
   beforeAll(async () => {
-    const part = partition(await usb.plugIn());
+    const part = partition(await usb.plugIn({ isBlank: true }));
     sh(["mkfs.exfat", "-L", "My Films", part]);
     uuid = sh(["blkid", "-p", "-o", "value", "-s", "UUID", part]).trim();
     await lookInto(part, fillWithFilms, "rw");

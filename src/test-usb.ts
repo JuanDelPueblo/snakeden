@@ -23,15 +23,16 @@ export class UsbDisk {
     this.id = id;
   }
 
-  /** Answers with its device, such as "/dev/sda". */
-  async plugIn(): Promise<string> {
+  /** Answers with its device, such as "/dev/sda". Unless it's blank, its first partition is there then. */
+  async plugIn({ isBlank = false } = {}): Promise<string> {
     const before = blockDevices();
     await this.tell(
       `device_add usb-storage,id=usb-${this.id},drive=${this.id},serial=${this.id},removable=on,bus=usb.0`,
     );
     for (let tries = 0; tries < 300; tries++) {
       const name = blockDevices().find((one) => !before.includes(one));
-      if (name) {
+      // Linux finds the partitions a moment later.
+      if (name && (isBlank || existsSync(`/dev/${name}1`))) {
         sh(["udevadm", "settle"]);
         return `/dev/${name}`;
       }

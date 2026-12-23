@@ -37,18 +37,22 @@ describe.skipIf(!monitor || !pulls)("a disk on USB", () => {
       const folder = mkdtempSync(join(tmpdir(), "pulls-"));
       const data = join(folder, "data");
       mkdirSync(data);
-      const part = partition(await usb.plugIn());
+      const part = partition(await usb.plugIn({ isBlank: true }));
       sh(["mkfs.exfat", "-q", part]);
       const uuid = sh(["blkid", "-p", "-o", "value", "-s", "UUID", part]);
       const link = linkOf(uuid.trim());
+      /** Linux makes the link anew whenever somebody has written to the disk by itself. */
+      const isLinked = async () => {
+        sh(["udevadm", "settle"]);
+        while (!existsSync(link)) await Bun.sleep(20);
+      };
       const pullOut = async () => {
         await usb.pullOut();
         while (existsSync(link)) await Bun.sleep(20);
       };
       const plugIn = async () => {
         await usb.plugIn();
-        while (!existsSync(link)) await Bun.sleep(20);
-        sh(["udevadm", "settle"]);
+        await isLinked();
       };
       const disks = new Disks({
         ...{ run, places: join(folder, "places") },
@@ -67,6 +71,9 @@ describe.skipIf(!monitor || !pulls)("a disk on USB", () => {
           ...(signal && { signal }),
         });
 
+      await pullOut();
+      await plugIn();
+
       let errors = 0;
       let wholeMs = 0;
       // The first one runs to its end, to see how long that takes.
@@ -77,6 +84,7 @@ describe.skipIf(!monitor || !pulls)("a disk on USB", () => {
           errors++;
           // A person does this on another computer.
           Bun.spawnSync(["fsck.exfat", "-p", link]);
+          await isLinked();
           disk = await open();
         }
         const { folder: place, close } = disk;
