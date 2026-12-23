@@ -135,7 +135,7 @@ test("an app isn't mixed up with an entry of the same name", () => {
   ]);
   expect(poolContents(root)).toEqual([
     { label: "Media", bytes: 5 * mb, folder: "tank/media" },
-    { label: "Media", bytes: 2 * mb },
+    { label: "Media", bytes: 2 * mb, app: "Media" },
   ]);
 });
 

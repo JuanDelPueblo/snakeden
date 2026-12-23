@@ -149,6 +149,23 @@ test("a failed disk is named, with what to do", () => {
   ]);
 });
 
+test("a disk with many errors hasn't failed as long as ZFS uses it", () => {
+  const data = [group("MIRROR", [leaf("sda"), leaf("sdb", "DEGRADED")])];
+  const result = describe(
+    pool("fast", data, { status: "DEGRADED", healthy: false }),
+  );
+  expect(result).toMatchObject({
+    condition: "degraded",
+    problem: "Disk sdb in pool fast had read or write errors",
+    // Nobody should count on it, though.
+    toleratesFailures: 0,
+  });
+  expect(result.disks.map(({ condition }) => condition)).toEqual([
+    "healthy",
+    "unknown",
+  ]);
+});
+
 test("a missing disk doesn't take the name of the disk that now has its letter", () => {
   const missing = { ...leaf("sda", "UNAVAIL"), guid: "guid-old" };
   const reply = pool("fast", [group("MIRROR", [leaf("sda"), missing])], {

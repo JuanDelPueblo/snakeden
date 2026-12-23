@@ -683,6 +683,8 @@ export type Connection = {
   answeredAt?: string;
   /** A sentence for people, set when the state is "failed". */
   problem?: string;
+  /** Next to `problem` when it only doesn't answer: what to do if that lasts. */
+  advice?: string;
   /** When its tokens end, for those that do. */
   tokens?: TokenEnd[];
 };

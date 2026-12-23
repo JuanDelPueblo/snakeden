@@ -236,12 +236,38 @@ test("several computers can have the same folder over NFS", () => {
     ),
   );
   expect(read).toBe(several.trimEnd() + "\nwritable = false\n");
+  // Somebody has written a line for each, and why.
+  const rows = one.replace(
+    '"192.0.2.20"',
+    '[\n  "192.0.2.20", # The desktop\n  "192.0.2.21", # The laptop\n]',
+  );
+  const both = { ...nfs, clients: ["192.0.2.20", "192.0.2.21"] };
+  const more = ["192.0.2.30", "192.0.2.21"];
+  expect(textOf(saveShare(rows, { ...nfs, clients: more }, both))).toBe(
+    rows.replace(
+      '  "192.0.2.20", # The desktop\n  "192.0.2.21", # The laptop\n',
+      '  "192.0.2.21", # The laptop\n  "192.0.2.30",\n',
+    ),
+  );
   const listed = one.replace('"192.0.2.20"', '["192.0.2.20"]');
   expect(textOf(saveShare(listed, nfs, nfs))).toBe(listed);
   expect(machineOf(textOf(removeShare(listed, nfs))).exports).toEqual([]);
   expect(
     mistakeOf(saveShare(several, { ...nfs, clients: ["100.64.0.7"] })),
   ).toBe("This folder is shared with 100.64.0.7 already.");
+  // NFS refuses a folder that names one network twice, however it's written.
+  for (const twice of [
+    ["192.0.2.10/24", "192.0.2.20/24"],
+    ["2001:db8:0::7", "2001:db8::7"],
+  ]) {
+    expect(mistakeOf(saveShare(base, { ...nfs, clients: twice }))).toBe(
+      `The folder /mnt/tank/films is shared with ${twice.join(" and ")}, which are the same. Remove one.`,
+    );
+  }
+  const other = { ...nfs, clients: ["198.51.100.9/24"], isWritable: false };
+  expect(mistakeOf(saveShare(several, other))).toBe(
+    "This folder is shared with 198.51.100.0/24 already.",
+  );
 });
 
 test("a number that owns files already isn't given to a new person", () => {

@@ -5,7 +5,10 @@ export type NfsMount = {
   /** Lines for /etc/fstab, which open the folder when somebody needs it. */
   desktop: string;
   server: string;
-  /** Reads the changed file, and makes the folder ready. */
+  /**
+   * Reads the changed file, and makes the folder ready. What `once` has opened has to go first, because
+   * systemd refuses to look after a folder that is open already.
+   */
   afterwards: string;
 };
 
@@ -15,9 +18,10 @@ const always = ["_netdev", "nofail", "x-systemd.automount"];
  * Without the server, a program on a desktop gets an error after half a minute, and doesn't hang for ever.
  * The folder closes when nobody uses it, so a laptop can leave the house.
  */
+const givesUp = ["softerr", "timeo=50", "retrans=2"];
 const forDesktop = [
   ...["x-systemd.idle-timeout=10min", "x-systemd.mount-timeout=10s"],
-  ...["softerr", "timeo=50", "retrans=2"],
+  ...givesUp,
 ];
 /** Programs on a server wait until the folder is back, so that no file is only half saved. */
 const forServer = ["x-systemd.mount-timeout=30s", "hard"];
@@ -25,17 +29,18 @@ const forServer = ["x-systemd.mount-timeout=30s", "hard"];
 export function nfsMount({
   address,
   path,
+  others = [],
 }: {
   address: string;
   path: string;
+  /** The other folders over NFS. Two with one name need two places. */
+  others?: string[];
 }): NfsMount {
-  const name = path
-    .split("/")
-    .at(-1)!
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}.-]+/gu, "-")
-    .replace(/^[-.]+|-+$/g, "");
-  const place = `/mnt/${name || "share"}`;
+  const isTaken = others.some(
+    (one) => one !== path && nameOf(one) === nameOf(path),
+  );
+  const pool = path.split("/")[2] ?? "";
+  const place = `/mnt/${isTaken ? `${plain(pool)}-` : ""}${nameOf(path)}`;
   const from = `${address.includes(":") ? `[${address}]` : address}:${path}`;
   const line = (options: string[]) =>
     [
@@ -43,12 +48,19 @@ export function nfsMount({
       ...["0", "0"],
     ].join(" ");
   return {
-    once: `sudo mkdir -p ${place} && sudo mount -t nfs4 ${quoted(from)} ${place}`,
+    once: `sudo mkdir -p ${place} && sudo mount -t nfs4 -o ${givesUp.join(",")} ${quoted(from)} ${place}`,
     ...{ desktop: line(forDesktop), server: line(forServer) },
-    afterwards:
-      "sudo systemctl daemon-reload && sudo systemctl restart remote-fs.target",
+    afterwards: `sudo umount -q ${place}; sudo systemctl daemon-reload && sudo systemctl restart "$(systemd-escape -p --suffix=automount ${place})"`,
   };
 }
+
+/** A name that needs no quotes anywhere. */
+const plain = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}.-]+/gu, "-")
+    .replace(/^[-.]+|-+$/g, "");
+const nameOf = (path: string) => plain(path.split("/").at(-1)!) || "share";
 
 /** For a shell. */
 const quoted = (text: string) =>

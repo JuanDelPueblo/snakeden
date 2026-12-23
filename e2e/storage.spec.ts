@@ -187,7 +187,13 @@ test("a folder over NFS says how Linux opens it", async ({
   await page.getByLabel("Addresses").fill("192.0.2.30, 100.64.0.7");
   await expect(async () => {
     const button = page.getByRole("button", { name: "Share folder" });
-    if (await button.isEnabled()) await button.click({ timeout: 1000 });
+    const addresses = page.getByLabel("Addresses");
+    if (await button.isEnabled()) {
+      await addresses.fill("192.0.2.30, 100.64.0.7");
+      await button.click({ timeout: 1000 });
+      // Somebody who writes on meanwhile still gets to the one that was saved.
+      await addresses.fill("192.0.2.99").catch(() => {});
+    }
     // The page of the new one says how to go on.
     await expect(title(page, "desk settings")).toBeVisible({ timeout: 8000 });
   }).toPass({ timeout: 40_000 });

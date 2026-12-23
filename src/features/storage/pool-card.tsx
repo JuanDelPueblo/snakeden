@@ -324,7 +324,7 @@ function DiskRow({ disk, href }: { disk: Disk; href?: string }) {
           )}
         >
           <LevelIcon level={condition === "failed" ? "critical" : "warning"} />
-          {condition === "failed" ? "Failed" : "Unknown"}
+          {condition === "failed" ? "Failed" : "Has errors"}
         </span>
       )}
       <Arrow isLink={href !== undefined} />

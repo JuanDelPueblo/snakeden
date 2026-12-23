@@ -322,7 +322,7 @@ mac = "02:00:00:12:34:56"
   // An app has the same name.
   const { out: vms } = await snakeden("vms");
   expect(vms.split("\n")[1]).toBe(
-    "wiki  Running  4     16 GiB  Starts with the machine",
+    "wiki  Running  4        16 GiB  Starts with the machine",
   );
   expect((await snakeden("vm stop wiki")).out).toBe("wiki is shut down.");
   expect(machine.instances.get("wiki")?.status).toBe("Stopped");

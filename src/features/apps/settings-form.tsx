@@ -24,7 +24,7 @@ import { type Draft, rowKey, rowProblems, withRows } from "./draft.ts";
 const words: Record<Kind, { title: string; one: string }> = {
   settings: { title: "Settings", one: "setting" },
   folders: { title: "Folders", one: "folder" },
-  addresses: { title: "Addresses", one: "address" },
+  addresses: { title: "Ports", one: "port" },
 };
 
 /** The rows of one file, with a card for each part of the app. */
@@ -335,7 +335,7 @@ function RowFields({
           <div className={pair}>
             {[
               row.left ||
-                (kind === "folders" ? "No fixed folder" : "No fixed address"),
+                (kind === "folders" ? "No fixed folder" : "No fixed port"),
               row.right,
             ].map((text, i) => (
               <div key={sides[i]} className="contents">

@@ -372,7 +372,7 @@ test("a line that says nothing sealed is closed, and one with signs of life isn'
       "failed",
   );
   expect(den.connection("cloud-server")?.problem).toBe(
-    "SnakeDen's program on Cloud server doesn't answer. If it stays that way, restart the machine by hand.",
+    "Cloud server doesn't answer.",
   );
   // What it said stays on screen.
   expect(den.machine("cloud-server")?.system).toBeDefined();

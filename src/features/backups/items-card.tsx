@@ -41,9 +41,7 @@ export function ItemsCard({
   const hasColumns = targets.length > 0 && targets.length <= 3;
   return (
     <SectionCard title="What is backed up" whose={whose} padded={false}>
-      {items.length === 0 && (
-        <EmptyState title="There's nothing to back up yet" />
-      )}
+      {items.length === 0 && <EmptyState title="Nothing to back up yet" />}
       {hasColumns && (
         <div
           aria-hidden

@@ -131,16 +131,12 @@ function Form({
     })),
   );
   const [isTouched, setIsTouched] = useState(false);
+  const [next, setNext] = useState(back.href);
   const trimmed = path.trim().replace(/\/+$/, "");
   const { submit, problem, operation, isBusy } = useChangeForm(
     isTouched,
     back.href,
-    // The page of a new one says how to open the folder.
-    kind === "nfs" && !share
-      ? changeSharePath(
-          `${machine.id}/export ${[trimmed, ...clientsIn(clients)].join(" ")}`,
-        )
-      : back.href,
+    next,
   );
   const list = useId();
   const isNew =
@@ -152,6 +148,11 @@ function Form({
 
   function save(event: SubmitEvent) {
     event.preventDefault();
+    if (kind === "nfs" && !share) {
+      // The page of a new one says how to open the folder. Somebody can write on in the form meanwhile.
+      const id = ["export", trimmed, ...clientsIn(clients)].join(" ");
+      setNext(changeSharePath(`${machine.id}/${id}`));
+    }
     void submit("/api/shares/save", {
       ...{ machine: machine.id, id, kind, path: trimmed },
       ...(kind === "smb"

@@ -134,8 +134,9 @@ export function ChangesCard({
           <OtherChangesNote changes={otherChanges} className="" />
         )}
         {isNew && (
-          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3 border-t pt-4">
-            <p className="min-w-0 grow basis-48 text-muted-foreground">
+          // On the left, but read after the text that says what the button does.
+          <div className="flex flex-col gap-x-4 gap-y-3 border-t pt-4 sm:flex-row-reverse sm:items-center">
+            <p className="min-w-0 text-muted-foreground sm:grow">
               {blocked ??
                 (isWrong
                   ? "Fix the problems above first."
@@ -144,7 +145,6 @@ export function ChangesCard({
                     : `Saving restarts ${app.name}.`)}
             </p>
             <Button
-              className="max-sm:grow"
               disabled={blocked !== undefined || isWrong}
               focusableWhenDisabled
               onClick={onSave}

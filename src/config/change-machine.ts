@@ -5,6 +5,7 @@ import {
   type Place,
   removeTable,
 } from "./edit-toml.ts";
+import { clientKey } from "./addresses.ts";
 import { diskSizeText } from "./disk-size.ts";
 import {
   exportClients,
@@ -144,7 +145,9 @@ export const saveShare = (
       const taken = machine.exports
         .filter((one) => one !== now && one.path === share.path)
         .flatMap(exportClients)
-        .find((client) => share.clients.includes(client));
+        .find((client) =>
+          share.clients.some((one) => isSameClient(one, client)),
+        );
       if (taken) {
         return { mistake: `This folder is shared with ${taken} already.` };
       }
@@ -160,7 +163,8 @@ export const saveShare = (
     const values =
       share.kind === "smb"
         ? {
-            ...{ name: share.name, path: share.path, users: share.users },
+            ...{ name: share.name, path: share.path },
+            users: inOrderOf(now && "users" in now && now.users, share.users),
             writable: writableOf(share, now),
           }
         : {
@@ -227,13 +231,30 @@ function placeOf(share: ShareRef, machine: Machine): Place {
 }
 
 /** One address is a text, unless the file already has the same as a list. */
-function clientOf(clients: string[], now?: object): string | string[] {
+function clientOf(given: string[], now?: object): string | string[] {
   const old =
     now && "client" in now ? (now.client as string | string[]) : undefined;
+  const clients = inOrderOf(old, given);
   if (old !== undefined && isEqual(exportClients({ client: old }), clients)) {
     return old;
   }
   return clients.length === 1 ? clients[0]! : clients;
+}
+
+/** Two texts can only be compared once both are addresses, and the reader says so when they aren't. */
+function isSameClient(one: string, other: string): boolean {
+  try {
+    return clientKey(one) === clientKey(other);
+  } catch {
+    return one === other;
+  }
+}
+
+/** Nothing depends on the order, so what is in the file already stays in its place, with its comment. */
+function inOrderOf(before: unknown, next: string[]): string[] {
+  if (!Array.isArray(before)) return next;
+  const kept = (before as string[]).filter((one) => next.includes(one));
+  return [...kept, ...next.filter((one) => !kept.includes(one))];
 }
 
 const isEqual = (a: unknown, b: unknown) =>

@@ -182,3 +182,83 @@ groups = ["family"]
     "Two users have the number 1000. Change or remove one.",
   ]);
 });
+
+/** Each of these was taken as an address, and then a line of its own in a file that root reads. */
+const smuggled = [
+  '::1]?\\n\\"\\\\057etc\\" *(rw,no_root_squash)\\n#[',
+  "::1]?x[",
+  "::1%eth0",
+  "fe80::1%$(reboot)",
+  "192.0.2.010",
+  "192.0.2.1\\n",
+  "192.0.2.256",
+  "1.2.3",
+];
+test.each(smuggled)("%s isn't an address, wherever it stands", (text) => {
+  const places = [
+    [`client = "192.0.2.20"`, `client = "${text}"`],
+    [`client = "192.0.2.20"`, `client = "${text}/64"`],
+    [`gateway = "192.0.2.1"`, `gateway = "${text}"`],
+    [`address = "192.0.2.10/24"`, `address = "${text}/24"`],
+    [`address = "192.0.2.10/24"`, `address = "192.0.2.10/24/${text}"`],
+    [/^dns = .*$/m, `dns = ["${text}"]`],
+    [/^clients = .*$/m, `clients = ["${text}"]`],
+  ] as const;
+  for (const [good, bad] of places) {
+    const changed = full.replace(good, () => bad);
+    expect(changed).not.toBe(full);
+    const { machine, problems } = read(changed);
+    expect([bad, problems.length > 0]).toEqual([bad, true]);
+    const { exports, network, shares } = machine;
+    // Whoever doesn't look at the mistakes gets nothing of it either.
+    expect(JSON.stringify([exports, network, shares])).not.toMatch(
+      /root_squash|eth0|reboot|\?x|\.010|\\n|\.256|"1\.2\.3/,
+    );
+  }
+});
+
+test("addresses of both versions are taken", () => {
+  for (const good of [
+    ...["2001:db8::7", "2001:db8::/32", "::1", "::ffff:192.0.2.1"],
+    ...["192.0.2.0/24", "0.0.0.0"],
+  ]) {
+    const { problems } = read(full.replace("192.0.2.20", good));
+    expect([good, problems]).toEqual([good, []]);
+  }
+});
+
+test("a line break is a mistake in every text, also where nothing else is checked", () => {
+  const say = "a line break or another character that can't be seen";
+  const registry = full.replace('user = "octocat"', 'user = "octo\\ncat"');
+  expect(read(registry).problems.join()).toContain(`registry.user has ${say}`);
+  const target = `${full}
+[[backup.target]]
+name = "Drive"
+kind = "rest"
+path = "https://backup.example.com/a\\nb"
+schedule = "0 2 * * *"
+`;
+  expect(read(target).problems.join()).toContain(say);
+});
+
+test("a folder over NFS has each client once, and no more than the den hears of", () => {
+  const twice = `${full}
+[[export]]
+path = "/mnt/tank/projects"
+client = ["192.0.2.20/32"]
+user = "sam"
+writable = false
+`;
+  expect(read(twice).problems).toEqual([
+    "The folder /mnt/tank/projects is shared with 192.0.2.20 and 192.0.2.20/32, which are the same. Remove one.",
+  ]);
+  const many = (count: number) =>
+    full.replace(
+      '"192.0.2.20"',
+      JSON.stringify(
+        Array.from({ length: count }, (_, i) => `198.51.100.${i}`),
+      ),
+    );
+  expect(read(many(100)).problems).toEqual([]);
+  expect(read(many(101)).problems.join()).toContain("more than 100 addresses");
+});
