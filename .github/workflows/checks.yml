@@ -177,7 +177,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build --tag "$IMAGE" .
+      # The same number as in the version of the image, so every machine can tell which program is newer.
+      - run: docker build --build-arg "AGENT_VERSION=$GITHUB_RUN_NUMBER" --tag "$IMAGE" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE

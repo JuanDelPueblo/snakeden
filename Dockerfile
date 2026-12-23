@@ -13,9 +13,11 @@ RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY scripts ./scripts
 COPY src ./src
 # Without the secret, as in a pull request, the program isn't signed.
+# The number of the build. A machine takes a program only when its number is higher than that of its own.
+ARG AGENT_VERSION=1
 RUN --mount=type=secret,id=agent_release_key \
   AGENT_RELEASE_KEY="$(cat /run/secrets/agent_release_key 2>/dev/null || true)" \
-  bun scripts/build-agent.ts
+  AGENT_VERSION="$AGENT_VERSION" bun scripts/build-agent.ts
 
 FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645
 LABEL org.opencontainers.image.source=https://github.com/JuanDelPueblo/snakeden
