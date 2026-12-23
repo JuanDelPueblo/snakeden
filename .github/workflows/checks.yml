@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [btrfs, copies, kills, den, setup]
+        part: [btrfs, copies, kills, den, own-den, setup]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,7 +74,7 @@ jobs:
           sudo docker cp "$id:/usr/local/bin/sops" /usr/local/bin/sops
           docker rm "$id"
       - name: Run apps, break them and kill the agent
-        if: matrix.part != 'den' && matrix.part != 'setup'
+        if: contains(fromJSON('["btrfs", "copies", "kills"]'), matrix.part)
         env:
           PART: ${{ matrix.part }}
         run: >
@@ -86,6 +86,9 @@ jobs:
       - name: Run apps from a den
         if: matrix.part == 'den'
         run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.docker.test.ts src/whole-system.builds.test.ts src/agent/docker/builder.test.ts
+      - name: Let a den update itself, and its home den
+        if: matrix.part == 'own-den'
+        run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.own-den.test.ts
       - name: Set up a first machine, with Docker pretended
         if: matrix.part == 'setup'
         run: sudo env "PATH=$PATH" bun test src/agent/setup/whole-setup.test.ts

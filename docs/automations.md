@@ -126,6 +126,7 @@ A build runs code of the project on your machine. Only name projects that you tr
 - It runs in a container of its own, without the images, the files and the socket of the machine's Docker. It can't reach the folders of other apps.
 - It doesn't get the sign-ins of the machine to registries, except for those that `registries` names. The steps of a Dockerfile don't see these either.
 - The builder itself needs more rights on the machine than an app does. The steps of a Dockerfile don't get them.
+- It can't leave anything for the build of another project. Folders of `RUN --mount=type=cache` are empty at the beginning of each build.
 - It has network, because nearly every build downloads something. Like any app, it can also reach what listens in your home network.
 - It gets half of the memory of the machine, and at most 4 GB. Apps get eight times as much of a busy processor. It ends after 90 minutes, and one build runs at a time.
 - It needs 4 GB of free space. The two newest images of a build stay, and also those that the app runs or can go back to. What helps the next build, such as downloads, takes 3 GB at most. When no app has a build anymore, the builder goes away with all of that.
