@@ -18,7 +18,8 @@ export type Router = {
 export type TraefikService = {
   name: string;
   protocol: "http" | "tcp" | "udp";
-  servers: { host: string; port?: number; line: number }[];
+  /** `url` is only there for HTTP. */
+  servers: { host: string; port?: number; url?: string; line: number }[];
   line: number;
 };
 
@@ -70,7 +71,14 @@ export function readTraefik(
           const { url, address } = asData(server);
           const place = readServer(url ?? address);
           const path = [protocol, "services", name, "loadBalancer", "servers"];
-          return place ? [{ ...place, line: lineOf([...path, i]) }] : [];
+          if (!place) return [];
+          return [
+            {
+              ...place,
+              ...(typeof url === "string" && { url }),
+              line: lineOf([...path, i]),
+            },
+          ];
         }),
         line: lineOf([protocol, "services", name]),
       });

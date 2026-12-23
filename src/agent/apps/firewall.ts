@@ -3,12 +3,13 @@ import { join } from "node:path";
 import type { Run } from "../run.ts";
 import { writeSafely } from "../store.ts";
 import { Queue } from "./queue.ts";
-import { type AppPlan, AppProblem } from "./types.ts";
+import type { Plan } from "../../config/plan.ts";
+import { AppProblem } from "./types.ts";
 
 /** Opens ports for apps. Everything else stays closed from outside of Tailscale. */
 export interface Firewall {
   /** Opens exactly these ports for the app, and closes its others. */
-  open(app: string, ports: AppPlan["ports"]): Promise<void>;
+  open(app: string, ports: Plan["ports"]): Promise<void>;
 }
 
 /** The firewall of the system image, which reads a file for each app. */
@@ -27,12 +28,15 @@ export function createFirewall(
         });
         const before = existsSync(path) ? readFileSync(path, "utf8") : "";
         if (rules.join("") === before) return;
-        if (rules.length > 0) writeSafely(path, rules.join(""), 0o644);
-        else rmSync(path);
+        const write = (text: string) =>
+          text ? writeSafely(path, text, 0o644) : rmSync(path, { force: true });
+        write(rules.join(""));
         const { code } = await run([
           ...["systemctl", "reload", "snakeden-firewall.service"],
         ]);
         if (code !== 0) {
+          // The file must not say something that the firewall doesn't do.
+          write(before);
           throw new AppProblem(
             "The firewall of this machine doesn't take the ports of this app.",
           );

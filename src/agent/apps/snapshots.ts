@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { object, oneOf, optional, text } from "../shape.ts";
 import { readJson, writeSafely } from "../store.ts";
@@ -8,10 +8,11 @@ import { parseVersion } from "./state.ts";
 import { AppProblem } from "./types.ts";
 import type { Volumes } from "./volumes.ts";
 
+/** Snapshots outlive updates of the agent, so whatever gets added here must be optional. */
 const parseSnapshot = object({
   id: text(100),
   at: text(100),
-  before: oneOf("deploy", "undo"),
+  before: oneOf("deploy", "undo", "restore"),
   /** Missing when nothing was deployed. */
   version: optional(parseVersion),
 });
@@ -37,7 +38,6 @@ export class Snapshots {
   async take(app: string, snapshot: Snapshot): Promise<void> {
     const paths = this.layout.app(app);
     const target = this.folder(app, snapshot.id);
-    await this.remove(app, snapshot.id);
     await mkdir(target, { recursive: true, mode: 0o700 });
     for (const [name, from] of [
       ["folder", paths.folder],
@@ -49,45 +49,35 @@ export class Snapshots {
     }
     await this.volumes.sync(target);
     writeSafely(join(target, recordFile), JSON.stringify(snapshot));
+    // Everything that follows relies on it.
+    this.require(app, snapshot.id);
   }
 
   /**
    * Puts everything back as it was. Whatever is there now is gone afterwards. After a kill, it can start
    * again from the beginning.
    */
-  async restore(app: string, id: string): Promise<Snapshot> {
-    const snapshot = this.require(app, id);
+  async restore(app: string, id: string): Promise<void> {
+    this.require(app, id);
     const paths = this.layout.app(app);
     const source = this.folder(app, id);
-    // The space for the copy may only be there when the old data is gone.
-    await this.volumes.remove(paths.nextData);
-    await this.volumes.remove(paths.data);
-    if (existsSync(join(source, "data"))) {
-      await this.volumes.copy(join(source, "data"), paths.nextData);
-      await rename(paths.nextData, paths.data);
-    }
-    for (const [name, now, next] of [
-      ["folder", paths.folder, paths.nextFolder],
-      ["secrets", paths.secrets, paths.nextSecrets],
+    for (const [name, target] of [
+      ["data", paths.data],
+      ["folder", paths.folder],
+      ["secrets", paths.secrets],
     ] as const) {
-      await rm(next, { recursive: true, force: true });
-      await rm(now, { recursive: true, force: true });
+      // The space for the copy may only be there when the old data is gone.
+      await this.volumes.remove(target);
       if (!existsSync(join(source, name))) continue;
-      await this.volumes.copy(join(source, name), next);
-      await rename(next, now);
+      await this.volumes.copy(join(source, name), target);
     }
     await this.volumes.sync(this.layout.root);
-    return snapshot;
   }
 
   /** The files and secrets of a snapshot, to look at them before it is used. */
   contents(app: string, id: string): { folder: string; secrets: string } {
     const source = this.folder(app, id);
     return { folder: join(source, "folder"), secrets: join(source, "secrets") };
-  }
-
-  has(app: string, id: string): boolean {
-    return this.read(app, id) !== undefined;
   }
 
   require(app: string, id: string): Snapshot {
@@ -112,7 +102,8 @@ export class Snapshots {
 
   /**
    * Removes incomplete ones and those that are too many or too old. The newest always stays, because it's
-   * the last state that is known to have worked.
+   * the last state that is known to have worked. One whose record can't be read stays too: nobody can
+   * tell what is in it.
    */
   async prune(app: string, keep: { count: number; days: number }) {
     const complete = this.list(app);
@@ -121,7 +112,11 @@ export class Snapshots {
       ({ at }, i) => i === 0 || (i < keep.count && Date.parse(at) >= oldest),
     );
     for (const id of this.ids(app)) {
-      if (!kept.some((one) => one.id === id)) await this.remove(app, id);
+      const isComplete = existsSync(join(this.folder(app, id), recordFile));
+      const isOld =
+        complete.some((one) => one.id === id) &&
+        !kept.some((one) => one.id === id);
+      if (!isComplete || isOld) await this.remove(app, id);
     }
   }
 

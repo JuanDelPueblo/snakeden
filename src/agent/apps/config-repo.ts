@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, realpath, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Run } from "../run.ts";
 import { isIn } from "./layout.ts";
@@ -60,6 +60,15 @@ export class ConfigRepo {
     if (code !== 0) throw new AppProblem(whyNoFetch(error));
   }
 
+  /** Removes what a git that was killed has left. Only when none runs any more. */
+  async unlock(): Promise<void> {
+    const { folder } = this.options;
+    if (!existsSync(folder)) return;
+    for (const path of await readdir(folder, { recursive: true })) {
+      if (path.endsWith(".lock")) await rm(join(folder, path), { force: true });
+    }
+  }
+
   /** The newest commit that `fetch` has seen. Undefined before the first time. */
   async head(): Promise<string | undefined> {
     return await this.find(`${main}^{commit}`);
@@ -87,6 +96,12 @@ export class ConfigRepo {
     return type === "tree" ? id : undefined;
   }
 
+  /** The paths of all files in a folder. Empty when this copy doesn't have it. */
+  async filesIn(folder: string): Promise<string[]> {
+    if (!(await this.has(folder))) return [];
+    return (await this.entries(folder)).map(({ path }) => path).sort();
+  }
+
   /** The folders in a folder that have a file with this name, and what names their content. */
   async foldersWith(
     commit: string,
@@ -110,9 +125,9 @@ export class ConfigRepo {
     );
   }
 
-  /** The text of a file, or undefined when it isn't there. */
-  async text(commit: string, path: string): Promise<string | undefined> {
-    const id = await this.find(`${commit}:${path}`);
+  /** The text of a file at a commit or in a folder, or undefined when it isn't there. */
+  async text(within: string, path: string): Promise<string | undefined> {
+    const id = await this.find(`${within}:${path}`);
     return id && (await this.git(["cat-file", "blob", id]));
   }
 
@@ -180,15 +195,21 @@ export class ConfigRepo {
     const diffs = text.split(/\n(?=diff --git )/);
     const fields = names.split("\0");
     const files: AppChanges["files"] = [];
+    let next = 0;
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const [status, path = ""] = [fields[i], fields[i + 1]];
       const kind =
         status === "A" ? "added" : status === "D" ? "removed" : "changed";
-      const whole = diffs[i / 2] ?? "";
+      const whole = diffs[next++] ?? "";
+      // A file that became a link has two diffs, one for each kind.
+      if (status === "T") next++;
       const start = whole.indexOf("\n@@ ");
       const diff = start < 0 ? "" : whole.slice(start + 1).replace(/\n$/, "");
       const isReadable =
-        diff !== "" && diff.length <= longestDiff && !isEncrypted(path);
+        status !== "T" &&
+        diff !== "" &&
+        diff.length <= longestDiff &&
+        !isEncrypted(path);
       files.push({ path, kind, ...(isReadable && { diff }) });
     }
     return files;
@@ -197,11 +218,12 @@ export class ConfigRepo {
   /** Keeps what is deployed from being cleaned up when the history of the main branch is replaced. */
   async keep(app: string, commit: string | undefined): Promise<void> {
     const reference = `refs/deployed/${app}`;
-    await this.git(
-      commit
-        ? ["update-ref", reference, commit]
-        : ["update-ref", "-d", reference],
-    );
+    // A copy that was made anew may not have it any more.
+    if (commit && (await this.find(`${commit}^{commit}`))) {
+      await this.git(["update-ref", reference, commit]);
+    } else if (existsSync(this.options.folder)) {
+      await this.git(["update-ref", "-d", reference]);
+    }
   }
 
   async has(id: string): Promise<boolean> {

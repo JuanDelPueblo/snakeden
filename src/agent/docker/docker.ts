@@ -10,6 +10,7 @@ import {
   type Image,
   type LogLine,
   type LogOptions,
+  type Network,
   type Project,
   type ResolvedProject,
   type Usage,
@@ -23,6 +24,7 @@ export function connectDocker(options: {
   socket: string;
   emptyFolder: string;
   mark: string;
+  home: string;
   path?: string;
 }): Docker {
   const { path = process.env.PATH ?? "/usr/bin:/usr/sbin" } = options;
@@ -187,15 +189,32 @@ class RealDocker implements Docker {
     }
   }
 
-  async ensureNetwork(name: string): Promise<void> {
-    if (await this.api.get(`/networks/${name}`)) return;
+  async ensureNetwork(network: Network): Promise<boolean> {
+    const { name, subnet, gateway, range } = network;
+    const config = { Subnet: subnet, Gateway: gateway, IPRange: range };
+    const found = (await this.api.get(`/networks/${name}`)) as
+      { IPAM?: { Config?: Partial<typeof config>[] | null } } | undefined;
+    if (found) {
+      const [now, ...others] = found.IPAM?.Config ?? [];
+      const isRight =
+        others.length === 0 &&
+        now?.Subnet === subnet &&
+        now.Gateway === gateway &&
+        now.IPRange === range;
+      if (isRight) return true;
+      // A container that is stopped would never start again without its network.
+      if ((await this.list({ network: [name] })).length > 0) return false;
+      await this.api.change("DELETE", `/networks/${name}`);
+    }
     try {
-      const body = { Name: name, Driver: "bridge" };
+      const IPAM = { Driver: "default", Config: [config] };
+      const body = { Name: name, Driver: "bridge", IPAM };
       await this.api.change("POST", "/networks/create", { body });
     } catch (error) {
       // 409: another app has made it in this moment.
       if (!(error instanceof DockerError) || error.status !== 409) throw error;
     }
+    return true;
   }
 
   resolve(project: Project): Promise<ResolvedProject> {
@@ -210,14 +229,23 @@ class RealDocker implements Docker {
     return this.compose.up(project);
   }
 
-  async down(project: string): Promise<void> {
+  async endRuns(project: string): Promise<void> {
+    for (const { id, isOneOff } of await this.containers(project)) {
+      if (isOneOff) await this.removeContainer(id);
+    }
+  }
+
+  async down(name: string, project?: Project): Promise<void> {
     // Compose leaves these alone, and then can't remove their network either.
-    const oneOffs = (await this.containers(project)).filter(
-      ({ isOneOff }) => isOneOff,
-    );
-    for (const { id } of oneOffs) await this.removeContainer(id);
-    await this.compose.down(project);
-    const [left] = await this.containers(project);
+    await this.endRuns(name);
+    try {
+      await this.compose.down(project ?? name);
+    } catch (error) {
+      // Nothing in the files may keep an app from being stopped.
+      if (!project) throw error;
+      await this.compose.down(name);
+    }
+    const [left] = await this.containers(name);
     if (left) throw new DockerError(`${left.name} doesn't stop.`);
   }
 
@@ -268,6 +296,7 @@ type ApiContainer = {
   State: {
     Status: Container["state"];
     ExitCode: number;
+    Error?: string;
     StartedAt?: string;
     Health?: { Status: string };
   };
@@ -308,6 +337,7 @@ function readContainer(one: ApiContainer): Container {
       health === "healthy" ||
       health === "unhealthy") && { health }),
     exitCode: one.State.ExitCode,
+    hasFailed: !!one.State.Error,
     restarts: one.RestartCount ?? 0,
     comesBack: /^(always|unless-stopped)$/.test(
       one.HostConfig.RestartPolicy?.Name ?? "",
