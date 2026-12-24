@@ -21,6 +21,8 @@ type RecipesOptions = {
   docker: Docker;
   /** Git's name for the files of an app as they are installed. */
   installed(app: string): string | undefined;
+  /** What the newest image was made from that a build has made for an app. */
+  last(app: string, image: string): Partial<SourceVersion> | undefined;
   /** Whether an app didn't work with an image. */
   isBad(app: string, image: string): boolean;
 };
@@ -53,10 +55,11 @@ export class Recipes {
 
   /**
    * Git's name for the folder to build from. While Git has other settings for the build that aren't installed
-   * yet, the folder that belongs to those of now counts. A new one can need the new settings.
+   * yet, the last one that was built with those of now counts, or else the installed one. A new one can need
+   * the new settings.
    */
   private async folderNow(app: string, build: RecipeBuild): Promise<string> {
-    const { repo, machine, installed } = this.options;
+    const { repo, machine } = this.options;
     const { folder } = build.source;
     const place = `${machine}/${app}`;
     const head = await repo.head();
@@ -69,11 +72,27 @@ export class Recipes {
       next?.source.folder !== undefined &&
       settingsOf(next) === settingsOf(build) &&
       next.memory === build.memory;
-    const now = installed(app);
-    const kept = !isSame && now ? await repo.folderAt(now, folder) : undefined;
+    const kept = isSame ? undefined : await this.folderBefore(app, build);
     const found = kept ?? (files && (await repo.folderAt(files, folder)));
     if (found) return found;
     throw new AppProblem(`The config repo has no folder ${place}/${folder}.`);
+  }
+
+  private async folderBefore(
+    app: string,
+    build: RecipeBuild,
+  ): Promise<string | undefined> {
+    const { repo, installed, last } = this.options;
+    const { folder, commit } = last(app, build.image) ?? {};
+    if (
+      folder &&
+      nameOf(folder, build) === commit &&
+      (await repo.has(folder))
+    ) {
+      return folder;
+    }
+    const files = installed(app);
+    return files && (await repo.folderAt(files, build.source.folder));
   }
 
   /** The version that comes next. Nobody knows yet whether it will be any different. */

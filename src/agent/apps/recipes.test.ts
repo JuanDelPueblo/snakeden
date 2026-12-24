@@ -465,6 +465,76 @@ test("a build that failed gets another chance with other settings, once they are
   expect(await home.engine.findDue()).toEqual([]);
 });
 
+test("a deploy on a new machine can be tried again after something else went wrong", async () => {
+  const commit = save(files("20260102.3"));
+  const { docker } = home;
+  docker.pull = async () => {
+    throw new DockerError("no connection");
+  };
+  await expect(home.engine.deploy("tool", commit)).rejects.toThrow(
+    "no connection",
+  );
+  Reflect.deleteProperty(docker, "pull");
+  await home.engine.deploy("tool", commit);
+  // The image of the first try does.
+  expect(calls("build")).toHaveLength(1);
+  expect((await report()).state).toBe("running");
+
+  // The same for an app that has lost its images.
+  await writeRenewed();
+  loseImages();
+  await deploy({ "notes.txt": "1" });
+  expect(calls("build")).toHaveLength(2);
+  expect((await report()).state).toBe("running");
+});
+
+test("while settings wait, nobody is offered an image of an older folder", async () => {
+  await deploy();
+  const tag = await tagNow();
+  await writeRenewed();
+  save({ "image/start": "2" });
+  await home.engine.check();
+  await build();
+  const [newest] = (await report()).built!;
+  // Nobody has accepted that version yet.
+  save(files(tag, 'memory = "3GiB"\n', { "image/start": "3" }));
+  await home.engine.check();
+  expect(await home.engine.findDue()).toEqual([]);
+  expect(await build()).toContain(`so ${newest!.tag} stays`);
+  expect((await report()).built![0]!.tag).toBe(newest!.tag);
+  await deploy({});
+  expect(await home.engine.findDue()).toEqual(due);
+});
+
+test("an app that was stopped stays stopped when somebody ends the build of its start", async () => {
+  await deploy();
+  await writeRenewed();
+  await deploy({ "image/endless": "" });
+  await home.engine.stop("tool");
+  loseImages();
+  const starting = home.engine.start("tool").catch(String);
+  await until(() => calls("build").length === 2);
+  await home.engine.stopJob("tool", "build");
+  expect(await starting).toContain("Somebody stopped the build.");
+  const { stopped, problem, state } = await report();
+  expect({ stopped, problem, state }).toEqual({
+    ...{ stopped: true, problem: undefined, state: "stopped" },
+  });
+});
+
+test("a stop counts until the end, also when the image is there already", async () => {
+  const { docker } = home;
+  const build = docker.build.bind(docker);
+  docker.build = async (options) => {
+    await build(options);
+    // The builder tidies up, and hears nothing meanwhile.
+    void home.engine.stopJob("tool", "build");
+    await until(() => options.signal.aborted);
+  };
+  await expect(deploy()).rejects.toThrow("Somebody stopped the build.");
+  expect((await report()).deployed).toBeUndefined();
+});
+
 test("a folder that needs new settings is built with them, and until then as it was", async () => {
   await deploy();
   const tag = await tagNow();

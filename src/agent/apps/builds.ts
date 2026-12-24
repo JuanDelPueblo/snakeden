@@ -77,6 +77,8 @@ type BuildsOptions = {
   ends(app: string): void;
   /** The versions of an image that the app has or had. */
   knownTags(app: string, image: string): string[];
+  /** Those of the version that is installed. */
+  installedTags(app: string, image: string): string[];
   /** Hears of an image from a folder that was built because an app needs one. */
   renewed(app: string, image: string, version: SourceVersion): void;
   /** Keeps what a build has said. */
@@ -237,7 +239,7 @@ export class Builds {
       isExact?: boolean;
     },
   ): Promise<Renewed[]> {
-    const { docker, recipes, knownTags, renewed } = this.options;
+    const { docker, recipes, knownTags, installedTags, renewed } = this.options;
     const missing: { image: string; from: string }[] = [];
     for (const image of new Set(images.filter(isLocalImage))) {
       if (await docker.image(image)) continue;
@@ -254,7 +256,11 @@ export class Builds {
         tags.every((from) => isHigherTag(tag, from));
       const good = await recipes.good(app, image);
       const [old] = tags.filter((from) => from !== unbuiltTag);
-      if (isExact && old && good[0] && isLater(good[0])) {
+      // Without a newer one that is installed, nobody has asked to go back. Then the image is only gone.
+      const goesBack = installedTags(app, image).some(
+        (tag) => isLater(tag) && good.includes(tag),
+      );
+      if (isExact && old && goesBack) {
         throw new AppProblem(
           `The image ${image}:${old} isn't on this machine anymore, and can't be made exactly the same again. Write ${image}:${good[0]} into compose.yaml.`,
         );
@@ -419,6 +425,8 @@ export class Builds {
         ...{ secrets: files, auths, onLine, timeoutMs: limitMs },
         signal: AbortSignal.any([signal, full.signal]),
       });
+      // Somebody can stop it while the builder tidies up, and then the image is there already.
+      signal.throwIfAborted();
     } catch (error) {
       if (signal.aborted) throw error;
       const isFull =

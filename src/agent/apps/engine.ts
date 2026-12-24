@@ -219,6 +219,8 @@ class Engine implements AppEngine {
       recipes: new Recipes({
         ...{ repo: this.repo, docker: this.docker, machine },
         installed: (app) => this.states.read(app).deployed?.folder,
+        last: (app, image) =>
+          this.states.read(app).built?.find((one) => one.image === image),
         isBad: (app, image) =>
           this.states.read(app).badImages?.includes(image) ?? false,
       }),
@@ -235,6 +237,7 @@ class Engine implements AppEngine {
         this.reports.wake(app);
       },
       knownTags: (...of) => this.knownTags(...of),
+      installedTags: (...of) => this.installedTags(...of),
       renewed: (app, image, version) => {
         const id = buildIdOf(image);
         this.remember(app, id, image, version);
@@ -894,15 +897,20 @@ class Engine implements AppEngine {
   }
 
   private knownTags(app: string, image: string): string[] {
-    const { built = [], standIns = [], deployed } = this.states.read(app);
+    const { built = [], standIns = [] } = this.states.read(app);
     return [
       ...built.flatMap((one) => (one.image === image ? [one.tag] : [])),
       ...standIns.flatMap((one) => (one.image === image ? [one.to] : [])),
-      ...(deployed?.services ?? []).flatMap((one) => {
-        const { name, tag } = readImage(one.image);
-        return name === image && tag ? [tag] : [];
-      }),
+      ...this.installedTags(app, image),
     ];
+  }
+
+  private installedTags(app: string, image: string): string[] {
+    const { services = [] } = this.states.read(app).deployed ?? {};
+    return services.flatMap((one) => {
+      const { name, tag } = readImage(one.image);
+      return name === image && tag ? [tag] : [];
+    });
   }
 
   /**
@@ -1452,6 +1460,7 @@ class Engine implements AppEngine {
     id: string,
     byItself = false,
   ): Promise<void> {
+    const { stopped } = this.states.read(app);
     this.states.update(app, {
       ...{ stopped: undefined, down: undefined, restarts: true },
     });
@@ -1466,8 +1475,12 @@ class Engine implements AppEngine {
       this.states.update(app, { restarts: undefined });
     } catch (error) {
       const why = this.runner.explain(app, error);
-      const down = { id, why };
-      this.states.update(app, { restarts: undefined, down });
+      // The start never got to the app itself, so one that somebody had stopped stays that way.
+      const isAsBefore = error instanceof StoppedBuild && stopped;
+      this.states.update(app, {
+        restarts: undefined,
+        ...(isAsBefore ? { stopped } : { down: { id, why } }),
+      });
       throw error;
     }
   }

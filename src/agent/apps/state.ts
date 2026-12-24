@@ -215,6 +215,8 @@ const parseState = object({
     list(
       object({
         ...{ id: word, image: word, tag: word, commit: word, at: word },
+        /** See `SourceVersion`. */
+        folder: optional(word),
       }),
     ),
   ),
