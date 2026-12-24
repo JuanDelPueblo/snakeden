@@ -91,7 +91,7 @@ export function SecretsCard({
   return (
     <SectionCard
       title="Secrets"
-      description="Nobody can read their values here. You can only replace them."
+      description="Values can only be replaced here, not read."
       padded={false}
     >
       <div ref={list} tabIndex={-1} className="outline-none">

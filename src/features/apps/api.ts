@@ -142,7 +142,7 @@ export function appsApi(den: Den): Api {
         // Otherwise its machines would go on listening to whoever has its key.
         if (state.isHomeDen(app)) {
           throw new Problem(
-            "This is the home den. Remove it on the page of its machine.",
+            "Remove the home den on the page of its machine.",
             409,
           );
         }

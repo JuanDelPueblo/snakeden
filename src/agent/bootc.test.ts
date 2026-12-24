@@ -174,7 +174,7 @@ test("installs only what was seen, and never restarts", async () => {
 
   const other = machine({ now, next, check: available("c", "3") });
   await expect(other.updater.install(newId, other.step)).rejects.toThrow(
-    "There is another update by now. Look at it and try again.",
+    "Another update has come out. Look at it and try again.",
   );
   expect(other.commands).toEqual(["bootc upgrade --check"]);
 
@@ -199,7 +199,7 @@ test.each([
   ],
   [
     "error: something new",
-    'Looking for updates failed. Run "sudo bootc upgrade" on this machine to see why. It said: something new',
+    'Looking for updates failed. Run "sudo bootc upgrade" on this machine to see why. The answer was: something new',
   ],
 ])("a failed look says what to do: %s", async (error, problem) => {
   const { updater, step } = machine({ now: host({}), error });

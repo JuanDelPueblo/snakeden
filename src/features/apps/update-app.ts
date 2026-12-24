@@ -138,7 +138,7 @@ export function resumeChanges({ state, operations }: Den): void {
         }
         if (!isPart) return;
         throw new Problem(
-          "SnakeDen restarted in the middle of this. Look at the changes that are left, and apply them again.",
+          "SnakeDen restarted before this was done. Look at the changes that are left, and apply them again.",
         );
       },
       updateTimeoutMs,

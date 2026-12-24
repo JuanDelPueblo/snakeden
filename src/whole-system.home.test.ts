@@ -273,7 +273,7 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const { error, ...rest } = await run("restart", "wiki");
     expect(rest).toEqual({ code: 0, out: "Wiki restarted.\n" });
     expect(error).toStartWith(
-      `${world.mainUrl} doesn't answer. This is the home den, ${homeUrl}.`,
+      `${world.mainUrl} doesn't answer. The home den ${homeUrl} answers in its place.`,
     );
     world.startMain();
     await main.until(

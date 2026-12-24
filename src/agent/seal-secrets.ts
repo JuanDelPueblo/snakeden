@@ -26,7 +26,7 @@ export async function sealSecrets(
     values: { name: string; value: string }[];
   },
 ): Promise<{ text: string; seen?: string }> {
-  if (values.length === 0) throw new AppProblem("There is nothing to encrypt.");
+  if (values.length === 0) throw new AppProblem("Nothing to encrypt.");
   const repo = new ConfigRepo({ run, folder: layoutOf(root).repo, url: "" });
   await repo.requireOnMain(commit);
   const place = app ? `${machine}/${app}` : machine;
@@ -100,7 +100,7 @@ function explain(error: string): Error {
   }
   // What SOPS says could have a part of the file in it.
   return new AppProblem(
-    `SOPS can't change ${secretsFile}. It may be damaged, or somebody changed it without SOPS.`,
+    `SOPS can't change ${secretsFile}. Maybe the file is damaged, or somebody changed it without SOPS.`,
   );
 }
 

@@ -80,19 +80,19 @@ const rules = {
   },
   SNAKEDEN_DOMAIN: {
     question: "Your domain",
-    help: "Your apps get addresses below it. It has to be managed by Cloudflare.",
+    help: "Your apps get addresses below it. Cloudflare has to manage the domain.",
     read: domain,
     mistake: "isn't a domain. Write it like example.com.",
   },
   SNAKEDEN_ADDRESS: {
     question: "The address of SnakeDen",
-    help: "Here you open SnakeDen in your browser. It works on all devices in your Tailscale network.",
+    help: "You open SnakeDen in your browser at this address, on any device in your Tailscale network.",
     read: (value) => domain(value.replace(/^https:\/\//i, "")),
     mistake: "isn't an address. Write it like den.example.com.",
   },
   SNAKEDEN_CLOUDFLARE_TOKEN: {
     question: "The Cloudflare token",
-    help: "It proves that the domain is yours, so that your apps get certificates.",
+    help: "Proves that the domain is yours, so that your apps get certificates.",
     ...token,
   },
   SNAKEDEN_CHANGE_DNS: {
@@ -111,14 +111,14 @@ const rules = {
   },
   SNAKEDEN_KEY: {
     question: "The key for secrets of this machine",
-    help: "You saved it when you set this machine up. It starts with AGE-SECRET-KEY-1.",
+    help: "You saved it when you set this machine up. The key starts with AGE-SECRET-KEY-1.",
     secret: true,
     read: (value) => ageKeyOf(value)?.privateKey,
     mistake: "isn't a whole key. Copy it again.",
   },
   SNAKEDEN_COMMAND: {
     question: "The command",
-    help: "It's long and starts with curl. Copy all of it.",
+    help: "Copy the whole long line that starts with curl.",
     secret: true,
     read: (value) => (invitationIn(value) ? value : undefined),
     mistake: "isn't the whole command. Copy it again.",
@@ -270,7 +270,7 @@ export class Answers {
         answer.trim() ? answer : (suggestion ?? ""),
       );
       if (value === undefined) {
-        say(answer.trim() ? `That ${mistake}` : "This needs an answer.");
+        say(answer.trim() ? `That ${mistake}` : "Type an answer.");
         continue;
       }
       const problem =

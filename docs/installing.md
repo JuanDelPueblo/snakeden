@@ -19,7 +19,7 @@ SnakeDen installs an app from its catalog, or from a Compose file that you paste
 5. Choose [who can open it](services.md#choose-who-can-open-an-app).
 6. Answer the questions of the app:
    - For a folder with your own files, write its full path on a pool, such as `/mnt/tank/films`. If you leave it empty, the files go to the data of the app.
-   - For a password, type one or choose "Make one up". Save it in your password manager now, because nobody can read it here later.
+   - For a password, type one or choose "Generate password". Save it in your password manager now, because nobody can read it here later.
 7. Turn on "Update by itself" if new versions shouldn't wait for you.
 8. Choose "Review install". The next page shows what will be there. "Files in Git" has every file.
 9. Choose "Install".

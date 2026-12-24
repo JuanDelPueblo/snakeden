@@ -138,7 +138,7 @@ function offer(registration: ServiceWorkerRegistration) {
     id: "new-version",
     title: "A new version is ready",
     timeout: 0,
-    actionProps: { children: "Reload", onClick: move },
+    actionProps: { children: "Reload app", onClick: move },
   });
 }
 

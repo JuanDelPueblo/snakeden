@@ -207,7 +207,7 @@ export function serveDen(
         ? apis[pathname as keyof Api]?.[method]
         : undefined;
       if (!handler) {
-        return problemResponse("There is nothing at this address.", 404);
+        return problemResponse("Nothing is at this address.", 404);
       }
       return await handler(request, server);
     }

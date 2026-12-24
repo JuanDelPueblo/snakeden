@@ -84,7 +84,7 @@ export async function agree(
   if (answer) return;
   throw answer === undefined
     ? new CommandProblem(
-        "This asks before it goes on, and nobody can answer here. Add --yes to agree.",
+        "The command asks before it goes on, and nobody can answer here. Add --yes to agree.",
         exits.wrongCommand,
       )
     : new CommandProblem("Nothing has changed.");
@@ -110,12 +110,12 @@ export function findOne<T extends Named>(
     if (others.length === 0) return found;
     const ids = [found, ...others].map(({ id }) => id);
     throw new CommandProblem(
-      `There are several: ${ids.join(", ")}. Name one of them.`,
+      `Several fit: ${ids.join(", ")}. Name one of them.`,
       exits.wrongCommand,
     );
   }
   throw new CommandProblem(
-    `There is no ${what} called ${given}. "snakeden ${list}" lists them.`,
+    `No ${what} is called ${given}. "snakeden ${list}" lists them.`,
   );
 }
 

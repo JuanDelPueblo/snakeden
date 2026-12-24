@@ -242,7 +242,7 @@ export function requireSpace(
   const free = freeBytes();
   if (free >= leastFreeBytes) return;
   throw new AppProblem(
-    `The disk of this machine has only ${(free / 1024 ** 3).toFixed(1)} GB left. Free some space first.`,
+    `The disk of this machine has only ${(free / 1024 ** 3).toFixed(1)} GB left. Free up some space first.`,
   );
 }
 

@@ -31,7 +31,7 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
     return (
       <SectionCard title={`Remove from ${machine}`}>
         <p className="text-muted-foreground">
-          This is the home den. Remove it on{" "}
+          The home den can only be removed on{" "}
           <TextLink href={machinePath(app.machineId)}>
             the page of {machine}
           </TextLink>
@@ -56,7 +56,7 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
       title: `Remove ${name}?`,
       description: isOnlyInGit
         ? "Its files go out of Git, so nobody can install it from there anymore."
-        : `It stops, and goes away from ${machine}.`,
+        : `The app stops, and goes away from ${machine}.`,
       ...((!isOnlyInGit || behind?.length !== 0) && {
         details: (
           <>
@@ -79,14 +79,14 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
                 <Choice
                   label="Keep its data"
                   isOn
-                  on="It moves to another folder on the machine. Its earlier states are deleted."
+                  on="The data moves to another folder on the machine. Its earlier states are deleted."
                   off="Its data and its earlier states are deleted for good."
                   onChange={(next) => (choices.keepData = next)}
                 />
                 {isInGit && (
                   <Choice
                     label="Keep it in Git"
-                    on="Then you can install it again with the same settings."
+                    on="Lets you install it again with the same settings."
                     off="Its files go out of Git too. The history of Git still has them."
                     onChange={(next) => (choices.keepInGit = next)}
                   />
@@ -111,7 +111,7 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="min-w-0 grow basis-60 text-muted-foreground">
           {isOnlyInGit
-            ? "It isn't installed, but Git has its files."
+            ? "Not installed, but Git has its files."
             : "You choose if its data stays."}
         </p>
         <Button

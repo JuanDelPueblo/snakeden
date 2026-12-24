@@ -111,7 +111,7 @@ describe.skipIf(!process.env.BACKUP_TEST)("odd things", () => {
   test("a volume inside of the data", async () => {
     sh(["btrfs", "subvolume", "create", lab.data("wiki", "inner")]);
     writeFileSync(lab.data("wiki", "inner/precious"), "1");
-    await expect(backUp()).rejects.toThrow("There are btrfs subvolumes in");
+    await expect(backUp()).rejects.toThrow("has btrfs subvolumes");
     const { id: backup, isIncomplete } = await newest();
     expect(isIncomplete).toBe(true);
     const steps: string[] = [];
@@ -119,7 +119,7 @@ describe.skipIf(!process.env.BACKUP_TEST)("odd things", () => {
       lab.backups.restoreApp({ target: "Vault", backup }, (step) =>
         steps.push(step),
       ),
-    ).rejects.toThrow("There are btrfs subvolumes in");
+    ).rejects.toThrow("has btrfs subvolumes");
     expect(steps).toEqual(["Looking at the backup"]);
     expect(readFileSync(lab.data("wiki", "inner/precious"), "utf8")).toBe("1");
   });
@@ -229,7 +229,7 @@ while True:
     const { apps } = await lab.backups.restoreMachine("Vault");
     expect(apps).toMatchObject([{ app: "wiki", outcome: "incomplete" }]);
     const [, accepts] = /^(.*) Restore it only/.exec(apps[0]!.message!)!;
-    expect(accepts).toMatch(/^There should be \d+ bytes, but there are \d+\.$/);
+    expect(accepts).toMatch(/^Only \d+ of \d+ bytes are there\.$/);
     const from = { target: "Vault", backup };
     await expect(
       lab.backups.restoreApp({ ...from, accepts: "Whatever." }),

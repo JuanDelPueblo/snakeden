@@ -123,7 +123,7 @@ function aboutPool(message: string): Found | undefined {
     case "statechange":
       if (state === "ONLINE") return good(`${disk ?? "A disk"} works again`);
       return state && disk
-        ? say(`${disk} doesn't work any more (${state.toLowerCase()})`, true)
+        ? say(`${disk} doesn't work anymore (${state.toLowerCase()})`, true)
         : undefined;
     case "removed":
       return say(`${disk ?? "A disk"} was taken out`, true);
@@ -166,7 +166,7 @@ function aboutDisk(message: string): Found | undefined {
     return say("Reports a critical problem", true);
   }
   if (/unable to open|removed|No such device/i.test(text)) {
-    return say("Doesn't answer any more", true);
+    return say("Doesn't answer anymore", true);
   }
   return undefined;
 }

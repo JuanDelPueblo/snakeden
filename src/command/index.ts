@@ -43,7 +43,7 @@ type Command = {
 };
 
 const vmActions = ["start", "stop", "restart"] as const;
-const asks = "It asks before it does that. --yes agrees at once.";
+const asks = "Asks first. --yes agrees at once.";
 
 const commands: Record<string, Command> = {
   status: {
@@ -120,7 +120,7 @@ const commands: Record<string, Command> = {
   },
   stop: {
     ...{ group: "Change", takes: ["app"] },
-    about: "Stop an app. It stays stopped after a restart",
+    about: "Stop an app until you start it again",
     run: (options, [app = ""]) => changeApp(options, "stop", app),
   },
   restart: {
@@ -137,7 +137,10 @@ const commands: Record<string, Command> = {
   undo: {
     ...{ group: "Change", takes: ["app", "[id]"] },
     about: "Take an app back to an earlier state, or list them",
-    more: ["What the app has saved since then is taken back too.", asks],
+    more: [
+      "Everything that the app has saved since then is taken back too.",
+      asks,
+    ],
     run: (options, [app = "", id]) =>
       id ? undoApp(options, app, id) : showEarlier(options, app),
   },
@@ -173,7 +176,7 @@ const commands: Record<string, Command> = {
     more: [
       "--then    Also bring back its version from that time",
       "--anyway  Do it even if files are missing in the backup",
-      `What the app has now is replaced. ${asks}`,
+      `The data that the app has now is replaced. ${asks}`,
     ],
     flags: { then: { type: "boolean" }, anyway: { type: "boolean" } },
     run: (options, [app = "", id], { then, anyway }) =>
@@ -191,7 +194,7 @@ const commands: Record<string, Command> = {
   apply: {
     ...{ group: "Change", takes: ["[machine]"] },
     about: "Make a machine and its apps what Git says",
-    more: [`It shows every change first. ${asks}`],
+    more: [`Shows every change first. ${asks}`],
     run: (options, [machine]) => applyConfig(options, machine),
   },
 };
@@ -248,7 +251,7 @@ export function helpText(): string {
   });
   return [
     "Usage: snakeden <command>",
-    "Uses your den from another computer. It works like the app, with the same history.",
+    "Uses your den from another computer, like the app and with the same history.",
     ...parts,
     `An app is called like "home-server/jellyfin". When only one machine has it, "jellyfin" is enough.`,
     shared,
@@ -311,7 +314,7 @@ async function run(
   const name = args[at] ?? "";
   if (!Object.hasOwn(all, name)) {
     throw wrong(
-      `There is no command ${name || first}. "snakeden --help" lists them.`,
+      `No command is called ${name || first}. "snakeden --help" lists them.`,
     );
   }
   const { takes, flags = {} } = all[name]!;
@@ -350,7 +353,9 @@ async function reach(
   if (!home || (await main.answers())) return main;
   const other = new DenClient(home, key);
   if (!(await other.answers())) return main;
-  terminal.error(`${address} doesn't answer. This is the home den, ${home}.`);
+  terminal.error(
+    `${address} doesn't answer. The home den ${home} answers in its place.`,
+  );
   return other;
 }
 

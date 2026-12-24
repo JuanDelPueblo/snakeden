@@ -545,7 +545,7 @@ test("a VM whose way back was interrupted stays off until it's done", async () =
 test("a VM without its disk or its people is a mistake", async () => {
   for (const [more, problem] of [
     ['size = "8G"', 'Write it like "32GB"'],
-    ['size = "8GiB"\nimage = "arch"', "These are known: debian-13"],
+    ['size = "8GiB"\nimage = "arch"', "Write one of these: debian-13"],
     ['size = "8GiB"\nimage = "debian-13"', "Nobody could sign in."],
     ['size = "2GiB"\nimage = "debian-13"', "at least 4 GB"],
     [`image = "debian-13"\nlogin = "sam"\nssh_keys = ["${key}"]`, '"size"'],

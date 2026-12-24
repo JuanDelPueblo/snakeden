@@ -12,7 +12,7 @@ export type DnsRecord = {
 };
 
 const wanted =
-  'It needs the permissions "Zone, DNS, Edit" and "Zone, Zone, Read" for this domain.';
+  'Give it the permissions "Zone, DNS, Edit" and "Zone, Zone, Read" for this domain.';
 
 /** The part of Cloudflare that setup needs: the zone of a domain, and the records of one name. */
 export class Cloudflare {

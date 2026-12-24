@@ -269,7 +269,7 @@ to = ["Vault"]
     for (let i = 0; i < 2; i++) {
       await expect(
         lab.backups.restoreApp({ target: "Vault", backup }),
-      ).rejects.toThrow("It isn't on this machine any more.");
+      ).rejects.toThrow("The app isn't on this machine anymore.");
       expect(existsSync(lab.data("broken"))).toBe(false);
       expect(existsSync(lab.layout.removed)).toBe(false);
     }

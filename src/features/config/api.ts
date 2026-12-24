@@ -43,7 +43,7 @@ export function configApi({ state, operations }: Den): Api {
           !source.changes.every(({ id, kind }) => seen.has(`${kind} ${id}`))
         ) {
           throw new Problem(
-            "There are other changes by now. Look at them and apply again.",
+            "Git has other changes by now. Look at them and apply again.",
             409,
           );
         }

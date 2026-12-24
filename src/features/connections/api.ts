@@ -238,7 +238,7 @@ function readTokens(value: unknown): NewToken[] {
     throw new Problem("The request isn't valid. Reload the page.", 400);
   }
   if (!tokens.every(({ value }) => tokenShape.test(value))) {
-    throw new Problem("This isn't a whole token. Copy it again.", 422);
+    throw new Problem("The token isn't complete. Copy it again.", 422);
   }
   return tokens;
 }

@@ -167,7 +167,7 @@ export function startLocalServer(
         ? { job }
         : undefined;
     if (!(await engine.list()).some(({ id }) => id === app)) {
-      throw new AgentProblem(`There is no app called ${app} on this machine.`);
+      throw new AgentProblem(`This machine has no app called ${app}.`);
     }
     if (!query.has("follow")) {
       const found = await engine.logs(app, { service, lines, of });

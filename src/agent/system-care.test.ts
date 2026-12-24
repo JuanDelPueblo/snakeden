@@ -125,14 +125,16 @@ test("a download ends when something else needs the machine", async () => {
       ),
   });
   const running = downloads.run({ seen: "a" }, () => {});
-  const failed = expect(running).rejects.toThrow("It begins again at night.");
+  const failed = expect(running).rejects.toThrow(
+    "The download begins again at night.",
+  );
   await expect(downloads.run({ seen: "a" }, () => {})).rejects.toThrow(
     "is being downloaded already",
   );
   const release = await downloads.hold();
   await failed;
   await expect(downloads.run({ seen: "a" }, () => {})).rejects.toThrow(
-    "Something else needed the machine",
+    "something else needed the machine",
   );
   release();
 });

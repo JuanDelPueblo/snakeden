@@ -112,7 +112,7 @@ export class Snapshots {
 
   require(app: string, id: string): Snapshot {
     const snapshot = this.read(app, id);
-    if (!snapshot) throw new AppProblem("This snapshot isn't there any more.");
+    if (!snapshot) throw new AppProblem("This snapshot isn't there anymore.");
     return snapshot;
   }
 

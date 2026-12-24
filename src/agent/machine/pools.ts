@@ -57,7 +57,7 @@ export async function lookAtPools(
         setProperty(run, pool, "compatibility", compatible, {
           title: `Keep the pool ${pool} as it is`,
           details: [
-            "Without this, a new feature of ZFS could be switched on, and an older system couldn't open the pool any more.",
+            "Without this, a new feature of ZFS could be switched on, and an older system couldn't open the pool anymore.",
           ],
         }),
       );

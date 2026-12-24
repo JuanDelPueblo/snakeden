@@ -759,7 +759,7 @@ class Engine implements AppEngine {
     // What it has left running belongs to the app from now on.
     this.states.update(app, { run: undefined });
     if (code === 0) return {};
-    throw new AppProblem(`Exit code ${code}. The log says more.`);
+    throw new AppProblem(`Exit code ${code}. The log has the details.`);
   }
 
   /**
@@ -809,7 +809,7 @@ class Engine implements AppEngine {
       this.remember(app, id, image);
       seen();
       return {
-        message: `The app has ${higher}, and the project only has ${tag} now. There is nothing to build.`,
+        message: `Nothing to build. The app has ${higher}, and the project only has ${tag} now.`,
       };
     }
     if (await this.docker.image(`${image}:${tag}`)) {

@@ -69,8 +69,8 @@ export function ConnectionNote() {
         >
           <span>
             {dens.main.answers
-              ? "This is the home den. The main den answers."
-              : "This is the home den. The main den doesn't answer."}
+              ? "You're in the home den. The main den answers."
+              : "You're in the home den. The main den doesn't answer."}
           </span>
           {dens.main.answers && (
             <a href={inOtherDen(dens.main.url)} className={actionLook}>

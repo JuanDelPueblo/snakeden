@@ -19,7 +19,7 @@ export function RecentChanges({ kind, id }: { kind: TargetKind; id: string }) {
       {!operations && !isMissing && <ListSkeleton rows={2} />}
       {!operations && isMissing && (
         <p className="px-4 pt-1 pb-4 text-muted-foreground">
-          These couldn't be loaded
+          The changes couldn't be loaded
         </p>
       )}
       {operations?.length === 0 && (

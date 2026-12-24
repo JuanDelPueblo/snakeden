@@ -338,7 +338,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       expect(answer).toMatchObject({
         status: "failed",
         problem:
-          '"Films" is full. Free some space there, or keep fewer backups.',
+          '"Films" is full. Free up some space there, or keep fewer backups.',
       });
       expect(readdirSync(place)).toEqual([]);
       // Old ones may go to make space, but never all of them.

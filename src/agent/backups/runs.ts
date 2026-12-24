@@ -50,7 +50,7 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
   let failure: unknown;
   const saved: TargetState["good"] = [];
   try {
-    step("Opening the target");
+    step("Connecting to the backups");
     const opened = await options.open(signal);
     let isSure = false;
     try {
@@ -183,7 +183,7 @@ async function saveOne(
       const text = shorten(problems.slice(0, 3).join(" "), 500);
       problem = `Some files couldn't be read. ${text}`;
     } else if (files !== wanted) {
-      problem = `There are ${wanted} files, but ${files} were saved.`;
+      problem = `${files} files were saved, but there should be ${wanted}.`;
     } else {
       ({ problem } = frozen);
     }
@@ -195,7 +195,7 @@ async function saveOne(
     const isSmall =
       (last?.bytes ?? 0) > 100 * 1024 * 1024 && bytes < last!.bytes! / 10;
     const note = isSmall
-      ? "It has less than a tenth of the data that it had the last time."
+      ? "This backup has less than a tenth of the data of the one before."
       : frozen.note;
     return {
       ...{ item, at, backup, bytes, addedBytes },
@@ -323,7 +323,8 @@ const tagsIn = (known: Backup[]) => [
 function explain(error: unknown, { stopped }: RunOptions): string {
   const why = stopped();
   if (why === "person") return "Somebody stopped it.";
-  if (why === "hold") return "It was interrupted. It starts again by itself.";
+  if (why === "hold")
+    return "The backup was interrupted. A new one starts by itself.";
   return why === "pulled"
     ? "The disk was pulled out before the backup was done. Plug it in again."
     : errorText(error);
@@ -336,5 +337,5 @@ export function errorText(error: unknown): string {
   const { message } = error as Partial<Error>;
   return message && /no space left|ENOSPC/i.test(message)
     ? ownDiskFull
-    : "Something unexpected went wrong. The log of the agent says more.";
+    : "Something unexpected went wrong. The log of the machine has the details.";
 }

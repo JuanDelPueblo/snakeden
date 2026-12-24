@@ -137,7 +137,7 @@ export class MachineBackups {
           { target, backup, path },
           step,
         );
-        return `It's in ${place.path} now.`;
+        return `The copy is in ${place.path}.`;
       }
       case "restore-machine":
         return await this.restoreMachine(target, step);

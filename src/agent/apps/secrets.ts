@@ -90,7 +90,7 @@ export class Secrets {
       );
     }
     throw new AppProblem(
-      `SOPS can't read ${name}. It may be damaged, or somebody changed it without SOPS.`,
+      `SOPS can't read ${name}. Maybe the file is damaged, or somebody changed it without SOPS.`,
     );
   }
 }

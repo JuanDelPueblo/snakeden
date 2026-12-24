@@ -141,12 +141,29 @@ These colours say nothing about how full something is. A bar that is nearly full
 
 ## Write text
 
-- Don't start a sentence, a title or a label with "It", "What", a vague "This", "Here's" or "There is". Name the thing, or leave the words out: "25 minutes left on battery". Short questions such as "What changed?" are fine.
+- Don't start a sentence, a title or a label with "It", "What", a vague "This", "Here's" or "There is". Name the thing, or leave the words out: "25 minutes left on battery". Short questions such as "What changed?" are fine. `scripts/texts.test.ts` finds the texts that begin like this, also in what the den and the machines send, in the command line and in the scripts that install SnakeDen. It leaves out comments, logs, and what only `Error` says.
 - Write short, plain sentences in sentence case. Use contractions. Leave out jokes, exclamation marks, emoji and "we".
 - Where SnakeDen has its own word for something, use that one. They are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath). Common technical words such as port, container, network and DNS are fine, and better than a roundabout phrase.
 - Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
 - Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
-- Give the same thing the same name everywhere. Values "couldn't be loaded", apps have "logs", and what a person does to an app or a VM is a "change".
+- Give the same thing the same name everywhere:
+
+  | For                                             | Write                                             |
+  | ----------------------------------------------- | ------------------------------------------------- |
+  | The moments that a folder or a VM can return to | snapshot                                          |
+  | The same for an app, with its version           | earlier state                                     |
+  | Where backups go                                | place, and "target" only for the word in the file |
+  | What a person does to an app, VM or machine     | change                                            |
+  | What an app writes while it runs                | logs                                              |
+  | What SnakeDen writes about itself               | the log of the machine, or the server log         |
+  | The program on a machine                        | SnakeDen's program                                |
+  | To get into SnakeDen                            | log in                                            |
+  | To get into anything else                       | sign in                                           |
+  | A value that didn't arrive                      | couldn't be loaded                                |
+  | A disk without room                             | free up space                                     |
+  | Something that ended for good                   | anymore                                           |
+  | What nobody expected                            | Something unexpected went wrong                   |
+
 - In an error, say what failed and the one thing to do. Do not list causes.
 - The main button of a long form is on the left below the last field, and others follow it. On a phone it's as wide as the page. Dialogs have it on the right.
 - Ask a question in a dialog and let the button name the action: "Stop Jellyfin?", "Stop app". Add a sentence only when the action cannot be undone or takes something else along.
@@ -167,9 +184,9 @@ The page that adds a machine keeps the name in its address. The command isn't ke
 
 ## Without a connection
 
-The service worker keeps the app's files on the device, one cache per version. A page always gets its files from the version it came from, so an update never mixes two versions. The new version waits until the person chooses "Reload" or closes every window of the app.
+The service worker keeps the app's files on the device, one cache per version. A page always gets its files from the version it came from, so an update never mixes two versions. The new version waits until the person chooses "Reload app" or closes every window of the app.
 
-"Reload" moves every open window, in this order:
+"Reload app" moves every open window, in this order:
 
 1. The new service worker puts its page into a cache that the old one looks at first, and asks all windows to reload. They get the new page from the old service worker.
 2. Five seconds after a page of the new version has started, the new service worker takes over.

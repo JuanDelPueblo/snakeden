@@ -2,7 +2,7 @@
   "id": "/",
   "name": "SnakeDen",
   "short_name": "SnakeDen",
-  "description": "One place to run every machine in your homelab.",
+  "description": "Runs the machines, apps and storage of your homelab.",
   "lang": "en",
   "start_url": "/",
   "scope": "/",

@@ -313,7 +313,7 @@ export function backupsDriver(
       await wait(1500);
       const name = path.split("/").at(-1);
       progress.step(
-        `It's in ${name}.restored-${new Date().toISOString().slice(0, 10)} next to where it was.`,
+        `The copy is in ${name}.restored-${new Date().toISOString().slice(0, 10)}, next to the original.`,
       );
     },
 

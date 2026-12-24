@@ -34,7 +34,7 @@ export function aboutMachine(
             key: `snapshot/${dataset} ${schedule}`,
             level: "warning" as const,
             isAboutStorage: true,
-            title: `${name} couldn't save the state of ${dataset}`,
+            title: `${name} couldn't take a snapshot of ${dataset}`,
             text: problem,
           }
         : [],

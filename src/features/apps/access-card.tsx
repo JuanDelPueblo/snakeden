@@ -46,7 +46,7 @@ export function AccessCard({
         <p className="mt-3 text-muted-foreground">
           {access === "by-hand"
             ? accessHints()[access]
-            : "Change it in its traefik.yaml. It can't be changed here."}
+            : 'Change this in its traefik.yaml, under "Other files".'}
         </p>
       </SectionCard>
     );

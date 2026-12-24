@@ -29,7 +29,7 @@ test.each([
   ],
   [
     "eid=13 class=statechange pool='my tank' vdev=sdb1 vdev_state=FAULTED",
-    ["my tank", "sdb1 doesn't work any more (faulted)", true],
+    ["my tank", "sdb1 doesn't work anymore (faulted)", true],
   ],
   [
     "eid=14 class=statechange pool='tank' vdev=sdb1 vdev_state=ONLINE",

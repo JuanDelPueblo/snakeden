@@ -278,7 +278,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     }
     if (idOf(offered.digest) !== seen) {
       throw new AgentProblem(
-        "There is another update by now. Look at it and try again.",
+        "Another update has come out. Look at it and try again.",
       );
     }
     return { host, offered };
@@ -750,5 +750,5 @@ function problemOf(error: string, what: string): string {
     return 'The image with the updates of this machine isn\'t there anymore, or nobody may read it. Run "sudo bootc upgrade --check" on this machine to see why.';
   }
   const said = error.match(/^error: (.+)$/m)?.[1];
-  return `${what} Run "sudo bootc upgrade" on this machine to see why.${said ? ` It said: ${shorten(said, 200)}` : ""}`;
+  return `${what} Run "sudo bootc upgrade" on this machine to see why.${said ? ` The answer was: ${shorten(said, 200)}` : ""}`;
 }

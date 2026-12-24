@@ -136,13 +136,13 @@ export function readRemote(
     : undefined;
   if (!allowed) {
     throw new BackupProblem(
-      `The remote "${name}" in rclone.conf has a type that can't be used here. These can: ${Object.keys(allowedSettings).join(", ")}.`,
+      `The remote "${name}" in rclone.conf has a type that can't be used here. Use one of these: ${Object.keys(allowedSettings).join(", ")}.`,
     );
   }
   const other = [...values.keys()].find((key) => !allowed.includes(key));
   if (other) {
     throw new BackupProblem(
-      `The remote "${name}" in rclone.conf has the setting ${other}, which can't be used here. Remove it. These can be used: ${allowed.join(", ")}.`,
+      `The remote "${name}" in rclone.conf has the setting ${other}, which can't be used here. Remove it. Settings that can be used: ${allowed.join(", ")}.`,
     );
   }
   const lines = [...values].map(([key, value]) => `${key} = ${value}`);

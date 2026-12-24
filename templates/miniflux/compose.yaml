@@ -19,7 +19,7 @@ services:
       homepage.name: Miniflux
       homepage.group: Reading
       homepage.icon: miniflux.png
-      homepage.description: A quiet place to read news from the websites you follow
+      homepage.description: Collects news from the websites you follow
     healthcheck:
       test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
       interval: 30s

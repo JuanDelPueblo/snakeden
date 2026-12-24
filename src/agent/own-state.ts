@@ -96,7 +96,7 @@ function fitChange(
     rest <= 0
       ? details
       : count === 0
-        ? ["There's too much to show here."]
+        ? ["Too much to show here."]
         : [...details.slice(0, count - 1), `And ${rest + 1} more lines.`];
   return {
     title: shorten(title, 300),

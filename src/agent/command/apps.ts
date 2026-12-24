@@ -84,7 +84,7 @@ function findApp({ apps }: AppsState, name: string): ReportedApp {
   const app = apps.find(({ id }) => id === name);
   if (app) return app;
   throw new AgentProblem(
-    `There is no app called ${name} on this machine. "snakeden apps" lists them.`,
+    `This machine has no app called ${name}. "snakeden apps" lists them.`,
   );
 }
 
@@ -106,7 +106,11 @@ export async function carryOut(
   if (!isDone && goesOn(job)) return 1;
   if (json) terminal.out(JSON.stringify(job));
   else if (isDone) terminal.out([done, job.note].filter(Boolean).join(" "));
-  else terminal.error(job.problem ?? "It didn't work.");
+  else
+    terminal.error(
+      job.problem ??
+        "Something unexpected went wrong. The log of the machine has the details.",
+    );
   return isDone ? 0 : 1;
 }
 
@@ -165,10 +169,10 @@ export async function checkGit(options: Options): Promise<number> {
 }
 
 function describeChanges({ id, changes, goneFromGit, state }: ReportedApp) {
-  if (goneFromGit || !changes) return `${id}\n  Git doesn't have it any more.`;
+  if (goneFromGit || !changes) return `${id}\n  Git doesn't have it anymore.`;
   const { images, files, problems, failedBefore } = changes;
   const lines = [
-    ...(state === "missing" ? ["It isn't installed yet."] : []),
+    ...(state === "missing" ? ["Not installed yet."] : []),
     ...images.map(({ service, from, to }) =>
       from && to
         ? `${service}: ${from} -> ${to}`
@@ -179,7 +183,7 @@ function describeChanges({ id, changes, goneFromGit, state }: ReportedApp) {
     ...files.map(({ path, kind }) => `${path} ${kind}`),
     ...problems.map((problem) => `Problem: ${problem}`),
     ...(failedBefore
-      ? [`It was tried ${timeWords(failedBefore.at)}. ${failedBefore.message}`]
+      ? [`Tried ${timeWords(failedBefore.at)}. ${failedBefore.message}`]
       : []),
   ];
   return [id, ...lines.map((line) => `  ${line}`)].join("\n");
@@ -198,7 +202,7 @@ export async function updateApp(
   } = findApp((await askGit(options)).apps, name);
   if (!changes) {
     const says = rest.goneFromGit
-      ? `Git doesn't have ${app} any more.`
+      ? `Git doesn't have ${app} anymore.`
       : `${app} is up to date.`;
     if (json) terminal.out(JSON.stringify({ status: "succeeded", note: says }));
     else terminal.out(says);
@@ -252,7 +256,7 @@ export async function undoApp(
     ]);
     terminal.out(table([["ID", "FROM", "VERSION"], ...rows]));
     terminal.out(
-      `\nTo go back: snakeden undo ${app.id} <id>. What the app has saved since then is taken back too.`,
+      `\nTo go back: snakeden undo ${app.id} <id>. Everything that the app has saved since then is taken back too.`,
     );
   }
   return 0;

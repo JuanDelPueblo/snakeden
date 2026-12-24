@@ -128,7 +128,9 @@ test("nothing is saved with a token that doesn't work, or without a place for it
     { id = "github", name = "GITHUB_TOKEN" } = {},
   ) => ask("replace-token", { id, tokens: [{ name, value }] });
   expect(await attempt("wrong_token_for_github")).toContain("doesn't accept");
-  expect(await attempt("two words and a few more")).toContain("whole token");
+  expect(await attempt("two words and a few more")).toContain(
+    "token isn't complete",
+  );
   expect(await attempt("ghp_good_enough_for_it", { id: "machine/home-server" })) //
     .toContain("no token");
   expect(await attempt("ghp_good_enough_for_it", { name: "UNKNOWN" })) //

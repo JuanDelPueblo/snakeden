@@ -31,7 +31,7 @@ export function readYaml(text: string): Yaml {
     // The rest of the message repeats the lines around the place.
     const [sentence = ""] = mistake.message.split(/ at line \d+/);
     return {
-      mistake: `This isn't valid YAML. ${sentence}.`,
+      mistake: `The file isn't valid YAML. ${sentence}.`,
       line: lines.linePos(mistake.pos[0]).line,
     };
   }
