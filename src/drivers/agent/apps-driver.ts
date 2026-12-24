@@ -69,7 +69,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
   function findAutomation(automationId: string) {
     const [, id = "", job = ""] = automationId.split("/");
     const app = find(`${link.id}/${id}`);
-    if (app.about.jobs.some(({ service }) => service === job)) {
+    const all = [...app.about.jobs, ...(app.building ? [app.building] : [])];
+    if (all.some(({ service }) => service === job)) {
       return { app, job };
     }
     throw new Problem("This automation doesn't exist anymore.", 404);

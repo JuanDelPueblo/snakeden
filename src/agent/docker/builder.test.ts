@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   copyFileSync,
@@ -12,7 +12,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { run, type Run } from "../run.ts";
 import { read } from "../apps/test-machine.ts";
+import { mostMemory, usualMemory } from "./builder.ts";
+import { newsIn } from "./contents.ts";
 import { connectDocker } from "./docker.ts";
+import { type BuildOptions, OutOfMemory } from "./types.ts";
 
 // With a real Docker, as root:
 //
@@ -69,12 +72,17 @@ const connect = (run: Run) =>
     ...{ run, socket, emptyFolder: folder, mark: "MARK=1", home: "/root" },
     builderFolder: join(folder, "builder"),
   });
-const build = (docker: ReturnType<typeof connect>, context: string) =>
+const build = (
+  docker: ReturnType<typeof connect>,
+  context: string,
+  more: Partial<BuildOptions> = {},
+) =>
   docker.build({
     ...{ image, context, dockerfile: join(context, "Dockerfile") },
     ...{ labels: {}, secrets: {}, onLine() {}, timeoutMs: 10 * 60_000 },
     auths: { "ghcr.io": { auth: "c2FtOnBhc3M=" } },
     signal: new AbortController().signal,
+    ...more,
   });
 
 test("Docker gets no settings of root, and only the sign-ins for this build", async () => {
@@ -101,6 +109,50 @@ test("Docker gets no settings of root, and only the sign-ins for this build", as
   expect(JSON.parse(left!).auths).toEqual({});
 });
 
+test("a build gets as much memory as it asks for and the machine can give", async () => {
+  spyOn(console, "error").mockImplementation(() => {});
+  const gigabyte = 1024 ** 3;
+  // What Linux itself counts on a machine that is sold with 4 GB.
+  const small = 3.75 * gigabyte;
+  expect(usualMemory(small)).toBe(2 * gigabyte);
+  expect(mostMemory(small)).toBeGreaterThan(3 * gigabyte);
+  expect(usualMemory(gigabyte)).toBe(gigabyte);
+  expect(usualMemory(64 * gigabyte)).toBe(4 * gigabyte);
+  expect(mostMemory(64 * gigabyte)).toBe(56 * gigabyte);
+
+  const limits: number[] = [];
+  let wasShort = false;
+  const docker = connect(async (command) => {
+    if (command.includes("update")) {
+      const limit = command[command.indexOf("--memory") + 1];
+      expect(command[command.indexOf("--memory-swap") + 1]).toBe(limit);
+      limits.push(Number(limit));
+    }
+    if (command.includes("--load")) {
+      return { code: 1, out: "", error: "ERROR: exit code: 137" };
+    }
+    const isAboutEnd = command.some((one) => one.includes("OOMKilled"));
+    return { code: 0, out: isAboutEnd ? String(wasShort) : "", error: "" };
+  });
+  const lines: string[] = [];
+  const onLine = (line: string) => lines.push(line);
+  // Something else has ended it.
+  const quick = build(docker, folder, { onLine });
+  await expect(quick).rejects.toThrow("exit code: 137");
+  await expect(quick).rejects.not.toBeInstanceOf(OutOfMemory);
+  wasShort = true;
+  await expect(build(docker, folder, { memory: 512 })).rejects.toThrow(
+    'The build ran out of memory. Its limit is 0.5 GiB. To raise it, add memory = "',
+  );
+  await expect(
+    build(docker, folder, { memory: 9_000_000, onLine }),
+  ).rejects.toThrow("This machine can't give it more than");
+  expect(limits[0]).toBe(usualMemory());
+  expect(limits[1]).toBe(gigabyte / 2);
+  expect(limits[2]).toBe(Math.floor(mostMemory()));
+  expect(lines).toEqual([expect.stringContaining("of memory at most")]);
+});
+
 describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
   const ask = (...command: string[]) =>
     Bun.spawnSync(["docker", ...command], {
@@ -108,9 +160,26 @@ describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
     })
       .stdout.toString()
       .trim();
+  const busybox = () => join(folder, "busybox");
+  beforeAll(() => {
+    const from = ask("create", "busybox:1.37.0-musl");
+    ask("cp", `${from}:/bin/busybox`, busybox());
+    ask("rm", from);
+  });
   afterAll(() => {
     ask("image", "rm", "--force", image);
   });
+  /** Nothing has to be downloaded for it. */
+  const make = (name: string, ...steps: string[]) => {
+    const place = project(name, {
+      Dockerfile: `FROM scratch\nCOPY busybox /\n${steps.join("")}`,
+    });
+    copyFileSync(busybox(), join(place, "busybox"));
+    chmodSync(join(place, "busybox"), 0o755);
+    return place;
+  };
+  const shell = (command: string) =>
+    `RUN ["/busybox", "sh", "-c", "${command}"]\n`;
 
   test("a project that looks like a Git repo can't start a program on the machine", async () => {
     const place = trap();
@@ -142,20 +211,8 @@ describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
   }, 300_000);
 
   test("a project finds nothing that another one has left in a cache", async () => {
-    const from = ask("create", "busybox:1.37.0-musl");
-    const busybox = join(folder, "busybox");
-    ask("cp", `${from}:/bin/busybox`, busybox);
-    ask("rm", from);
     const step = (command: string) =>
       `RUN --mount=type=cache,target=/cache ["/busybox", "sh", "-c", "${command}"]\n`;
-    const make = (name: string, ...steps: string[]) => {
-      const place = project(name, {
-        Dockerfile: `FROM scratch\nCOPY busybox /\n${steps.join("")}`,
-      });
-      copyFileSync(busybox, join(place, "busybox"));
-      chmodSync(join(place, "busybox"), 0o755);
-      return place;
-    };
     const leave = step("echo bad > /cache/tool");
     // Within one build, it's there.
     const first = make("first", leave, step("/busybox grep bad /cache/tool"));
@@ -177,6 +234,103 @@ describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
     await expect(build(killed, endless)).rejects.toThrow();
     const fourth = make("fourth", step("! /busybox test -e /cache/tool # 4"));
     await build(docker, fourth);
+  }, 300_000);
+
+  test("a build that takes too much memory ends alone, and says why", async () => {
+    const app = ask(
+      ...["run", "--detach", "--rm", "busybox:1.37.0-musl"],
+      ...["sleep", "600"],
+    );
+    try {
+      const lines: string[] = [];
+      const greedy = make(
+        "greedy",
+        shell(
+          "/busybox echo goes first: $(/busybox cat /proc/self/oom_score_adj)",
+        ),
+        // It keeps all that it reads until a line ends, and none does.
+        shell("/busybox tail -n 1 /dev/zero"),
+      );
+      const docker = connect(run);
+      const onLine = (line: string) => lines.push(line);
+      const wrong = build(docker, greedy, { memory: 400, onLine });
+      await expect(wrong).rejects.toThrow(
+        "The build ran out of memory. Its limit is 0.3 GiB.",
+      );
+      await expect(wrong).rejects.toBeInstanceOf(OutOfMemory);
+      // When the memory of the whole machine is full, Linux looks at this number.
+      expect(lines.join("\n")).toContain("goes first: 1000");
+      const scoreOf = (pid: string | number) =>
+        read(`/proc/${pid}/oom_score_adj`)!.trim();
+      const pid = ask("inspect", "--format", "{{.State.Pid}}", app);
+      expect(Number(scoreOf(pid))).toBeLessThan(1000);
+      expect(Number(scoreOf(process.pid))).toBeLessThan(1000);
+      expect(ask("inspect", "--format", "{{.State.Running}}", app)).toBe(
+        "true",
+      );
+      // The next one begins as if nothing had been.
+      await build(docker, make("modest", shell("/busybox true")));
+    } finally {
+      ask("rm", "--force", app);
+    }
+  }, 300_000);
+
+  test("a build ends within seconds after somebody stops it", async () => {
+    const stopping = new AbortController();
+    const docker = connect(run);
+    const endless = make("endless-one", shell("/busybox sleep 600"));
+    let at = 0;
+    const onLine = (line: string) => {
+      if (at > 0 || !line.includes("RUN")) return;
+      at = performance.now();
+      setTimeout(() => stopping.abort(), 500);
+    };
+    const { signal } = stopping;
+    await expect(build(docker, endless, { onLine, signal })).rejects.toThrow();
+    expect(at).toBeGreaterThan(0);
+    expect(performance.now() - at).toBeLessThan(8000);
+    await build(docker, make("after-that", shell("/busybox true")));
+  }, 120_000);
+
+  test("the same steps run again for a fresh build, and only what they change is new", async () => {
+    const docker = connect(run);
+    const signal = new AbortController().signal;
+    const day = (command: string) =>
+      make(
+        "weekly",
+        shell(
+          "/busybox mkdir -p /var/log /etc && /busybox date +%s%N > /var/log/dpkg.log && echo app:x:$(/busybox date +%N):1::: > /etc/shadow",
+        ),
+        shell(command),
+        "ENV COLOR=red\nUSER 1000\n",
+      );
+    const contents = async (command: string, isFresh = true) => {
+      await build(docker, day(command), { isFresh });
+      const log = join(folder, `time-${crypto.randomUUID()}`);
+      const from = ask("create", image, "nothing");
+      ask("cp", `${from}:/var/log/dpkg.log`, log);
+      ask("rm", from);
+      const found = await docker.contentsOf(image, signal);
+      return { time: read(log), found: found! };
+    };
+    const usual = "/busybox echo 1 > /etc/version";
+    const first = await contents(usual);
+    const again = await contents(usual, false);
+    expect(again.time).toBe(first.time);
+    const fresh = await contents(usual);
+    expect(fresh.time).not.toBe(first.time);
+    expect([...fresh.found.files.keys()]).toContain("busybox");
+    expect(fresh.found.settings).toContain("COLOR=red");
+    expect(newsIn(first.found, fresh.found)).toEqual([]);
+    const other = await contents(
+      "/busybox echo 2 > /etc/version; /busybox chmod 4755 /busybox",
+    );
+    expect(newsIn(first.found, other.found)).toEqual([
+      "/busybox is different",
+      "/etc/version is different",
+    ]);
+    expect(await docker.contentsOf("local/nobody:1", signal)).toBeUndefined();
+    expect(ask("ps", "--all", "--quiet", "--filter", "name=contents")).toBe("");
   }, 300_000);
 
   test("the builder ends after its work, and goes away when nobody needs it", async () => {

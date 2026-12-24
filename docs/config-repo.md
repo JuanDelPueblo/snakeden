@@ -121,7 +121,7 @@ Keep these things in mind:
 
 - An image needs an exact version, or a digest. `latest`, `stable` and a bare `17` lead to another image tomorrow, and then nobody can go back to the one of today. With both, as in `traefik:v3.7.1@sha256:…`, the digest counts and the version is for people.
 - SnakeDen finds newer versions itself. [New versions of apps](architecture.md#new-versions-of-apps) says how it compares them. With a digest behind the version, such as `:1.4.2@sha256:…`, it also finds a version that was built again.
-- An image that begins with `local/` comes from no registry. The machine builds it, as a `[[build]]` in `app.toml` says.
+- An image that begins with `local/` comes from no registry. The machine builds it, as a [`[[build]]` in `app.toml`](automations.md#build-an-image-on-the-machine) says, from the repo of a project or from a folder of the app.
 - Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
 - The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
 - `proxy` is `172.30.255.0/24`. Traefik can have the fixed address `172.30.255.2` for apps that trust only their proxy. All other addresses come from `172.30.255.128/25`.
@@ -383,7 +383,8 @@ The command prints every problem with its file, its line and what to do. It ends
 
 The checks refuse:
 
-- a build on the machine, because then no two machines are sure to have the same image. Build in GitHub Actions
+- `build:` in `compose.yaml`, because nothing would say later which version runs. A [`[[build]]` in `app.toml`](automations.md#build-an-image-on-the-machine) does the same, and gives the image a version
+- a build from a folder with a file `secrets.env` in it, because the secrets would end up in the image
 - volumes that Docker manages, because they are in no snapshot and no backup, and a reinstall deletes them
 - an image without an exact version or a digest
 - Docker's socket for an app that isn't in `docker_socket`

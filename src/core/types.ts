@@ -231,6 +231,8 @@ export type App = {
   updates?: AppUpdate[];
   /** Why nobody knows whether there are others, in words for people. */
   versionsProblem?: string;
+  /** Why Git still names another version than the one that runs, in words for people. */
+  unsavedVersion?: string;
   /** Only next to `updates`: what else Git has for this app. Every update installs it too. */
   otherChanges?: OtherChanges;
   /**
@@ -685,10 +687,15 @@ export type Automation = {
   nextRunAt?: string;
   /** It runs when this project has something new. */
   waitsFor?: Project;
-  /** Set for one that builds an image from the code of a project. */
-  builds?: Project & {
+  /** Set for one that builds an image. */
+  builds?: {
     /** The version that was built last. */
     newest?: string;
+    /**
+     * The folder in Git that the image is built from, by its path in the one of the app. A change there
+     * starts a build too.
+     */
+    folder?: string;
   };
   /** Since when it's there. A run from before belongs to another one with the same name. */
   since?: string;
