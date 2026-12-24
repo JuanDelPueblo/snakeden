@@ -18,8 +18,6 @@ result() {
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf -- '- %s: %s\n' "$1" "$2" >> "$GITHUB_STEP_SUMMARY"; fi
 }
 
-. "$(dirname "${BASH_SOURCE[0]}")/patience.sh"
-
 # tag VERSION: what the machines get when they ask for "stable".
 tag() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$REGISTRY/$NAME:stable"; }
 
@@ -42,25 +40,24 @@ install_disk() {
 }
 
 # vm_start NAME [QEMU OPTIONS...]: one machine at a time, with SSH on port 2222,
-# or in the network of lan.sh. Its console goes to $WORK/NAME.log. It has UEFI, or BIOS with FIRMWARE=bios.
+# or in the network of lan.sh. With another VM_SLOT, a second one can run next to
+# it. Its console goes to $WORK/NAME.log. It has UEFI, or BIOS with FIRMWARE=bios.
 vm_start() {
   local name="$1" uefi net; shift
-  machine="$name"
   net=("${lan[@]:-}")
   if [ -z "${net[0]}" ]; then
     net=(-netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5432-:5432 -device virtio-net-pci,netdev=net)
   fi
   uefi=(-drive "if=pflash,format=raw,readonly=on,file=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
-    -drive "if=pflash,format=raw,file=$WORK/$name.vars")
+    -drive "if=pflash,format=raw,file=$WORK/${VM_VARS:-$name}.vars")
   if [ "${FIRMWARE:-uefi}" = bios ]; then uefi=(); fi
-  [ -f "$WORK/$name.vars" ] || cp "${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" "$WORK/$name.vars"
+  [ -f "$WORK/${VM_VARS:-$name}.vars" ] || cp "${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" "$WORK/${VM_VARS:-$name}.vars"
   sudo qemu-system-x86_64 -name "$name" -machine q35,smm=on,accel=kvm -cpu host -smp 4 -m "${VM_MEMORY:-6144}" "${uefi[@]}" "${net[@]}" \
     -device virtio-rng-pci -display none -serial "file:$WORK/$name.log" \
-    -monitor "unix:$WORK/monitor,server,nowait" -pidfile "$WORK/pid" -daemonize "$@"
+    -monitor "unix:$WORK/monitor${VM_SLOT:-},server,nowait" -pidfile "$WORK/pid${VM_SLOT:-}" -daemonize "$@"
 }
-# disk FILE [SERIAL]: options for a disk that a machine sees as /dev/disk/by-id/virtio-SERIAL. What it saves
-# stays in the memory of this computer for a while, which makes ZFS faster. Killing QEMU doesn't lose that.
-disk() { printf -- '-drive if=none,id=%s,format=raw,cache=unsafe,file=%s -device virtio-blk-pci,drive=%s,serial=%s' "$2" "$1" "$2" "$2"; }
+# disk FILE [SERIAL]: options for a disk that a machine sees as /dev/disk/by-id/virtio-SERIAL.
+disk() { printf -- '-drive if=none,id=%s,format=raw,cache=writeback,file=%s -device virtio-blk-pci,drive=%s,serial=%s' "$2" "$1" "$2" "$2"; }
 
 on() { ssh -i "$WORK/key" -p "${VM_PORT:-2222}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -o ServerAliveInterval=5 "${VM_USER:-root}@${VM_HOST:-127.0.0.1}" "$@"; }
 # denials: what SELinux has refused since the start. It goes into the answers.
@@ -71,9 +68,12 @@ denials() {
 # booted: the version that runs. Two versions can have the same kernel.
 booted() { on bootc status --json | jq -r .status.booted.image.imageDigest; }
 boot_id() { on cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
-# vm_wait [SECONDS]: waits until SSH answers, and gives up when the console says nothing new for so long.
 vm_wait() {
-  wait_for "The machine" "${1:-240}" console_signs on true || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not answer"; }
+  local limit=$((SECONDS + ${1:-240}))
+  until on true 2>/dev/null; do
+    [ "$SECONDS" -lt "$limit" ] || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not answer"; }
+    sleep 1
+  done
 }
 # vm_reboot [SECONDS]: restarts and waits for SSH. Prints how long it took.
 vm_reboot() {
@@ -95,14 +95,19 @@ vm_settled() {
     sleep 1
   done
 }
-has_new_boot() { local now; now="$(boot_id)"; [ -n "$now" ] && [ "$now" != "$1" ]; }
-# vm_wait_new_boot BOOT_ID SECONDS: the same after a restart.
 vm_wait_new_boot() {
-  wait_for "The restart" "$2" console_signs has_new_boot "$1" || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not come back"; }
+  local limit=$((SECONDS + $2)) now
+  while :; do
+    now="$(boot_id)"
+    if [ -n "$now" ] && [ "$now" != "$1" ]; then return; fi
+    [ "$SECONDS" -lt "$limit" ] || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not come back"; }
+    sleep 1
+  done
 }
 vm_stop() {
   on systemctl poweroff 2>/dev/null || true
-  local pid; pid="$(sudo cat "$WORK/pid" 2>/dev/null || true)"
-  for _ in $(seq 90); do [ -n "$pid" ] && sudo kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
-  sudo kill "$pid"
+  local pid; pid="$(sudo cat "$WORK/pid${VM_SLOT:-}" 2>/dev/null || true)"
+  for _ in $(seq "${STOP_SECONDS:-90}"); do [ -n "$pid" ] && sudo kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  echo "The machine does not switch itself off, so it loses its power"
+  sudo kill "$pid"; while sudo kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 }

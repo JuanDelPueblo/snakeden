@@ -1,0 +1,59 @@
+# FileBrowser Quantum. In the rehearsal, whoever reaches it is signed in by a header.
+http:
+  port: 80
+  externalUrl: "https://files.home.example.org"
+  trustProxyHeaders: true
+
+server:
+  database:
+    path: "/home/filebrowser/data/filebrowser.sqlite"
+  cacheDir: "/home/filebrowser/data/cache"
+  sources:
+    - path: "/srv/home"
+      name: "Home"
+      config:
+        defaultEnabled: true
+        defaultUserScope: "/"
+        defaultPermissions:
+          view: true
+          download: true
+          modify: true
+          create: true
+          delete: true
+    - path: "/srv/media"
+      name: "Media"
+      config:
+        defaultEnabled: true
+        defaultUserScope: "/"
+        defaultPermissions:
+          view: true
+          download: true
+          modify: true
+          create: true
+          delete: true
+    - path: "/srv/projects"
+      name: "Projects"
+      config:
+        defaultEnabled: true
+        defaultUserScope: "/"
+        defaultPermissions:
+          view: true
+          download: true
+          modify: true
+          create: true
+          delete: true
+
+auth:
+  methods:
+    password:
+      enabled: false
+    proxy:
+      enabled: true
+      header: "Remote-User"
+      createUser: true
+
+userDefaults:
+  account:
+    permissions:
+      admin: true
+      share: true

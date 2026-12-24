@@ -8,7 +8,7 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
 mkdir -p registry
 podman run --detach --name registry --publish 127.0.0.1:5000:5000 --volume "$PWD/registry:/var/lib/registry" \
-  mirror.gcr.io/library/registry@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
+  docker.io/library/registry@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
 
 start=$SECONDS
 options=()

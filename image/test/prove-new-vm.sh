@@ -25,7 +25,18 @@ apply() {
   [ "$(jq -c .failed <<< "$made")" = '[]' ] || { echo "$made"; denials; on 'journalctl -b -u incus --no-pager | tail -20'; fail "$1: not everything worked"; }
   [ "$(agent look | jq -c '[.changes, .problems]')" = '[[],[]]' ] || { denials; fail "$1: something still differs"; }
 }
-guest_user=sam
+in_guest() { VM_HOST="$guest" VM_USER=sam on "$@"; }
+# Three machines deep, each letter on the serial console takes long.
+guest_answers() {
+  local limit=$((SECONDS + 1500))
+  until in_guest true 2> /dev/null; do
+    [ "$SECONDS" -lt "$limit" ] || {
+      on 'incus list; incus info --show-log web | tail -30; journalctl -b -u incus --no-pager | tail -20; ip -br address; bridge link; ls -lZ /var/lib/snakeden/machine/seeds
+        echo The console:; incus console web --show-log | tail -c 4000' || true
+      denials; fail "$1: the virtual machine does not answer"; }
+    sleep 2
+  done
+}
 base='ports = ["22/tcp"]
 pools = ["tank"]
 
@@ -74,8 +85,8 @@ say "Its console"
 agent console web > "$answers/console.json"
 grep -q 'login: ' "$answers/console.json" || { cat "$answers/console.json"; fail "The console says nothing"; }
 result "Its text console asks who is there" yes
-# From here on, its kernel is quiet. Each letter on the serial console stops all three machines for a moment, and with
-# them a start takes twice as long, on slow computers more than ten minutes.
+# From here on, its kernel is quiet. Each letter on the serial console stops all three machines for a moment. With
+# them, a start took about twice as long on the computers of GitHub.
 in_guest 'sudo sed -i -E "/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g; /vmlinuz/ s/\$/ quiet/; s/set timeout=[0-9]+/set timeout=0/" /boot/grub/grub.cfg; sync'
 if in_guest 'grep -E "vmlinuz.*ttyS0" /boot/grub/grub.cfg'; then fail "The guest still writes to the serial console"; fi
 

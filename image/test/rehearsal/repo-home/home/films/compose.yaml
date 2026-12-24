@@ -1,0 +1,21 @@
+# Stands in for an app that keeps a database and works with the films in the pool, such as Radarr. Its files
+# belong to the user 568, as in TrueNAS, and to the group of the owner.
+services:
+  films:
+    image: ghcr.io/juandelpueblo/pretend-notes:v1.0.0
+    restart: unless-stopped
+    user: "568:100"
+    environment:
+      SERVER_SECRET: ${SERVER_SECRET}
+      PUBLIC_ORIGIN: https://films.home.example.org
+      SECRET_FILE: /project.json
+    volumes:
+      - ./project.json:/project.json:ro
+      - ${APP_DATA}:/data
+      - /mnt/terra/media:/media
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

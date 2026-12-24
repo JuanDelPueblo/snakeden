@@ -282,7 +282,7 @@ systemctl enable --now smb nfs-server
 - Samba checks a password. NFS doesn't: whoever has an address in that network can read and write everything in the folder. `all_squash` makes every client the user with the number `anonuid`.
 - Use the same number for the user in an app, so that all of them can change each other's files.
 - The paths for NFS begin in `/var`, where `/mnt` is too, because a client begins at the root and the kernel can't share the one of this system. `/mnt/tank/media` works as it is written, for clients as well.
-- Samba offers SMB 2.1 and newer on port 445 only, and never opens a share to a guest. NFS offers version 4 only.
+- Samba offers SMB 2.1 and newer on port 445 only, and never opens a share to a guest. The shares of `machine.toml` need SMB 3.0, which Windows 8 and everything newer has. NFS offers version 4 only.
 - Machines don't show up by themselves in Windows Explorer or Finder. Type the address, such as `\\server\media`.
 
 ## Pools from TrueNAS
@@ -329,6 +329,17 @@ Only the snapshot has the lists after that. To get them back, run `zfs rollback 
 ### Encrypted datasets
 
 TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. Put the key of `tank/private` into `/var/lib/snakeden/machine/keys/tank/private.key`, readable only for root, and the agent unlocks the dataset after each start. ZFS itself opens a pool without its encrypted datasets. Until they are unlocked, the folder of a locked dataset is an ordinary, empty folder, so an app that has its data there must not start before.
+
+### A disk of a mirror that has died
+
+The pool stays open with the disks that are left, and SnakeDen says which pool misses one. `zpool status tank` shows the missing disk as a long number with the word `UNAVAIL`. Shut the machine down, put a new disk of at least the same size in, start again, and look up the name of the new one with `ls -l /dev/disk/by-id`. Then:
+
+```bash
+zpool replace tank NUMBER /dev/disk/by-id/NEW-DISK
+zpool status tank
+```
+
+Everything on the new disk is lost. The pool copies its data to it, which can take a day. Apps and shares work in the meantime, but nothing may happen to the other disk. TrueNAS 25.10 can still open the pool afterwards.
 
 ## Secure Boot
 
@@ -473,11 +484,6 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 
 `.github/workflows/image.yml` builds two versions of the image from two images of AlmaLinux and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. By hand, start the workflow on any branch. It then publishes nothing.
 
-The computers of GitHub differ a lot, and a virtual machine in a virtual machine is ten times slower on some of them. `image/test/patience.sh` has what every script needs because of that:
-
-- `wait_for` waits for as long as a console or a disk shows something new, and gives up after some minutes of silence. A start that works was never silent for more than half a minute. When `guest_answers` gives up, the log has the last lines of the console.
-- When a script fails and the kernel says that QEMU itself has crashed, the log says so in words. `image/test/prove.sh NAME` then cleans up and starts over once.
-
 | Job            | What it proves                                                                                                                                                                                                                                                                                     |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `life`         | The layout of the disk, memory, firewall, app and pool, an app from the snapshot of its data, update, going back by hand, installing again with the data kept, a new system disk, a missing pool, one whose first dataset has no folder, disks that the installer refuses, a processor without AVX |
@@ -495,6 +501,8 @@ The computers of GitHub differ a lot, and a virtual machine in a virtual machine
 | `replace`      | A running Debian replaced, with UEFI and an address from DHCP, and with BIOS and a fixed address. What it refuses before anything changes                                                                                                                                                          |
 
 Once a week, `.github/workflows/rehearsal.yml` also moves a whole server: a Debian with Docker and data becomes a machine with SnakeDen, with a config repo, Traefik with certificates, Tailscale, updates, a backup, and a disk that is lost. GitHub, Cloudflare, Let's Encrypt and the server of Tailscale are played by programs next to it. Run it by hand under Actions before you change something in setup, in the installation or in the firewall.
+
+Also once a week, `.github/workflows/rehearsal-home.yml` changes a server at home from TrueNAS 25.10.8 to SnakeDen and back, twice in a row: two pools with shares, an export and a VM from a zvol, then the installation from the stick, "Add machine", `machine.toml`, apps with their old data, a restart, a power cut and a UPS. After each step, a PC over SMB, the VM over NFS and the apps have to see the same files with the right owners. At the end, TrueNAS is installed again and gets only the file with its settings. In a round of its own, a disk of the mirror is replaced.
 
 Not tested:
 
