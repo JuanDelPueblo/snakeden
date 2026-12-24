@@ -1,0 +1,3 @@
+updates = "ask" # A mistake here takes every address with it.
+ports = ["80/tcp", "443/tcp"]
+owner = "568:568"

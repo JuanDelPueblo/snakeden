@@ -1,0 +1,22 @@
+# The three shares in the browser. It runs as the user who owns the files.
+services:
+  files:
+    image: ghcr.io/gtsteffaniak/filebrowser:2.1.1-stable@sha256:a4b5a66f29307f288f38e418a0bf0ed0bd28b47f0993131339d84de07550022b
+    restart: unless-stopped
+    user: "1000:100"
+    environment:
+      TZ: ${TZ}
+      FILEBROWSER_CONFIG: /config/config.yaml
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ${APP_DATA}:/home/filebrowser/data
+      - ${APP_CACHE}:/home/filebrowser/data/cache
+      - /mnt/terra/home/sam:/srv/home
+      - /mnt/terra/media:/srv/media
+      - /mnt/terra/projects:/srv/projects
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

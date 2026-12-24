@@ -3,7 +3,9 @@
 debian=https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
 sum=95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
 
-# make_guest: a Debian that the key of lib.sh opens, as $WORK/guest.qcow2.
+# make_guest [COMMAND...]: a Debian that the key of lib.sh opens, as
+# $WORK/guest.qcow2. The command can change it before: it runs with the folder of
+# its files as the last word.
 make_guest() {
   local loop files="$WORK/debian/var/lib/cloud/seed/nocloud"
   curl -fsSL --retry 5 -o "$WORK/debian.qcow2" "$debian"
@@ -18,6 +20,7 @@ make_guest() {
   # computers of GitHub took more than ten minutes for a start because of that.
   sudo sed -i -E '/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g; /vmlinuz/ s/$/ quiet/' "$WORK/debian/boot/grub/grub.cfg"
   if sudo grep -E 'vmlinuz.*ttyS0' "$WORK/debian/boot/grub/grub.cfg"; then fail "The guest still writes to the serial console"; fi
+  if [ $# -gt 0 ]; then "$@" "$WORK/debian"; fi
   sudo umount "$WORK/debian"; sudo losetup --detach "$loop"
   qemu-img convert -c -O qcow2 "$WORK/debian.raw" "$WORK/guest.qcow2"; rm "$WORK/debian.raw" "$WORK/debian.qcow2"
 }

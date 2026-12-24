@@ -1,0 +1,10 @@
+http:
+  routers:
+    dns:
+      rule: Host(`dns.home.example.org`)
+      service: dns
+  services:
+    dns:
+      loadBalancer:
+        servers:
+          - url: http://dns:80
