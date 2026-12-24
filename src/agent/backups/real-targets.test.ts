@@ -43,7 +43,7 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
   setDefaultTimeout(180_000);
   let lab: Lab;
   beforeEach(async () => {
-    lab = new Lab({ size: "1G", poolSize: "400M" });
+    lab = new Lab({ size: "2G", poolSize: "400M" });
     await lab.install("wiki");
   });
   afterEach(() => lab.remove());
@@ -386,19 +386,16 @@ every = "30d"
         });
 
         test("can be pulled out in the middle of a backup", async () => {
+          usb = lab.addDisk("system/usb", kind, "500M");
+          lab.configure(toml());
           lab.plugIn(usb);
           await lab.backups.backUp("USB disk");
           fill(150);
           const going = lab.backups.backUp("USB disk").catch(String);
-          const place = join(
-            lab.places,
-            usb.uuid.toLowerCase(),
-            "snakeden",
-            "home",
-            "data",
-          );
+          const place = join(lab.places, usb.uuid.toLowerCase());
+          const data = join(place, "snakeden", "home", "data");
           const size = () =>
-            existsSync(place) ? sh(["du", "-s", place]).split("\t")[0] : 0;
+            existsSync(data) ? sh(["du", "-s", data]).split("\t")[0] : 0;
           await until("40 MB on the disk", () => Number(size()) >= 40_000);
           // What is on it at this moment is all that it ever gets.
           const pulled = lab.copyDisk(usb);
@@ -411,19 +408,29 @@ every = "30d"
           expect(lab.leftovers()).toEqual([]);
 
           lab.plugIn(pulled);
-          expect(await lab.backups.backUp("USB disk")).toMatchObject({
-            succeeded: true,
-          });
+          const before = hashOf(pulled.device);
+          const next = await lab.backups.backUp("USB disk").catch(String);
+          if (typeof next === "string") {
+            // exFAT has no journal, so a pull can leave errors. Then nothing is written to the disk.
+            expect(kind).toBe("exfat");
+            expect(next).toContain(
+              'The disk "USB disk" has errors. Copy your own files from it, then repair it on a Windows PC or Mac.',
+            );
+            expect(hashOf(pulled.device)).toBe(before);
+            // A person repairs it on another computer.
+            Bun.spawnSync(["fsck.exfat", "-p", pulled.device]);
+            await lab.backups.backUp("USB disk");
+          }
           await lab.backups.check("USB disk");
           const [list] = await lab.backups.list({
             item: { kind: "app", app: "wiki" },
           });
           expect(list!.backups).toHaveLength(2);
-          const before = readFileSync(lab.data("wiki", "large-3"));
+          const large = readFileSync(lab.data("wiki", "large-3"));
           fill(150);
           const backup = list!.backups[0]!.id;
           await lab.backups.restoreApp({ target: "USB disk", backup });
-          expect(readFileSync(lab.data("wiki", "large-3")).equals(before)).toBe(
+          expect(readFileSync(lab.data("wiki", "large-3")).equals(large)).toBe(
             true,
           );
         });
