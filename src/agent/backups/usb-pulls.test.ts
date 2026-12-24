@@ -22,7 +22,7 @@ import { sh } from "./test-lab.ts";
 // measured with a slower one.
 const monitor = process.env.USB_MONITOR;
 const pulls = Number(process.env.USB_PULLS ?? 0);
-/** Until December 2026, none of 56 had errors. Without dirsync, it was all of them. */
+/** In December 2026, 1 of 140 had errors. Without dirsync, it was all of them. */
 const tooMany = Math.ceil(pulls * 0.08);
 const size = 120_000_000;
 
