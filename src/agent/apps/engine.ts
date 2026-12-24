@@ -14,11 +14,14 @@ import { differOnlyInAutomations } from "../../config/only-automations.ts";
 import { isName } from "../../config/files.ts";
 import { readImage } from "../../config/image.ts";
 import type { Build } from "../../config/app-settings.ts";
+import { watchedBy } from "../../config/plan.ts";
 import {
   buildIdOf,
   commitIn,
   isBuildId,
+  isRecipe,
   newestTag,
+  type Recipe,
   type Source,
 } from "../../config/source.ts";
 import { connectDocker } from "../docker/docker.ts";
@@ -27,7 +30,12 @@ import { run as runProgram, type Run } from "../run.ts";
 import { shorten } from "../store.ts";
 import { isTight, readSpace, type Usage } from "../disk-space.ts";
 import type { Step } from "../system.ts";
-import { Builds, type SourceVersion } from "./builds.ts";
+import {
+  Builds,
+  type Renewed,
+  type SourceVersion,
+  StoppedBuild,
+} from "./builds.ts";
 import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
 import { NewerImages, type NewerImagesOptions } from "./newer-images.ts";
@@ -46,20 +54,24 @@ import { isMountPoint, renderGroupOf, timeZoneOf } from "./machine.ts";
 import {
   clearPrepared,
   decryptSecrets,
+  freeBytesIn,
   missingWords,
   prepare,
   type PrepareOptions,
   projectOf,
+  putInto,
   requireSpace,
   allSignIns,
   signIn,
   signInsFor,
 } from "./prepare.ts";
 import { changeIdOf, Reports } from "./reports.ts";
+import { type RecipeBuild, Recipes } from "./recipes.ts";
 import { Registries } from "./registries.ts";
 import { Runner } from "./runner.ts";
 import { secretHider, Secrets } from "./secrets.ts";
 import { Snapshots } from "./snapshots.ts";
+import { StandIns } from "./stand-ins.ts";
 import { AppStates, type Version } from "./state.ts";
 import {
   type AppAction,
@@ -100,6 +112,8 @@ export type EngineOptions = {
   run?: Run;
   isMounted?: (path: string) => boolean;
   timing?: Partial<HealthTiming>;
+  /** How much room the disk has. */
+  freeBytes?: () => number;
   /** Called between the parts of a change. The change goes on when the answer is there. */
   atPoint?: (name: string) => Promise<void>;
 };
@@ -133,8 +147,21 @@ class Engine implements AppEngine {
   private readonly busy = new Map<string, Busy>();
   private isHeld = false;
   private readonly builds: Builds;
+  private readonly standIns: StandIns;
   /** Automations that run, by app. */
   private readonly jobs = new Map<string, RunningJob>();
+  /** Builds of images without which a change of an app or its start can't go on, by app. */
+  private readonly needed = new Map<
+    string,
+    Pick<RunningJob, "id" | "lines" | "stopping"> & { name: string }
+  >();
+  /** Builds that wait until no other one runs, by app. Meanwhile, anything can happen to the app. */
+  private readonly waiting = new Map<
+    string,
+    { id: string; stopping: AbortController }
+  >();
+  /** The app whose automation builds now. */
+  private builder?: string;
   /** What a repo had at the last look, by app and automation, until the automation begins. */
   private readonly news = new Map<string, string>();
   /** Why a repo couldn't be asked, by app and automation. */
@@ -183,8 +210,39 @@ class Engine implements AppEngine {
     const renderGroup = renderGroupOf();
     const secrets = new Secrets({ run, keyFile: options.keyFile });
     const leastFreeBytes = options.leastFreeBytes ?? 1024 ** 3;
+    const { machine } = options;
+    this.standIns = new StandIns({
+      ...{ repo: this.repo, states: this.states, docker: this.docker, machine },
+    });
     this.builds = new Builds({
       ...{ layout: this.layout, docker: this.docker, run, leastFreeBytes },
+      recipes: new Recipes({
+        ...{ repo: this.repo, docker: this.docker, machine },
+        installed: (app) => this.states.read(app).deployed?.folder,
+        last: (app, image) =>
+          this.states.read(app).built?.find((one) => one.image === image),
+        isBad: (app, image) =>
+          this.states.read(app).badImages?.includes(image) ?? false,
+      }),
+      freeBytes: options.freeBytes ?? (() => freeBytesIn(root)),
+      begins: (app, { image, name }, lines) => {
+        const stopping = new AbortController();
+        const id = buildIdOf(image);
+        this.needed.set(app, { id, name, lines, stopping });
+        this.reports.wake(app);
+        return stopping.signal;
+      },
+      ends: (app) => {
+        this.needed.delete(app);
+        this.reports.wake(app);
+      },
+      knownTags: (...of) => this.knownTags(...of),
+      installedTags: (...of) => this.installedTags(...of),
+      renewed: (app, image, version) => {
+        const id = buildIdOf(image);
+        this.remember(app, id, image, version);
+        this.markSeen(app, id, version.commit);
+      },
       saveLog: (app, job, lines, secrets) =>
         this.saveJobLog(app, job, lines, secrets),
       ended: (...ended) => this.buildEnded(...ended),
@@ -201,7 +259,7 @@ class Engine implements AppEngine {
         ...(renderGroup !== undefined && { RENDER_GROUP: renderGroup }),
       },
       leastFreeBytes,
-      builds: this.builds,
+      ...{ builds: this.builds, standIns: this.standIns },
     };
     const { layout, docker, repo, states, volumes, snapshots } = this;
     const { keptLogs, atPoint, builds } = this;
@@ -214,7 +272,7 @@ class Engine implements AppEngine {
     });
     this.changes = new Changes({
       ...{ layout, docker, repo, states, volumes, snapshots, atPoint },
-      ...{ runner: this.runner, builds, keptLogs },
+      ...{ runner: this.runner, builds, standIns: this.standIns, keptLogs },
       keep: options.keepSnapshots ?? { count: 5, days: 14 },
     });
     this.newerImages = new NewerImages({
@@ -230,6 +288,10 @@ class Engine implements AppEngine {
       ...this.preparing,
       newerImages: this.newerImages,
       ...{ states, snapshots, busy: this.busy, isMounted },
+      building: (app) => {
+        const { id, name = "" } = this.needed.get(app) ?? {};
+        return id === undefined ? undefined : { service: id, name };
+      },
       jobProblems: (app) =>
         [...this.lookProblems].flatMap(([key, text]) => {
           const [own, job = ""] = key.split(" ");
@@ -283,8 +345,18 @@ class Engine implements AppEngine {
 
   async check(): Promise<AppReport[]> {
     await this.repo.fetch();
+    await this.forgetWritten();
     this.reports.wake();
     return await this.reports.list();
+  }
+
+  private async forgetWritten(): Promise<void> {
+    const head = await this.repo.head();
+    for (const app of this.states.names()) {
+      const place = `${this.preparing.machine}/${app}`;
+      const folder = head && (await this.repo.folderAt(head, place));
+      if (folder) await this.standIns.forgetWritten(app, folder);
+    }
   }
 
   async watch(
@@ -323,16 +395,23 @@ class Engine implements AppEngine {
             "This version went wrong here before, so it isn't installed again by itself.",
           );
         }
-        const version = await this.prepare(app, commit, folder, step);
-        if (deployed && (await this.isOnlyAboutJobs(app, deployed, folder))) {
+        const isExact = true;
+        const { version, renewed } = await this.prepare(
+          ...([app, commit, folder, step, { isExact }] as const),
+        );
+        if (
+          deployed &&
+          (await this.isOnlyAboutJobs(app, deployed, version.folder))
+        ) {
           step("Changing the automations");
-          return await this.changes.takeOver(app, version);
+          return await this.changes.takeOver(app, version, renewed);
         }
         return await this.changes.replace(
           app,
           {
             ...{ id: begun.id, startedAt: begun.startedAt, action: "deploy" },
             ...{ phase: "untouched", snapshot: begun.id, version },
+            ...{ renewed, asked: folder },
           },
           step,
         );
@@ -353,7 +432,7 @@ class Engine implements AppEngine {
     if (!folder) {
       throw new AppProblem("Git doesn't have this app for this machine.");
     }
-    return folder;
+    return await this.standIns.folderFor(app, folder);
   }
 
   /** Whether the app can go on while a version takes the place of the one that is deployed. */
@@ -386,7 +465,8 @@ class Engine implements AppEngine {
     commit: string,
     folder: string,
     step: Step,
-  ): Promise<Version> {
+    options?: { isExact: boolean },
+  ): ReturnType<typeof prepare> {
     step("Checking the new version");
     await this.volumes.requireWhole(this.layout.app(app).data);
     const { deployed } = this.states.read(app);
@@ -395,9 +475,11 @@ class Engine implements AppEngine {
         `This machine already runs containers of a project called ${app}, and they aren't from here. Remove them first.`,
       );
     }
-    const version = await prepare(this.preparing, app, commit, folder, step);
-    this.runner.requireMounts(version);
-    return version;
+    const prepared = await prepare(
+      ...([this.preparing, app, commit, folder, step, options] as const),
+    );
+    this.runner.requireMounts(prepared.version);
+    return prepared;
   }
 
   async restoreData(
@@ -414,12 +496,14 @@ class Engine implements AppEngine {
       requireSpace(this.layout.root, this.preparing.leastFreeBytes);
       const other = commit && commit !== deployed?.commit ? commit : undefined;
       let version = deployed;
+      let renewed: Renewed[] = [];
       if (other) {
         begun.commit = other;
         const folder = await this.fetchFolder(app, other, step);
-        version = await this.prepare(app, other, folder, step);
+        ({ version, renewed } = await this.prepare(app, other, folder, step));
       }
       if (!version) throw new AppProblem("This app isn't on this machine.");
+      if (!other) version = await this.withImages(app, version, step);
       begun.commit = version.commit;
       this.runner.requireMounts(version);
       const isAside = !deployed && existsSync(now);
@@ -427,7 +511,7 @@ class Engine implements AppEngine {
         app,
         {
           ...{ id: begun.id, startedAt: begun.startedAt, action: "restore" },
-          ...{ phase: "untouched", snapshot: begun.id, version, data },
+          ...{ phase: "untouched", snapshot: begun.id, version, data, renewed },
           ...(!other && { keepsFiles: true }),
           ...(isAside && {
             keepDataIn: join(this.layout.removed, `${app}-${begun.id}`),
@@ -541,7 +625,65 @@ class Engine implements AppEngine {
   async runJob(
     app: string,
     id: string,
-    { byItself = false }: { byItself?: boolean } = {},
+    options: { byItself?: boolean } = {},
+    step?: Step,
+  ): Promise<AppResult> {
+    if (!isBuildId(id)) return await this.startJob(app, id, options, step);
+    requireName(app);
+    if (!(await this.waitForTurn(app, id, step))) {
+      const problem = "Somebody stopped it before it was done.";
+      return await this.change(app, "job", { job: id }, step, async () => ({
+        ...{ problem, stopped: true },
+      }));
+    }
+    this.builder = app;
+    try {
+      return await this.startJob(app, id, options, step);
+    } finally {
+      this.builder = undefined;
+    }
+  }
+
+  /** Two builds at once would only make both slower. False when somebody has stopped this one meanwhile. */
+  private async waitForTurn(
+    app: string,
+    id: string,
+    step?: Step,
+  ): Promise<boolean> {
+    if (!this.mustWait(id)) return true;
+    if (this.waiting.has(app)) {
+      throw new AppProblem(
+        "A build of this app waits already until another one is done.",
+      );
+    }
+    const stopping = new AbortController();
+    this.waiting.set(app, { id, stopping });
+    step?.("Waiting until another build is done");
+    try {
+      while (this.mustWait(id) || this.busy.has(app)) {
+        if (stopping.signal.aborted) return false;
+        await sleep(this.endingMs);
+      }
+      return true;
+    } finally {
+      this.waiting.delete(app);
+    }
+  }
+
+  mustWait(job: string): boolean {
+    return (
+      isBuildId(job) && (this.builder !== undefined || this.builds.isBuilding)
+    );
+  }
+
+  isWaiting(app: string): boolean {
+    return this.waiting.has(app);
+  }
+
+  private async startJob(
+    app: string,
+    id: string,
+    { byItself = false }: { byItself?: boolean },
     step?: Step,
   ): Promise<AppResult> {
     const extra = { job: id };
@@ -651,14 +793,17 @@ class Engine implements AppEngine {
     step: Step,
   ): Promise<Outcome> {
     const build = version.builds!.find(({ image }) => buildIdOf(image) === id)!;
-    const { image } = build;
+    if (isRecipe(build.source)) {
+      return await this.buildAgain(app, version, build, stopping, lines, step);
+    }
+    const { image, source } = build;
     const { secrets } = this.layout.app(app);
     const { signal } = stopping;
     step("Looking for a new version");
     const newest = await this.builds.newest(app, build, secrets, signal);
     const { tag } = newest;
     // Only once it's clear how it ended. After a kill in between, the next look begins again.
-    const seen = () => this.markSeen(app, id, seenName(build.source, newest));
+    const seen = () => this.markSeen(app, id, seenName(source, newest));
     const [higher] = await this.higherThan(app, build, version, newest);
     if (higher) {
       this.remember(app, id, image);
@@ -686,6 +831,132 @@ class Engine implements AppEngine {
     seen();
     await this.changes.pruneBuilds(app);
     return { message: `Built ${tag}.` };
+  }
+
+  /**
+   * Builds an image from a folder of the app. The folder doesn't say whether the image is a new one, only
+   * the image itself does. When it holds what the last one did, it goes away again.
+   */
+  private async buildAgain(
+    app: string,
+    version: Version,
+    build: Build,
+    { signal }: AbortController,
+    lines: LastLines,
+    step: Step,
+  ): Promise<Outcome> {
+    const { image } = build;
+    const id = buildIdOf(image);
+    const { secrets } = this.layout.app(app);
+    step("Getting the newest files from Git");
+    const newest = await this.builds.newest(app, build, secrets, signal);
+    const { tag, commit } = newest;
+    const before = await this.builtBefore(app, version, image);
+    try {
+      const news = await this.builds.make(app, build, newest, {
+        ...{ secrets, step, onLine: lines.add, signal, before },
+      });
+      if (news?.length === 0) {
+        await this.docker.removeImage(`${image}:${tag}`);
+        this.markSeen(app, id, commit);
+        const message = `Nothing in the image is new, so ${before} stays.`;
+        lines.add(message);
+        return { message };
+      }
+      if (news) lines.add(`New since ${before}:`);
+      for (const line of news ?? []) lines.add(line);
+    } catch (error) {
+      await this.docker.removeImage(`${image}:${tag}`);
+      if (!signal.aborted) this.markSeen(app, id, commit);
+      throw error;
+    }
+    this.remember(app, id, image, newest);
+    this.markSeen(app, id, commit);
+    await this.changes.pruneBuilds(app);
+    return { message: `Built ${tag}.` };
+  }
+
+  /** The last version of an image that is still here to compare a new one with. */
+  private async builtBefore(
+    app: string,
+    { services }: Version,
+    image: string,
+  ): Promise<string | undefined> {
+    const { built = [] } = this.states.read(app);
+    const tags = [
+      ...built.filter((one) => one.image === image).map(({ tag }) => tag),
+      ...services.flatMap((one) => {
+        const { name, tag } = readImage(one.image);
+        return name === image && tag ? [tag] : [];
+      }),
+    ];
+    for (const tag of tags) {
+      if (await this.docker.image(`${image}:${tag}`)) return tag;
+    }
+    return undefined;
+  }
+
+  private knownTags(app: string, image: string): string[] {
+    const { built = [], standIns = [] } = this.states.read(app);
+    return [
+      ...built.flatMap((one) => (one.image === image ? [one.tag] : [])),
+      ...standIns.flatMap((one) => (one.image === image ? [one.to] : [])),
+      ...this.installedTags(app, image),
+    ];
+  }
+
+  private installedTags(app: string, image: string): string[] {
+    const { services = [] } = this.states.read(app).deployed ?? {};
+    return services.flatMap((one) => {
+      const { name, tag } = readImage(one.image);
+      return name === image && tag ? [tag] : [];
+    });
+  }
+
+  /**
+   * The installed version, with new images in the place of those from folders that are gone, for example
+   * after Docker has lost everything. Does nothing in most cases.
+   */
+  private async withImages(
+    app: string,
+    version: Version,
+    step: Step,
+    byItself = false,
+  ): Promise<Version> {
+    const { builds = [], services } = version;
+    const { folder: files, secrets } = this.layout.app(app);
+    const images = services.map(({ image }) => image);
+    const { folder } = version;
+    const work = { folder, secrets, step, byItself };
+    const renewed = await this.builds.renew(app, builds, images, work);
+    if (renewed.length === 0) return version;
+    putInto(files, renewed);
+    const imageNow = (image: string) => {
+      const { name, tag } = readImage(image);
+      const own = renewed.find((one) => one.image === name && one.from === tag);
+      return own ? `${name}:${own.to}` : image;
+    };
+    const next: Version = {
+      ...version,
+      folder: await this.standIns.folderWith(folder, renewed),
+      services: services.map((one) => ({
+        ...one,
+        image: imageNow(one.image),
+      })),
+      folders: version.folders.map(({ uses, ...one }) => ({
+        ...one,
+        ...(uses && {
+          uses: uses.map((use) => ({ ...use, image: imageNow(use.image) })),
+        }),
+      })),
+    };
+    const known = this.states.read(app).images;
+    this.states.update(app, {
+      deployed: next,
+      standIns: await this.standIns.after(app, renewed),
+      images: [...known, ...next.services.map(({ image }) => image)],
+    });
+    return next;
   }
 
   /** The versions of an image that the app runs and that are newer than another one. */
@@ -775,26 +1046,39 @@ class Engine implements AppEngine {
     this.keptLogs.save(app, `job-${job}`, lines);
   }
 
-  async findDue(): Promise<{ app: string; job: string }[]> {
+  async findDue({ onlyFolders = false } = {}): Promise<
+    { app: string; job: string }[]
+  > {
     const due: { app: string; job: string }[] = [];
     /** Several apps can wait for the same project. */
     const answers = new Map<string, Promise<string>>();
     for (const app of this.states.names()) {
       const { deployed, stopped } = this.states.read(app);
       if (!deployed || stopped) continue;
-      for (const { service: job, source, isOff } of deployed.about.jobs) {
+      for (const about of deployed.about.jobs) {
+        const { service: job, isOff } = about;
+        const source = watchedBy(about);
         if (!source || isOff) continue;
+        if (onlyFolders && !isRecipe(source)) continue;
         const key = `${app} ${job}`;
         try {
           const now = await this.lookAt(app, deployed, job, source, answers);
           this.lookProblems.delete(key);
           // It says at its end what it has seen.
           if (this.jobs.get(app)?.id === job) continue;
+          if (this.waiting.get(app)?.id === job) continue;
           const { seen = [] } = this.states.read(app);
           const before = seen.find((one) => one.job === job)?.version;
           if (now === before) continue;
           const isFirst = before === undefined;
-          if (isFirst && !isNewFor(deployed, job, now)) {
+          const { built = [], badImages = [] } = this.states.read(app);
+          const last = built.find(({ id }) => id === job);
+          // Its last image was made from just this, also when somebody has tried something else since then.
+          const isKnown =
+            isRecipe(source) &&
+            last?.commit === now &&
+            !badImages.includes(`${last.image}:${last.tag}`);
+          if (isKnown || (isFirst && !isNewFor(deployed, job, now))) {
             this.markSeen(app, job, now);
             continue;
           }
@@ -822,27 +1106,39 @@ class Engine implements AppEngine {
     app: string,
     { builds = [] }: Version,
     job: string,
-    source: Source,
+    source: Source | Recipe,
     answers: Map<string, Promise<string>>,
   ): Promise<string> {
-    const name = builds.find(({ image }) => buildIdOf(image) === job)?.token;
+    const build = builds.find(({ image }) => buildIdOf(image) === job);
+    const name = build?.token;
     const { secrets } = this.layout.app(app);
+    if (isRecipe(source)) {
+      return this.builds.look(app, build as RecipeBuild);
+    }
     // Another app may have another token for the same repo.
     const key = [source.repo, source.ref, name && `${app} ${name}`].join(" ");
     const known = answers.get(key);
     if (known) return known;
-    const answer = this.builds.look(source, { name, secrets });
+    const answer = this.builds.look(app, source, { name, secrets });
     answers.set(key, answer);
     return answer;
   }
 
   async stopJob(app: string, job: string): Promise<void> {
     requireName(app);
+    const waiting = this.waiting.get(app);
+    if (waiting?.id === job) waiting.stopping.abort();
     if (this.jobs.get(app)?.id === job) await this.endJob(app, "itself");
+    const needed = this.needed.get(app);
+    if (needed?.id !== job) return;
+    // What needed the image ends too, and then the app is as it was before.
+    needed.stopping.abort();
+    while (this.needed.get(app) === needed) await sleep(this.endingMs);
   }
 
   /** An automation can take hours, and somebody who stops the app doesn't want to wait for it. */
   private async endJob(app: string, by: "app" | "itself"): Promise<void> {
+    if (by === "app") this.waiting.get(app)?.stopping.abort();
     const job = this.jobs.get(app);
     if (!job) return;
     const now = this.busy.get(app);
@@ -865,8 +1161,10 @@ class Engine implements AppEngine {
   async logs(app: string, options: LogOptions = {}): Promise<AppLogLine[]> {
     requireName(app);
     const { of, lines = 200 } = options;
-    const running = this.jobs.get(app);
-    if (typeof of === "object" && running?.id === of.job) {
+    const running = [this.jobs.get(app), this.needed.get(app)].find(
+      (one) => typeof of === "object" && one?.id === of.job,
+    );
+    if (running) {
       const hide = secretHider([this.layout.app(app).secrets]);
       return running.lines.kept
         .slice(-lines)
@@ -975,7 +1273,10 @@ class Engine implements AppEngine {
         if (outcome.problem) failedAt = outcome.step || now.step;
       } catch (error) {
         failedAt = now.step;
-        outcome = { problem: this.runner.explain(app, error) };
+        outcome = {
+          problem: this.runner.explain(app, error),
+          ...(error instanceof StoppedBuild && { stopped: true }),
+        };
       }
       const { problem, message = problem, snapshot, stopped } = outcome;
       const result: AppResult = {
@@ -1159,19 +1460,27 @@ class Engine implements AppEngine {
     id: string,
     byItself = false,
   ): Promise<void> {
+    const { stopped } = this.states.read(app);
     this.states.update(app, {
       ...{ stopped: undefined, down: undefined, restarts: true },
     });
-    step("Stopping the app");
-    await this.runner.takeDown(app);
-    await this.atPoint("restart: down");
-    try {
+    const start = async (version: Version) => {
+      step("Stopping the app");
+      await this.runner.takeDown(app);
+      await this.atPoint("restart: down");
       await this.runner.bringUp(app, version, step, byItself);
+    };
+    try {
+      await start(await this.withImages(app, version, step, byItself));
       this.states.update(app, { restarts: undefined });
     } catch (error) {
       const why = this.runner.explain(app, error);
-      const down = { id, why };
-      this.states.update(app, { restarts: undefined, down });
+      // The start never got to the app itself, so one that somebody had stopped stays that way.
+      const isAsBefore = error instanceof StoppedBuild && stopped;
+      this.states.update(app, {
+        restarts: undefined,
+        ...(isAsBefore ? { stopped } : { down: { id, why } }),
+      });
       throw error;
     }
   }
@@ -1301,9 +1610,11 @@ function isNewFor(
     .filter(({ name }) => name === build.image)
     .map(({ tag = "" }) => tag);
   return !tags.some((tag) =>
-    build.source.ref === newestTag
-      ? tag === newest
-      : newest.startsWith(commitIn(tag) ?? " "),
+    isRecipe(build.source)
+      ? false
+      : build.source.ref === newestTag
+        ? tag === newest
+        : newest.startsWith(commitIn(tag) ?? " "),
   );
 }
 

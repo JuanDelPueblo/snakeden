@@ -322,7 +322,7 @@ function toJob(
 
 export const shorten = (value: string, longest: number) =>
   value.length <= longest
-    ? value
+    ? value.toWellFormed()
     : `${value.slice(0, longest - 1).toWellFormed()}…`;
 
 /** Undefined when it isn't there or doesn't fit. */

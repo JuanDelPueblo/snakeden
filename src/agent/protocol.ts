@@ -583,8 +583,16 @@ const action = oneOf(
 /** The den writes these into Git. */
 const localImage = text(100, /^local(\/[a-z0-9-]+){1,2}$/);
 const imageTag = text(128, /^\w[\w.-]*$/);
-const sourceFields = { repo: webAddress, ref: text(200) };
-const source = object(sourceFields);
+const source = object({ repo: webAddress, ref: text(200) });
+/** Set for an automation that builds an image. A folder is one of the app itself. */
+const builds: Shape<
+  { image: string } & (ReturnType<typeof source> | { folder: string })
+> = (value) => {
+  const { image, folder } = object({
+    ...{ image: localImage, folder: optional(place) },
+  })(value);
+  return { image, ...(folder ? { folder } : source(value)) };
+};
 const appResult = object({
   id,
   app: appName,
@@ -599,6 +607,26 @@ const appResult = object({
   stopped: optional(oneOfTrue),
   snapshot: optional(id),
 });
+const mistakeFields = {
+  /** From the top of the repo. */
+  file: text(1000),
+  line: optional(whole()),
+  text: sentences,
+  /** Set when the file is a folder, or isn't there and should be. */
+  kind: optional(oneOf("folder", "missing")),
+  /** As in `Problem`. */
+  cause: optional(oneOf("key", "other-file")),
+};
+const mistake = object(mistakeFields);
+/** Something in the config repo that a person has to correct. */
+export type Mistake = ReturnType<typeof mistake>;
+const repoMistake = object({
+  ...mistakeFields,
+  /** The machine takes over nothing from its machine.toml until then. */
+  stopsMachine: optional(oneOfTrue),
+});
+export type RepoMistake = ReturnType<typeof repoMistake>;
+
 const appReport = object({
   id: appName,
   about: object({
@@ -615,8 +643,7 @@ const appReport = object({
         schedule: optional(text(300)),
         /** It runs when this repo has a new version. */
         source: optional(source),
-        /** Set for one that builds an image. */
-        builds: optional(object({ image: localImage, ...sourceFields })),
+        builds: optional(builds),
         /** It never runs by itself, whatever its schedule says. */
         isOff: optional(oneOfTrue),
       }),
@@ -666,6 +693,8 @@ const appReport = object({
         }),
       ),
       problems: list(sentences),
+      /** The same with their places. An older agent doesn't say them. */
+      mistakes: optional(list(mistake, 50)),
       failedBefore: optional(object({ at: date, message: sentences })),
     }),
   ),
@@ -703,6 +732,15 @@ const appReport = object({
       100,
     ),
   ),
+  /**
+   * The automation that builds an image for the change of the app that goes on now. `about` may not have it,
+   * because the change can be the one that brings it.
+   */
+  building: optional(object({ service, name: text(300) })),
+  /** Images that run in the place of those that Git names. The den writes them there. */
+  renewed: optional(
+    list(object({ service, before: sentences, image: sentences })),
+  ),
   newerProblem: optional(sentences),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
   jobsSince: optional(list(object({ job: service, at: date }), 100)),
@@ -724,6 +762,11 @@ const apps = object({
   /** Whether `.sops.yaml` names it for this machine. "other" means that it names only others. */
   keyInGit: optional(oneOf("yes", "no", "other")),
   apps: list(appReport, 300),
+  /**
+   * What is wrong in the part of the config repo that is about this machine, besides what `changes` says.
+   * Missing from an older agent, and before the first look.
+   */
+  mistakes: optional(list(repoMistake, 50)),
   /** When automations run next. */
   nextRuns: list(object({ app: appName, job: service, at: date }), 500),
   /**

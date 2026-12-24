@@ -41,7 +41,9 @@ export function aboutMachine(
     ),
     ...aboutDns(id, name, own.dns),
     ...(own.tokens ?? []).flatMap((one) => {
-      const found = aboutTokenEnd(one, registryTodo(id), now, name);
+      const found = aboutTokenEnd(one, registryTodo(id), now, {
+        machine: name,
+      });
       return found ? { ...found, key: `token/${one.name}` } : [];
     }),
     ...(own.untestedDisks ?? []).map(({ id: diskId, name: disk, problem }) => ({

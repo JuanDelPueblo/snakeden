@@ -1,7 +1,8 @@
 import { jobIdOf, readAppSettings } from "../../config/app-settings.ts";
 import { describeAutomation } from "../../config/change-automations.ts";
+import { readImage } from "../../config/image.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
-import { buildIdOf } from "../../config/source.ts";
+import { buildIdOf, isRecipe } from "../../config/source.ts";
 import type { App, Automation } from "../../core/types.ts";
 
 /** The clock of every pretend machine is that of the computer that pretends. */
@@ -25,6 +26,13 @@ name = "Save the database"
 service = "database"
 command = "pg_dumpall -U postgres | gzip > /var/lib/postgresql/dump.sql.gz"
 schedule = "30 2 * * 1-5"
+`,
+  Caddy: `
+# Each Sunday, with the newest version of the plugin
+[[build]]
+name = "Build Caddy"
+image = "local/caddy"
+folder = "image"
 `,
   Linkding: `
 [[build]]
@@ -58,6 +66,8 @@ export function automationsIn(
     const { name, when, isOff } = form;
     const build = builds.find(({ image }) => buildIdOf(image) === id);
     const known = before.find((one) => one.id === `${app.id}/${id}`);
+    const { source, image = "" } = build ?? {};
+    const runs = app.services.find((one) => one.image.startsWith(`${image}:`));
     const next =
       when.by === "schedule" && !isOff
         ? Bun.cron.parse(when.schedule)
@@ -78,8 +88,8 @@ export function automationsIn(
         }),
         ...(build && {
           builds: {
-            ...build.source,
-            newest: known?.builds?.newest ?? "v1.44.2",
+            ...(source && isRecipe(source) && { folder: source.folder }),
+            newest: known?.builds?.newest ?? readImage(runs!.image).tag,
           },
         }),
         ...(known?.lastRun && { lastRun: known.lastRun }),
@@ -90,6 +100,7 @@ export function automationsIn(
 
 /** What the last run of an automation has said. */
 export function sampleLog(id: string, command = ""): string[] {
+  if (id.endsWith("/caddy/build")) return folderLog;
   if (id.endsWith("/build")) return buildLog;
   if (/^php occ files:scan/.test(command)) return scanLog;
   if (failsIn(command)) return [`sh: ${command.split(" ")[0]}: not found`];
@@ -99,6 +110,14 @@ export function sampleLog(id: string, command = ""): string[] {
 /** So that a mistake in a command can be tried too. */
 export const failsIn = (command: string) => /oops|\bexit [1-9]/.test(command);
 
+const folderLog = [
+  "#1 [internal] load build definition from Dockerfile",
+  "#2 [build 1/2] FROM docker.io/library/caddy:2.10-builder",
+  "#3 [build 2/2] RUN xcaddy build --with github.com/caddy-dns/desec",
+  "#4 [stage-1 2/2] COPY --from=build /usr/bin/caddy /usr/bin/caddy",
+  "#5 naming to local/caddy:20261220.1 done",
+  "Nothing in the image is new, so 20261213.1 stays.",
+];
 const buildLog = [
   "#1 [internal] load build definition from Dockerfile",
   "#2 [1/4] FROM docker.io/library/python:3.13-slim",

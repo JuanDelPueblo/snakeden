@@ -1,16 +1,24 @@
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { totalmem } from "node:os";
 import { join } from "node:path";
 import type { Run } from "../run.ts";
 import { writeSafely } from "../store.ts";
 import { lastWords } from "./compose.ts";
-import { type BuildOptions, DockerError } from "./types.ts";
+import { type BuildOptions, DockerError, OutOfMemory } from "./types.ts";
 
 // renovate: datasource=docker depName=moby/buildkit
 const buildkit =
   "moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c";
 /** Without the version, as Docker calls an image that was downloaded by its digest. */
 export const buildkitDigest = buildkit.replace(/:[^@]*@/, "@");
+const megabyte = 1024 ** 2;
 const gigabyte = 1024 ** 3;
 /** Linux doesn't always count the same memory, and another number would mean another builder. */
 const memoryStep = gigabyte / 4;
@@ -19,6 +27,20 @@ const cpuShares = 128;
 /** What stays for the next build, such as layers and downloads. */
 const cacheBytes = 3 * gigabyte;
 const minute = 60_000;
+
+/** What a build gets when nobody says otherwise. */
+export function usualMemory(total = totalmem()): number {
+  const half = Math.round(total / 2 / memoryStep) * memoryStep;
+  return Math.min(Math.max(half, gigabyte), 4 * gigabyte);
+}
+
+/**
+ * What a build gets at most: all except for what Linux and this service need. The apps next to it can need
+ * more than is left then. Their memory moves into swap, which on SnakeDen's own system is compressed memory.
+ * When even that is full, Linux ends the build. See `goFirst`.
+ */
+export const mostMemory = (total = totalmem()): number =>
+  Math.max(total - Math.max(total / 8, 640 * megabyte), usualMemory(total));
 
 export type BuilderOptions = {
   run: Run;
@@ -41,10 +63,10 @@ export class Builder {
 
   constructor(options: BuilderOptions) {
     this.options = options;
-    const half = Math.round(totalmem() / 2 / memoryStep) * memoryStep;
-    const memory = Math.min(Math.max(half, gigabyte), 4 * gigabyte);
+    const memory = usualMemory();
     this.settings = [
       `image=${buildkit}`,
+      // Without swap, because a build would fill what the apps need while it runs.
       ...[`memory=${memory}`, `memory-swap=${memory}`],
       ...[`cpu-shares=${cpuShares}`, "restart-policy=no"],
     ];
@@ -57,16 +79,18 @@ export class Builder {
 
   async build(options: BuildOptions): Promise<void> {
     const { image, context, dockerfile, labels, secrets, auths } = options;
-    const { onLine, signal, timeoutMs } = options;
+    const { onLine, signal, timeoutMs, isFresh = false } = options;
     await this.prepare();
     try {
       await this.forgetCacheFolders();
+      const memory = await this.limitMemory(options);
       this.writeSettings(auths);
       const { code, error } = await this.start(
         [
           ...["build", "--builder", this.name, "--progress", "plain"],
           // Base images move on too.
           ...["--load", "--pull", "--provenance", "false"],
+          ...(isFresh ? ["--no-cache"] : []),
           ...(await this.withoutPolicies()),
           ...["--tag", image, "--file", dockerfile],
           ...Object.entries(labels).flatMap(([name, value]) => [
@@ -80,6 +104,7 @@ export class Builder {
         { onLine, signal, timeoutMs },
       );
       if (code !== 0) {
+        if (await this.wasShort(error)) throw new OutOfMemory(shortOf(memory));
         throw new DockerError(
           lastWords(error).replace(/^ERROR: /, "") ||
             `The build ended with ${code}.`,
@@ -87,8 +112,74 @@ export class Builder {
       }
     } finally {
       this.writeSettings({});
-      await this.tidy();
+      await this.tidy(signal.aborted);
     }
+  }
+
+  /** Each build can have a limit of its own, and what the builder keeps for the next one stays. */
+  private async limitMemory({
+    memory: wanted,
+    onLine,
+  }: BuildOptions): Promise<number> {
+    const most = mostMemory();
+    const asked = wanted === undefined ? usualMemory() : wanted * megabyte;
+    const memory = Math.floor(Math.min(asked, most));
+    if (asked > most) {
+      onLine(`This machine gives a build ${gibibytes(most)} of memory at most`);
+    }
+    const { code, error } = await this.docker(
+      [
+        ...["container", "update", "--memory", String(memory)],
+        ...["--memory-swap", String(memory), this.container],
+      ],
+      { timeoutMs: minute },
+    );
+    if (code !== 0) throw new DockerError(lastWords(error));
+    await this.goFirst();
+    return memory;
+  }
+
+  /**
+   * When the whole machine runs out of memory, Linux ends the program that costs the most by its count. An
+   * app could be that one. So everything in the builder counts as the first to go. Steps of a build begin
+   * with the number of the program that starts them.
+   */
+  private async goFirst(): Promise<void> {
+    const pid = await this.ask("{{.State.Pid}}");
+    try {
+      if (!/^[1-9]\d*$/.test(pid)) throw new Error("The builder has no pid.");
+      for (const one of [pid, ...startedBy(pid)]) {
+        writeFileSync(`/proc/${one}/oom_score_adj`, "1000");
+      }
+    } catch (error) {
+      console.error("Linux may end an app before a build:", error);
+    }
+  }
+
+  /** Whether Linux has ended a program of the last build, because it had no memory left. */
+  private async wasShort(error: string): Promise<boolean> {
+    // Docker hears of it a moment later than the build.
+    const looksLikeIt =
+      /exit code: 137|signal: (9|killed)|\bkilled\b|cannot allocate memory|closing transport|connection (error|reset)|EOF/i;
+    const tries = looksLikeIt.test(error) ? 5 : 1;
+    for (let i = 0; i < tries; i++) {
+      if (i > 0) await Bun.sleep(400);
+      if ((await this.ask("{{.State.OOMKilled}}")) === "true") return true;
+    }
+    return false;
+  }
+
+  /** What Docker knows about the container of the builder. */
+  private async ask(format: string): Promise<string> {
+    const { out } = await this.docker(
+      ["container", "inspect", "--format", format, this.container],
+      { timeoutMs: minute },
+    );
+    return out.trim();
+  }
+
+  private get container(): string {
+    return `buildx_buildkit_${this.name}0`;
   }
 
   /** After a kill, its container can still run. Answers whether there is a builder at all. */
@@ -198,8 +289,14 @@ export class Builder {
   }
 
   /** Nobody waits for a build most of the time, so its container ends, and its disk space has a limit. */
-  private async tidy(): Promise<void> {
+  private async tidy(isStopped: boolean): Promise<void> {
     try {
+      if (isStopped) {
+        // Somebody waits for the end now. The build after the next one makes room again.
+        const stop = ["container", "stop", "--time", "2", this.container];
+        await this.docker(stop, { timeoutMs: minute });
+        return;
+      }
       const most = ["--max-used-space", String(cacheBytes)];
       await this.start(["prune", "--builder", this.name, "--force", ...most], {
         timeoutMs: 5 * minute,
@@ -210,13 +307,11 @@ export class Builder {
     }
   }
 
-  private start(
-    command: string[],
-    options: Pick<
-      NonNullable<Parameters<Run>[1]>,
-      "timeoutMs" | "onLine" | "signal"
-    >,
-  ) {
+  private start(command: string[], options: StartOptions) {
+    return this.docker(["buildx", ...command], options);
+  }
+
+  private docker(command: string[], options: StartOptions) {
     const { run, socket, emptyFolder, path, mark, builderFolder } =
       this.options;
     return run(
@@ -227,9 +322,39 @@ export class Builder {
         `DOCKER_CONFIG=${this.home}`,
         // Docker would ask Git about the code, in its folder and as root. See `writeSettings`.
         "BUILDX_GIT_INFO=false",
-        ...[mark, "docker", "buildx", ...command],
+        ...[mark, "docker", ...command],
       ],
       options,
     );
   }
+}
+
+/** All programs that one has started, and those that they have started. */
+function startedBy(pid: string): string[] {
+  return readdirSync(`/proc/${pid}/task`)
+    .flatMap((thread) =>
+      readFileSync(`/proc/${pid}/task/${thread}/children`, "utf8").split(" "),
+    )
+    .filter(Boolean)
+    .flatMap((child) => [child, ...startedBy(child)]);
+}
+
+type StartOptions = Pick<
+  NonNullable<Parameters<Run>[1]>,
+  "timeoutMs" | "onLine" | "signal"
+>;
+
+const gibibytes = (bytes: number) =>
+  `${Math.floor((bytes / gigabyte) * 10) / 10} GiB`;
+
+function shortOf(memory: number): string {
+  const most = Math.floor(mostMemory() / megabyte);
+  // Half a step more wouldn't help anybody.
+  if (memory / megabyte > most * 0.9) {
+    return `The build ran out of memory. This machine can't give it more than ${gibibytes(memory)}.`;
+  }
+  const next = Math.floor(Math.min((memory / megabyte) * 2, most));
+  const whole = Math.floor(next / 1024);
+  const text = whole * gigabyte > memory ? `${whole}GiB` : `${next}MiB`;
+  return `The build ran out of memory. Its limit is ${gibibytes(memory)}. To raise it, add memory = "${text}" to its [[build]] in app.toml.`;
 }

@@ -72,11 +72,14 @@ export class MachineApps {
   private isStarted = false;
   private apps: AppReport[] = [];
   private main: Main | undefined;
+  private mistakes: AppsState["mistakes"];
   private checkedAt: string | undefined;
   private isStarting = false;
   /** Ends when the newest access has been taken over. */
   private taking: Promise<unknown> | undefined;
   private isLooking = false;
+  /** The config repo may have had something new for a build while another look went on. */
+  private isLookDue = false;
   private readonly refreshing = new Queue();
   /** A look at the apps waits for its turn. */
   private isRefreshDue = false;
@@ -91,7 +94,14 @@ export class MachineApps {
   constructor(options: MachineAppsOptions) {
     this.options = options;
     this.timing = { ...defaultTiming, ...options.timing };
-    this.schedules = new Schedules(options.runByItself, options.now);
+    this.schedules = new Schedules(
+      async (app, job) =>
+        // Two apps often have the same time. The second one can be used as usual until its turn.
+        this.engine?.mustWait(job)
+          ? "later"
+          : await options.runByItself(app, job),
+      options.now,
+    );
   }
 
   /** Ends what an earlier process has left unfinished. Has to be over before anything else happens. */
@@ -177,6 +187,7 @@ export class MachineApps {
       await this.refresh();
       this.checkedAt = new Date().toISOString();
       this.gitProblem = undefined;
+      void this.lookAtRepos({ onlyFolders: true });
     } catch (error) {
       this.gitProblem =
         error instanceof AppProblem
@@ -275,6 +286,7 @@ export class MachineApps {
       ...(secretsKey && { secretsKey }),
       ...(keyInGit && { keyInGit }),
       apps: this.apps,
+      ...(this.mistakes && { mistakes: this.mistakes }),
       files: this.main?.files ?? new Map(),
       nextRuns: this.schedules.next(this.apps),
       automations: {
@@ -319,6 +331,8 @@ export class MachineApps {
         return await this.options.restoreApp(request, step);
     }
   }
+
+  isWaiting = (app: string): boolean => this.engine?.isWaiting(app) ?? false;
 
   async stopJob(app: string, job: string): Promise<void> {
     await this.requireEngine().stopJob(app, job);
@@ -437,11 +451,15 @@ export class MachineApps {
   }
 
   /** Begins the automations whose project has a new version. */
-  private async lookAtRepos(): Promise<void> {
-    if (!this.engine || this.isLooking) return;
+  private async lookAtRepos({ onlyFolders = false } = {}): Promise<void> {
+    if (!this.engine) return;
+    if (this.isLooking) {
+      this.isLookDue ||= onlyFolders;
+      return;
+    }
     this.isLooking = true;
     try {
-      for (const { app, job } of await this.engine.findDue()) {
+      for (const { app, job } of await this.engine.findDue({ onlyFolders })) {
         this.schedules.add(app, job);
       }
       await this.schedules.run(this.apps);
@@ -450,6 +468,9 @@ export class MachineApps {
     } finally {
       this.isLooking = false;
     }
+    if (!this.isLookDue) return;
+    this.isLookDue = false;
+    await this.lookAtRepos({ onlyFolders: true });
   }
 
   /** One after the other, so that the apps and the commit that they are compared with fit together. */
@@ -458,8 +479,21 @@ export class MachineApps {
       this.isRefreshDue = false;
       const apps = await this.list();
       this.main = await this.options.readMain();
+      const { commit } = this.main ?? {};
+      this.mistakes = commit && (await this.findMistakes(commit.id));
       this.apps = apps;
     });
+  }
+
+  /** Whatever goes wrong here must not hide how the apps are. */
+  private async findMistakes(commit: string): Promise<AppsState["mistakes"]> {
+    try {
+      return await this.options.findMistakes?.(commit);
+    } catch (error) {
+      console.error("Couldn't check the config repo:", error);
+      // Nothing was corrected, so what was found before still counts.
+      return this.mistakes;
+    }
   }
 
   /** A look at Git that nobody waits for. */
@@ -508,6 +542,8 @@ export type MachineAppsOptions = {
   makeEngine(repo: RepoAccess): AppEngine;
   /** What the main branch holds, in the copy on this machine. */
   readMain(): Promise<Main | undefined>;
+  /** What is wrong in a commit of it. */
+  findMistakes?(commit: string): Promise<AppsState["mistakes"]>;
   /** What sealing a secret needs. Without a public key, this machine has none. */
   seal(): Omit<SealOptions, "publicKey"> & { publicKey?: string };
   tell(state: AppsState): void;

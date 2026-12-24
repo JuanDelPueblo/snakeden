@@ -17,7 +17,7 @@ const newsOf = (project: Project) =>
 
 /** When an automation runs next, and what decides that. */
 export function NextRunText({
-  automation: { nextRunAt, running, schedule, waitsFor, isOff },
+  automation: { nextRunAt, running, schedule, waitsFor, isOff, builds },
 }: {
   automation: Automation;
 }) {
@@ -52,7 +52,7 @@ export function NextRunText({
           )}
         >
           {schedule
-            ? formatSchedule(schedule, nextRunAt)
+            ? `${formatSchedule(schedule, nextRunAt)}${builds?.folder ? ", and when its files change" : ""}`
             : waitsFor
               ? newsOf(waitsFor)
               : "Only when you run it"}

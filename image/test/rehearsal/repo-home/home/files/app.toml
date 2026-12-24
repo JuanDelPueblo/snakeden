@@ -1,0 +1,3 @@
+updates = "auto"
+needs = ["/mnt/terra"]
+owner = "1000:100"

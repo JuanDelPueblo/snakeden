@@ -484,6 +484,7 @@ function Editor({
 
       <WhenCard
         app={app}
+        folder={form?.folder}
         isOff={form?.isOff ?? false}
         draft={draft.when}
         onChange={(when) => change({ when })}

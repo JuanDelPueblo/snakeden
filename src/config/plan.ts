@@ -14,7 +14,7 @@ import { readMachine, rightsOf } from "./machine.ts";
 import type { OpenPort } from "./ports.ts";
 import { type Problem, reportTo } from "./problem.ts";
 import { readSopsRules, recipientsFor } from "./sops.ts";
-import { buildIdOf, type Source } from "./source.ts";
+import { buildIdOf, isRecipe, type Recipe, type Source } from "./source.ts";
 
 /** What the files say about an app for people and for the den. */
 export type About = Identity & {
@@ -24,21 +24,34 @@ export type About = Identity & {
   jobs: AboutJob[];
 };
 /** `service` is the name that the machine knows it by, also where no service has that name. */
-type AboutJob = Pick<
+export type AboutJob = Pick<
   Job,
   "name" | "service" | "schedule" | "source" | "isOff"
 > & {
-  /** Set for a build. */
-  builds?: { image: string } & Source;
+  /** Set for a build. One from a folder also runs when that has changed, unless it has no schedule. */
+  builds?: { image: string } & (Source | Recipe);
   /** Set for one that runs a command in the container of a part of the app. */
   runs?: { in: string; command: string; user?: string };
 };
+
+/** What an automation waits for. A build from a folder waits for a change there, besides its schedule. */
+export function watchedBy(
+  job: Pick<AboutJob, "source" | "schedule" | "builds">,
+): Source | Recipe | undefined {
+  const { source, schedule, builds } = job;
+  if (source) return source;
+  return builds && schedule && isRecipe(builds)
+    ? { folder: builds.folder }
+    : undefined;
+}
 
 /** What a machine needs to know about an app before it deploys it. */
 export type Plan = {
   about: About;
   /** Why it must not be deployed, in sentences for people. */
   problems: string[];
+  /** The same with their places, from the top of the repo. */
+  mistakes: Problem[];
   /** Mount points without which it must not start. */
   needs: string[];
   /** Ports of its containers that the firewall lets in. */
@@ -91,6 +104,7 @@ export function planApp({
     );
     problems.push(...checkNextTo(app, neighbours, settings));
   }
+  const mistakes = problems.filter(({ level }) => level === "error");
   const { updates, jobs, needs, ports, secretFiles, owner, builds } =
     app.settings;
   return {
@@ -98,9 +112,8 @@ export function planApp({
       ...{ ...identify(app), updates },
       jobs: [...jobs.map(aboutJob), ...builds.map(jobOf)],
     },
-    problems: problems
-      .filter(({ level }) => level === "error")
-      .map((problem) => withPlace(problem, app)),
+    problems: mistakes.map((problem) => withPlace(problem, app)),
+    mistakes,
     needs,
     ports,
     addresses: addressesOf(app),
@@ -129,7 +142,7 @@ const jobOf = (build: Build): AboutJob => ({
 
 const whenOf = ({ schedule, source, isByHand, isOff }: Build) => ({
   ...(schedule && { schedule }),
-  ...(!schedule && !isByHand && { source }),
+  ...(!schedule && !isByHand && !isRecipe(source) && { source }),
   ...(isOff && { isOff }),
 });
 

@@ -1,3 +1,4 @@
+import type { ImageContents } from "./contents.ts";
 /** All that the agent wants from Docker. Nothing outside this folder knows how to talk to it. */
 export interface Docker {
   /** Those of one Compose project, or of all projects. */
@@ -17,6 +18,11 @@ export interface Docker {
    * limits, so that the apps go on. Throws when `signal` ends it.
    */
   build(options: BuildOptions): Promise<void>;
+  /** Reads the whole image, which can take a minute. Undefined when it isn't there. One at a time. */
+  contentsOf(
+    image: string,
+    signal: AbortSignal,
+  ): Promise<ImageContents | undefined>;
   /**
    * Ends a builder that a kill has left running. Without `isNeeded`, everything that belongs to builds goes
    * away, such as the image of the builder and what it has kept. Not while a build runs.
@@ -24,6 +30,8 @@ export interface Docker {
   tidyBuilder(isNeeded: boolean): Promise<void>;
   /** The versions of an image that are on this machine. */
   versionsOf(image: string): Promise<string[]>;
+  /** The bytes that each of them takes on the disk, the newest first. */
+  sizesOf(image: string): Promise<number[]>;
   /** Does nothing when a container uses it, or it isn't there. */
   removeImage(reference: string): Promise<void>;
   /** The containers of all projects that run now. */
@@ -110,6 +118,10 @@ export type BuildOptions = {
   secrets: Record<string, string>;
   /** The sign-ins to registries that it may use, in the form of Docker's own file. */
   auths: Record<string, { auth: string }>;
+  /** Takes nothing from a build before, so that whatever it downloads is the newest. */
+  isFresh?: boolean;
+  /** The most memory that it may use, in MiB. */
+  memory?: number;
   onLine: (line: string) => void;
   signal: AbortSignal;
   timeoutMs: number;
@@ -125,6 +137,9 @@ export class DockerError extends Error {
     this.status = status;
   }
 }
+
+/** Linux has ended a program of a build, because there was no memory left for it. */
+export class OutOfMemory extends DockerError {}
 
 /** A network of the machine, with the part of its addresses that Docker gives away by itself. */
 export type Network = {

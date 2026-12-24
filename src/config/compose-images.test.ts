@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { describeStep, putImages, takeImagesBack } from "./versions.ts";
+import { describeStep, putImages, takeImagesBack } from "./compose-images.ts";
 
 const file = `# Films
 x-common: &common

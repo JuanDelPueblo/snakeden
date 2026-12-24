@@ -17,8 +17,12 @@ export function filesOf(app: App): [file: string, text: string][] {
   const text = byHand[app.name] ?? compose(app, app.services);
   const secrets = [...text.matchAll(/\$\{(\w+)\}/g)].map(([, name]) => name!);
   const [link] = app.links;
+  const recipe = recipes[app.name];
   return [
     [fileOf(app.id), text],
+    ...(recipe
+      ? [[fileNamed(app.id, "image/Dockerfile"), recipe] as [string, string]]
+      : []),
     [
       fileNamed(app.id, "app.toml"),
       `name = "${app.name}"\nupdates = "${app.updatesItself ? "auto" : "ask"}"\n${provides[app.name] ?? ""}${sampleJobs[app.name] ?? ""}`,
@@ -56,6 +60,17 @@ function traefik(app: App, url: string): string {
           - url: http://${name}
 ${app.name === "Authelia" ? middleware : ""}`;
 }
+
+/** What an image is built from, for apps with one of their own. */
+const recipes: Record<string, string> = {
+  Caddy: `# Caddy with a plugin for certificates of names that only exist at home
+FROM caddy:2.10-builder AS build
+RUN xcaddy build --with github.com/caddy-dns/desec
+
+FROM caddy:2.10
+COPY --from=build /usr/bin/caddy /usr/bin/caddy
+`,
+};
 
 const provides: Record<string, string> = {
   "Pi-hole": 'provides = "dns"\n',

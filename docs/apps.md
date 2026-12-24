@@ -35,7 +35,7 @@ The first part changes nothing. The app still runs, and any problem ends the dep
 3. Write the files next to the ones in use, and decrypt the secrets with the key of the machine.
 4. Let Compose read its file with all variables, and check the result once more.
 5. Make sure that no other container has the same name or port.
-6. Build the images that begin with `local/`, unless they are there.
+6. Build the images that begin with `local/`, unless they are there. For one [from a folder](#builds-from-a-folder-of-the-app), put the version of the new image into the files.
 7. Sign in to the registries in `machine.toml` that the images need, and download the images.
 8. Make sure that the disks in `needs` are there.
 
@@ -128,9 +128,39 @@ Files of a project never start a program on the machine:
 
 `docker buildx` has a home folder of its own, so it doesn't see root's sign-ins to registries. For each build, the agent writes only those there that `registries` names.
 
+BuildKit runs in a container with a limit for its memory, which `docker container update` sets before each build. All its programs get the highest `oom_score_adj` there is, so Linux ends them before anything else when the whole machine runs out of memory. Steps of a Dockerfile begin with the number of the program that starts them. The container has no swap: a build would fill it, and apps need it while one runs. When a build fails, Docker knows whether Linux has ended something in the container, and then the result says that the memory wasn't enough.
+
 An image that is missing is built again before the app starts. If that fails, the agent tries it once a day, or when a person starts the app.
 
 The tag of the image is the tag in Git. For a branch, it's the date and the first twelve characters of the commit, such as `20261223-0a1b2c3d4e5f`. A deploy, an undo and a start build an image again when it's missing, from the commit that its tag names. This commit has to be on the branch: GitHub also shows the commits of forks under the address of a project.
+
+### Builds from a folder of the app
+
+A `[[build]]` with `folder` takes the same path, with other answers to three questions. `src/agent/apps/recipes.ts` has them.
+
+**When is there something to build?** The agent knows what an image is made from by one name: a hash of Git's name for the folder and of the settings of the build that say something about the image. After each look at the config repo, it compares that with the last build. That costs nothing, because the copy of the config repo is here already. While Git has other settings for the build that nobody has installed yet, the last folder that was built with the installed ones counts, because a new one can need the new settings. The schedule starts a build too. The build has `--no-cache`, because the cache would bring back the packages of last week. Otherwise, the agent takes the folder from the newest commit, also when the app itself waits for somebody.
+
+A commit that only changes the folder isn't a change of the app, so nothing waits under "Config changes". The new image is what comes to the app. If the app also mounts something from the folder, the change does count.
+
+**Is the image a new one?** The folder can't tell, and neither can the id of the image, because each build has other times in it. So `src/agent/docker/contents.ts` reads all files of both images, as `docker export` writes them, and compares the kind, the owner, the rights and the content of each one. It leaves out files that differ after every build, such as logs. Its list names what single programs write, and never a whole folder such as `.cache`, where Playwright puts browsers: an update that brings nothing is better than one that nobody hears of. Labels don't count either, because many images only have the day of their build there. The lists of packages of dpkg and apk are among the files, so a new version of a package is always seen, and the log names it. When nothing is new, the agent removes the image. [When an image counts as new](automations.md#when-an-image-counts-as-new) has the list for users.
+
+Other ways would have been worse. A comparison of packages alone misses programs that a Dockerfile downloads itself. Ids of layers differ each time, unless every file of a build gets the same time, and many programs write times into files too.
+
+**What if the image is gone?** The same version can't be built again, and to give another image the same name would be a lie. So the agent builds one with a new name, before a deploy, a restore or a start. The name is the day and a number, and always higher than all that the machine knows. An image that is here already does too, when its label `io.snakeden.made-from` says that it was made from the same, and the app hasn't failed with it. Once the app runs, `src/agent/apps/stand-ins.ts` remembers that this image stands in for the one in Git:
+
+- The agent puts the new name into the deployed `compose.yaml`. It also writes the same change as a folder into its copy of the config repo, and takes that folder for the one in Git. So nothing seems to differ, and the deployed version has the name that Git will give it.
+- The report has `renewed`: the image in Git, and the one that runs. The den writes it into Git with one commit (`src/features/apps/renewed.ts`), also for an app with `updates = "ask"`. A restore doesn't wait for that. If GitHub doesn't answer, the den tries again after ten minutes, and the app runs meanwhile. The page of the app says so, and after three tries there is an alert.
+- As soon as Git names this image or a newer one, the agent forgets about it.
+
+When a person wants to install an older version from Git whose image is gone, although the machine has a newer one, the agent refuses that and names the newer one. An undo needs none of this, because the images of all snapshots stay. When somebody has removed one, the report leaves out that snapshot, so nobody is offered to go back to it.
+
+### Who waits for a build, and who can end it
+
+One build runs at a time. An automation that has to wait for another build isn't a change of its app yet, so anything else can happen to the app. The schedules only start one when it's its turn.
+
+A deploy, a restore or a start can need an image too. It goes on after the build, so the app is busy that long. The report names such a build as `building`, and the den shows it as an automation that runs. "Stop" ends each build within seconds, whoever has started it, and so what waits for it. The app is then as it was before. An app that had to start by itself isn't tried again for a day, unless somebody starts it.
+
+While a build runs, the agent looks four times a second how much room the disk has. With less than 1 GB, it ends the build and removes the builder with all that it has kept, before the apps have no room anymore.
 
 ## Undo
 
@@ -163,6 +193,10 @@ The [checks of the config repo](config-repo.md#checks) run again on the machine.
 | A new app whose name has containers that aren't from SnakeDen   | The agent would remove them                                                           |
 | Less than 1 GB of free space                                    | A full disk breaks more than this app                                                 |
 | A second change of the same app                                 | Different apps can change at the same time                                            |
+
+A mistake shows before anybody presses "Install". The agent compares each app with Git after a new commit, and runs all the checks for that. An app that it would refuse gets an alert, with the file and the line (`src/drivers/agent/git-alerts.ts`). Alert and refusal come from the same checks, so they can't say different things. Two kinds of mistakes have no alert of their own, because something else has to be corrected: a secret for the key of the machine while Git doesn't have that key, and a middleware that is missing while the file of another app can't be read. With more than five apps, one alert speaks for all.
+
+`src/agent/mistakes.ts` runs the checks over the whole folder of the machine too. That finds what belongs to no app, and mistakes in apps that have nothing new. Only a mistake in `machine.toml` that keeps the machine from taking it over gets an alert. The rest are notes on the page of the changes. A message never repeats a value from an encrypted file or from `.sops.yaml`, nor a name that could be a part of a secret. It gives the line.
 
 ## Secrets
 

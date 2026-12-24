@@ -400,3 +400,55 @@ test("what somebody waits for says when ntfy is away or refuses the token", asyn
     /ntfy doesn't answer\. Check that ntfy runs/,
   );
 });
+
+test("somebody hears two weeks before the token ends", async () => {
+  const day = 24 * 60 * 60;
+  let expires = Math.floor(Date.now() / 1000) + 20 * day;
+  using server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname !== "/v1/account") {
+        // The connection stays open, as the real one does.
+        const open = { id: "1", time: 1_700_000_000, event: "open" };
+        return new Response(
+          new ReadableStream({
+            start: (stream) =>
+              stream.enqueue(`${JSON.stringify({ ...open, topic: "a" })}\n`),
+          }),
+        );
+      }
+      const tokens = [{ token: "tk_1", expires }];
+      return Response.json({ username: "den", tokens });
+    },
+  });
+  const heard = async () => {
+    const stop = new AbortController();
+    const all: DriverUpdate = {};
+    const driver = ntfyDriver({
+      ...{ url: server.url.href, token: "tk_1", database: openTestDatabase() },
+      ...{ deliver() {}, lookAgainMs: 5 },
+    });
+    driver.follow(["a"]);
+    const run = driver.run(
+      (update) => void Object.assign(all, update),
+      stop.signal,
+    );
+    const end = Date.now() + 4000;
+    while (!all.connection?.tokens && Date.now() < end) await Bun.sleep(5);
+    stop.abort();
+    await run;
+    return all;
+  };
+  const early = await heard();
+  expect(early.connection?.tokens).toMatchObject([{ name: "NTFY_TOKEN" }]);
+  expect(early.alerts).toEqual([]);
+  expires -= 10 * day;
+  expect((await heard()).alerts).toMatchObject([
+    {
+      ...{ id: "ntfy/token/NTFY_TOKEN", source: "ntfy", level: "warning" },
+      title: expect.stringMatching(/^NTFY_TOKEN ends on /),
+      text: "Create a new token in ntfy. Then replace it under Connections in Settings.",
+    },
+  ]);
+});

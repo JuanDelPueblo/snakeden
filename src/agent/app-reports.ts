@@ -1,4 +1,5 @@
 import { type AppReport, newestOf } from "./apps/types.ts";
+import { mostMistakes } from "./mistakes.ts";
 import { type AppsState, parseApps } from "./protocol.ts";
 import type { Main } from "./read-main.ts";
 import { shorten } from "./store.ts";
@@ -21,18 +22,42 @@ type State = Omit<AppsState, "apps"> & {
  */
 export function fitApps({ files, ...state }: State): AppsState {
   const all = state.apps.slice(0, 300);
-  const nextRuns = state.nextRuns.slice(0, 500);
+  const nextRuns = sound("nextRuns", state.nextRuns, 500);
+  const mistakes =
+    state.mistakes && sound("mistakes", state.mistakes, mostMistakes);
   let results = keptResults;
   for (const longest of diffSizes) {
     if (longest === 0) results = 1;
     const apps = all.map((app) =>
       fitOne(app, files.get(app.id), longest, results),
     );
-    const fitting = { ...state, nextRuns, apps };
+    const fitting = { ...state, nextRuns, apps, ...(mistakes && { mistakes }) };
     if (sizeOf(fitting) <= largestState) return fitting;
   }
   // Hundreds of apps with everything at its limit. Knowing each one a little is better than nothing.
-  return { ...state, nextRuns: [], apps: all.map(briefly) };
+  return {
+    ...{ ...state, nextRuns: [], apps: all.map(briefly) },
+    ...(mistakes && { mistakes: mistakes.slice(0, 5) }),
+  };
+}
+
+/** One entry that says something strange doesn't cost the others, or the whole report. */
+function sound<K extends "nextRuns" | "mistakes">(
+  key: K,
+  entries: NonNullable<AppsState[K]>,
+  most: number,
+): NonNullable<AppsState[K]> {
+  const fitting = (entries as unknown[]).slice(0, most).filter((entry) => {
+    try {
+      const now = new Date().toISOString();
+      parseApps({ now, apps: [], nextRuns: [], [key]: [entry] });
+      return true;
+    } catch (error) {
+      console.error(`One of the ${key} doesn't fit:`, error);
+      return false;
+    }
+  });
+  return fitting as NonNullable<AppsState[K]>;
 }
 
 function fitOne(

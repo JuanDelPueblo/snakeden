@@ -1,0 +1,30 @@
+# DNS for everybody at home. Every address in front of home.example.org leads to this server.
+services:
+  dns:
+    image: pihole/pihole:2026.12.0@sha256:dfc42061ef48df869b8ac128ff7a5d4af021d113419ac1458995f100f870d026
+    hostname: dns
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      PIHOLE_UID: 568
+      PIHOLE_GID: 568
+      FTLCONF_webserver_api_password: ""
+      FTLCONF_dns_listeningMode: ALL
+      FTLCONF_dns_upstreams: 10.0.2.2
+      FTLCONF_misc_dnsmasq_lines: |-
+        address=/home.example.org/10.0.2.30
+        local=/home.example.org/
+      FTLCONF_ntp_ipv4_active: "false"
+      FTLCONF_ntp_ipv6_active: "false"
+      FTLCONF_ntp_sync_active: "false"
+    ports:
+      - "10.0.2.30:53:53/tcp"
+      - "10.0.2.30:53:53/udp"
+    volumes:
+      - ${APP_DATA}:/etc/pihole
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Machine, MachineSystem } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
 import { Fact } from "@/web/components/facts.tsx";
+import { MistakesNote } from "@/web/components/mistakes-note.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { StateCard } from "@/web/components/state-card.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -30,6 +31,9 @@ export function SystemCard({
       part === "system" &&
       // The state of the card says that already.
       !id.endsWith("/restart") &&
+      // The list of the mistakes says more.
+      !id.endsWith("/git") &&
+      !about.isAboutGit &&
       !(about.appId || about.vmId || about.isAboutStorage || about.diskId),
   );
   const update = useAction("/api/machines/update-agent");
@@ -80,8 +84,15 @@ export function SystemCard({
         (problem ||
           agentUpdate ||
           outdated?.problem ||
+          machine.mistakesInGit ||
           (alerts && alerts.length > 0)) && (
           <>
+            {machine.mistakesInGit && (
+              <MistakesNote
+                title="Nothing from machine.toml is taken over until this is right"
+                mistakes={machine.mistakesInGit}
+              />
+            )}
             {outdated?.problem && <ProblemNote>{outdated.problem}</ProblemNote>}
             {alerts?.map(({ id, level, title, text }) => (
               <ProblemNote key={id} level={level} title={title}>

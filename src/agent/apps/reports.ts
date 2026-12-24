@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { YAML } from "bun";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Container } from "../docker/types.ts";
@@ -6,10 +7,13 @@ import { composeFile } from "../../config/app.ts";
 import { isName } from "../../config/files.ts";
 import { readImage } from "../../config/image.ts";
 import type { About } from "../../config/plan.ts";
+import { isRecipe } from "../../config/source.ts";
 import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
 import type { NewerImages } from "./newer-images.ts";
 import type { PrepareOptions } from "./prepare.ts";
+import { toMistakes } from "../mistakes.ts";
+import { shorten } from "../store.ts";
 import { missingMount, missingWords, readPlan } from "./prepare.ts";
 import type { Snapshots } from "./snapshots.ts";
 import type { AppState, AppStates, Version } from "./state.ts";
@@ -36,6 +40,8 @@ export type ReportsOptions = PrepareOptions & {
   snapshots: Snapshots;
   busy: ReadonlyMap<string, NonNullable<AppReport["busy"]>>;
   isMounted: (path: string) => boolean;
+  /** The build that a change of an app waits for. */
+  building: (app: string) => AppReport["building"];
   jobProblems: (app: string) => NonNullable<AppReport["jobProblems"]>;
   newerImages: Pick<NewerImages, "ofApp" | "problemOf">;
 };
@@ -46,6 +52,8 @@ export class Reports {
   private inGit?: InGit;
   /** Two folders always differ in the same way, so each pair is only compared once. */
   private readonly comparisons = new Map<string, Comparison>();
+  /** The last one of each app. */
+  private readonly latest = new Map<string, Comparison>();
   /** By the name of the folder, which always holds the same. */
   private readonly files = new Map<string, string[]>();
   /** Apps whose containers may have changed. "*" stands for all of them. */
@@ -192,17 +200,23 @@ export class Reports {
   ): Promise<AppReport | undefined> {
     const { deployed, stopped, change, history, data } = state;
     const jobProblems = this.options.jobProblems(app);
-    const folder = git?.folders.get(app);
+    const inGit = git?.folders.get(app);
+    const { standIns } = this.options;
+    const folder = inGit && (await standIns.folderFor(app, inGit));
+    const renewed = inGit ? await standIns.unwritten(app, inGit) : [];
     // It was removed here and in Git.
     if (!deployed && !folder) return undefined;
-    const compared =
+    const comparison =
       folder && folder !== deployed?.folder
         ? await this.compare(app, deployed, git!.commit, folder)
         : undefined;
+    const compared =
+      deployed && comparison && isNothing(comparison) ? undefined : comparison;
     const { about: newAbout, ...changes } = compared ?? {};
     const failed = state.failed.find((one) => one.folder === folder);
     const services = deployed ? servicesOf(deployed, containers ?? []) : [];
     const busy = this.options.busy.get(app);
+    const building = this.options.building(app);
     const problem = this.problemOf(state, containers);
     return {
       id: app,
@@ -217,6 +231,7 @@ export class Reports {
       }),
       ...(stopped && deployed && { stopped: true }),
       ...(busy && { busy: { ...busy } }),
+      ...(building && { building }),
       ...(problem && !busy && { problem }),
       ...(compared && {
         changes: {
@@ -229,7 +244,7 @@ export class Reports {
       }),
       ...(git && deployed && !folder && { goneFromGit: true }),
       files: await this.filesOf(folder ?? deployed!.folder),
-      snapshots: this.snapshotsOf(app, change?.snapshot),
+      snapshots: await this.snapshotsOf(app, change?.snapshot, containers),
       ...(data?.bytes !== undefined && {
         data: { bytes: data.bytes, measuredAt: data.measuredAt },
       }),
@@ -238,6 +253,7 @@ export class Reports {
         built: await this.builtOf(app, state, compared?.images ?? []),
       }),
       ...(deployed && this.newerOf(imagesInGit(deployed, compared?.images))),
+      ...(renewed.length > 0 && { renewed }),
       ...(deployed && jobProblems.length > 0 && { jobProblems }),
       ...(deployed && state.jobsSince && { jobsSince: state.jobsSince }),
     };
@@ -317,22 +333,38 @@ export class Reports {
     return files;
   }
 
-  private snapshotsOf(app: string, unfinished: string | undefined) {
-    return this.options.snapshots
-      .list(app)
-      .flatMap(({ id, at, before, version }) =>
-        version && id !== unfinished
-          ? [
-              {
-                ...{ id, at, before, commit: version.commit },
-                images: version.services.map(({ name, image }) => ({
-                  service: name,
-                  image,
-                })),
-              },
-            ]
-          : [],
-      );
+  /** Without those whose images are gone and can't be made again, because nobody can go back to them. */
+  private async snapshotsOf(
+    app: string,
+    unfinished: string | undefined,
+    containers: Container[] | undefined,
+  ) {
+    const { snapshots, docker } = this.options;
+    const all = snapshots.list(app);
+    const isGone = new Map<string, boolean>();
+    const own = all.flatMap(({ version }) =>
+      version ? imagesFromFolders(version) : [],
+    );
+    for (const image of new Set(own)) {
+      // Without an answer, nobody knows.
+      const isThere = !containers || (await docker.image(image)) !== undefined;
+      isGone.set(image, !isThere);
+    }
+    return all.flatMap(({ id, at, before, version }) =>
+      version &&
+      id !== unfinished &&
+      !imagesFromFolders(version).some((image) => isGone.get(image))
+        ? [
+            {
+              ...{ id, at, before, commit: version.commit },
+              images: version.services.map(({ name, image }) => ({
+                service: name,
+                image,
+              })),
+            },
+          ]
+        : [],
+    );
   }
 
   private async compare(
@@ -352,27 +384,104 @@ export class Reports {
     try {
       const plan = await readPlan(this.options, app, commit, folder);
       const compose = await repo.text(folder, composeFile);
+      const paths = await this.filesOf(folder);
       const from = deployed?.folder ?? emptyTree;
       const isThere = !deployed || (await repo.has(from));
       comparison = {
-        ...{ id, folder, about: plan.about, problems: plan.problems },
+        ...{ id, folder, about: plan.about },
+        problems: plan.problems.map((one) => shorten(one, 2000)).slice(0, 100),
+        mistakes: toMistakes(
+          plan.mistakes,
+          new Map(paths.map((path) => [`${machine}/${app}/${path}`, ""])),
+        ),
         // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
-        files: isThere ? await repo.compare(from, folder) : [],
+        files: (isThere ? await repo.compare(from, folder) : []).filter(
+          ({ path }) => !isOnlyForBuild(path, deployed, compose),
+        ),
         images: compareImages(deployed?.services ?? [], imagesIn(compose)),
       };
     } catch (error) {
       // What is wrong in Git must not hide how the app is now.
-      if (!(error instanceof AppProblem)) throw error;
+      const place = { file: `${machine}/${app}`, kind: "folder" as const };
+      const nothing = { files: [], images: [] };
+      if (!(error instanceof AppProblem)) {
+        console.error(`Couldn't check what Git has for ${app}:`, error);
+        // What was found before is the best that is known. The next look tries again.
+        const before = this.latest.get(app);
+        if (before?.folder === folder) return before;
+        const text =
+          "This app couldn't be checked. The log of the machine has the details.";
+        return {
+          ...{ id, folder, about: aboutOf(app), ...nothing },
+          ...{ problems: [text], mistakes: [{ ...place, text }] },
+        };
+      }
+      const { message: text } = error;
       comparison = {
-        ...{ id, folder, about: aboutOf(app), files: [], images: [] },
-        problems: [error.message],
+        ...{ id, folder, about: aboutOf(app), ...nothing },
+        ...{ problems: [text], mistakes: [{ ...place, text }] },
       };
     }
+    this.latest.set(app, comparison);
     if (this.comparisons.size > 200) this.comparisons.clear();
     this.comparisons.set(key, comparison);
     return comparison;
   }
 }
+
+/**
+ * Files that an image is built from don't change what is installed. The machine builds another image from
+ * them, and that one then comes as a new version.
+ */
+function isOnlyForBuild(
+  path: string,
+  deployed: Version | undefined,
+  compose = "",
+): boolean {
+  const isInFolder = (deployed?.builds ?? []).some(
+    ({ source }) => isRecipe(source) && path.startsWith(`${source.folder}/`),
+  );
+  // The app can also mount a file from there, or read its settings in one.
+  return isInFolder && !pathsIn(compose).some((one) => isWithin(path, one));
+}
+
+const isWithin = (path: string, folder: string) =>
+  folder === "." || path === folder || path.startsWith(`${folder}/`);
+
+/** Each text in a Compose file that could be a path in the folder of the app, without the way to it. */
+function pathsIn(compose: string): string[] {
+  const found: string[] = [];
+  const look = (value: unknown): void => {
+    if (typeof value === "string") {
+      // In front of the colon of a mount.
+      const [path] = value.split(":");
+      if (!path) return;
+      found.push(posix.join(".", path).replace(/(?<=.)\/$/, ""));
+    } else if (typeof value === "object" && value !== null) {
+      Object.values(value).forEach(look);
+    }
+  };
+  try {
+    look(YAML.parse(compose));
+  } catch {
+    // The checks say what is wrong with it. Until then, any file could count.
+    return ["."];
+  }
+  return found;
+}
+
+/** Those that nobody can make again. */
+const imagesFromFolders = ({ builds = [], services }: Version): string[] =>
+  services
+    .map(({ image }) => image)
+    .filter((image) =>
+      builds.some(
+        (one) => isRecipe(one.source) && one.image === readImage(image).name,
+      ),
+    );
+
+const isNothing = ({ files, images, problems }: Comparison) =>
+  files.length + images.length + problems.length === 0;
 
 /** Each one once. Git can name others than the app runs. */
 function imagesInGit(

@@ -9,7 +9,7 @@ import {
 } from "../../core/drivers.ts";
 import type { Accepted, Proposal } from "./accepted.ts";
 import { type Client, RequestError, requestProblem } from "./api.ts";
-import { imagesIn, takeImagesBack } from "./versions.ts";
+import { imagesIn, takeImagesBack } from "../../config/compose-images.ts";
 
 /** Longer files aren't written by people. */
 const mostBytes = 200_000;

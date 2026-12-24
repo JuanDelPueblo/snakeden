@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Job, Request } from "./protocol.ts";
-import { type Machine, Requests, runJob } from "./requests.ts";
+import {
+  type HandledRequest,
+  type Machine,
+  Requests,
+  runJob,
+} from "./requests.ts";
 import { NeedsAgreement } from "./machine-backups.ts";
 import { JobStore } from "./store.ts";
 import { AgentProblem, type SystemUpdater } from "./system.ts";
@@ -57,6 +62,7 @@ beforeEach(() => {
     apps: {
       check: async () => void done.push("check"),
       findNewer: async () => void done.push("find newer"),
+      isWaiting: (app) => app === "waiting",
       stopJob: async (app, job) => void done.push(`stop ${app} ${job}`),
       readJobLog: async () => [],
       change: async (request, step) => {
@@ -383,6 +389,22 @@ test("several apps change at the same time, but each only once", async () => {
   for (const app of ["a", "c", "d", "e"]) changing[app]!.resolve();
   await until(() => last("e")?.status === "succeeded");
   expect(told.filter(({ id }) => id === "again")).toHaveLength(1);
+});
+
+test("a build that waits for its turn doesn't keep its app from anything", async () => {
+  const { requests, last } = service();
+  const build = (app: string): HandledRequest => ({
+    ...{ kind: "run-job", app, job: "build" },
+  });
+  for (const app of ["waiting", "building"]) {
+    changing[app] = Promise.withResolvers();
+    await requests.receive(app, build(app), fresh);
+    await requests.receive(`${app}-too`, build(app), fresh);
+  }
+  expect(last("building-too")?.problem).toStartWith("This app is still busy");
+  expect(last("waiting-too")?.problem).toBeUndefined();
+  for (const app of ["waiting", "building"]) changing[app]!.resolve();
+  await until(() => last("waiting-too")?.status === "succeeded");
 });
 
 test("no app changes while the machine does, also after a restart of the service", async () => {
