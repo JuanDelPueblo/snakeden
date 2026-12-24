@@ -7,7 +7,7 @@ sudo apt-get install -q -y --no-install-recommends ntfs-3g > /dev/null
 tag second
 install_disk second "$WORK/system.raw"
 truncate -s 4G "$WORK/one.raw"
-truncate -s 3G "$WORK/films.raw" "$WORK/slow.raw"
+truncate -s 3G "$WORK/films.raw" "$WORK/pulled.raw"
 truncate -s 200M "$WORK/windows.raw"
 printf 'label: gpt\nstart=1MiB, size=198MiB, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n' | sfdisk --quiet "$WORK/windows.raw"
 truncate -s 198M "$WORK/ntfs.part"
@@ -16,12 +16,9 @@ dd if="$WORK/ntfs.part" of="$WORK/windows.raw" bs=1M seek=1 conv=notrunc status=
 
 # The tests in the machine reach the monitor as 10.0.2.2:4445, and pull the disks out themselves.
 usb=(-device qemu-xhci,id=usb -monitor tcp:127.0.0.1:4445,server,nowait)
-for name in films windows; do
+for name in films windows pulled; do
   usb+=(-blockdev "driver=raw,node-name=$name,file.driver=file,file.filename=$WORK/$name.raw")
 done
-# As slow as a hard disk: each access takes a few milliseconds.
-usb+=(-object '{"qom-type":"throttle-group","id":"hard-disk","limits":{"iops-total":300,"bps-total":80000000}}'
-  -blockdev "driver=throttle,node-name=slow,throttle-group=hard-disk,file.driver=raw,file.file.driver=file,file.file.filename=$WORK/slow.raw")
 # shellcheck disable=SC2046
 vm_start den $(disk "$WORK/system.raw" system) $(disk "$WORK/one.raw" one) "${usb[@]}"
 vm_wait

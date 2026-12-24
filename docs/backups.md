@@ -181,7 +181,9 @@ The check runs before the first write after the disk was plugged in or the agent
 
 #### How often a pull leaves errors
 
-`src/agent/backups/usb-pulls.test.ts` pulls a virtual disk out in the middle of a backup, at random moments, on the kernel 6.12 of the system image. The disk is as slow as a hard disk. In December 2026, it had errors after 4 of 150 pulls. On a fast disk, it was none of 56. The proof of the image measures it anew with 60 pulls, prints the number, and fails when it is 8 or more. A real disk wasn't measured. All errors were in the files that restic was writing.
+In December 2026, a virtual disk was pulled out in the middle of a backup, at random moments, on the kernel 6.12 of the system image. As slow as a hard disk, it had errors after 4 of 150 pulls. On a fast one, it was none of 56, because the dangerous moments are shorter there. A real disk wasn't measured. All errors were in the files that restic was writing.
+
+The proof of the image measures it anew with 60 pulls of a fast disk (`src/agent/backups/usb-pulls.test.ts`), prints the number, and fails when it is 5 or more. It doesn't use the slow one, a throttle group of QEMU with 300 accesses and 80 MB per second, because the whole virtual machine hung with it in 2 of 7 runs.
 
 The disk is mounted with `dirsync`. Without it, each of eight disks had errors. What is left comes from two short moments for each file, which the driver decides about:
 

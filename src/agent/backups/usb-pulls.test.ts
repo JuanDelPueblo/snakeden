@@ -18,22 +18,19 @@ import { sh } from "./test-lab.ts";
 
 // How often a disk has errors after somebody has pulled it out in the middle of a backup. exFAT has no
 // journal, so that can't be never. Only in a virtual machine of QEMU, as root: image/test/prove-usb.sh
-// starts it. USB_MONITOR is where QEMU listens. The drive "slow" needs 3 GB, and is as slow as a hard disk,
-// because on a fast one the dangerous moments are too short to be met.
+// starts it. USB_MONITOR is where QEMU listens. The drive "pulled" needs 3 GB. docs/backups.md has what was
+// measured with a slower one.
 const monitor = process.env.USB_MONITOR;
 const pulls = Number(process.env.USB_PULLS ?? 0);
-/**
- * On 24 December 2026, it was 4 of 150 on the kernel 6.12 of the system image. With the same rate, more than
- * 7 of 60 come about once in 3,000 runs.
- */
-const mostErrors = Math.ceil(pulls * 0.12);
+/** Until December 2026, none of 56 had errors. Without dirsync, it was all of them. */
+const tooMany = Math.ceil(pulls * 0.08);
 const size = 120_000_000;
 
 describe.skipIf(!monitor || !pulls)("a disk on USB", () => {
   test(
     "seldom has errors after it was pulled out",
     async () => {
-      const usb = new UsbDisk(monitor!, "slow");
+      const usb = new UsbDisk(monitor!, "pulled");
       const folder = mkdtempSync(join(tmpdir(), "pulls-"));
       const data = join(folder, "data");
       mkdirSync(data);
@@ -59,12 +56,12 @@ describe.skipIf(!monitor || !pulls)("a disk on USB", () => {
         temporary: join(folder, "tmp"),
       });
       const open = () =>
-        disks.open(uuid.trim(), { name: "Slow", mayWrite: true });
+        disks.open(uuid.trim(), { name: "Pulled", mayWrite: true });
       const resticIn = (place: string, signal?: AbortSignal) =>
         new Restic({
           ...{ run, machine: "home", hostname: hostname() },
           access: {
-            ...{ name: "Slow", isRemote: false, hide: (text) => text },
+            ...{ name: "Pulled", isRemote: false, hide: (text) => text },
             repository: join(place, "snakeden/home"),
             environment: { RESTIC_PASSWORD: "password", TMPDIR: folder },
           },
@@ -131,9 +128,9 @@ describe.skipIf(!monitor || !pulls)("a disk on USB", () => {
       rmSync(folder, { recursive: true });
       const seconds = (wholeMs / 1000).toFixed(1);
       console.log(
-        `RESULT that is slow and pulled out ${pulls} times: ${errors} times with errors, at a backup of ${size / 1e6} MB in ${seconds} s`,
+        `RESULT pulled out ${pulls} times: ${errors} times with errors, at a backup of ${size / 1e6} MB in ${seconds} s`,
       );
-      expect(errors).toBeLessThan(mostErrors);
+      expect(errors).toBeLessThan(tooMany);
     },
     60 * 60_000,
   );
