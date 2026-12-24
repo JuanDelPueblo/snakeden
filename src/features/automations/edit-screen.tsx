@@ -484,6 +484,7 @@ function Editor({
 
       <WhenCard
         app={app}
+        folder={form?.folder}
         isOff={form?.isOff ?? false}
         draft={draft.when}
         onChange={(when) => change({ when })}
@@ -795,7 +796,7 @@ function Saved({
           <div role="status">
             {failed ? (
               <ProblemNote title={`${name} failed`}>
-                {last.problem ?? "The log says more."}
+                {last.problem ?? "The log has the details."}
               </ProblemNote>
             ) : (
               <p className="font-medium">

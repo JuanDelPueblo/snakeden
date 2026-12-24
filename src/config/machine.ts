@@ -4,6 +4,7 @@ import { clientKey } from "./addresses.ts";
 import { type Backup, checkBackup, readBackup } from "./backup.ts";
 import { diskSizes, readDiskSize, wholeGigabytes } from "./disk-size.ts";
 import { isName, nameRule } from "./files.ts";
+import { memorySizes, readMemory } from "./memory.ts";
 import { openPortRule, type OpenPort, readOpenPort } from "./ports.ts";
 import type { Report } from "./problem.ts";
 import { scheduleRule } from "./schedule.ts";
@@ -390,13 +391,7 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     table.report("Incus doesn't take a name with digits only. Add a letter.");
   }
   const cpus = table.need("cpus", table.number("cpus", amounts));
-  const memory = table.need(
-    "memory",
-    table.text("memory", {
-      is: (value) => /^[1-9]\d*(MiB|GiB)$/.test(value),
-      hint: 'Write it like "16GiB" or "512MiB".',
-    }),
-  );
+  const memory = table.need("memory", table.text("memory", memorySizes));
   const disk = table.need("disk", table.text("disk", disks));
   const from = table.text("from", snapshots);
   const sizeText = table.text("size", diskSizes);
@@ -439,11 +434,10 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     );
   }
   if (!name || !cpus || !memory || !disk || !mac) return undefined;
-  const amount = Number.parseInt(memory);
   return {
     name,
     cpus,
-    memory: memory.endsWith("GiB") ? amount * 1024 : amount,
+    memory: readMemory(memory),
     disk,
     ...(from && { from }),
     ...(size && { size }),

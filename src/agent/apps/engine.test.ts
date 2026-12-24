@@ -228,7 +228,7 @@ test.each<[string, AppFiles, string]>([
   [
     "something that the checks don't allow",
     wiki("2", { "wiki.conf": undefined }),
-    "compose.yaml, line 6: There is no wiki.conf in the folder of the app.",
+    "compose.yaml, line 6: The folder of the app has no wiki.conf.",
   ],
 ])("refuses %s while the app still runs", async (_, files, why) => {
   // To take a file away, it must have been there.

@@ -28,7 +28,7 @@ export function whyNotExact(text: string): string | undefined {
   if (isLocalImage(name)) {
     return tag && tag !== "latest" && !digest
       ? undefined
-      : `The image ${name} is built on the machine, and needs the version to build: a tag of its repo, or the id of a commit.`;
+      : `The image ${name} is built on the machine, and needs the version to build: a tag of its repo, the id of a commit, or 0 for a build from a folder.`;
   }
   if (digest !== undefined) {
     return /^sha256:[0-9a-f]{64}$/.test(digest)

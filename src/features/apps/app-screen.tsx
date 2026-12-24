@@ -3,12 +3,14 @@ import {
   ArrowUpRightIcon,
   CircleArrowUpIcon,
   ScrollTextIcon,
+  SquareIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "wouter";
 import type { App, Machine } from "@/core/types.ts";
 import { AutomationsCard } from "@/features/automations/app-card.tsx";
+import { useAction } from "@/web/api.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
@@ -22,6 +24,7 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { RecentChanges, useResult } from "@/web/components/recent-changes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
+import { Spinner } from "@/web/components/spinner.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
@@ -168,6 +171,11 @@ function AppPage({ app }: { app: App }) {
             />
             <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />
+            {app.unsavedVersion && (
+              <ProblemNote title="Couldn't save the version in Git">
+                {app.unsavedVersion}
+              </ProblemNote>
+            )}
             {app.versionsProblem && (
               <ProblemNote title="Couldn't check for new versions">
                 {app.versionsProblem}
@@ -260,6 +268,11 @@ function AppState({
     busy || app.state === "starting",
   );
   const result = useResult(app.id);
+  // An update or a start can wait an hour for its image.
+  const building = useDen("automations")?.find(
+    ({ appId, builds, running }) => appId === app.id && builds && running,
+  );
+  const stopBuild = useAction("/api/automations/stop");
   const isOld = useAppsOutdated() !== undefined;
   const needs = useLoad(app.machineId)?.apps.find(({ id }) => id === app.id);
   // The state next to it says what the title does. The lists of problems have no room for the reason.
@@ -289,23 +302,37 @@ function AppState({
         </>
       }
       actions={
-        actions.length > 0 &&
-        actions.map((action) => {
-          const { verb, icon: Icon } = actionWords[action];
-          const isNext = action === "start" && app.state === "stopped";
-          return (
-            <Button
-              key={action}
-              variant={isNext ? "default" : "outline"}
-              disabled={disabled}
-              focusableWhenDisabled
-              onClick={() => change(action)}
-            >
-              <Icon />
-              {verb} app
-            </Button>
-          );
-        })
+        (actions.length > 0 || building) && (
+          <>
+            {actions.map((action) => {
+              const { verb, icon: Icon } = actionWords[action];
+              const isNext = action === "start" && app.state === "stopped";
+              return (
+                <Button
+                  key={action}
+                  variant={isNext ? "default" : "outline"}
+                  disabled={disabled}
+                  focusableWhenDisabled
+                  onClick={() => change(action)}
+                >
+                  <Icon />
+                  {verb} app
+                </Button>
+              );
+            })}
+            {building && (
+              <Button
+                variant="outline"
+                focusableWhenDisabled
+                disabled={stopBuild.pending || isOffline || isOld}
+                onClick={() => stopBuild.run({ id: building.id })}
+              >
+                {stopBuild.pending ? <Spinner /> : <SquareIcon />}
+                Stop build
+              </Button>
+            )}
+          </>
+        )
       }
       note={
         isOffline ? (

@@ -169,6 +169,7 @@ const machine: Machine = {
   },
   apps: {
     ...{ check: onlyInService, change: onlyInService, hold: onlyInService },
+    isWaiting: onlyInService,
     findNewer: onlyInService,
     ...{ seal: onlyInService, endingOf: onlyInService },
     ...{ makeSpace: onlyInService, canMakeSpace: onlyInService },

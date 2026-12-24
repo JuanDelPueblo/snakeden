@@ -12,14 +12,16 @@ import type {
   Project,
   ResolvedProject,
 } from "../docker/types.ts";
+import { writeSafely } from "../store.ts";
 import type { Step } from "../system.ts";
 import { checkConflicts, checkProject } from "./check-project.ts";
-import type { Builds } from "./builds.ts";
+import type { Builds, Renewed } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
 import { type AppPaths, envFile, type Layout } from "./layout.ts";
 import type { Traefik } from "./health.ts";
 import type { Registries } from "./registries.ts";
 import type { Secrets } from "./secrets.ts";
+import { exchange, type StandIns } from "./stand-ins.ts";
 import type { Version } from "./state.ts";
 import { AppProblem } from "./types.ts";
 
@@ -35,6 +37,7 @@ export type PrepareOptions = {
   variables: Record<string, string>;
   leastFreeBytes: number;
   builds: Builds;
+  standIns: StandIns;
 };
 
 /** Reads what the files of an app say, at a commit. */
@@ -112,7 +115,9 @@ export async function prepare(
   commit: string,
   folder: string,
   step: Step,
-): Promise<Version> {
+  /** Only a person can want a version whose images are gone, and not the one after it. */
+  { isExact = false }: { isExact?: boolean } = {},
+): Promise<{ version: Version; renewed: Renewed[] }> {
   const { layout, docker, repo, secrets } = options;
   const paths = layout.app(app);
   requireSpace(layout.root, options.leastFreeBytes);
@@ -128,19 +133,27 @@ export async function prepare(
     plan.secretOwners,
     Object.keys(project.variables),
   );
-  const resolved = await docker.resolve(project);
+  let resolved = await docker.resolve(project);
   checkProject(resolved, layout, paths, plan.folders);
   checkConflicts(resolved, await docker.names());
-  const references = resolved.services.flatMap(({ image }) => image ?? []);
-  await options.builds.ensure(app, plan.builds, references, {
-    ...{ secrets: paths.nextSecrets, step },
+  const imagesNow = () => resolved.services.flatMap(({ image }) => image ?? []);
+  const work = { secrets: paths.nextSecrets, step };
+  const renewed = await options.builds.renew(app, plan.builds, imagesNow(), {
+    ...{ ...work, folder, isExact },
   });
+  if (renewed.length > 0) {
+    putInto(paths.nextFolder, renewed);
+    folder = await options.standIns.folderWith(folder, renewed);
+    resolved = await docker.resolve(project);
+  }
+  const references = imagesNow();
+  await options.builds.ensure(app, plan.builds, references, work);
   step("Downloading images");
   await signIn(options, references, commit);
   await docker.pull(project);
   const images = await imagesOf(docker, resolved);
   checkImages(resolved, images);
-  return {
+  const version: Version = {
     commit,
     folder,
     at: new Date().toISOString(),
@@ -159,6 +172,13 @@ export async function prepare(
       ports.some(({ port }) => port === options.traefik.port),
     ),
   };
+  return { version, renewed };
+}
+
+/** Changes the images in the Compose file of a folder on this machine. */
+export function putInto(folder: string, renewed: Renewed[]): void {
+  const file = join(folder, composeFile);
+  writeSafely(file, exchange(readFileSync(file, "utf8"), renewed), 0o644);
 }
 
 /** The same as in `prepare`, for files that are on this machine already. */
@@ -209,12 +229,20 @@ export function projectOf(
   };
 }
 
-export function requireSpace(root: string, leastFreeBytes: number): void {
+export function freeBytesIn(root: string): number {
   const { bavail, bsize } = statfsSync(root);
-  if (bavail * bsize >= leastFreeBytes) return;
-  const free = (bavail * bsize) / 1024 ** 3;
+  return bavail * bsize;
+}
+
+export function requireSpace(
+  root: string,
+  leastFreeBytes: number,
+  freeBytes = () => freeBytesIn(root),
+): void {
+  const free = freeBytes();
+  if (free >= leastFreeBytes) return;
   throw new AppProblem(
-    `The disk of this machine has only ${free.toFixed(1)} GB left. Free up some space first.`,
+    `The disk of this machine has only ${(free / 1024 ** 3).toFixed(1)} GB left. Free up some space first.`,
   );
 }
 

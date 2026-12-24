@@ -19,7 +19,11 @@ import { githubDetails, machinesTokenProblem, purpose } from "./connection.ts";
 import { configFolders } from "./folders.ts";
 import { describeReleases, repoOf } from "./notes.ts";
 import { isByRule, settingsFiles } from "./settings.ts";
-import { describeStep, imagesIn, putImages } from "./versions.ts";
+import {
+  describeStep,
+  imagesIn,
+  putImages,
+} from "../../config/compose-images.ts";
 
 export type GithubOptions = {
   /** "owner/name" */

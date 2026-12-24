@@ -98,10 +98,22 @@ export interface AppEngine {
     options?: { byItself?: boolean },
     step?: Step,
   ): Promise<AppResult>;
-  /** Ends an automation early. Resolves when it's over, also when none runs. */
+  /**
+   * Ends an automation early. Resolves when it's over, also when none runs. A build ends too when a change
+   * of the app needs its image, and then that change fails.
+   */
   stopJob(app: string, job: string): Promise<void>;
-  /** Asks the repos that automations wait for, and answers with those that have something new for one. */
-  findDue(): Promise<{ app: string; job: string }[]>;
+  /** Whether an automation has to wait until a build of any app is done. */
+  mustWait(job: string): boolean;
+  /** Whether an app has a build that waits like that. Meanwhile, anything else can happen to the app. */
+  isWaiting(app: string): boolean;
+  /**
+   * Asks the repos that automations wait for, and answers with those that have something new for one. With
+   * `onlyFolders`, it asks nobody, and only looks at the folders of builds in what `check` has read.
+   */
+  findDue(options?: {
+    onlyFolders?: boolean;
+  }): Promise<{ app: string; job: string }[]>;
   /**
    * Asks the registries for newer versions of the images in Git. Without `again`, only about those that
    * nobody has asked about for some hours.
@@ -221,6 +233,10 @@ export type AppReport = {
     at: string;
     isOld?: boolean;
   }[];
+  /** The automation whose image is being built, because a change of the app can't go on without it. */
+  building?: { service: string; name: string };
+  /** Images from folders of the app that run here in the place of those that Git names. */
+  renewed?: { service: string; before: string; image: string }[];
   /** Versions that come after those that Git names. */
   newer?: NewerImage[];
   /** Why nobody has been able to look for them for a day. */

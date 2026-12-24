@@ -11,10 +11,6 @@ const exceptions = new Map([
     "src/drivers/sample/messages.ts",
     "Messages in the inbox are from other programs, which write as they like.",
   ],
-  [
-    "src/config/check-app.ts",
-    "Another branch changes this file. Take this out once that is merged.",
-  ],
 ]);
 
 /** Nobody but us reads what these files say. */

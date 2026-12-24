@@ -3,7 +3,9 @@ import {
   commitIn,
   isDateTag,
   isHigherTag,
+  isRecipeTag,
   newestOf,
+  nextRecipeTag,
   newestTag,
   refRule,
   repoRule,
@@ -68,6 +70,22 @@ test("the version of a branch leads back to its commit", () => {
   expect(commit).toStartWith(commitIn(tag)!);
   expect(commitIn(commit)).toBe(commit);
   expect(commitIn("main")).toBeUndefined();
+});
+
+test("the version of an image from a folder is always higher than those before", () => {
+  const now = new Date("2026-12-24T23:59:00Z");
+  expect(nextRecipeTag([], now)).toBe("20261224.1");
+  expect(nextRecipeTag(["0"], now)).toBe("20261224.1");
+  const known = ["20261224.9", "20261224.10", "20261220.40", "v2.0", "x"];
+  expect(nextRecipeTag(known, now)).toBe("20261224.11");
+  // The clock was wrong.
+  expect(nextRecipeTag(["20270101.2"], now)).toBe("20270101.3");
+  for (const before of ["0", "20261224.10", "20261220.40"]) {
+    expect(isHigherTag("20261224.11", before)).toBeTrue();
+  }
+  // No step is a large one, because it only says a day.
+  expect(isDateTag("20261224.11")).toBeTrue();
+  expect(isRecipeTag("20261224")).toBeFalse();
 });
 
 test("only an address on the internet can be a repo, without a password", () => {

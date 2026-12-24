@@ -204,7 +204,7 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
     expect((await log()).map((text) => text.trim())).toEqual(["daemon", "1"]);
     seen = await save("exit 3", seen);
     expect(await run()).toMatchObject({
-      ...{ status: "failed", problem: "Exit code 3. The log says more." },
+      ...{ status: "failed", problem: "Exit code 3. The log has the details." },
     });
 
     // Its environment is empty, its parents are gone, and it doesn't listen.

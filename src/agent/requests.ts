@@ -40,7 +40,14 @@ export type Machine = {
   apps: Pick<
     MachineApps,
     | ("check" | "change" | "hold" | "seal" | "endingOf")
-    | ("stopJob" | "readJobLog" | "makeSpace" | "canMakeSpace" | "findNewer")
+    | (
+        | "isWaiting"
+        | "stopJob"
+        | "readJobLog"
+        | "makeSpace"
+        | "canMakeSpace"
+        | "findNewer"
+      )
   >;
   own: Pick<
     OwnMachine,
@@ -506,12 +513,15 @@ export class Requests {
     const isStop = request.kind === "app-action" && request.action === "stop";
     const isBusy =
       changesAnApp(request) &&
-      this.apps
-        .values()
-        .some(
-          ({ app, kind }) =>
-            app === request.app && !(isStop && kind === "run-job"),
-        );
+      this.apps.values().some(
+        ({ app, kind }) =>
+          app === request.app &&
+          !(
+            kind === "run-job" &&
+            // A build that waits for its turn is in nobody's way.
+            (isStop || this.options.machine.apps.isWaiting(app))
+          ),
+      );
     if (isBusy) {
       return "This app is still busy with another change. Try again when it's done.";
     }

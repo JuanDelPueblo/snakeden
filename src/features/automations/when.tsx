@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { useEffect, useId, useState } from "react";
 import { newestTag } from "@/config/source.ts";
 import {
@@ -75,11 +76,14 @@ function addressOf(text: string): string {
 
 export function WhenCard({
   app,
+  folder,
   isOff,
   draft,
   onChange,
 }: {
   app: App;
+  /** For a build from a folder of the app. No other project says when that has something new. */
+  folder?: string;
   isOff: boolean;
   draft: WhenDraft;
   onChange: (draft: WhenDraft) => void;
@@ -92,22 +96,31 @@ export function WhenCard({
         <div
           role="radiogroup"
           aria-label="When to run"
-          className="grid gap-2 @lg:grid-cols-3"
+          className={cn(
+            "grid gap-2",
+            folder ? "@lg:grid-cols-2" : "@lg:grid-cols-3",
+          )}
         >
           <OptionCard
             {...common}
             value="schedule"
             icon={CalendarClockIcon}
             title="On a schedule"
-            detail="Every hour, day, week or month"
+            detail={
+              folder
+                ? `And when the ${folder} folder changes in Git`
+                : "Every hour, day, week or month"
+            }
           />
-          <OptionCard
-            {...common}
-            value="project"
-            icon={GitCommitHorizontalIcon}
-            title="With a new version"
-            detail="Of a public project, such as one on GitHub"
-          />
+          {!folder && (
+            <OptionCard
+              {...common}
+              value="project"
+              icon={GitCommitHorizontalIcon}
+              title="With a new version"
+              detail="Of a public project, such as one on GitHub"
+            />
+          )}
           <OptionCard
             {...common}
             value="hand"
