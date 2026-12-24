@@ -100,7 +100,7 @@ function whyUnsaved({ images }: Renewed, error: unknown): string {
   const reason =
     error instanceof Problem
       ? error.message
-      : "The log of SnakeDen has the details.";
+      : "The server log has the details.";
   return `Git still names ${first!.before}, and ${first!.image} runs. ${reason}`;
 }
 

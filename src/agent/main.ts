@@ -87,7 +87,7 @@ const usage = `Usage: snakeden <command>
 Apps
   apps                       List the apps of this machine
   start <app>                Start an app
-  stop <app>                 Stop an app. It stays stopped after a restart
+  stop <app>                 Stop an app until you start it again
   restart <app>              Restart an app
   update <app>               Install what Git has for an app
   check                      Show what Git has that isn't installed
@@ -422,7 +422,8 @@ async function chooseRepo(address: string | undefined, json: boolean) {
   requireJoined();
   if (address === undefined) {
     const url = access.repo()?.url;
-    if (!url && !json) throw new AgentProblem("It isn't known yet.");
+    if (!url && !json)
+      throw new AgentProblem("This machine doesn't know the config repo yet.");
     terminal.out(json ? JSON.stringify({ url }) : url!);
     return 0;
   }

@@ -71,7 +71,7 @@ export class Incus {
     const { id } = reply.metadata as { id: string };
     for (;;) {
       const seconds = Math.ceil((end - performance.now()) / 1000);
-      if (seconds <= 0) throw new IncusError("It took too long.", 408);
+      if (seconds <= 0) throw new IncusError("Incus took too long.", 408);
       const { metadata } = await this.send(
         "GET",
         `/1.0/operations/${id}/wait?timeout=${Math.min(seconds, 30)}`,
@@ -84,7 +84,11 @@ export class Incus {
       };
       // Below 200, it still runs.
       if (code === 200) return undefined;
-      if (code >= 400) throw new IncusError(err || "It failed.", code);
+      if (code >= 400)
+        throw new IncusError(
+          err || "Incus couldn't do that, and gave no reason.",
+          code,
+        );
     }
   }
 

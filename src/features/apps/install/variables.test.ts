@@ -42,7 +42,7 @@ test("what can't be read says in which line", () => {
     ['A="1\n2"\nB=${', 3, "can't be read"],
     ["A=${X:?needed}", 1, "can't be read"],
     ["just words", 1, "NAME=value"],
-    ['A="x" y', 1, "behind the quotes"],
+    ['A="x" y', 1, "after its closing quote"],
   ] as const) {
     const { mistake } = readEnv(text);
     expect(mistake?.line).toBe(line);

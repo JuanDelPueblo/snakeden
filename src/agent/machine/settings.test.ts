@@ -375,14 +375,14 @@ test("what goes away from the file is turned off, and nothing is deleted", async
   machine.toml = "";
   const { id, changes } = await settings.look();
   expect(changes.map(({ title }) => title)).toEqual([
-    "Keep no new states of tank/photos",
+    "Take no more snapshots of tank/photos",
     "Take the shares away from sam",
     "Change the shares for computers",
     "Turn off file sharing for computers",
     "Change the folders for NFS",
     "Turn off NFS",
     "Change the open ports of the machine",
-    "Don't look after the UPS any more",
+    "Don't look after the UPS anymore",
     "Turn off the VM dev",
   ]);
   nothingFailed(await settings.apply(id));

@@ -587,7 +587,7 @@ function Questions({
                   {orFolder && (
                     <SelectField
                       label={`Type of ${orFolder}`}
-                      hint="The Compose file doesn't say it."
+                      hint="The Compose file doesn't say."
                       value={fields.answers[isWhat]!}
                       onChange={(value) => onAnswer(isWhat, value)}
                       options={[
@@ -635,9 +635,8 @@ function UpdatesItself({
           Update by itself
         </p>
         <p id={about} className="text-muted-foreground">
-          {checked
-            ? "New versions are installed on their own. One that doesn't work is taken back."
-            : "New versions wait until you install them."}
+          Install new versions without asking, and take back one that doesn't
+          work.
         </p>
       </div>
       <Switch

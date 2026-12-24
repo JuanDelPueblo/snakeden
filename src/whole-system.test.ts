@@ -251,7 +251,7 @@ test("an agent that is killed in the middle of an update takes it back and says 
   system.startAgent();
   const failed = await system.endOf(id);
   expect(failed.status).toBe("failed");
-  expect(failed.problem).toContain("This stopped before it was done.");
+  expect(failed.problem).toContain("The change stopped before it was done.");
   expect(failed.problem).toContain("The version before runs again");
   expect(versionOf(await appNow())).toBe("2.1.0");
 }, 30_000);

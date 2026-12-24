@@ -81,7 +81,7 @@ export function checkRepo(
   const reportIn = (file: string) => reportTo(problems, file);
   if (machines.length === 0) {
     reportIn(".")(
-      `There is no machine here. Make a folder with the name of the machine, and a file ${machineFile} in it. It may be empty.`,
+      `No machine is here yet. Make a folder with the name of the machine, and a file ${machineFile} in it, which may be empty.`,
     );
   }
   checkFolders(files, reportIn);
@@ -166,7 +166,7 @@ function checkFolders(files: Files, reportIn: ReportIn) {
         foldersIn(inside).some((one) => inside.has(`${one}/${composeFile}`))
       ) {
         reportIn(top)(
-          `This folder has apps, but no ${machineFile}. Add one to make it a machine. It may be empty.`,
+          `This folder has apps, but no ${machineFile}. Add one to make it a machine. The file may be empty.`,
         );
       }
       continue;
@@ -201,7 +201,9 @@ function checkRules(
       /\/secrets(\.env|\/)/.test(path),
     );
     if (hasSecrets) {
-      report("This file is missing. It says which key encrypts which secrets.");
+      report(
+        "This file is missing. SOPS needs it to know which key encrypts which secrets.",
+      );
     }
     return undefined;
   }

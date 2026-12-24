@@ -161,7 +161,7 @@ export class Mounts {
     if (path.startsWith("../")) return onMachine(path);
     if (path === ".") {
       this.tools.wrong(
-        "The file mounts the folder that it is in itself. What is in there comes with the project and isn't here. Mount only a folder in which the app keeps something, such as ./data.",
+        "The file mounts the folder that it is in itself. The content of that folder comes with the project and isn't here. Mount only a folder in which the app keeps something, such as ./data.",
       );
       return undefined;
     }
@@ -253,7 +253,7 @@ export class Mounts {
     this.files[`files/${name}`] = id;
     ask({
       ...{ id, kind: "file", label: `Content of ${base}` },
-      hint: "The app reads this file. It goes into Git as it is, so leave out passwords.",
+      hint: "The app reads this file. Git gets it as it is, so leave out passwords.",
       ...(looks !== "file" && { orFolder: name }),
       ...(looks === "folder?" && { default: "folder" }),
     });

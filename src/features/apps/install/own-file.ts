@@ -596,7 +596,7 @@ class Reading {
     if (filled.size > 0) {
       this.change(
         `${valuesOf([...filled])} in the Compose file itself.`,
-        "The machine has no .env file. You can change them in the settings of the app.",
+        "The machine has no .env file.",
       );
     }
     if (kept.size > 0) {
@@ -956,7 +956,7 @@ const ownVariables = ["TZ"];
 const rankOf = (key: string) => (key === "environment" ? 0 : 1);
 
 const emptyHint =
-  "The file has no value for this. It can stay empty if the app doesn't need it.";
+  "The file has no value for this. Leave it empty if the app doesn't need one.";
 
 /** As it was in the file. */
 const shownText = (text: string) => text.replace(/\{\{(\w+)\}\}/g, "${$1}");

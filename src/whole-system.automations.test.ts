@@ -156,7 +156,7 @@ test("is edited and turned off, and an error in it is seen", async () => {
   const { id } = await save(changed);
   expect(await find(old)).toBeUndefined();
   expect(await system.change("/api/automations/run", { id })).toMatchObject({
-    ...{ status: "failed", problem: "Exit code 7. The log says more." },
+    ...{ status: "failed", problem: "Exit code 7. The log has the details." },
   });
 
   // One that was written by hand gets a time, and keeps the rest.

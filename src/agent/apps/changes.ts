@@ -290,7 +290,7 @@ export class Changes {
     const { change, stopped } = states.read(app);
     if (change?.phase === "removing") return await this.remove(app, step);
     if (change?.phase !== "proven") {
-      const why = change?.why ?? "This stopped before it was done.";
+      const why = change?.why ?? "The change stopped before it was done.";
       return await this.goBack(app, why, step);
     }
     // The version has worked, so whatever is wrong now isn't about it.
@@ -421,11 +421,11 @@ export class Changes {
     }
     if (data) await volumes.remove(data);
 
-    let now = "It isn't on this machine any more.";
+    let now = "The app isn't on this machine anymore.";
     let isAsBefore = true;
     let down: AppState["down"];
     if (deployed && stopped) {
-      now = "The version before is back, and it stays stopped.";
+      now = "The version before is back, and stays stopped.";
     } else if (deployed) {
       try {
         runner.requireMounts(deployed);

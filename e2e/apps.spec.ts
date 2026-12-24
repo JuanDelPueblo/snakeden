@@ -118,7 +118,7 @@ test("a new version shows its number, its notes and what keeps it out", async ({
   await page.getByRole("button", { name: "Update app" }).click();
   const question = page.getByRole("alertdialog", { name: "Update Miniflux?" });
   await expect(question).toContainText(
-    "This installs the version that Git has now. 2.2.16 stays on hold.",
+    "Installs the version that Git has now. 2.2.16 stays on hold.",
   );
   await question.getByRole("button", { name: "Cancel" }).click();
 });

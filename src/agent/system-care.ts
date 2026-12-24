@@ -41,7 +41,7 @@ export class Downloads {
 }
 
 const wasStopped =
-  "Something else needed the machine, so this was stopped. It begins again at night.";
+  "Stopped, because something else needed the machine. The download begins again at night.";
 
 export type SystemCareOptions = {
   updater: Pick<SystemUpdater, "triedAt" | "findUpdates" | "lostDownload">;

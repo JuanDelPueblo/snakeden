@@ -414,11 +414,11 @@ function checkSource(
       );
     } else if (!has(files, path)) {
       report(
-        `There is no ${path} in the folder of the app. Add it to Git, or write \${APP_DATA}/${path} if the app makes it.`,
+        `The folder of the app has no ${path}. Add it to Git, or write \${APP_DATA}/${path} if the app makes it.`,
       );
     } else if (!isReadOnly && !isSetting) {
       report(
-        `What the app writes to ${source} is lost with the next update. Add ":ro", or use a folder in \${APP_DATA}.`,
+        `The app writes to ${source}, and all of that is lost with the next update. Add ":ro", or use a folder in \${APP_DATA}.`,
       );
     }
     return;
@@ -433,7 +433,7 @@ function checkSource(
   }
   if (path === traefikFolder) {
     if (!isReadOnly) {
-      report(`The agent writes ${source}. Add ":ro" to the folder.`);
+      report(`SnakeDen writes ${source}. Add ":ro" to the folder.`);
     }
     return;
   }

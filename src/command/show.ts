@@ -116,7 +116,7 @@ export async function showMachines(options: Options): Promise<number> {
   const all = state.machines.map((machine) => machineShape(machine, state));
   return answer(options, all, () =>
     listOr(
-      "There are no machines yet.",
+      "No machines yet.",
       ["MACHINE", "STATE", "SYSTEM", "APPS", ""],
       all.map((one) => [
         ...[one.id, one.state === "online" ? "Online" : offlineWords(one)],
@@ -148,7 +148,7 @@ export async function showApps(
   const shapes = all.map((app) => appShape(app, state));
   return answer(options, shapes, () =>
     listOr(
-      "There are no apps.",
+      "No apps yet.",
       ["APP", "STATE", "VERSION", "MEMORY", "DATA", ""],
       all.map((app, n) => [
         app.id,
@@ -176,7 +176,7 @@ export async function showVms(
   const all = onMachine(state, state.vms, machine);
   return answer(options, all.map(vmShape), () =>
     listOr(
-      "There are no VMs.",
+      "No VMs.",
       ["VM", "STATE", "THREADS", "MEMORY", ""],
       all.map((vm) => [
         ...[vm.id, stateWords[vm.state], String(vm.cpus)],
@@ -196,7 +196,7 @@ export async function showJobs(
   const { automations } = await readState(options);
   return answer(options, automations.map(jobShape), () =>
     listOr(
-      "There are no automations.",
+      "No automations.",
       ["AUTOMATION", "LAST RUN", "NEXT RUN"],
       automations.map(
         ({ id, running, lastRun, nextRunAt, waitsFor, isOff }) => [
@@ -356,9 +356,7 @@ export function findConfig(
 ): ConfigSource {
   const [only, second] = configSources;
   if (!only) {
-    throw new CommandProblem(
-      "There is no config repo, or no machine reads it.",
-    );
+    throw new CommandProblem("No machine reads a config repo.");
   }
   if (name === undefined) {
     if (!second) return only;
@@ -404,7 +402,7 @@ export async function showConfig(
     name === undefined ? state.configSources : [findConfig(state, name)];
   return answer(options, all.map(configShape), () =>
     all.length === 0
-      ? "There is no config repo, or no machine reads it."
+      ? "No machine reads a config repo."
       : all.map(describeConfig).join("\n\n"),
   );
 }
@@ -487,7 +485,7 @@ export async function showLogs(
   if (service && !app.services.some((one) => one.name === service)) {
     const names = app.services.map(({ name }) => name).join(", ");
     throw new CommandProblem(
-      `${app.name} has no part called ${service}. It has ${names}.`,
+      `${app.name} has no part called ${service}. Its parts are ${names}.`,
     );
   }
   const isSingle = service !== undefined || app.services.length < 2;

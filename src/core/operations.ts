@@ -280,7 +280,7 @@ export class Operations {
     // Nothing can call a change back once it was sent. So the operation stays open until its driver
     // knows the result, and nobody can start a second change on top of it.
     const timer = setTimeout(() => {
-      operation.problem = `This is taking longer than usual. Check ${operation.target.name}.`;
+      operation.problem = `Taking longer than usual. Check ${operation.target.name}.`;
       this.save(operation);
       this.publish();
     }, timeoutMs);
@@ -349,7 +349,7 @@ export class Operations {
     }
     finishStep(operation, "failed");
     operation.status = "interrupted";
-    operation.problem = `SnakeDen restarted in the middle of this. Check ${operation.target.name} before you try again.`;
+    operation.problem = `SnakeDen restarted before this was done. Check ${operation.target.name} before you try again.`;
     this.save(operation);
   }
 

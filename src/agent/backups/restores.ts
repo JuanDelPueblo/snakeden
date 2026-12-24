@@ -159,7 +159,7 @@ export class Restores {
       const top = this.options.apps.app(item.app).data;
       if (!existsSync(top)) {
         throw new BackupProblem(
-          "This app isn't here any more. Restore the whole app.",
+          "This app isn't here anymore. Restore the whole app.",
         );
       }
       return { top, work: this.options.layout.restored };
@@ -275,7 +275,7 @@ export class Restores {
     const others = newest.filter(({ item }) => !last || !isSame(item, last));
     const candidates = others.length > 0 ? others : newest;
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
-    if (!chosen) throw new BackupProblem("There is nothing to test yet.");
+    if (!chosen) throw new BackupProblem("No backup to test yet.");
 
     const { id: backup, item } = chosen;
     const result = { at: new Date().toISOString(), item, backup };
@@ -306,7 +306,7 @@ export class Restores {
       const difference = isWhole
         ? compare(content, found)
         : found.files !== paths.length
-          ? `There should be ${paths.length} files, but there are ${found.files}.`
+          ? `Only ${found.files} of the ${paths.length} files in the sample came back.`
           : undefined;
       if (difference) throw new BackupProblem(difference);
       const message = isWhole
@@ -497,7 +497,7 @@ function requireSpace(needed: number, folder: string): void {
   // Many small files take more than their size.
   if (needed * 1.1 + gib / 4 < freeBytesOf(folder)) return;
   throw new BackupProblem(
-    `This needs ${Math.ceil(needed / 1e9)} GB, and the disk has less than that free.`,
+    `The files need ${Math.ceil(needed / 1e9)} GB, and the disk has less than that free.`,
   );
 }
 

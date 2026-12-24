@@ -183,7 +183,10 @@ export function TargetCard({
                   onClick={() => askToDelete(target, future.length)}
                 >
                   <Trash2Icon />
-                  Delete them
+                  Delete{" "}
+                  {future.length === 1
+                    ? "1 backup"
+                    : `${future.length} backups`}
                 </Button>
               ) : undefined
             }

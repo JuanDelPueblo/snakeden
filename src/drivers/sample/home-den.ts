@@ -54,7 +54,7 @@ export function sampleHomeDen({
     "/api/home-den/add": {
       async POST(request) {
         const id = textField(await readBody(request), "machine");
-        if (home) throw new Problem("There is a home den already.", 409);
+        if (home) throw new Problem("A home den exists already.", 409);
         return Response.json(
           operations.start(
             change("Add home den", "add", id),
@@ -106,7 +106,7 @@ export function sampleHomeDen({
     "/api/home-den/machines": {
       async POST(request) {
         const { id, use } = await readBody(request);
-        if (!home) throw new Problem("There is no home den anymore.", 404);
+        if (!home) throw new Problem("The home den is gone.", 404);
         const others = home.machines.filter((one) => one !== id);
         home = { ...home, machines: use ? [...others, String(id)] : others };
         show();

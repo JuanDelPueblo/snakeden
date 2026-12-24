@@ -327,7 +327,7 @@ schedule = "0 3 1 1 *"
     const going = lab.backups.backUp("Server").catch(String);
     await Bun.sleep(2_000);
     await lab.backups.hold();
-    expect(await going).toContain("It starts again by itself.");
+    expect(await going).toContain("A new one starts by itself.");
   });
 
   for (const kind of ["ext4", "exfat"] as const)
@@ -453,7 +453,7 @@ every = "30d"
           sh(["umount", look]);
           lab.plugIn(usb);
           await expect(lab.backups.backUp("USB disk")).rejects.toThrow(
-            '"USB disk" is full. Free some space there, or keep fewer backups.',
+            '"USB disk" is full. Free up some space there, or keep fewer backups.',
           );
           expect(lab.leftovers()).toEqual([]);
           usb.mount(look);
@@ -819,7 +819,7 @@ uuid = "${usb.uuid}"
     );
     fill(120);
     await expect(lab.backups.backUp("Vault")).rejects.toThrow(
-      '"Vault" is full. Free some space there, or keep fewer backups.',
+      '"Vault" is full. Free up some space there, or keep fewer backups.',
     );
     expect(lab.leftovers()).toEqual([]);
     const [list] = await lab.backups.list();
@@ -898,7 +898,7 @@ uuid = "${usb.uuid}"
     });
     writeFileSync(lab.data("wiki", "more"), "more");
     await expect(lab.backups.backUp("Vault")).rejects.toThrow(
-      /wiki: There are \d files, but \d were saved/,
+      /wiki: \d files were saved, but there should be \d/,
     );
     const [list] = await lab.backups.list({
       item: { kind: "app", app: "wiki" },
@@ -919,7 +919,7 @@ uuid = "${usb.uuid}"
       "Something else runs there",
     );
     const release = await lab.backups.hold();
-    await expect(going).rejects.toThrow("It starts again by itself.");
+    await expect(going).rejects.toThrow("A new one starts by itself.");
     expect(lab.leftovers()).toEqual([]);
     const target = await targetOf();
     expect(target.last!.interrupted).toBe(true);
@@ -959,7 +959,7 @@ uuid = "${usb.uuid}"
       while (keys().length === 0 && performance.now() < deadline)
         await Bun.sleep(0);
       const release = await lab.backups.hold();
-      expect(await going).toContain("It starts again by itself.");
+      expect(await going).toContain("A new one starts by itself.");
       release();
       expect(await lab.backups.backUp("Vault")).toMatchObject({
         succeeded: true,

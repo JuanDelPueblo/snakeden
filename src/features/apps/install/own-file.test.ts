@@ -617,7 +617,7 @@ test("a value may be empty, as long as the file doesn't insist", async () => {
     ["NEEDED", undefined],
   ]);
   expect(checkAnswers(template, {}, [])).toEqual([
-    { field: "NEEDED", text: "This can't be empty." },
+    { field: "NEEDED", text: "Fill this in." },
   ]);
   expect(fillTemplate(template, { NEEDED: "x" })).toBe(
     service(`environment:

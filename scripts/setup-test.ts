@@ -612,7 +612,7 @@ async function testAll() {
   const second = await setup(["--yes"]);
   expect(
     "it finds nothing to do",
-    second.code === 0 && second.out.includes("nothing to do"),
+    second.code === 0 && second.out.includes("set up and connected already"),
     second.out,
   );
   expect("it changes nothing", (await snapshot()) === before);

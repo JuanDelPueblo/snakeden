@@ -111,7 +111,7 @@ function SetUpCard({
       <div className="flex flex-col gap-5">
         <Command command={install}>Install the program:</Command>
         <Command command={logIn}>
-          Then log in. It shows a code for this page:
+          Then log in, which shows a code for this page:
         </Command>
       </div>
     </SectionCard>
@@ -209,7 +209,7 @@ function AllowCard({ onAllow }: { onAllow: () => Promise<void> }) {
             focusableWhenDisabled
           >
             {pending && <Spinner />}
-            Continue
+            Check code
           </Button>
         </div>
         {problem && (
@@ -364,7 +364,8 @@ function KeyRow({
           onClick={() =>
             confirm({
               title: `Remove the key of ${name}?`,
-              description: "Then it can't use SnakeDen anymore.",
+              description:
+                "The computer can't use SnakeDen until you log in there again.",
               action: "Remove key",
               destructive: true,
               async run() {

@@ -56,7 +56,7 @@ export type CareOptions = {
 };
 
 const anotherUpdate = () =>
-  new Problem("There is another update by now. Look at it and try again.", 409);
+  new Problem("Another update has come out. Look at it and try again.", 409);
 
 const refusals: Record<Refusal, string> = {
   unknown: "This command doesn't work anymore. Get a new one in SnakeDen.",

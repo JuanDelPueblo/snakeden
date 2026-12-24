@@ -128,6 +128,9 @@ async function carryOut(
     say(step);
   });
   if (status !== "succeeded") {
-    throw new AgentProblem(problem ?? "It didn't work.");
+    throw new AgentProblem(
+      problem ??
+        "Something unexpected went wrong. The log of the machine has the details.",
+    );
   }
 }

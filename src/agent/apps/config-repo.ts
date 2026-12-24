@@ -89,7 +89,7 @@ export class ConfigRepo {
       : { code: 1 };
     if (code !== 0) {
       throw new AppProblem(
-        "This version isn't on the main branch, or not any more because its history was replaced. Look again at what Git has now.",
+        "This version isn't on the main branch, or not anymore because its history was replaced. Look again at what Git has now.",
       );
     }
   }

@@ -107,9 +107,9 @@ test("a single file is found in a backup and restored", async ({
   });
   await expect(question).toContainText("under another name");
   await question.getByRole("button", { name: "Restore file" }).click();
-  await expect(page.getByText(/^It's in IMG_2040.jpg.restored-/)).toBeVisible(
-    patience,
-  );
+  await expect(
+    page.getByText(/^The copy is in IMG_2040.jpg.restored-/),
+  ).toBeVisible(patience);
   // The page has said it already.
   await expect(page.getByText(/^Took/)).toHaveCount(0);
   // Back goes up one folder after the other.
@@ -180,7 +180,7 @@ test("a mistake in the sign-in is explained, and nothing is lost", async ({
   await expect(page.getByText("Save this password")).toBeHidden();
   await page.getByRole("button", { name: "Start backups" }).click();
   await expect(page.getByRole("alert")).toContainText(
-    "This isn't what rclone shows.",
+    "Paste all that rclone shows.",
   );
   // It says nothing about another kind.
   await page.getByText("Another pool", { exact: true }).click();

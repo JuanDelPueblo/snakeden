@@ -506,7 +506,7 @@ test("a topic is added, tested, muted and removed", async ({ page }, {
   await more.click();
   await page.getByRole("menuitem", { name: "Remove topic" }).click();
   await page
-    .getByRole("alertdialog", { name: `Stop following ${topic}?` })
+    .getByRole("alertdialog", { name: `Remove the topic "${topic}"?` })
     .getByRole("button", { name: "Remove topic" })
     .click();
   await expect(row).toBeHidden();

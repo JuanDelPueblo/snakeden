@@ -18,7 +18,7 @@ refused() {
 key=(--key /keys/key.pub --erase)
 used_before="$(sudo sha256sum "$WORK/used.raw")"
 refused "a private key" 'is the private key' --pid=host -- --key /keys/key --erase
-refused "a container that does not see the computer" 'needs --pid=host' -- "${key[@]}"
+refused "a container that does not see the computer" 'Add --pid=host' -- "${key[@]}"
 # As with LVM: something that can reach to other disks lies on this one.
 echo "0 100000 linear $used 0" | sudo dmsetup create on-top
 refused "a disk that something else is made of" 'belongs to a RAID' --pid=host -- "${key[@]}"

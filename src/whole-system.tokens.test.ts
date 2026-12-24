@@ -111,8 +111,8 @@ test("a token that can't do everything never takes the place of a good one", asy
   system.github.allow(next, "read");
   system.github.allow("github_pat_that_can_also_write", "write");
   for (const [tokens, words] of [
-    [{ [writer]: "too short" }, "isn't a whole token"],
-    [{ [writer]: `${next}\nOTHER=1` }, "isn't a whole token"],
+    [{ [writer]: "too short" }, "token isn't complete"],
+    [{ [writer]: `${next}\nOTHER=1` }, "token isn't complete"],
     [{ [writer]: "github_pat_that_nobody_knows" }, "doesn't accept this"],
     [{ [writer]: next }, "lacks a permission"],
     [{ [writer]: first }, "uses this GITHUB_TOKEN already"],

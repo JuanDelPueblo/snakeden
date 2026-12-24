@@ -87,11 +87,7 @@ export function Review({
         </div>
       </SectionCard>
       {plan.changes.length > 0 && (
-        <SectionCard
-          title="Changes to your file"
-          description="An app here needs some things in another way."
-          padded={false}
-        >
+        <SectionCard title="Changes to your file" padded={false}>
           <ul className="divide-y divide-border/70">
             {plan.changes.map(({ what, why }) => (
               <li key={what} className="px-4 py-3 [overflow-wrap:anywhere]">
@@ -102,11 +98,7 @@ export function Review({
           </ul>
         </SectionCard>
       )}
-      <SectionCard
-        title="Files in Git"
-        description="You can change them in the settings of the app later."
-        padded={false}
-      >
+      <SectionCard title="Files in Git" padded={false}>
         <List>
           {plan.files.map(({ path, text }) => (
             <ExpandableRow

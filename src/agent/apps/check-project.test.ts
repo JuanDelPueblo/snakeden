@@ -49,7 +49,7 @@ test("whatever the checks have missed, some things are never done", () => {
   );
   expect(() => check({}, { volumes: ["data"] })).toThrow("The volume data");
   const volume = { type: "volume", target: "/data", readOnly: false };
-  expect(() => check({ mounts: [volume] })).toThrow("keeps in /data");
+  expect(() => check({ mounts: [volume] })).toThrow("keeps data in /data");
   expect(() => check({ builds: true })).toThrow("Use a finished image");
   expect(() => check({ image: undefined })).toThrow("has no image");
   expect(() => check({ profiles: ["job"] })).toThrow("would run");

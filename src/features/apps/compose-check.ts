@@ -55,7 +55,7 @@ function words(text: string): Set<string> {
 }
 
 const yamlMistakes: Record<string, string> = {
-  BAD_ALIAS: "This refers to an anchor that doesn't exist.",
+  BAD_ALIAS: "The anchor that this line names doesn't exist.",
   BAD_INDENT:
     "This line isn't indented like the ones above, or a bracket is still open.",
   BLOCK_AS_IMPLICIT_KEY:
@@ -77,7 +77,7 @@ function check(files: File[]): Mistake[] {
       mistakes.push({
         file,
         line: lineAt(pos[0]),
-        text: yamlMistakes[code] ?? "This isn't valid YAML.",
+        text: yamlMistakes[code] ?? "The text isn't valid YAML.",
       });
     }
     if (document.errors.length > 0) continue;
@@ -154,10 +154,7 @@ function checkFile(data: Data, known: Known, report: Report) {
   const { services } = data;
   if (services === undefined || services === null) return;
   if (!isData(services)) {
-    return report(
-      ["services"],
-      "This has to be a list of services with names.",
-    );
+    return report(["services"], "Write a list of services with names here.");
   }
   for (const [name, service] of Object.entries(services)) {
     if (name.startsWith("x-")) continue;
@@ -193,7 +190,7 @@ function checkService(
     report([], `The service ${name} needs an image.`);
   }
   if ("image" in service && !isText(service.image)) {
-    report(["image"], "This has to be the name of an image.");
+    report(["image"], "Write the name of an image here.");
   }
   if (isText(service.image) && /\s/.test(service.image)) {
     report(["image"], "The name of an image can't have spaces.");
@@ -225,7 +222,7 @@ function checkService(
 const notList = (value: unknown, what: string) =>
   value === null
     ? `This list of ${what} is empty. Add an entry, or remove the line.`
-    : `This has to be a list of ${what}.`;
+    : `Write a list of ${what} here.`;
 
 function checkEnvironment(value: unknown, report: Report) {
   const at = "environment";
@@ -233,7 +230,7 @@ function checkEnvironment(value: unknown, report: Report) {
   if (Array.isArray(value)) {
     for (const [index, entry] of value.entries()) {
       if (typeof entry !== "string") {
-        report([at, index], "This has to look like NAME=value.");
+        report([at, index], "Write it like NAME=value.");
       } else if (/^\s*=/.test(entry) || entry === "") {
         report([at, index], "This setting needs a name.");
       }
@@ -268,7 +265,7 @@ function checkVolumes(value: unknown, known: Known, report: Report) {
       // A drive letter of Windows is a piece of its own.
       if (/^[A-Za-z]:[\\/]/.test(entry)) continue;
       if (pieces.length > 3 || pieces.some((piece) => piece === "")) {
-        report(path, "This has to look like /on/the/machine:/in/the/app.");
+        report(path, "Write it like /on/the/machine:/in/the/app.");
         continue;
       }
       // Without a place on the machine, Docker makes one of its own.
@@ -285,7 +282,7 @@ function checkVolumes(value: unknown, known: Known, report: Report) {
         report(path, "This folder needs a source.");
       }
     } else {
-      report(path, "This has to look like /on/the/machine:/in/the/app.");
+      report(path, "Write it like /on/the/machine:/in/the/app.");
       continue;
     }
     if (typeof target === "string" && !target.includes("$")) {
@@ -334,7 +331,7 @@ function checkPorts(value: unknown, report: Report) {
     if (text.includes("$")) continue;
     const numbers = text.replace(/^[\d.]+\.\d+:/, "").match(/\d+/g) ?? [];
     if (!port.test(text) || numbers.some((one) => Number(one) > 65535)) {
-      report(path, "This has to look like 8080:80, with numbers up to 65535.");
+      report(path, "Write it like 8080:80, with numbers up to 65535.");
     }
   }
 }

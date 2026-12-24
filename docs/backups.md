@@ -196,7 +196,7 @@ Then write the new name into `disk` of the VM in `machine.toml`.
 
 ## Restoring
 
-In the app, open an app and choose "Restore data", or open a line under "What is backed up". You see the backups of all targets with their date. Choose "Restore" next to one of them, or open it to find a single file. On the machine itself, [the command line](command-line.md#backups) does the same.
+In the app, open an app and choose "Restore data", or open a line under "Apps and data". You see the backups of all targets with their date. Choose "Restore" next to one of them, or open it to find a single file. On the machine itself, [the command line](command-line.md#backups) does the same.
 
 Nothing that you restore replaces something without a way back:
 

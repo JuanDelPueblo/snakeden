@@ -166,8 +166,8 @@ test("each request names the last message that has arrived", async () => {
   expect(request.after).toBe(line.sent());
 
   // Held back on the way, the agent sees that this is old. The den must not send it again.
-  line.job(request, { status: "failed", problem: "It took too long." });
-  expect(await ended).toBe("It took too long.");
+  line.job(request, { status: "failed", problem: "Incus took too long." });
+  expect(await ended).toBe("Incus took too long.");
   await Bun.sleep(20);
   expect(line.requests).toEqual([]);
 });
@@ -319,7 +319,7 @@ test("a restart brings the update that the person saw, and nothing stops when it
   const restart = (update: string) =>
     den.care.restart(id, bootA, [], nobody, update);
   expect(await problemOf(restart("other"))).toStartWith(
-    "There is another update by now.",
+    "Another update has come out.",
   );
   const failing = problemOf(restart("next"));
   const refused = await line.request();

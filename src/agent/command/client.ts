@@ -49,7 +49,7 @@ export class Client {
     });
     if (!last || last.status === "running") {
       throw new AgentProblem(
-        'SnakeDen\'s program stopped in the middle of this. When it runs again, it finishes the change or takes it back. "snakeden status" shows how it went.',
+        'SnakeDen\'s program stopped before this was done. When it runs again, it finishes the change or takes it back. "snakeden status" shows how it went.',
       );
     }
     return last;

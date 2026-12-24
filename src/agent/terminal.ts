@@ -13,7 +13,9 @@ export async function askOnTerminal(question: string): Promise<string> {
   try {
     handle = openSync("/dev/tty", "r");
   } catch {
-    throw new AgentProblem("This needs a terminal to ask you for the key.");
+    throw new AgentProblem(
+      "Run the command in a terminal, where you can type the key.",
+    );
   }
   const input = new ReadStream(handle);
   const lines = createInterface({

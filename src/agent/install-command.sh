@@ -11,7 +11,7 @@ address=@ADDRESS@
 
 main() {
   [ "$(uname -s)" = Linux ] ||
-    fail "This works on Linux only. For other systems, see docs/command-line.md in SnakeDen's repository."
+    fail "The program works on Linux only. For other systems, see docs/command-line.md in SnakeDen's repository."
   [ ! -e /usr/share/snakeden/release ] ||
     fail 'This machine runs SnakeDen and has the program already. Use "sudo snakeden".'
   case $(uname -m) in
@@ -48,7 +48,7 @@ install_program() {
   gzip -dc "$new.gz" >"$new" || fail "The download is damaged. Try again."
   chmod 0755 "$new"
   "$new" version </dev/null ||
-    fail "SnakeDen's program doesn't run on this system. It needs glibc, which Alpine doesn't have."
+    fail "SnakeDen's program doesn't run on this system. The program needs glibc, which Alpine doesn't have."
   mv -f "$new" "$folder/snakeden"
   rm -f "$new.gz"
   trap - EXIT HUP INT TERM

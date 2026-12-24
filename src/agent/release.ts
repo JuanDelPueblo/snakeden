@@ -153,7 +153,7 @@ async function download(
   }
   throw (problem as { code?: string })?.code === "ENOSPC"
     ? new AgentProblem(
-        "The disk is full. Free some space on this machine, and try again.",
+        "The disk is full. Free up some space on this machine, and try again.",
       )
     : new AgentProblem("Couldn't download the new version. Try again later.");
 }

@@ -49,7 +49,7 @@ export function FirstStepNote({
       action={
         onDone && (
           <Button size="sm" variant="outline" onClick={onDone}>
-            Done
+            Mark as done
           </Button>
         )
       }

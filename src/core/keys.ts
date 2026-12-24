@@ -139,7 +139,7 @@ export class Keys {
   allow(text: string, rights: KeyRights): CommandKey {
     const { code, name, hash } = this.requireWaiting(text);
     if (this.list().length >= most.keys) {
-      throw new Problem("There are too many keys. Remove one first.", 409);
+      throw new Problem("SnakeDen has too many keys. Remove one first.", 409);
     }
     const id = randomUUID();
     const now = this.now();

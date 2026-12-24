@@ -106,7 +106,10 @@ for (const kind of ["ES256", "EdDSA", "RS256"] as const) {
       [device.use("two", { flags: 0x01 }), "didn't check who holds it"],
       [device.use("two", { flags: 0x04 }), "Nobody was there"],
       [device.use("two", { flags: 0x15 }), "copied what can't be copied"],
-      [device.use("two", { more: Buffer.from("a0", "hex") }), "There is more"],
+      [
+        device.use("two", { more: Buffer.from("a0", "hex") }),
+        "longer than it should be",
+      ],
     ] as const;
     for (const [answer, why] of refused) {
       expect(() => check(answer)).toThrow(why);
@@ -269,7 +272,7 @@ test("nothing stands behind an answer, except what its flags name", () => {
     ...[add(0x45, extension), add(0xc5, `${extension}00`), add(0x45, "00")],
     add(0x45, "", (bytes) => Buffer.concat([bytes, Buffer.from([0])])),
   ]) {
-    expect(wrong).toThrow("There is more");
+    expect(wrong).toThrow("longer than it should be");
   }
   expect(add(0xc5)).toThrow("can't be read");
   // Says that other devices have it, although they can't.

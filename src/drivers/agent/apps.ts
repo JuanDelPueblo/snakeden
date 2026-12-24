@@ -492,7 +492,7 @@ export function changeOf(
     .join("\n");
   const problem =
     problems.join(" ") ||
-    (failedBefore && `This went wrong before: ${failedBefore.message}`);
+    (failedBefore && `Went wrong before: ${failedBefore.message}`);
   return {
     ...{ id, kind: deployed ? "change" : "add", title },
     ...(diff && { diff }),

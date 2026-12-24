@@ -188,7 +188,7 @@ function readKeep(table: Table): Keep {
   }
   if (!keep.daily && !keep.weekly && !keep.monthly) {
     own.report(
-      "This would keep nothing. Use a number above 0 for one of them.",
+      "With these numbers, no backup stays. Use a number above 0 for one of them.",
     );
     return { ...defaultKeep };
   }
@@ -219,8 +219,8 @@ export function checkBackup(
     (one) => (one.kind === "disk" ? one.uuid.toLowerCase() : one.path),
     twice("Two backup targets use"),
   );
-  findRepeated(folders, ({ path }) => path, twice("There is a backup of"));
-  findRepeated(vms, ({ name }) => name, twice("There is a backup of the VM"));
+  findRepeated(folders, ({ path }) => path, twice("machine.toml backs up"));
+  findRepeated(vms, ({ name }) => name, twice("machine.toml backs up the VM"));
 
   const needPool = (what: string, pool = "") => {
     if (machine.pools.includes(pool)) return;
@@ -251,13 +251,13 @@ export function checkBackup(
     needPool(`The backup of the VM ${name}`, pool);
     if (machine.snapshots.some(({ dataset }) => dataset === `${to}/${name}`)) {
       report(
-        `There are snapshots of ${to}/${name}, which is the backup of the VM ${name}. Nothing new would fit to it then. Remove them.`,
+        `[[snapshots]] has ${to}/${name}, which is the backup of the VM ${name}. Nothing new would fit to it then. Remove it there.`,
       );
     }
     const vm = machine.vms.find((one) => one.name === name);
     if (!vm) {
       report(
-        `There is a backup of the VM ${name}, but no [[vm]] with that name.`,
+        `machine.toml backs up the VM ${name}, but has no [[vm]] with that name.`,
       );
     } else if (vm.disk.startsWith("/")) {
       report(

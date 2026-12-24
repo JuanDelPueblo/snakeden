@@ -58,7 +58,7 @@ test("the home den leaves some things to the main den, and leads back to it", as
   });
   await say("/api/events", "state", at(false));
   await expect(
-    page.getByText("This is the home den. The main den doesn't answer."),
+    page.getByText("You're in the home den. The main den doesn't answer."),
   ).toBeVisible();
   const back = page.getByRole("link", { name: "Open main den" });
   await expect(back).toBeHidden();
