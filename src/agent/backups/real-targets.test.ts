@@ -898,7 +898,7 @@ uuid = "${usb.uuid}"
     });
     writeFileSync(lab.data("wiki", "more"), "more");
     await expect(lab.backups.backUp("Vault")).rejects.toThrow(
-      /wiki: There are \d files, but \d were saved/,
+      /wiki: \d files were saved, but there should be \d/,
     );
     const [list] = await lab.backups.list({
       item: { kind: "app", app: "wiki" },
