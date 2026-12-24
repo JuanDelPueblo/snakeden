@@ -1,4 +1,4 @@
-import { readImage } from "../../config/image.ts";
+import { readImage } from "./image.ts";
 
 export type ImageChange = {
   service: string;

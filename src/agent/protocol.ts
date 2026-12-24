@@ -583,8 +583,16 @@ const action = oneOf(
 /** The den writes these into Git. */
 const localImage = text(100, /^local(\/[a-z0-9-]+){1,2}$/);
 const imageTag = text(128, /^\w[\w.-]*$/);
-const sourceFields = { repo: webAddress, ref: text(200) };
-const source = object(sourceFields);
+const source = object({ repo: webAddress, ref: text(200) });
+/** Set for an automation that builds an image. A folder is one of the app itself. */
+const builds: Shape<
+  { image: string } & (ReturnType<typeof source> | { folder: string })
+> = (value) => {
+  const { image, folder } = object({
+    ...{ image: localImage, folder: optional(place) },
+  })(value);
+  return { image, ...(folder ? { folder } : source(value)) };
+};
 const appResult = object({
   id,
   app: appName,
@@ -635,8 +643,7 @@ const appReport = object({
         schedule: optional(text(300)),
         /** It runs when this repo has a new version. */
         source: optional(source),
-        /** Set for one that builds an image. */
-        builds: optional(object({ image: localImage, ...sourceFields })),
+        builds: optional(builds),
         /** It never runs by itself, whatever its schedule says. */
         isOff: optional(oneOfTrue),
       }),
@@ -724,6 +731,15 @@ const appReport = object({
       }),
       100,
     ),
+  ),
+  /**
+   * The automation that builds an image for the change of the app that goes on now. `about` may not have it,
+   * because the change can be the one that brings it.
+   */
+  building: optional(object({ service, name: text(300) })),
+  /** Images that run in the place of those that Git names. The den writes them there. */
+  renewed: optional(
+    list(object({ service, before: sentences, image: sentences })),
   ),
   newerProblem: optional(sentences),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),

@@ -258,7 +258,7 @@ Behind a reverse proxy, every connection comes from the proxy. The den then take
 
 ## New versions of apps
 
-Each machine asks the registries of its images for newer versions. The den shows what it has found at the app, and "Update app" writes the version into the config repo and installs it. The same happens with versions that a machine has [built itself](automations.md#build-an-image-on-the-machine).
+Each machine asks the registries of its images for newer versions. The den shows what it has found at the app, and "Update app" writes the version into the config repo and installs it. The same happens with versions that a machine has [built itself](automations.md#build-an-image-on-the-machine). The den writes one kind of version into Git without a question: an image that a machine [had to build anew](apps.md#builds-from-a-folder-of-the-app), because the one in Git is gone.
 
 Three parts work together here. The agent looks (`src/agent/apps/newer-images.ts`), because it has the sign-ins for private images. The GitHub driver is an `UpdatesDriver`, which writes versions into Git. The third is an `AppsDriver`, and there is one for each machine. Its code is in `src/drivers/agent/apps-driver.ts`.
 

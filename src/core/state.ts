@@ -11,6 +11,7 @@ import {
   type VmsDriver,
 } from "./drivers.ts";
 import type {
+  Alert,
   App,
   Connection,
   Dens,
@@ -67,6 +68,12 @@ type Source = {
 /** Receives a `StateMessage` as JSON. */
 export type Listener = (json: string) => void;
 
+export type UnsavedVersion = {
+  problem: string;
+  /** Set once it has gone on for a while. */
+  alert?: Alert;
+};
+
 const burstMs = 100;
 /** Each machine says every ten seconds how busy it is, at a moment of its own. A phone hears of them together. */
 const loadsMs = 5_000;
@@ -92,6 +99,8 @@ export class LiveState {
   /** Of the lists by machine, those with a machine that no browser has heard of yet. */
   private readonly urgent = new Set<keyof DenState>();
   private timer: Timer | undefined;
+  /** Versions that the den itself couldn't write into Git, by app. */
+  private unsaved: ReadonlyMap<string, UnsavedVersion> = new Map();
   private lateTimer: Timer | undefined;
 
   constructor(
@@ -294,6 +303,23 @@ export class LiveState {
     return this.sources.values().find(savesFiles)?.driver;
   }
 
+  /** Afterwards, the page of each app says why its version isn't in Git. */
+  setUnsaved(unsaved: ReadonlyMap<string, UnsavedVersion>): void {
+    this.unsaved = unsaved;
+    this.set("apps", this.joinEntries("apps"));
+    this.set("alerts", this.joinEntries("alerts"));
+  }
+
+  /** Apps that run other images than Git names, because those are gone. See `AppFiles.renewed`. */
+  renewedImages() {
+    return [...this.appFiles.values()].flatMap(({ appId, renewed }) => {
+      const found = renewed && this.find("apps", appId);
+      return found
+        ? [{ app: found.entry, driver: found.driver, ...renewed }]
+        : [];
+    });
+  }
+
   /** The files in Git behind an app, if they can be changed. `others` are apps that use a file too. */
   findFiles(app: App):
     | {
@@ -459,10 +485,19 @@ export class LiveState {
         }
         if (key === "apps") {
           const app = this.withDataSize(entry as App);
-          joined.push(this.withSettings(this.withUpdates(app)));
+          const problem = this.unsaved.get(app.id)?.problem;
+          joined.push({
+            ...this.withSettings(this.withUpdates(app)),
+            ...(problem && { unsavedVersion: problem }),
+          });
         } else if ("contents" in entry)
           joined.push(withRealApps(entry, appIds));
         else joined.push(entry);
+      }
+    }
+    if (key === "alerts") {
+      for (const { alert } of this.unsaved.values()) {
+        if (alert) joined.push(alert);
       }
     }
     return joined as DenState[K];

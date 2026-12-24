@@ -22,11 +22,20 @@ import {
   type Service,
   sharedNetwork,
 } from "./compose.ts";
-import { type Files, has, isName, nameRule } from "./files.ts";
+import type { Build } from "./app-settings.ts";
+import { localImagesIn, whyNotLocal } from "./dockerfile.ts";
+import { type Files, filesIn, has, isName, nameRule } from "./files.ts";
 import { isImageOf, readImage, whyNotExact } from "./image.ts";
 import { isOnlyForMachine, isOpen } from "./openings.ts";
 import { overlaps, portText } from "./ports.ts";
-import { isLocalImage } from "./source.ts";
+import {
+  isLocalImage,
+  isRecipe,
+  isRecipeTag,
+  type Recipe,
+  recipeFiles,
+  unbuiltTag,
+} from "./source.ts";
 import { type Problem, type Report, reportTo } from "./problem.ts";
 import {
   isHarmlessDevice,
@@ -181,7 +190,7 @@ function checkService(
   const { name, keys, line } = service;
   if (keys.includes("build")) {
     report(
-      `The service ${name} builds its image on the machine. Add a [[build]] for it to ${settingsFile}, or build it with GitHub Actions. Then write its name and version here.`,
+      `The service ${name} builds its image on the machine. Add a [[build]] for it to ${settingsFile}. Then write its name and version here.`,
       at("build"),
     );
   } else if (keys.includes("extends")) {
@@ -650,7 +659,7 @@ function checkBuilds(
   app: App,
   { services }: Compose,
   reportIn: ReportIn,
-  { registries: known }: Surroundings,
+  { registries: known, secretsCanWait = false }: Surroundings,
 ) {
   const { id, settings, secrets, files } = app;
   const report = reportIn(settingsFile);
@@ -671,6 +680,7 @@ function checkBuilds(
         `No service uses the image ${image} of the build "${name}". Write it into ${composeFile}, with the version to begin with.`,
       );
     }
+    if (isRecipe(build.source)) checkRecipe(build.source, build, files, report);
     for (const host of registries) {
       if (!known || known.includes(host)) continue;
       report(
@@ -683,16 +693,54 @@ function checkBuilds(
       if (names.includes(one)) continue;
       report(
         `The build "${name}" needs ${one}, which isn't in ${secretsFile}. Add it there, encrypted.`,
+        { level: secretsCanWait ? "warning" : "error" },
       );
     }
   }
   for (const { image, name, lineOf } of services) {
     if (!image || !isLocalImage(image)) continue;
-    const own = readImage(image).name;
-    if (settings.builds.some((build) => build.image === own)) continue;
-    reportIn(composeFile)(
-      `The image of ${name} is built on the machine, but ${settingsFile} has no [[build]] for ${own}.`,
-      { line: lineOf("image") },
+    const { name: own, tag = "" } = readImage(image);
+    const at = { line: lineOf("image") };
+    const build = settings.builds.find((one) => one.image === own);
+    if (!build) {
+      reportIn(composeFile)(
+        `The image of ${name} is built on the machine, but ${settingsFile} has no [[build]] for ${own}.`,
+        at,
+      );
+    } else if (isRecipe(build.source) && tag && !isRecipeTag(tag)) {
+      reportIn(composeFile)(
+        `The version "${tag}" of ${own} isn't one that SnakeDen gives an image from a folder. Write ${own}:${unbuiltTag}, and SnakeDen puts the version there as soon as the image is built.`,
+        at,
+      );
+    }
+  }
+}
+
+function checkRecipe(
+  { folder }: Recipe,
+  { name, dockerfile }: Build,
+  files: Files,
+  report: Report,
+) {
+  const inside = [...filesIn(files, folder).keys()];
+  if (inside.length === 0) {
+    report(`The build "${name}" needs the folder ${folder}, which isn't here.`);
+    return;
+  }
+  const wanted = dockerfile ? [dockerfile] : recipeFiles;
+  const own = wanted.find((one) => inside.includes(one));
+  const images = localImagesIn(files.get(`${folder}/${own}`) ?? "");
+  if (!own) {
+    report(
+      `The folder ${folder} of the build "${name}" has no ${wanted.join(" and no ")}.`,
+    );
+  } else if (images.length > 0) {
+    report(`${folder}/${own}: ${whyNotLocal(images)}`);
+  }
+  const secret = inside.find((path) => path.split("/").at(-1) === secretsFile);
+  if (secret) {
+    report(
+      `${folder}/${secret} would end up in the image of the build "${name}". Move its values to ${secretsFile} of the app, and name them under "secrets".`,
     );
   }
 }

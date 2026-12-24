@@ -53,6 +53,38 @@ test("runs what is due once, and again when it couldn't start", async () => {
   expect(await go(10)).toBe(1);
 });
 
+test("one that has to wait for its turn comes after hours too, and nobody else waits with it", async () => {
+  let now = Date.UTC(2026, 0, 1, 12, 5);
+  let isFree = false;
+  const runs: string[] = [];
+  const schedules = new Schedules(
+    async (_, job) => {
+      if (job === "build" && !isFree) return "later";
+      runs.push(job);
+      return true;
+    },
+    () => now,
+  );
+  schedules.add("wiki", "build");
+  const both = app({
+    about: {
+      jobs: [
+        { name: "Often", service: "often", schedule: "0 13 * * *" },
+        { name: "Build", service: "build" },
+      ],
+    } as unknown as AppReport["about"],
+  });
+  for (let i = 0; i < 6; i++) {
+    now += 25 * minute;
+    await schedules.run([both]);
+  }
+  expect(runs).toEqual(["often"]);
+  isFree = true;
+  await schedules.run([both]);
+  await schedules.run([both]);
+  expect(runs).toEqual(["often", "build"]);
+});
+
 test("one that is off never runs by itself, also when it was about to", async () => {
   let now = Date.UTC(2026, 0, 1, 12, 5);
   const runs: string[] = [];

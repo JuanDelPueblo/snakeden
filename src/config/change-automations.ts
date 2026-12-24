@@ -18,6 +18,7 @@ import {
   buildIdOf,
   isBuildId,
   isCommandId,
+  isRecipe,
   refRule,
   repoRule,
   slugOf,
@@ -50,6 +51,8 @@ export type AutomationForm = {
     | Omit<Extract<Work, { kind: "image" }>, "part">;
   /** Set for a build, whose other settings are in the file. */
   isBuild?: true;
+  /** For a build from a folder of the app. It also runs when that has changed, unless it's by hand. */
+  folder?: string;
 };
 /** What changes. Without `work`, that stays as it is. */
 export type AutomationChange = Pick<AutomationForm, "name" | "when" | "work">;
@@ -233,8 +236,11 @@ export function describeAutomation(
       ? { by: "schedule", schedule }
       : isByHand
         ? { by: "hand" }
-        : { by: "project", ...source };
-    return { name, when, isOff, isBuild: true };
+        : isRecipe(source)
+          ? { by: "hand" }
+          : { by: "project", ...source };
+    const isFromFolder = isRecipe(source) && { folder: source.folder };
+    return { ...{ name, when, isOff, isBuild: true }, ...isFromFolder };
   }
   const job = jobs.find((one) => jobIdOf(one) === id);
   if (!job) return undefined;

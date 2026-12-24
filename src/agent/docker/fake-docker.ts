@@ -2,7 +2,9 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -10,6 +12,7 @@ import { join } from "node:path";
 import { YAML } from "bun";
 import { run } from "../run.ts";
 import { readProject } from "./compose.ts";
+import type { ImageContents } from "./contents.ts";
 import { readEnv } from "./env-file.ts";
 import {
   type BuildOptions,
@@ -51,6 +54,13 @@ export class FakeDocker implements Docker {
   behaviours = new Map<string, string>();
   /** Files that an image has, by its name and the folder. */
   readonly contents = new Map<string, Record<string, string>>();
+  /** What each build downloads now, in place of packages. */
+  downloads: () => string = () => "";
+  private readonly built = new Map<string, ImageContents>();
+  private readonly labels = new Map<string, Record<string, string>>();
+  isSlowToRead = false;
+  /** How large each image is. */
+  bytes = 1e6;
   /** The exit codes of automations, by service. */
   readonly codes = new Map<string, number>();
   /** Projects whose containers look as if they ran, but Docker has already told them to end. */
@@ -78,7 +88,11 @@ export class FakeDocker implements Docker {
   async image(reference: string): Promise<Image | undefined> {
     if (!this.images.has(reference)) return undefined;
     const created = "2026-01-01T00:00:00Z";
-    return { volumes: [], user: "", created, ...this.facts.get(reference) };
+    const labels = this.labels.get(reference);
+    return {
+      ...{ volumes: [], user: "", created, ...(labels && { labels }) },
+      ...this.facts.get(reference),
+    };
   }
 
   async copyFromImage(image: string, place: string, folder: string) {
@@ -94,6 +108,7 @@ export class FakeDocker implements Docker {
     image,
     context,
     dockerfile,
+    labels,
     secrets,
     auths,
     onLine,
@@ -114,6 +129,35 @@ export class FakeDocker implements Docker {
     }
     if (existsSync(join(context, "crashes"))) this.crashing.add(image);
     this.images.add(image);
+    this.labels.set(image, labels);
+    const files = readdirSync(context, { recursive: true }) as string[];
+    this.built.set(image, {
+      settings: "",
+      files: new Map([
+        ...files.map((path): [string, string] => {
+          const file = join(context, path);
+          return [
+            path,
+            statSync(file).isFile() ? readFileSync(file, "utf8") : "",
+          ];
+        }),
+        ["usr/bin/downloaded", this.downloads()],
+      ]),
+      packages: new Map(),
+    });
+  }
+
+  async sizesOf(image: string) {
+    return (await this.versionsOf(image)).map(() => this.bytes);
+  }
+
+  async contentsOf(image: string, signal: AbortSignal) {
+    this.calls.push(`read ${image}`);
+    while (this.isSlowToRead) {
+      signal.throwIfAborted();
+      await Bun.sleep(5);
+    }
+    return this.images.has(image) ? this.built.get(image) : undefined;
   }
 
   async tidyBuilder(isNeeded: boolean) {

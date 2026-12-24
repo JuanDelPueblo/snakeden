@@ -657,6 +657,82 @@ test("a build only has its own image, a repo on the internet and paths in it", (
   ]);
 });
 
+const recipe = (more = "", tag = "0", files: Record<string, string> = {}) => ({
+  "compose.yaml": `services:\n  app:\n    image: local/app:${tag}\n`,
+  "app.toml": `[[build]]
+name = "Build it"
+image = "local/app"
+folder = "image"
+${more}`,
+  "image/Containerfile": "FROM debian\n",
+  ...files,
+});
+
+test("a build can use a folder of the app in place of a repo", () => {
+  for (const tag of ["0", "20261224.1", "20261224.12"]) {
+    expect(problemsOf(recipe("", tag))).toEqual([]);
+  }
+  const more = 'memory = "3GiB"\nschedule = "0 5 * * 1"\n';
+  expect(problemsOf(recipe(more))).toEqual([]);
+  expect(problemsOf(recipe("", "v1.0.0"))).toEqual([
+    'compose.yaml:3 The version "v1.0.0" of local/app isn\'t one that SnakeDen gives an image from a folder. Write local/app:0, and SnakeDen puts the version there as soon as the image is built.',
+  ]);
+  for (const [line, text] of [
+    ['repo = "https://github.com/example/app"', 'Keep either "folder"'],
+    ['ref = "main"', 'Keep either "folder"'],
+    ['context = "sub"', 'Remove "context"'],
+    ['token = "CODE"', 'Remove "token"'],
+    ['memory = "3GB"', '"memory" isn\'t right'],
+    [
+      'dockerfile = "Other"',
+      'The folder image of the build "Build it" has no Other.',
+    ],
+  ] as const) {
+    expect(problemsOf(recipe(line)).join("\n")).toContain(text);
+  }
+  const { "image/Containerfile": _, ...rest } = recipe();
+  expect(problemsOf(rest)[0]).toContain("needs the folder image, which isn't");
+  expect(problemsOf({ ...rest, "image/start": "" })[0]).toContain(
+    "has no Dockerfile and no Containerfile",
+  );
+  const secret = { "image/sub/secrets.env": "KEY=1\n" };
+  expect(problemsOf(recipe("", "0", secret)).join("\n")).toContain(
+    "image/sub/secrets.env would end up in the image",
+  );
+});
+
+test("a build can't begin with an image of the machine", () => {
+  const files = { "image/Containerfile": "FROM local/base:20261224.1\n" };
+  expect(problemsOf(recipe("", "0", files))).toEqual([
+    "app.toml image/Containerfile: The Dockerfile uses local/base:20261224.1, but a build can't use images that the machine has built. Copy the steps of that image into this Dockerfile.",
+  ]);
+});
+
+test("the folder of a build is one inside of the app, and not the one with its secrets", () => {
+  for (const folder of [
+    ...[".", "../other", "/etc", "a/../b"],
+    ...["secrets", "secrets/x", ".git"],
+  ]) {
+    const { "app.toml": toml, ...rest } = recipe();
+    const settings = toml.replace('"image"', JSON.stringify(folder));
+    expect(problemsOf({ ...rest, "app.toml": settings })[0]).toContain(
+      '"folder" isn\'t right',
+    );
+  }
+  const none = recipe()["app.toml"].replace('folder = "image"\n', "");
+  expect(problemsOf({ ...recipe(), "app.toml": none })[0]).toContain(
+    'Add "folder" for a Dockerfile of this app, or "repo" and "ref"',
+  );
+});
+
+test("a secret that a build misses can wait like any other", () => {
+  const files = new Map(Object.entries(building('token = "CODE"')));
+  const levelsOf = (secretsCanWait: boolean) =>
+    checkApp("home/app", files, { secretsCanWait }).map(({ level }) => level);
+  expect(levelsOf(false)).toEqual(["error"]);
+  expect(levelsOf(true)).toEqual(["warning"]);
+});
+
 test("the way to other devices in Tailscale needs a word, and a network of its own", () => {
   const right = { "app.toml": "tailscale = true" };
   expect(inCompose("network_mode: host")[0]).toContain("tailscale = true");
