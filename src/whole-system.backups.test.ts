@@ -112,7 +112,7 @@ testWithSops(
     const files = await system.change("/api/backups/restore-files", {
       ...{ ...from, path: "note" },
     });
-    expect(files.steps.at(-1)?.title).toStartWith("It's in ");
+    expect(files.steps.at(-1)?.title).toStartWith("The copy is in ");
     expect(readFileSync(`${note()}.restored`, "utf8")).toBe("first");
     expect(readFileSync(note(), "utf8")).toBe("second");
 

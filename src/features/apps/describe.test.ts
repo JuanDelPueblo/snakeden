@@ -75,10 +75,10 @@ test("the question before an update says which version it installs", () => {
     "From 1.0 to 1.1.",
   );
   expect(ask(update("1.1", { problem }))).toBe(
-    "This installs the version that Git has now. 1.1 stays on hold.",
+    "Installs the version that Git has now. 1.1 stays on hold.",
   );
   expect(ask(update("1.1", { problem }), update("2.0", { problem }))).toBe(
-    "This installs the version that Git has now. 1.1 and 2.0 stay on hold.",
+    "Installs the version that Git has now. 1.1 and 2.0 stay on hold.",
   );
   expect(aboutUpdate(media, undefined)).toBeUndefined();
   const more = {

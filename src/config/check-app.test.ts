@@ -34,7 +34,7 @@ test("an app needs a Compose file with services", () => {
     "compose.yaml:2 The service app is empty. Give it an image.",
   ]);
   const [broken] = problemsOf({ "compose.yaml": "a: b: c" });
-  expect(broken).toStartWith("compose.yaml:1 This isn't valid YAML.");
+  expect(broken).toStartWith("compose.yaml:1 The file isn't valid YAML.");
 });
 
 test("the project has the name of the folder", () => {
@@ -178,7 +178,7 @@ test("files next to the Compose file must be in Git", () => {
     inCompose(service, "", { "settings.yaml": "", "more/a.txt": "" }),
   ).toEqual([]);
   expect(inCompose(service, "", { "settings.yaml": "" })).toEqual([
-    "compose.yaml:4 There is no more in the folder of the app. Add it to Git, or write ${APP_DATA}/more if the app makes it.",
+    "compose.yaml:4 The folder of the app has no more. Add it to Git, or write ${APP_DATA}/more if the app makes it.",
   ]);
   expect(
     inCompose("configs: [a]", "configs:\n  a:\n    file: ./missing.txt\n"),
@@ -353,7 +353,9 @@ test("app.toml has only settings that exist", () => {
   expect(settings('updates = "never"')[0]).toContain('Write "ask" or "auto"');
   expect(settings("name = 5")[0]).toContain("has to be a text in quotes");
   expect(settings('ports = ["80"]')[0]).toContain('such as "53/udp"');
-  expect(settings("a =")[0]).toStartWith("app.toml:1 This isn't valid TOML.");
+  expect(settings("a =")[0]).toStartWith(
+    "app.toml:1 The file isn't valid TOML.",
+  );
   expect(settings("[[job]]\nname = 'A'")).toEqual([
     'app.toml:1 [[job]] "A": "service" is missing.',
   ]);
@@ -646,7 +648,7 @@ test("a build only has its own image, a repo on the internet and paths in it", (
   expect(change('"local/app"', '"local/other"')).toContain(
     "has to begin with local/app",
   );
-  expect(change('"local/app"', '"example/app"')).toContain("It begins with");
+  expect(change('"local/app"', '"example/app"')).toContain('Write "local/"');
   expect(change("https://", "http://")).toContain('"repo" isn\'t right');
   expect(change('ref = "newest tag"', "")).toContain('"ref" is missing');
   for (const more of ['context = "../x"', 'dockerfile = "/etc/passwd"']) {

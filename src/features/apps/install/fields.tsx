@@ -140,14 +140,14 @@ export function PasswordField({ value, onChange, ...about }: Control) {
           </Button>
           <Button
             variant="outline"
-            aria-label={`Make one up for ${about.label}`}
+            aria-label={`Generate password for ${about.label}`}
             onClick={() => {
               onChange(makePassword());
               // Whoever hasn't chosen it has to see it once.
               setShown(true);
             }}
           >
-            Make one up
+            Generate password
           </Button>
         </div>
       )}

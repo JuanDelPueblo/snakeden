@@ -317,7 +317,7 @@ Raise the limit with `memory`, and apply the change. The machine then tries it a
 
 **"The build ended, because the disk got full"**
 
-Free some space, and choose "Run now". A build needs room for the image twice.
+Free up some space, and choose "Run now". A build needs room for the image twice.
 
 **"The Dockerfile uses local/…, but a build can't use images that the machine has built"**
 

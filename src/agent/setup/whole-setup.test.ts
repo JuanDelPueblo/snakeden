@@ -463,7 +463,7 @@ test.skipIf(!hasSops)(
     const before = everything();
     machine.commands.length = 0;
     expect(await machine.setUp({ environment })).toBe(0);
-    expect(machine.said.at(-1)).toContain("There is nothing to do");
+    expect(machine.said.at(-1)).toContain("set up and connected already");
     expect(machine.commands).toEqual([]);
     expect(everything()).toEqual(before);
   },
@@ -770,7 +770,7 @@ test.skipIf(!hasSops)(
     const said = machine.said.join("\n");
     expect(said).toContain("https://login.tailscale.com/a/pretend");
     expect(said).toContain("lacks a permission for someone/config");
-    expect(said).toContain("Every machine gets this one");
+    expect(said).toContain("Every machine gets this token");
     // Only on the page that disappears.
     expect(said).not.toContain(keyIn(shown));
     const saved = readFileSync(joinPath(machine.root, "age.key"), "utf8");
@@ -831,7 +831,7 @@ test.skipIf(!hasSops)(
     expect(readdirSync(machine.root)).not.toContain("renew.env");
     await machine.den.until(hasApps("snakeden", "traefik"));
     expect(await machine.setUp()).toBe(0);
-    expect(machine.said.at(-1)).toContain("nothing to do");
+    expect(machine.said.at(-1)).toContain("set up and connected already");
   },
   60_000,
 );

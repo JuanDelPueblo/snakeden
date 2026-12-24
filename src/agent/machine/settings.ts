@@ -247,7 +247,7 @@ export function createMachineSettings(
         const problem =
           error instanceof MachineProblem
             ? error.message
-            : "That didn't work. The log of the agent says more.";
+            : "Something unexpected went wrong. The log of the machine has the details.";
         result.failed.push({ topic, title: planned.title, problem });
       }
     }

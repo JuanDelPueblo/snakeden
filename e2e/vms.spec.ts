@@ -66,7 +66,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   await page.getByLabel("Your user name on it").fill("sam");
   await page.getByLabel("SSH key").fill("-----BEGIN OPENSSH PRIVATE KEY-----");
   await page.getByRole("button", { name: "Add VM" }).click();
-  await expect(page.getByRole("alert")).toContainText("a private key");
+  await expect(page.getByRole("alert")).toContainText("the private key");
   await page.getByLabel("SSH key").fill(key);
   await page.getByLabel("Disk in GB").fill("20");
   await page.getByRole("button", { name: "Add VM" }).click();

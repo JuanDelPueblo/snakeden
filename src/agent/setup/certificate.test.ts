@@ -76,7 +76,7 @@ test("a failure from before is told at once, and Traefik asks again without a wa
   await apply();
   expect(asked()).toBe(2);
   expect(said).toEqual([
-    "This takes a minute or two",
+    "Takes a minute or two",
     "Traefik can't look up names, because the name server of this machine doesn't answer it.",
     "Asking once more",
   ]);

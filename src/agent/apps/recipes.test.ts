@@ -669,7 +669,7 @@ test("a build needs room for twice its last image, and ends before the disk is f
   await until(() => calls("build").length === 3);
   free = 0.4 * gigabyte;
   expect(await running).toContain(
-    "The build ended, because the disk got full. Free some space, and try again.",
+    "The build ended, because the disk got full. Free up some space, and try again.",
   );
   // Nothing of it stays, and the app goes on.
   expect(calls("remove builder")).toHaveLength(1);

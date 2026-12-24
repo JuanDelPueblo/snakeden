@@ -398,7 +398,7 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   const size = sizeText && readDiskSize(sizeText);
   const image = table.text("image", {
     is: (value) => findImage(value) !== undefined,
-    hint: `These are known: ${vmImages.map(({ id }) => id).join(", ")}.`,
+    hint: `Write one of these: ${vmImages.map(({ id }) => id).join(", ")}.`,
   });
   const login = table.text("login", accounts);
   const keys = table.texts("ssh_keys", sshKeys);

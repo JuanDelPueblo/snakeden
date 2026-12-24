@@ -113,7 +113,7 @@ export async function setUp(options: SetupOptions): Promise<number> {
   if (isOver && !answers.hasKept) {
     if (await renewTokens(options, state)) return 0;
     if (await service.isConnected()) {
-      say("This machine is set up and connected. There is nothing to do.");
+      say("This machine is set up and connected already.");
       return 0;
     }
     return await repair(options, state);
@@ -123,8 +123,8 @@ export async function setUp(options: SetupOptions): Promise<number> {
   say(
     answers.hasKept
       ? "Setup goes on where it stopped. Your answers from before are still here."
-      : `This sets up SnakeDen on this machine. It takes about half an hour, and most of it is creating
-tokens. You can stop at any time with Ctrl+C and run "snakeden setup" again: your answers
+      : `Setting up SnakeDen takes about half an hour, and most of that is creating tokens.
+You can stop at any time with Ctrl+C and run "snakeden setup" again: your answers
 are kept in a file that only root can read, and deleted at the end.`,
   );
   say("\nChecking this machine");
@@ -149,7 +149,7 @@ are kept in a file that only root can read, and deleted at the end.`,
 
   const sentences = await plan(work.steps);
   if (sentences.length > 0) {
-    say(`\nThis is what happens now:\n${listOf(sentences)}`);
+    say(`\nSetup will do this:\n${listOf(sentences)}`);
     if (options.ask && !options.yes) {
       const answer = await options.ask("\nBegin? [yes]:");
       if (!/^(y(es)?)?$/i.test(answer.trim())) {
@@ -445,7 +445,7 @@ SnakeDen runs. Open it on a device in your Tailscale network:
   say(
     `If you ever forget the password: it's DEN_PASSWORD in ${join(secrets, envFile)} on this machine.\n`,
   );
-  say(`What to do next:
+  say(`Next steps:
 - Open the address on your phone too, and add it to the home screen.
 - Add your other machines: "Add machine" in SnakeDen shows the command for each.`);
   return 0;
@@ -518,7 +518,7 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
       steps.push(dnsStep(cloudflare, name, asking.address));
     } else {
       say(
-        `Setup can't change the DNS record of ${name}. It has to lead to ${asking.address}.`,
+        `Setup can't change the DNS record of ${name}. Make sure that it leads to ${asking.address}.`,
       );
     }
     steps.push(
@@ -664,7 +664,7 @@ async function replaceEnded(
 const askCommand = ({ answers }: Asking, machine: string) =>
   answers.need("SNAKEDEN_COMMAND", {
     before: `The SnakeDen of this machine runs somewhere else, and has to accept it again. Open it there, go to
-"Machines", then "${machine}", and choose "Set up again". It shows a command. Paste it here.`,
+"Machines", then "${machine}", and choose "Set up again". Copy the command that it shows, and paste it here.`,
   });
 
 function joinStep(
@@ -716,12 +716,12 @@ async function repair(
   await apply(steps, say);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (await service.isConnected()) {
-      say("It's connected again.");
+      say("The machine is connected again.");
       return 0;
     }
   }
   say(
-    `It can't reach ${given}. "journalctl -u snakeden-agent" says why. "snakeden status" shows the state.`,
+    `The machine can't reach ${given}. "journalctl -u snakeden-agent" says why. "snakeden status" shows the state.`,
   );
   return 1;
 }

@@ -494,7 +494,7 @@ networks: { proxy: { external: true } }
         const refused = async () => {
           const again = repo.save(moved, compose("sleep 2000"));
           await expect(engine.deploy(moved, again)).rejects.toThrow(
-            "There are btrfs subvolumes in",
+            "has btrfs subvolumes",
           );
           expect(read(join(within, "one"))).toBe("only copy");
         };
@@ -654,7 +654,9 @@ networks: { proxy: { external: true } }
         must("umount", place);
         if (isBtrfs) {
           must("btrfs", "subvolume", "create", join(place, "deep"));
-          await expect(deploy({ number: 3 })).rejects.toThrow("subvolumes in");
+          await expect(deploy({ number: 3 })).rejects.toThrow(
+            "has btrfs subvolumes",
+          );
           must("btrfs", "subvolume", "delete", join(place, "deep"));
         }
         expect(await ask("/version")).toBe("2\n");

@@ -17,7 +17,7 @@ export function NotFoundScreen({
       <PageHeader title={title} />
       <EmptyState
         icon={<CompassIcon />}
-        title="There's nothing at this address"
+        title="Nothing is at this address"
         action={
           <Link href={back.href} className={buttonVariants()}>
             {back.label}

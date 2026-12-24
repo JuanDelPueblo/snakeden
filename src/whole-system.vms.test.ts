@@ -83,12 +83,12 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
 
   for (const [more, problem] of [
     [{ keys: "" }, "Add an SSH key"],
-    [{ keys: "-----BEGIN PRIVATE KEY-----" }, "This is a private key."],
+    [{ keys: "-----BEGIN PRIVATE KEY-----" }, "You pasted the private key."],
     [{ name: "Web Server" }, "name"],
     [{ size: 0 }, "in whole GB."],
     [{ size: 20.5 }, "in whole GB."],
     [{ cpus: 0 }, "Use whole numbers above zero."],
-    [{ image: "other" }, "These are known"],
+    [{ image: "other" }, "Write one of these"],
     [{ pool: "nowhere/../tank" }, "has no pool"],
   ] as const) {
     const answer = await system.post("/api/vms/add", { ...wanted, ...more });

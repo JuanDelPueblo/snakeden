@@ -80,7 +80,7 @@ test("a person is asked again after a mistake, and Enter takes the suggestion", 
   const answers = answersOf({ ask });
   expect(await answers.need("SNAKEDEN_DOMAIN")).toBe("example.com");
   expect(said.join("\n")).toContain("That isn't a domain");
-  expect(said.join("\n")).toContain("This needs an answer.");
+  expect(said.join("\n")).toContain("Type an answer.");
   const suggestion = "den.example.com";
   const address = await answers.need("SNAKEDEN_ADDRESS", { suggestion });
   expect(address).toBe(suggestion);

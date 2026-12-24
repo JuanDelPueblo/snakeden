@@ -228,7 +228,7 @@ export class Disks {
       ? unusable(name)
       : new TargetProblem(
           "other",
-          `The disk "${name}" can't be opened. It may be damaged. Linux says: ${error.trim().split("\n")[0]}`,
+          `The disk "${name}" can't be opened, and may be damaged. Linux says: ${error.trim().split("\n")[0]}`,
         );
   }
 
@@ -251,7 +251,7 @@ export class Disks {
     if (!format) {
       // A disk that can't be read everywhere can also be exFAT.
       throw problem(
-        `The disk "${name}" can't be read. It may be damaged. Check it on another computer.`,
+        `The disk "${name}" can't be read, and may be damaged. Check it on another computer.`,
       );
     }
     if (!usable.includes(format)) throw unusable(name);
@@ -274,7 +274,7 @@ export class Disks {
     if (found === "no room") {
       throw new TargetProblem(
         "other",
-        `This machine has too little space to check the disk "${name}". Free some space on it, then start the backup again.`,
+        `This machine has too little space to check the disk "${name}". Free up some space on it, then start the backup again.`,
       );
     }
     if (found === "no programs") {

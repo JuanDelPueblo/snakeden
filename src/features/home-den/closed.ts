@@ -22,5 +22,5 @@ export const whyClosedAtHome =
   (mainUrl: string) =>
   (method: string, path: string): string | undefined =>
     method === "POST" && paths.includes(path)
-      ? `This is the home den. Do this in the main den at ${mainUrl}.`
+      ? `The home den can't do that. Use the main den at ${mainUrl}.`
       : undefined;

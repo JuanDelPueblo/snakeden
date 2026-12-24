@@ -266,7 +266,11 @@ export function backupsApi({ state, operations }: Den): Api {
           );
         }
         const github = state.updatesDriver();
-        if (!github) throw new Problem("This needs GitHub.", 409);
+        if (!github)
+          throw new Problem(
+            "Set GITHUB_REPO and GITHUB_TOKEN for SnakeDen first.",
+            409,
+          );
         const file = driver.machineFile(machineId);
         // What can go wrong with the settings goes wrong here, before anything is in Git.
         const [now] = await github.readFiles([file]);

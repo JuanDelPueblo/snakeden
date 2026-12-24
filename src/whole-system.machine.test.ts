@@ -80,7 +80,7 @@ test("what Git has for the machine is applied before the apps", async () => {
   const seen = (all.seen as unknown[]).slice(1);
   await expect(
     system.change("/api/config/apply", { ...all, seen }),
-  ).rejects.toThrow("There are other changes by now.");
+  ).rejects.toThrow("Git has other changes by now.");
 
   const done = await system.change("/api/config/apply", all);
   expect(done).toMatchObject({ status: "succeeded" });
@@ -188,7 +188,7 @@ test("the next den goes on with what the machine does, and says what is left", a
   await changesInGit(["machine", "change"]);
   const half = await acrossDens("/api/config/apply", await system.applyAll());
   expect(half.status).toBe("failed");
-  expect(half.problem).toStartWith("SnakeDen restarted in the middle of this.");
+  expect(half.problem).toStartWith("SnakeDen restarted before this was done.");
   await changesInGit(["change"]);
   const rest = await system.change(
     "/api/config/apply",

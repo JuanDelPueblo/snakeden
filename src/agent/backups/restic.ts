@@ -46,7 +46,7 @@ export class TargetProblem extends BackupProblem {
 }
 
 export const stoppedProblem = () =>
-  new TargetProblem("stopped", "It was stopped before it was done.");
+  new TargetProblem("stopped", "Stopped before it was done.");
 
 type Progress = (part: number) => void;
 type Message = Record<string, unknown> & { message_type?: string };
@@ -396,7 +396,7 @@ export class Restic {
       if (host && host !== this.hostname) {
         throw new TargetProblem(
           "locked",
-          `The computer "${shorten(host, 60)}" uses the backups in "${name}" at the moment. It works again when that is done, or half an hour after that computer has gone.`,
+          `The computer "${shorten(host, 60)}" uses the backups in "${name}" at the moment. Try again when that is done, or half an hour after that computer has gone.`,
         );
       }
       await this.unlock();
@@ -551,10 +551,10 @@ const isFull = (text: string) =>
   );
 
 export const fullWords = (name: string) =>
-  `"${name}" is full. Free some space there, or keep fewer backups.`;
+  `"${name}" is full. Free up some space there, or keep fewer backups.`;
 
 export const ownDiskFull =
-  "The disk of this machine is full. Free some space, and try again.";
+  "The disk of this machine is full. Free up some space, and try again.";
 
 /** Restic puts its files together on this machine before it sends them. */
 function isOwnDiskFull(text: string, folder: string): boolean {
@@ -574,7 +574,7 @@ export function explain(
   name: string,
 ): { kind: TargetProblemKind; words?: string } {
   if (code === 10) {
-    return { kind: "missing", words: `There are no backups in "${name}".` };
+    return { kind: "missing", words: `"${name}" has no backups.` };
   }
   if (code === 12) {
     return {
@@ -597,7 +597,7 @@ export function explain(
   if (/invalid_grant|token.{0,30}expired|couldn't fetch token/i.test(text)) {
     return {
       kind: "sign-in",
-      words: `"${name}" doesn't accept the sign-in any more. Sign in with rclone again, and save the new rclone.conf in Git.`,
+      words: `"${name}" doesn't accept the sign-in anymore. Sign in with rclone again, and save the new rclone.conf in Git.`,
     };
   }
   if (/didn't find section in config file/i.test(text)) {
@@ -623,7 +623,7 @@ export function explain(
   ) {
     return {
       kind: "unreachable",
-      words: `"${name}" can't be reached. Check the connection of this machine and of the target.`,
+      words: `"${name}" can't be reached. Check the connection of this machine and of that place.`,
     };
   }
   if (

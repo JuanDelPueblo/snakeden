@@ -110,7 +110,10 @@ export class Passkeys {
     cleanName(name);
     const rows = this.rows();
     if (rows.length >= most) {
-      throw new Problem("There are too many passkeys. Remove one first.", 409);
+      throw new Problem(
+        "SnakeDen has too many passkeys. Remove one first.",
+        409,
+      );
     }
     return {
       ...{ challenge: this.newChallenge("add"), rpId: this.rpId, algorithms },

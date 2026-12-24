@@ -154,19 +154,23 @@ describe("the greeting", () => {
         { url: impostor.url, keys: impostor.keys },
         { kind: "join", key: newNonce() },
       ),
-    ).rejects.toThrow("another key");
+    ).rejects.toThrow("isn't the den of this machine");
   });
 
   test("hangs up when another key signed", async () => {
     const home = den({ machines, signWith: newKeyPair() });
-    await expect(connectTo(home)).rejects.toThrow("another key");
+    await expect(connectTo(home)).rejects.toThrow(
+      "isn't the den of this machine",
+    );
   });
 
   test("hangs up when the welcome belongs to an earlier connection", async () => {
     let first: unknown;
     const home = den({ machines, welcome: (one) => (first ??= one) });
     (await connectTo(home)).close("Enough");
-    await expect(connectTo(home)).rejects.toThrow("another key");
+    await expect(connectTo(home)).rejects.toThrow(
+      "isn't the den of this machine",
+    );
   });
 
   test("hangs up when the address in the welcome was changed", async () => {
@@ -174,7 +178,9 @@ describe("the greeting", () => {
       machines,
       welcome: (one) => ({ ...one, url: "https://bad.example.com" }),
     });
-    await expect(connectTo(home)).rejects.toThrow("another key");
+    await expect(connectTo(home)).rejects.toThrow(
+      "isn't the den of this machine",
+    );
   });
 
   test("a refusal can't steer the terminal", async () => {

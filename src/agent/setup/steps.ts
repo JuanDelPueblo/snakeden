@@ -39,7 +39,7 @@ export async function apply(steps: Step[], say: Say): Promise<boolean> {
     const left = await leftAfter(step);
     if (left.length > 0) {
       throw new AgentProblem(
-        `"${step.title}" didn't work. This is still to do:\n${left.map((sentence) => `- ${sentence}`).join("\n")}`,
+        `"${step.title}" didn't work. Still to do:\n${left.map((sentence) => `- ${sentence}`).join("\n")}`,
       );
     }
   }

@@ -436,7 +436,7 @@ export class Builds {
       if (isFull) await this.makeRoom();
       const problem = isFull
         ? new AppProblem(
-            "The build ended, because the disk got full. Free some space, and try again.",
+            "The build ended, because the disk got full. Free up some space, and try again.",
           )
         : problemOf(error);
       if (problem !== error) console.error(`${app}:`, error);
@@ -750,7 +750,7 @@ function problemOf(error: unknown): Error {
   if (error instanceof OutOfMemory) return new AppProblem(error.message);
   if (error instanceof DockerError || error instanceof AppProblem) return error;
   return new AppProblem(
-    `The build has no result. It may have taken longer than ${limitMs / minute} minutes.`,
+    `The build has no result. Maybe it took longer than ${limitMs / minute} minutes.`,
   );
 }
 

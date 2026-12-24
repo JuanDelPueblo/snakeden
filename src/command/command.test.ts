@@ -447,7 +447,7 @@ test("starting an app says what else it installs", async () => {
         : Response.json({ problem: "Not today." }, { status: 409 }),
     async (run) =>
       expect((await run("start", "photos")).error).toContain(
-        "This also installs what Git has in compose.yaml",
+        "Also installs what Git has in compose.yaml",
       ),
   );
 });
@@ -493,7 +493,7 @@ test("a wrong command says how it's meant", async () => {
   const { run } = await computer("look");
   for (const [command, says] of [
     ["restart", "Usage: snakeden restart <app>"],
-    ["nothing", "There is no command nothing."],
+    ["nothing", "No command is called nothing."],
     ["logs jellyfin -n many", "-n takes a number"],
     ["apps --wrong", "Usage: snakeden apps [machine]"],
     ["vm break x", "Usage: snakeden vm <start|stop|restart> <vm>"],

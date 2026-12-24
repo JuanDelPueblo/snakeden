@@ -120,7 +120,7 @@ export function fakeBackups({
           step(title);
           while (isWaiting()) {
             if (isHeld || stopped.delete(target)) {
-              throw new BackupProblem("It was stopped before it was done.");
+              throw new BackupProblem("Stopped before it was done.");
             }
             await Bun.sleep(5);
           }

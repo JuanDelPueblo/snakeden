@@ -59,7 +59,7 @@ function AddMachine() {
   return (
     <Page
       title="Add machine"
-      description="It has to run SnakeDen's system."
+      description="The machine has to run SnakeDen's system."
       back={{ href: "/machines", label: "Machines" }}
     >
       {joined ? (
@@ -161,7 +161,7 @@ function SetUpMachine({ id }: { id: string }) {
         />
       ) : (
         <Card className="flex flex-col items-start gap-3 p-4">
-          <p>It takes one command on the machine.</p>
+          <p>Run one command on the machine.</p>
           <Button
             disabled={pending}
             focusableWhenDisabled
@@ -279,10 +279,10 @@ function JoinCommand({
               <>
                 If you have installed the machine anew, put{" "}
                 <code className="font-mono text-[0.8125rem]">--key</code> at the
-                end. It then asks for the key that you saved.
+                end. The command then asks for the key that you saved.
               </>
             ) : (
-              "It shows a key for the secrets of this machine. Save it in your password manager."
+              "The command shows a key for the secrets of this machine. Save the key in your password manager."
             )}
           </p>
           <p

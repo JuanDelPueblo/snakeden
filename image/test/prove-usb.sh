@@ -7,7 +7,7 @@ sudo apt-get install -q -y --no-install-recommends ntfs-3g > /dev/null
 tag second
 install_disk second "$WORK/system.raw"
 truncate -s 4G "$WORK/one.raw"
-truncate -s 3G "$WORK/films.raw"
+truncate -s 3G "$WORK/films.raw" "$WORK/pulled.raw"
 truncate -s 200M "$WORK/windows.raw"
 printf 'label: gpt\nstart=1MiB, size=198MiB, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n' | sfdisk --quiet "$WORK/windows.raw"
 truncate -s 198M "$WORK/ntfs.part"
@@ -16,7 +16,7 @@ dd if="$WORK/ntfs.part" of="$WORK/windows.raw" bs=1M seek=1 conv=notrunc status=
 
 # The tests in the machine reach the monitor as 10.0.2.2:4445, and pull the disks out themselves.
 usb=(-device qemu-xhci,id=usb -monitor tcp:127.0.0.1:4445,server,nowait)
-for name in films windows; do
+for name in films windows pulled; do
   usb+=(-blockdev "driver=raw,node-name=$name,file.driver=file,file.filename=$WORK/$name.raw")
 done
 # shellcheck disable=SC2046
@@ -36,9 +36,14 @@ say "Use the disks"
 refused() { on 'journalctl -b --no-pager -o cat | grep -aE "avc: +denied"' | sort --unique || true; }
 refused > "$WORK/refused-before"
 done=0
-on 'systemd-run --quiet --wait --pipe --unit usb -p UMask=0077 -p WorkingDirectory=/var/lib/snakeden/usb \
-  -E HOME=/root -E TMPDIR=/var/lib/snakeden/usb/tmp -E USB_MONITOR=10.0.2.2:4445 -E USB_FOLDER=/mnt/tank/photos \
-  /var/lib/snakeden/bin/bun test src/whole-system.usb-disk.test.ts 2>&1' | tee "$answers/usb.txt" || done=$?
+# use NAME TEST [OPTIONS...]: runs a test there as the service would run.
+use() {
+  local name="$1" test="$2"; shift 2
+  on "systemd-run --quiet --wait --pipe --unit $name -p UMask=0077 -p WorkingDirectory=/var/lib/snakeden/usb \
+    -E HOME=/root -E TMPDIR=/var/lib/snakeden/usb/tmp -E USB_MONITOR=10.0.2.2:4445 $* /var/lib/snakeden/bin/bun test $test 2>&1"
+}
+use usb src/whole-system.usb-disk.test.ts -E USB_FOLDER=/mnt/tank/photos | tee "$answers/usb.txt" || done=$?
+use pulls src/agent/backups/usb-pulls.test.ts -E USB_PULLS=60 | tee --append "$answers/usb.txt" || done=$?
 on 'dmesg | grep -iE "exfat|usb|sd[a-z]" | tail -100' > "$answers/usb-kernel.txt"
 # The disk with exFAT is still plugged in, and the program of the image looks at it before the machine is in a den.
 on '/usr/lib/snakeden/snakeden check-disks' | tee "$answers/usb-check.txt" || true

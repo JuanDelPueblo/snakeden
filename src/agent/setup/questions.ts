@@ -137,7 +137,7 @@ export async function askFirstMachine(asking: Asking): Promise<FirstMachine> {
     before: readTokenText(repo.name),
     check: (token) =>
       token === repo.token
-        ? "This is the token that can write. Every machine gets this one, so it may only read."
+        ? "Every machine gets this token, so it may only read. You pasted the one that can write."
         : problemWithReadToken({ ...repo, token }),
   });
   let user = "";
@@ -324,7 +324,7 @@ Save it in your password manager now. You need it when you install this machine
 again, for example on a new disk. Nobody can make it a second time, and without
 it you have to enter every password anew.
 
-It disappears from the screen when you go on.`;
+The key disappears from the screen when you go on.`;
   say(`
 Next, setup shows the key for the secrets of this machine. Have your password manager ready.`);
   await ask!("Press Enter to see it.");
@@ -332,7 +332,7 @@ Next, setup shows the key for the secrets of this machine. Have your password ma
     await showOnce(page, ask!);
     const typed = await ask!("Type the last 6 characters of what you saved:");
     if (typed.trim().toUpperCase() === key.privateKey.slice(-6)) break;
-    say("These aren't the last characters. Here it is again.");
+    say("The key ends with other characters. Look at it again.");
     await ask!("Press Enter to see it.");
   }
   answers.keep("SNAKEDEN_KEY", key.privateKey);
@@ -364,7 +364,7 @@ export async function askKnownMachine(asking: Asking): Promise<KnownMachine> {
       check: (text) =>
         machineOf(ageKeyOf(text))
           ? undefined
-          : `No machine in ${repo.name} has this key. It has: ${machinesIn(files).join(", ") || "none"}.`,
+          : `No machine in ${repo.name} has this key. Its machines are: ${machinesIn(files).join(", ") || "none"}.`,
     }));
   const key = ageKeyOf(text)!;
   const machine = machineOf(key);

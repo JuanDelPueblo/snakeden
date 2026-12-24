@@ -111,7 +111,7 @@ export class MachineSettings {
       } catch (problem) {
         if (!(problem instanceof Problem)) throw problem;
         throw new Problem(
-          `${error.message} It couldn't be taken back either. ${problem.message} Look under "Config changes".`,
+          `${error.message} Taking it back didn't work either. ${problem.message} Look under "Config changes".`,
           error.status,
         );
       }

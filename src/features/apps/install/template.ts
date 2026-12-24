@@ -312,7 +312,7 @@ function checkTemplate({
     must(
       ownPlaceholders.includes(name) ||
         questions.some((one) => one.id === name),
-      `There's no question for {{${name}}}.`,
+      `No question is called {{${name}}}.`,
     );
   }
   const declared = [
@@ -372,7 +372,7 @@ const formats: Record<
   // On an address on the internet, anybody could use what answers there.
   lan: {
     is: (text) => isIPv4(text) && isPrivateAddress(text),
-    hint: "Write an address of your network at home. It begins with 192.168., 10., or 172.16. to 172.31.",
+    hint: "Write an address of your network at home, which begins with 192.168., 10., or 172.16. to 172.31.",
   },
 };
 
@@ -385,14 +385,14 @@ function problemWith(
     // Without one, the folder is in the data of the app.
     const isFine = optional || canBeEmpty || kind === "folder";
     if (isFine && answer === "") return undefined;
-    return kind === "choice" ? "Choose one." : "This can't be empty.";
+    return kind === "choice" ? "Choose one." : "Fill this in.";
   }
   if (answer.length > maxLength[kind]) {
     return `Use at most ${maxLength[kind]} characters.`;
   }
   if (kind === "file") {
     return /-----BEGIN [A-Z ]*PRIVATE KEY/.test(answer)
-      ? "This has a private key in it, and everybody who can open the repository could read it there. Take it out."
+      ? "Take out the private key. Everybody who can open the repository could read it there."
       : undefined;
   }
   if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(answer)) {
@@ -420,7 +420,7 @@ function problemWithFolder(
   if (pools.length > 0 && !pools.includes(pool)) {
     return pools.length === 1
       ? `This machine has no pool ${pool}. Its folders begin with /mnt/${pools[0]}.`
-      : `This machine has no pool ${pool}. It has ${pools.join(", ")}.`;
+      : `This machine has no pool ${pool}. Its pools are ${pools.join(", ")}.`;
   }
   if (steps.length === 0) return `Choose a folder in it, such as ${example}.`;
   if (steps.some((step) => ["", ".", ".."].includes(step))) {

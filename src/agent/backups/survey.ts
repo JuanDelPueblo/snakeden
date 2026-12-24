@@ -98,7 +98,9 @@ export function compare(wanted: Survey, found: Survey): string | undefined {
     ["bytes", "bytes"],
   ] as const) {
     if (wanted[key] === found[key]) continue;
-    return `There should be ${wanted[key]} ${what}, but there are ${found[key]}.`;
+    return found[key] < wanted[key]
+      ? `Only ${found[key]} of ${wanted[key]} ${what} are there.`
+      : `${wanted[key]} ${what} were expected, but ${found[key]} are there.`;
   }
   return undefined;
 }

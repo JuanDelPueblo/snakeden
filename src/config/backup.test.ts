@@ -111,7 +111,7 @@ test.each([
     'kind = "ftp"',
     '[[backup.target]] "Google Drive": "kind"',
   ],
-  ["daily = 3, monthly = 6", "daily = 0", "This would keep nothing"],
+  ["daily = 3, monthly = 6", "daily = 0", "no backup stays"],
   ['"/mnt/vault/backups/home"', '"/srv/backups"', "below /mnt"],
   ['"/mnt/vault/backups/home"', '"/mnt/vault"', "such as /mnt/vault/backups"],
   ['"/mnt/vault/backups/home"', '"/mnt/usb/a"', 'Add "usb" to pools'],
@@ -132,7 +132,7 @@ test.each([
   [
     "[[backup.vm]]",
     '[[snapshots]]\ndataset = "vault/vms/dev"\nschedule = "0 1 * * *"\nkeep = 3\n\n[[backup.vm]]',
-    "There are snapshots of vault/vms/dev, which is the backup",
+    "[[snapshots]] has vault/vms/dev, which is the backup",
   ],
 ])("explains %s becoming %s", (from, to, problem) => {
   expect(full).toContain(from);

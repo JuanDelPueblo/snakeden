@@ -116,6 +116,8 @@ test("a test message goes only to a topic that is followed", async () => {
   const { topics, system } = start(["alerts", "backups"]);
   expect(await topics.sendTest("alerts")).toBe(true);
   expect(await topics.sendTest("backups")).toBe(false);
-  await expect(topics.sendTest("radarr")).rejects.toThrow("doesn't follow");
+  await expect(topics.sendTest("radarr")).rejects.toThrow(
+    "isn't in SnakeDen anymore",
+  );
   expect(system.sent).toEqual(["alerts", "backups"]);
 });

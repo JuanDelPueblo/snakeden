@@ -13,7 +13,7 @@ export function readToml(text: string, report: Report): Table | undefined {
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     report(
-      `This isn't valid TOML. ${reason.replace(/^TOML Parse error: /, "")}.`,
+      `The file isn't valid TOML. ${reason.replace(/^TOML Parse error: /, "")}.`,
       { line: lineOfMistake(text) },
     );
     return undefined;

@@ -221,11 +221,13 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
 
     async listBackups(_, id) {
       const item = readItemId(id);
-      if (!item) throw new Problem("There are no backups of this.", 404);
+      if (!item) throw new Problem("No backups found under this name.", 404);
       const { listed } = await link.ask(
         { kind: "list-backups", item },
         "listed-backups",
-        quick("This takes too long. Try again in a few minutes."),
+        quick(
+          "Looking at the backups takes too long. Try again in a few minutes.",
+        ),
       );
       const targetOf = (name: string) => `${link.id}/${name}`;
       return {
@@ -248,7 +250,9 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
       const { listed } = await link.ask(
         { kind: "browse-backup", target: nameOf(target), backup, path },
         "backup-entries",
-        quick("This takes too long. Try again in a few minutes."),
+        quick(
+          "Looking at the backups takes too long. Try again in a few minutes.",
+        ),
       );
       return listed;
     },

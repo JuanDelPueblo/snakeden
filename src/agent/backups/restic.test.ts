@@ -84,5 +84,5 @@ test("a new repository is finished before anything stops", async () => {
   const making = restic.init();
   setTimeout(() => controller.abort(), 100);
   expect(await making).toBe("abc");
-  await expect(restic.prune()).rejects.toThrow("It was stopped");
+  await expect(restic.prune()).rejects.toThrow("Stopped before");
 });

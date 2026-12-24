@@ -137,7 +137,7 @@ An interruption is harmless at any moment. The next backup goes on with what has
 
 A disk with exFAT, ext4 or XFS works as it is. Most disks for USB are sold with exFAT. SnakeDen never formats a disk, and other files on it stay as they are. The backups only use the folder `snakeden/<machine>`, or the one in `path`. Owners, rights, links and all names of files are stored in the files of restic, so they also come back from exFAT, which can't hold them itself.
 
-Plug the disk in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again, and the backup starts again.
+Plug the disk in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again, and the backup starts again. Now and then, the disk has errors then, and needs [a repair](#repairing-a-disk) first. That happened after about 3 of 100 pulls in the middle of a backup in [a test](#how-often-a-pull-leaves-errors).
 
 A disk that has only backups on it and ext4 as its format is the safest choice. exFAT has no journal, which is a list of the changes that a disk is in the middle of. When you take such a disk away too early, or the power fails, files on it can be lost, and not only those that were being written. SnakeDen writes next to your other files there. So keep another copy of every file on it that exists nowhere else.
 
@@ -177,7 +177,28 @@ Four oddities that other systems leave on healthy disks are allowed, as long as 
 
 A disk whose table of capital letters isn't compressed and has the full 128 KB counts as one with errors, although it's healthy. `fsck.exfat` can't read such a table, up to version 1.3.0, because it keeps the size in 16 bits. If a repair finds nothing and SnakeDen still refuses the disk, this can be the reason. Then format the disk anew after you have copied its files, or use another one.
 
-The check runs before the first write after the disk was plugged in or the agent was started, after a backup that failed, and when Linux has counted writes that weren't from SnakeDen. The disk is mounted with `dirsync`. Without it, the driver of the system image left errors on each of eight disks that were pulled out in the middle of a backup, and with it on none.
+The check runs before the first write after the disk was plugged in or the agent was started, after a backup that failed, and when Linux has counted writes that weren't from SnakeDen.
+
+#### How often a pull leaves errors
+
+In December 2026, a virtual disk was pulled out in the middle of a backup, at random moments, on the kernel 6.12 of the system image. As slow as a hard disk, it had errors after 4 of 150 pulls. On a fast one, it was 1 of 140, because the dangerous moments are shorter there. A real disk wasn't measured. All errors were in the files that restic was writing.
+
+The proof of the image measures it anew with 60 pulls of a fast disk (`src/agent/backups/usb-pulls.test.ts`), prints the number, and fails when it is 5 or more. It doesn't use the slow one, a throttle group of QEMU with 300 accesses and 80 MB per second, because the whole virtual machine hung with it in 2 of 7 runs.
+
+The disk is mounted with `dirsync`. Without it, each of eight disks had errors. What is left comes from two short moments for each file, which the driver decides about:
+
+- When restic asks for a file to be saved, the driver writes the content first, then the record of the file, and only then the list of free space. In between, the space of the file counts as free. All 4 errors were of this kind.
+- When the file then gets its final name, the record doesn't fit its own checksum for a moment.
+
+Two changes could make errors rarer still. They were measured, but aren't built:
+
+| Way of writing                                                                         | Errors after 150 pulls    | A backup of 120 MB |
+| -------------------------------------------------------------------------------------- | ------------------------- | ------------------ |
+| As it is                                                                               | 4                         | 4.6 seconds        |
+| The list of free space is written out again and again while restic writes              | 3, all of the second kind | 4.7 seconds        |
+| The same, and restic makes files of 64 MB instead of 16 MB, so there are fewer of them | 0                         | 10.6 seconds       |
+
+The numbers are small, so only the last row says something, and it isn't certain either. Whoever builds it should find out first why the backup took twice as long. The first part is a loop that calls `fdatasync` on the device, from when the disk is mounted until it is unmounted, and the second is `--pack-size 64`.
 
 ### Disks of VMs
 
@@ -196,7 +217,7 @@ Then write the new name into `disk` of the VM in `machine.toml`.
 
 ## Restoring
 
-In the app, open an app and choose "Restore data", or open a line under "What is backed up". You see the backups of all targets with their date. Choose "Restore" next to one of them, or open it to find a single file. On the machine itself, [the command line](command-line.md#backups) does the same.
+In the app, open an app and choose "Restore data", or open a line under "Apps and data". You see the backups of all targets with their date. Choose "Restore" next to one of them, or open it to find a single file. On the machine itself, [the command line](command-line.md#backups) does the same.
 
 Nothing that you restore replaces something without a way back:
 

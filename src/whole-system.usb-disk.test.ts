@@ -55,7 +55,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
   let foreign: Record<string, string> = {};
 
   beforeAll(async () => {
-    const part = partition(await usb.plugIn());
+    const part = partition(await usb.plugIn({ isBlank: true }));
     sh(["mkfs.exfat", "-L", "My Films", part]);
     uuid = sh(["blkid", "-p", "-o", "value", "-s", "UUID", part]).trim();
     await lookInto(part, fillWithFilms, "rw");
@@ -338,7 +338,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       expect(answer).toMatchObject({
         status: "failed",
         problem:
-          '"Films" is full. Free some space there, or keep fewer backups.',
+          '"Films" is full. Free up some space there, or keep fewer backups.',
       });
       expect(readdirSync(place)).toEqual([]);
       // Old ones may go to make space, but never all of them.

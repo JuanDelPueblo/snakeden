@@ -33,7 +33,7 @@ export function whyNotExact(text: string): string | undefined {
   if (digest !== undefined) {
     return /^sha256:[0-9a-f]{64}$/.test(digest)
       ? undefined
-      : `The digest of the image ${name} isn't complete. It is "sha256:" and 64 characters.`;
+      : `The digest of the image ${name} isn't complete. Write "sha256:" and all 64 characters.`;
   }
   if (tag === undefined) {
     return `The image ${name} has no version, so Docker takes whatever is newest. Add an exact version, such as ${name}:1.2.3.`;

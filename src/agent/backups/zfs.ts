@@ -158,7 +158,7 @@ export class Zfs {
   ): Promise<string> {
     const { code, out, error } = await this.run(command, options);
     if (code === 0) return out;
-    throw new ZfsError(error.trim() || `It ended with ${code}.`);
+    throw new ZfsError(error.trim() || `ZFS ended with ${code}.`);
   }
 }
 

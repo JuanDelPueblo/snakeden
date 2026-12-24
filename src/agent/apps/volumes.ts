@@ -167,7 +167,7 @@ export class Volumes {
     if (code !== 0) throw new Error(`${look[0]} ended with ${code}: ${error}`);
     if (out.trim()) {
       throw new AppProblem(
-        `There are btrfs subvolumes in ${path}, and a snapshot wouldn't have what is in them. Make them ordinary folders first.`,
+        `${path} has btrfs subvolumes, and a snapshot wouldn't have what is in them. Make them ordinary folders first.`,
       );
     }
   }
@@ -217,7 +217,7 @@ export class Volumes {
     if (code === 0) return;
     if (/no space left/i.test(error)) {
       throw new AppProblem(
-        "The disk of this machine is full. Free some space, and try again.",
+        "The disk of this machine is full. Free up some space, and try again.",
       );
     }
     throw new Error(`${command[0]} ended with ${code}: ${error}`);

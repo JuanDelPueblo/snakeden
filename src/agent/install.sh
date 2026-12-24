@@ -34,8 +34,8 @@ main() {
   check_system
   if [ "$(id -u)" != 0 ]; then
     command -v sudo >/dev/null ||
-      fail 'This needs root. Become root with "su -", and run the same command there.'
-    echo "This needs root, so sudo may ask for your password."
+      fail 'Only root can do this. Become root with "su -", and run the same command there.'
+    echo "Only root can do this, so sudo may ask for your password."
     # This text may have come through a pipe, so root gets its own copy.
     copy=$(download "$address/agent/install.sh")
     exec sudo sh -c "$copy" install.sh "$@"
@@ -108,7 +108,7 @@ download() {
   curl -fsSL --retry 3 "$1" </dev/null || code=$?
   [ "$code" != 0 ] || return 0
   [ "$code" != 60 ] ||
-    fail "The certificate of $1 isn't trusted here. Maybe the clock is wrong. It says $(date)."
+    fail "The certificate of $1 isn't trusted here. Maybe the clock of this machine is wrong: $(date)."
   fail "Couldn't download $1."
 }
 

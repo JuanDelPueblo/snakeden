@@ -490,7 +490,7 @@ function appsDriver(
         automation.id === "clean-up-images"
           ? cleanUpProblem
           : failsIn(command)
-            ? "Exit code 127. The log says more."
+            ? "Exit code 127. The log has the details."
             : undefined;
       const fails = problem !== undefined;
       progress.step("Getting ready");

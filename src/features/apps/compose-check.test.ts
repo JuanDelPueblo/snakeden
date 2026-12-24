@@ -54,7 +54,7 @@ const bad: [string, number | undefined, RegExp][] = [
   [app("ports: 80"), 4, /list/],
   [app('ports:\n  - target: "53/udp"'), 5, /number/],
   [app("volumes:\n  - other:/b"), 5, /neither/],
-  [app("volumes:\n  - /a:/b:ro:x"), 5, /look like/],
+  [app("volumes:\n  - /a:/b:ro:x"), 5, /Write it like/],
   [app("depends_on: [db]"), 4, /No service has the name "db"/],
   [app("networks:\n  web:"), 5, /No network has the name "web"/],
   ["services:\n  app:\n    restart: always", 2, /needs an image/],

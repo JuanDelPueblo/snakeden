@@ -167,7 +167,7 @@ test("installs, stops, starts and updates apps without a den", async () => {
     /^\{.*"status":"succeeded".*\}$/,
   );
   await expect(snakeden("stop photos")).rejects.toThrow(
-    "There is no app called photos",
+    "This machine has no app called photos",
   );
 });
 
@@ -179,7 +179,7 @@ test("a version that fails is taken back, and the exit code says so", async () =
   const failed = await snakeden("update wiki");
   expect(failed.code).toBe(1);
   expect(failed.error).toContain("The version before runs again");
-  expect((await snakeden("check")).out).toContain("It was tried just now.");
+  expect((await snakeden("check")).out).toContain("Tried just now.");
   home.repo.save("wiki", wiki("3"));
   await snakeden("update wiki");
 

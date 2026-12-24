@@ -259,7 +259,7 @@ class Service implements Backups {
         this.state.updateVm(name, { goodAt, problem: undefined });
       } catch (error) {
         const problem = busy.why
-          ? "It was stopped before it was done."
+          ? "Stopped before it was done."
           : errorText(error);
         this.state.updateVm(name, { problem });
         throw new BackupProblem(problem);
@@ -581,7 +581,7 @@ class Service implements Backups {
     const isGone = () => this.interrupt(busy, "pulled");
     return await this.watchingDisk(target, isGone, async () => {
       const { signal } = busy.controller;
-      step("Opening the target");
+      step("Connecting to the backups");
       const opened = await this.repositories.open(
         target,
         await this.secrets(),

@@ -123,7 +123,7 @@ export class MainSide {
 
   require(): SavedHome {
     if (this.saved) return this.saved;
-    throw new Problem("There is no home den anymore.", 404);
+    throw new Problem("The home den is gone.", 404);
   }
 
   get isConnected(): boolean {

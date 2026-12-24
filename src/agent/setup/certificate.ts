@@ -147,7 +147,7 @@ export function certificateStep(
     needed: async () =>
       (await isTrusted(name)) ? [] : [`Get a certificate for ${name}`],
     async apply(say) {
-      say("This takes a minute or two");
+      say("Takes a minute or two");
       const end = performance.now() + timing.limitMs;
       let askedAt = performance.now();
       let { pauseMs } = timing;
@@ -184,7 +184,7 @@ export function certificateStep(
         await Bun.sleep(timing.lookMs);
       }
       throw new AgentProblem(
-        `There is still no certificate for ${name}. ${
+        `${name} still has no certificate. ${
           failure
             ? `${failure.reason} Traefik says: "${failure.said}"`
             : '"snakeden logs traefik" may say why.'
