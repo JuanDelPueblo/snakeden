@@ -59,7 +59,7 @@ network() {
     for name in example.org backup.example.net github.com cloudflare.com api.letsencrypt.org ghcr.io controlplane.tailscale.com; do echo "server=/$name/10.99.0.1"; done
   } > "$WORK/router.conf"
   sudo dnsmasq --conf-file="$WORK/router.conf" --interface=lan0 --bind-interfaces --except-interface=lo --log-facility="$WORK/router.log" \
-    --dhcp-range=10.0.2.100,10.0.2.200,1h --dhcp-authoritative --dhcp-host="$den_mac,$VM_HOST"
+    --dhcp-range=10.0.2.100,10.0.2.200,1h --dhcp-authoritative --dhcp-host="$den_mac,$VM_HOST" "${more_hosts[@]/#/--dhcp-host=}"
 }
 
 # start_world: the pretended internet. The records of the domain are there already, except for the den's.
