@@ -16,7 +16,7 @@ export function ProblemSummary({ problems }: { problems: FoundProblem[] }) {
   const top = mostUrgent(problems);
   if (!top) return null;
   return (
-    <Card>
+    <Card variant="panel">
       <div className="p-1.5">
         <Link
           href={top.href}

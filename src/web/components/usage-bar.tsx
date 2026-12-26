@@ -14,10 +14,10 @@ import {
   visibleParts,
 } from "@/web/usage-parts.ts";
 
-type Amount =
+export type UsageAmount =
   /**
    * Space on a disk. Only this can turn amber and red, because only space runs out for good. `level`
-   * decides the colour where something else knows whether it's too full. Null means that it isn't.
+   * sets the color when the machine knows how full the disk is. Null means it has room.
    */
   | { usage: Usage; level?: Level | null; memory?: never; value?: never }
   | { memory: Usage; usage?: never; value?: never }
@@ -33,7 +33,7 @@ type UsageBarProps = {
   /** The numbers are on their way. Until then, all of it stands without them. */
   isPending?: boolean;
   className?: string;
-} & Amount;
+} & UsageAmount;
 
 /** In the place of a number that is on its way. */
 const Pending = () => (
@@ -53,11 +53,13 @@ export function UsageBar({ className, ...props }: UsageBarProps) {
   );
 }
 
-const valueOf = ({ usage, memory, value = 0 }: Amount) =>
+export const usageValue = ({ usage, memory, value = 0 }: UsageAmount) =>
   usage || memory ? share((usage ?? memory)!) : value;
 
 /** Undefined while there is enough space. */
-function levelOf(amount: Amount): "warning" | "critical" | undefined {
+export function usageLevel(
+  amount: UsageAmount,
+): "warning" | "critical" | undefined {
   if (!amount.usage) return undefined;
   const value = share(amount.usage);
   if (amount.level === undefined) {
@@ -72,10 +74,10 @@ export function UsageHead({
   label,
   isPending = false,
   ...amount
-}: { label: string; isPending?: boolean } & Amount) {
+}: { label: string; isPending?: boolean } & UsageAmount) {
   const bytes = isPending ? undefined : (amount.usage ?? amount.memory);
   const format = amount.memory ? formatMemory : formatBytes;
-  const level = levelOf(amount);
+  const level = usageLevel(amount);
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3">
       <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">
@@ -99,7 +101,7 @@ export function UsageHead({
           )}
         >
           {level && <LevelIcon level={level} />}
-          {isPending ? <Pending /> : formatPercent(valueOf(amount))}
+          {isPending ? <Pending /> : formatPercent(usageValue(amount))}
           {level && " full"}
         </span>
       </span>
@@ -112,9 +114,9 @@ export function PartsBar({
   withAmounts = false,
   isPending = false,
   ...amount
-}: Pick<UsageBarProps, "parts" | "withAmounts" | "isPending"> & Amount) {
-  const level = levelOf(amount);
-  const drawn = isPending ? [] : visibleParts(parts, valueOf(amount));
+}: Pick<UsageBarProps, "parts" | "withAmounts" | "isPending"> & UsageAmount) {
+  const level = usageLevel(amount);
+  const drawn = isPending ? [] : visibleParts(parts, usageValue(amount));
   const total = drawn.reduce((sum, one) => sum + one.amount, 0) || 1;
   const format = amount.usage
     ? formatBytes
@@ -136,9 +138,9 @@ export function PartsBar({
         <div
           className={cn(
             "flex h-full gap-0.5 overflow-hidden rounded-full transition-[width] duration-500",
-            valueOf(amount) > 0 && "min-w-0.75",
+            usageValue(amount) > 0 && "min-w-0.75",
           )}
-          style={{ width: `${valueOf(amount) * 100}%` }}
+          style={{ width: `${usageValue(amount) * 100}%` }}
         >
           {parts.length === 0 && (
             <span className="grow bg-foreground/55 forced-colors:bg-[CanvasText]!" />

@@ -1,6 +1,12 @@
 import { cn } from "cn";
-import { CheckCheckIcon, CloudOffIcon, InboxIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  CheckCheckIcon,
+  ChevronDownIcon,
+  CloudOffIcon,
+  InboxIcon,
+  XIcon,
+} from "lucide-react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import {
   NotificationContent,
   NotificationIcon,
@@ -12,7 +18,6 @@ import type {
 } from "@/features/notifications/shared.ts";
 import { load, send, useAction } from "@/web/api.ts";
 import { Choice } from "@/web/components/choice.tsx";
-import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { RowTime } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
@@ -23,7 +28,7 @@ import { ClockTime, Days, LoadMore } from "./days.tsx";
 import { usePages } from "./pages.ts";
 
 /** Messages from ntfy, alerts and other news in one timeline. */
-export function Inbox() {
+export function NotificationHistory() {
   const [source, setSource] = useState("");
   const connected = useLive("connected");
   const isLost = useIsLost();
@@ -83,7 +88,11 @@ export function Inbox() {
         entries={entries ?? []}
         at={({ at }) => at}
         row={(notification) => (
-          <NotificationRow key={notification.id} notification={notification} />
+          <NotificationRow
+            key={notification.id}
+            notification={notification}
+            time={<ClockTime at={notification.at} />}
+          />
         )}
       />
       <LoadMore {...pages} />
@@ -91,53 +100,117 @@ export function Inbox() {
   );
 }
 
-function NotificationRow({ notification }: { notification: Notification }) {
-  const { id, title, text, at, read, source, resolvedAt } = notification;
+/** One message, shared by Inbox and the complete history in Activity. */
+export function NotificationRow({
+  notification,
+  time,
+  onDismiss,
+  dismissDisabled,
+}: {
+  notification: Notification;
+  /** When it happened, shown with where it came from. */
+  time: ReactNode;
+  /** When set, the row offers its own button to dismiss the message. */
+  onDismiss?: (notification: Notification) => void;
+  dismissDisabled?: boolean;
+}) {
+  const { id, title, text, source, read, resolvedAt } = notification;
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
   const topic = source.match(/^topic:(.*)/s)?.[1];
   // A message without a title already has the topic there.
   const origin = resolvedAt ? "Resolved" : topic === title ? undefined : topic;
   return (
-    <ExpandableRow
-      icon={<NotificationIcon notification={notification} />}
-      title={
-        <span className={cn("block", read && "font-normal")}>
-          {!read && (
-            <>
-              <span
-                aria-hidden
-                className="mr-2 inline-block size-2 rounded-full bg-primary align-[0.06em]"
-              />
-              <span className="sr-only">Unread: </span>
-            </>
+    <li data-notification-id={id} className="min-w-0">
+      <div className="flex items-center">
+        <button
+          type="button"
+          data-row-toggle=""
+          aria-expanded={open}
+          aria-controls={detailId}
+          onClick={() => {
+            // It stays unread when the den can't be reached, which is no reason to disturb anyone.
+            if (!open && !read) {
+              send("/api/notifications/read", { ids: [id] }).catch(() => {});
+            }
+            setOpen(!open);
+          }}
+          className={cn(
+            "flex min-h-16 min-w-0 grow items-start gap-3 py-3.5 pl-1 sm:pl-4 text-left transition-colors outline-none hover:bg-muted/60 active:bg-muted focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            onDismiss ? "pr-1" : "pr-4",
           )}
-          {title}
-        </span>
-      }
-      preview={text}
-      detail={
-        // A narrow row needs its whole width for the title.
-        <RowTime className="@2xl:hidden">
-          {origin && `${origin}, `}
-          <ClockTime at={at} />
-        </RowTime>
-      }
-      trailing={
-        <RowTime className="hidden max-w-60 gap-3 @2xl:flex">
-          {origin && <span className="truncate">{origin}</span>}
-          <ClockTime at={at} />
-        </RowTime>
-      }
-      onOpen={() => {
-        // It stays unread when the den can't be reached, which is no reason to disturb anyone.
-        if (!read) {
-          send("/api/notifications/read", { ids: [id] }).catch(() => {});
-        }
-      }}
-    >
-      <div className="pr-4 pb-4 pl-11">
-        <NotificationContent notification={notification} />
+        >
+          <span className="mt-0.5 shrink-0">
+            <NotificationIcon notification={notification} />
+          </span>
+          <span className="flex min-w-0 grow flex-wrap items-center gap-x-4 gap-y-0.5">
+            <span className="min-w-0 grow basis-40">
+              <span
+                className={cn(
+                  "block font-medium leading-6 [overflow-wrap:anywhere]",
+                  read && "font-normal",
+                )}
+              >
+                {!read && (
+                  <>
+                    <span
+                      aria-hidden
+                      className="mr-2 inline-block size-2 rounded-full bg-primary align-[0.06em]"
+                    />
+                    <span className="sr-only">Unread: </span>
+                  </>
+                )}
+                {title}
+              </span>
+              {!open && text && (
+                <span className="mt-0.5 line-clamp-2 text-muted-foreground [overflow-wrap:anywhere]">
+                  {text}
+                </span>
+              )}
+              <RowTime className="mt-0.5 block [overflow-wrap:anywhere] @2xl:hidden">
+                {origin && `${origin}, `}
+                {time}
+              </RowTime>
+            </span>
+            <RowTime className="hidden max-w-60 gap-3 @2xl:flex">
+              {origin && <span className="truncate">{origin}</span>}
+              {time}
+            </RowTime>
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "mt-1 size-4 shrink-0 text-muted-foreground transition-transform",
+              open && "rotate-180",
+            )}
+          />
+        </button>
+        {onDismiss && (
+          <div className="shrink-0 sm:pr-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Dismiss ${title}`}
+              title="Dismiss from Inbox"
+              disabled={dismissDisabled}
+              focusableWhenDisabled
+              onClick={() => onDismiss(notification)}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <XIcon aria-hidden />
+            </Button>
+          </div>
+        )}
       </div>
-    </ExpandableRow>
+      <div id={detailId} hidden={!open}>
+        {open && (
+          <div className="pr-4 pb-4 pl-8 sm:pl-11">
+            <NotificationContent notification={notification} />
+          </div>
+        )}
+      </div>
+    </li>
   );
 }
 

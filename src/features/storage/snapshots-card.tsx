@@ -1,28 +1,28 @@
 import { HistoryIcon } from "lucide-react";
+import { StorageSection } from "./storage-section.tsx";
 import type { SnapshotSchedule } from "@/core/types.ts";
 import { List, ListRow, RowTime } from "@/web/components/list.tsx";
 import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { formatSchedule, formatUpcoming } from "@/web/format.ts";
 
 /** Which folders a machine remembers as they were, and when it does that. */
 export function SnapshotsCard({
   schedules,
-  machine,
+  whose,
 }: {
   schedules: SnapshotSchedule[];
-  machine?: string;
+  /** The machine, when there are several. */
+  whose?: string;
 }) {
   const sorted = schedules.toSorted(
     (a, b) => Number(!a.problem) - Number(!b.problem),
   );
   return (
-    <SectionCard
+    <StorageSection
       title="Snapshots"
-      description={[machine, "On the same disks, so they're no backup"]
-        .filter(Boolean)
-        .join(". ")}
+      whose={whose}
+      description="On the same disks, so they're no backup"
       padded={false}
     >
       <ShowMore items={sorted} limit={8} what="folders">
@@ -34,7 +34,7 @@ export function SnapshotsCard({
           </List>
         )}
       </ShowMore>
-    </SectionCard>
+    </StorageSection>
   );
 }
 

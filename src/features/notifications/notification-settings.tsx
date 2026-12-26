@@ -158,7 +158,7 @@ export function NotificationSettings() {
       </SectionCard>
       <SectionCard
         title="Notify about"
-        description="Applies to all enabled devices. Other messages only appear in Activity."
+        description="Choose which alerts to send to all enabled devices."
         padded={false}
       >
         {sorted && !sorted.some(({ push, ended }) => push && !ended) && (

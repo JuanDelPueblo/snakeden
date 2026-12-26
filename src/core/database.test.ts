@@ -13,6 +13,67 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backUpDaily, openDatabase } from "./database.ts";
 
+test("an existing inbox keeps its entries when the dismissal column is added", () => {
+  // Schema 10 is the last version without a separate dismissal flag.
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  const old = new Database(join(folder, "snakeden.sqlite"), { strict: true });
+  old.run(`CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    source TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    read INTEGER NOT NULL,
+    resolved_at INTEGER,
+    content TEXT NOT NULL
+  ) STRICT`);
+  old
+    .query(
+      `INSERT INTO notifications (key, source, at, read, resolved_at, content)
+    VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run("alert:pool", "alerts", 1000, 1, null, '{"title":"A pool needs you"}');
+  old.run("PRAGMA user_version = 10");
+  old.close();
+
+  const migrated = openDatabase(folder);
+  expect(
+    migrated.query<{ user_version: number }, []>("PRAGMA user_version").get()!
+      .user_version,
+  ).toBeGreaterThan(10);
+  expect(
+    migrated
+      .query(
+        "SELECT id, key, source, at, read, resolved_at, dismissed, content FROM notifications",
+      )
+      .all(),
+  ).toEqual([
+    {
+      id: 1,
+      key: "alert:pool",
+      source: "alerts",
+      at: 1000,
+      read: 1,
+      resolved_at: null,
+      dismissed: 0,
+      content: '{"title":"A pool needs you"}',
+    },
+  ]);
+  migrated.close();
+  const before = new Database(
+    join(folder, "backup", "snakeden-before-update.sqlite"),
+    { readonly: true },
+  );
+  expect(before.query("PRAGMA user_version").get()).toEqual({
+    user_version: 10,
+  });
+  expect(before.query("SELECT key, read FROM notifications").get()).toEqual({
+    key: "alert:pool",
+    read: 1,
+  });
+  before.close();
+  rmSync(folder, { recursive: true });
+});
+
 test("the backup is one complete file, replaced after a day", () => {
   const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
   const backup = join(folder, "backup", "snakeden.sqlite");

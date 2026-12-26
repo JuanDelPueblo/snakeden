@@ -22,10 +22,6 @@ import { type Client, requestProblem, silence } from "./api.ts";
 
 export const purpose = "The settings of your apps and machines";
 
-/** New versions come from the registries, but installing one changes the repository. */
-export const withoutGithub =
-  "No changes to apps or machines from here. SnakeDen still finds new versions, but can't install them.";
-
 const silent = `${silence.problem} ${silence.advice}`;
 /** A page doesn't wait longer for what is only nice to know. */
 const patienceMs = 1000;
@@ -145,7 +141,6 @@ export function githubDetails({
   }
 
   return {
-    without: withoutGithub,
     link: { label: "Open GitHub", url: `${hosts.git}/${repo}` },
 
     async read() {

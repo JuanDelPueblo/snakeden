@@ -140,7 +140,7 @@ function Label({ narrow, children }: { narrow: boolean; children: ReactNode }) {
   );
 }
 
-/** Counts what is wrong, in the same way as Home and Activity. Unread messages only get a dot. */
+/** Activity counts current problems. The header shows unread messages separately. */
 function AttentionCount({
   className,
   found,
@@ -148,15 +148,7 @@ function AttentionCount({
   className?: string;
   found: FoundProblem[];
 }) {
-  const unread = useDen("notifications")?.unread ?? 0;
-  if (found.length === 0) {
-    if (unread === 0) return null;
-    return (
-      <span className={cn("size-2 rounded-full bg-primary", className)}>
-        <span className="sr-only">has unread messages</span>
-      </span>
-    );
-  }
+  if (found.length === 0) return null;
   const critical = found.some(({ level }) => level === "critical");
   return (
     <span

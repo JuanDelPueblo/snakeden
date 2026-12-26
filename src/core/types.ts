@@ -845,8 +845,17 @@ export type HomeDenState = {
   machines: string[];
 };
 
+/** One group of tiles in the Home screen, in the order that they appear. */
+export type HomeSection = { name: string; tiles: string[] };
+
+/** The shared Home layout. Missing means revision 0, and `sections: null` resets it. */
+export type HomeLayout = {
+  revision: number;
+  sections: HomeSection[] | null;
+};
+
 /** Who the den belongs to. It has one password, so there is one person. */
-export type Profile = { name?: string };
+export type Profile = { name?: string; home?: HomeLayout };
 
 /** The inbox itself is too long to send with every change, so a screen asks for its pages. */
 export type NotificationCount = {

@@ -15,6 +15,7 @@ import type {
   ReportedApp,
 } from "../../agent/protocol.ts";
 import { aboutMachine, type Found } from "./own-alerts.ts";
+import { poolProblem } from "../../core/pool-problem.ts";
 import { aboutUpdates } from "./system-alerts.ts";
 
 const gigabyte = 1e9;
@@ -189,7 +190,7 @@ export function alertsOf(
         level: isUrgent ? "critical" : "warning",
         isAboutStorage: true,
         poolId: pool.id,
-        title: pool.problem ?? `Pool ${pool.name} has a problem`,
+        title: poolProblem(pool, name),
         text: pool.advice,
       });
     }

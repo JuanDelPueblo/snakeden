@@ -87,6 +87,7 @@ export function TargetCard({
 
   return (
     <SectionCard
+      variant="panel"
       id={id}
       title={name}
       whose={whose}

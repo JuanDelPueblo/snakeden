@@ -68,6 +68,15 @@ function isOnScreen({ action, target, status }: Operation): boolean {
   if (target.kind === "app" && pathname === appSettingsPath(target.id)) {
     return status !== "succeeded";
   }
+  // The agent changes the app, but its automation row already shows the
+  // new schedule or "Off". A second success message can cover Save on a phone.
+  if (
+    status === "succeeded" &&
+    pathname === automationsPath &&
+    (action === "turn-on-automation" || action === "turn-off-automation")
+  ) {
+    return true;
+  }
   // The form of an automation stays, and shows how it ended.
   if (
     /^(add|change)-automation$/.test(action) &&

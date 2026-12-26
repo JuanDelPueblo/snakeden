@@ -224,9 +224,6 @@ function Page({ connection }: { connection: ListedConnection }) {
         </div>
         {page && (
           <div className="flex min-w-0 flex-col gap-4">
-            <SectionCard title={`Without ${name}`}>
-              <p>{page.without}</p>
-            </SectionCard>
             <SectionCard title="Latest events" padded={false}>
               <Events events={page.events} />
             </SectionCard>

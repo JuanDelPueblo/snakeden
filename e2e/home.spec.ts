@@ -473,11 +473,19 @@ test("a failed disk leads to its place in storage, with what it means", async ({
     .click();
   await expect(title(page, "Activity")).toBeVisible();
   await page
-    .getByRole("link", { name: "Disk nvme1n1 in pool fast has failed" })
+    .getByRole("link", {
+      name: "Home server · Disk nvme1n1 in pool fast has failed",
+    })
     .click();
   await expect(title(page, "Storage")).toBeVisible();
   const pool = page.getByRole("region", { name: "fast" });
   await expect(pool.getByRole("heading", { name: "fast" })).toBeInViewport();
+  await expect(pool).toBeFocused();
+  await expect(
+    pool.getByText("Home server · Disk nvme1n1 in pool fast has failed"),
+  ).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(pool.locator(":focus")).toHaveCount(1);
   await expect(
     pool.getByText("Loses data if another disk fails"),
   ).toBeVisible();
@@ -590,8 +598,9 @@ test("a pool that never opened doesn't claim to be empty or unchecked", async ({
   await expect(page.getByText("Nothing yet")).toHaveCount(0);
   await expect(page.getByText(/checked for damage/i)).toHaveCount(0);
 
-  const card = page.getByRole("region", { name: "fast" });
-  await card.getByRole("link", { name: "Home server" }).click();
+  const host = page.getByRole("region", { name: "Home server", exact: true });
+  await expect(host.getByRole("region", { name: "fast" })).toBeVisible();
+  await host.getByRole("link", { name: "Home server" }).click();
   await expect(title(page, "Home server")).toBeVisible();
   await openTab(page, "Storage");
   await expect(
@@ -840,4 +849,54 @@ test("tile names are complete, and Home has no descriptions", async ({
     expect.soft(clipped, `${width} px`).toEqual([]);
     await expect(page.getByText("Films, series and music")).toHaveCount(0);
   }
+});
+
+test("moving a shortcut gives focus back before the next keystroke", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await logIn(page, "/home/edit");
+  const router = page.getByRole("button", { name: "Move Router", exact: true });
+  await router.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Move Router" });
+  await dialog.getByRole("combobox", { name: "Section" }).selectOption({
+    label: "Files",
+  });
+  // A second keypress can arrive before the browser paints another frame.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await dialog.getByRole("button", { name: "Move item" }).press("Enter");
+  await expect(router).toBeFocused();
+  const save = page.getByRole("button", { name: "Save layout" });
+  await save.focus();
+  await page.clock.runFor(100);
+  await expect(save).toBeFocused();
+});
+
+test("a slow save does not reopen Home after leaving the editor", async ({
+  page,
+}) => {
+  const saved = Promise.withResolvers<void>();
+  await page.route("**/api/profile/home", async (route) => {
+    const { sections } = route.request().postDataJSON();
+    await saved.promise;
+    await route.fulfill({ json: { revision: 1, sections } });
+  });
+  await logIn(page, "/home/edit");
+  await page.getByRole("button", { name: "Edit Files section" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit section" });
+  await dialog.getByRole("textbox").fill("My files");
+  await dialog.getByRole("button", { name: "Apply changes" }).click();
+  const request = page.waitForRequest("**/api/profile/home");
+  await page.getByRole("button", { name: "Save layout" }).click();
+  await request;
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Apps", exact: true })
+    .click();
+  await expect(title(page, "Apps")).toBeVisible();
+  const response = page.waitForResponse("**/api/profile/home");
+  saved.resolve();
+  await response;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(title(page, "Apps")).toBeVisible();
 });

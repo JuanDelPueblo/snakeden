@@ -164,6 +164,7 @@ export function start(
             passkeys: passkeys.export(),
             repo,
             name: den.state.read().profile.name,
+            home: den.state.read().profile.home,
           }),
         });
   main?.start(signal);

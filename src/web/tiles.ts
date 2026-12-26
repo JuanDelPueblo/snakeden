@@ -59,8 +59,17 @@ export function groupTiles(
       ...one,
     })),
   ].sort((a, b) => compare(a.name, b.name) || compare(a.key, b.key));
-  return [...Map.groupBy(tiles, ({ group }) => group?.trim() || undefined)]
-    .map(([name, members]) => ({ name, tiles: members }))
+  // The editor treats names case-insensitively. Use one "Other" section
+  // when a configured group and the fallback have the same name.
+  const groups = Map.groupBy(
+    tiles,
+    ({ group }) => group?.trim().toLowerCase() || "other",
+  );
+  return [...groups.values()]
+    .map((members) => ({
+      name: members.find(({ group }) => group?.trim())?.group?.trim(),
+      tiles: members,
+    }))
     .sort((a, b) =>
       a.name && b.name
         ? compare(a.name, b.name)

@@ -2,18 +2,20 @@ import { ArchiveIcon, HardDriveIcon } from "lucide-react";
 import { SnapshotsCard } from "./snapshots-card.tsx";
 import { PoolCard } from "./pool-card.tsx";
 import { SharesCard } from "./shares-card.tsx";
+import { StorageSection } from "./storage-section.tsx";
 import { lastBackup } from "./words.ts";
-import type { Machine } from "@/core/types.ts";
+import type { Machine, Pool, Share, SnapshotSchedule } from "@/core/types.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card } from "@/web/components/section-card.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useDen } from "@/web/live.ts";
 import { usePlace } from "@/web/navigation.ts";
-import { backupsPath } from "@/web/paths.ts";
+import { backupsPath, machinePath } from "@/web/paths.ts";
+import { TextLink } from "@/web/components/text-link.tsx";
 import { poolLevel, useOutdated, useProblems } from "@/web/problems.ts";
 
 export default function StorageScreen() {
@@ -21,74 +23,112 @@ export default function StorageScreen() {
   const shares = useDen("shares") ?? [];
   const snapshots = useDen("snapshots") ?? [];
   const machines = useDen("machines");
-  const known = pools !== undefined;
-  const all = [...(pools ?? []), ...shares, ...snapshots];
-  const isEmpty = known && all.length === 0;
-  const has = (list: { machineId: string }[], id: string) =>
-    list.some(({ machineId }) => machineId === id);
-  const isSingle = new Set(all.map(({ machineId }) => machineId)).size === 1;
-  // Those that need a look come first.
-  const sorted = pools?.toSorted(
-    (a, b) => Number(!poolLevel(a)) - Number(!poolLevel(b)),
-  );
+  const known = pools !== undefined && machines !== undefined;
+  // Every machine that can hold storage stays visible, even when it has nothing on it yet.
+  const storageMachines =
+    machines?.filter(({ capabilities }) => capabilities.includes("storage")) ??
+    [];
+  const isMultiple = storageMachines.length > 1;
 
   // The browser looks for the pool in the address before it is on the page.
-  usePlace(known);
+  usePlace(known, { focusOnEntry: true });
 
   return (
     <>
       <PageHeader title="Storage" />
       <BackupsLink />
-      {!pools && <CardSkeleton />}
-      {isEmpty && (
+      {!known && <CardSkeleton />}
+      {known && storageMachines.length === 0 && (
         <NothingFrom capability="storage">
           <Card>
             <EmptyState icon={<HardDriveIcon />} title="No storage" />
           </Card>
         </NothingFrom>
       )}
-      <div className="flex flex-col gap-4">
-        {machines
-          ?.filter(({ id }) => has(all, id))
-          .map((machine) => (
-            <MachineNote key={machine.id} machine={machine} />
-          ))}
-        {sorted?.map((pool) => (
-          <PoolCard
-            key={pool.id}
-            pool={pool}
-            machine={machines?.find(({ id }) => id === pool.machineId)}
+      <div className="flex flex-col divide-y divide-border/70 [&>*+*]:pt-8">
+        {storageMachines.map((machine) => (
+          <MachineStorage
+            key={machine.id}
+            machine={machine}
+            pools={(pools ?? []).filter(
+              ({ machineId }) => machineId === machine.id,
+            )}
+            shares={shares.filter(({ machineId }) => machineId === machine.id)}
+            snapshots={snapshots.filter(
+              ({ machineId }) => machineId === machine.id,
+            )}
+            isMultiple={isMultiple}
           />
         ))}
-        {machines
-          ?.filter(
-            ({ id, canChange }) =>
-              has([...shares, ...snapshots], id) ||
-              // Whoever has a pool can share something from it.
-              (canChange && has(pools ?? [], id)),
-          )
-          .map((machine) => {
-            const { id, name, canChange } = machine;
-            return (
-              <div key={id} className="grid items-start gap-4 lg:grid-cols-2">
-                {(has(shares, id) || canChange) && (
-                  <SharesCard
-                    shares={shares.filter((one) => one.machineId === id)}
-                    machine={machine}
-                    machineName={isSingle ? undefined : name}
-                  />
-                )}
-                {has(snapshots, id) && (
-                  <SnapshotsCard
-                    schedules={snapshots.filter((one) => one.machineId === id)}
-                    machine={isSingle ? undefined : name}
-                  />
-                )}
-              </div>
-            );
-          })}
       </div>
     </>
+  );
+}
+
+function MachineStorage({
+  machine,
+  pools,
+  shares,
+  snapshots,
+  isMultiple,
+}: {
+  machine: Machine;
+  pools: Pool[];
+  shares: Share[];
+  snapshots: SnapshotSchedule[];
+  isMultiple: boolean;
+}) {
+  const outdated = useOutdated(machine.id);
+  // Those that need a look come first, inside the machine that they belong to.
+  const sortedPools = pools.toSorted(
+    (a, b) => Number(!poolLevel(a)) - Number(!poolLevel(b)),
+  );
+  const hasShares = shares.length > 0;
+  // Whoever has a pool can share something from it.
+  const showsShares =
+    hasShares || (machine.canChange === true && sortedPools.length > 0);
+  const isEmpty =
+    sortedPools.length === 0 && !showsShares && snapshots.length === 0;
+  const whose = isMultiple ? machine.name : undefined;
+
+  return (
+    <SectionCard
+      title={<TextLink href={machinePath(machine.id)}>{machine.name}</TextLink>}
+      padded={false}
+    >
+      <div className="flex flex-col gap-6 pt-3 [&>*+*]:border-t [&>*+*]:border-border/70 [&>*+*]:pt-5">
+        {outdated && (
+          <OutdatedNote machine={machine.name} outdated={outdated} />
+        )}
+        {isEmpty && !outdated && (
+          <p className="pb-2 text-muted-foreground">
+            No pools, shares or snapshots yet.
+          </p>
+        )}
+        {sortedPools.length > 0 && (
+          <StorageSection title="Pools" whose={whose} padded={false}>
+            <div className="flex flex-col gap-4">
+              {sortedPools.map((pool, index) => (
+                <PoolCard
+                  key={pool.id}
+                  pool={pool}
+                  machine={machine}
+                  className={
+                    index > 0 ? "border-t border-border/70 pt-4" : undefined
+                  }
+                />
+              ))}
+            </div>
+          </StorageSection>
+        )}
+        {showsShares && (
+          <SharesCard shares={shares} machine={machine} whose={whose} />
+        )}
+        {snapshots.length > 0 && (
+          <SnapshotsCard schedules={snapshots} whose={whose} />
+        )}
+      </div>
+    </SectionCard>
   );
 }
 
@@ -101,7 +141,7 @@ function BackupsLink() {
   const last = lastBackup(backups);
   const isStarted = backups.some(({ targets }) => targets.length > 0);
   return (
-    <Card className="mb-4">
+    <Card variant="panel" className="mb-5">
       <List>
         <ListRow
           href={backupsPath}
@@ -133,9 +173,4 @@ function BackupsLink() {
       </List>
     </Card>
   );
-}
-
-function MachineNote({ machine: { id, name } }: { machine: Machine }) {
-  const outdated = useOutdated(id);
-  return outdated && <OutdatedNote machine={name} outdated={outdated} />;
 }

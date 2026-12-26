@@ -609,7 +609,9 @@ test("the notification switches say which devices they reach", async ({
     name: "Notifications on Kitchen tablet",
   });
   await expect(kitchen).toBeChecked();
-  await expect(page.getByText("Applies to all enabled devices")).toBeVisible();
+  await expect(
+    page.getByText("Choose which alerts to send to all enabled devices."),
+  ).toBeVisible();
   await kitchen.click();
   await expect(kitchen).not.toBeChecked();
   await expect(

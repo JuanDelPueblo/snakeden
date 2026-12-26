@@ -147,7 +147,6 @@ export function ntfyDetails({
       : words.refusal(status);
 
   return {
-    without: "No messages from your apps. ntfy keeps them for some hours.",
     link: { label: "Open ntfy", url: shown },
     settings: topicSettings,
 

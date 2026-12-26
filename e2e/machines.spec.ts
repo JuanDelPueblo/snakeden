@@ -425,6 +425,7 @@ test("machine bars name their parts in forced colors", async ({ page }) => {
       },
     ],
   });
+  await page.getByRole("button", { name: "Cards" }).click();
   const cardOfShed = page.getByRole("region", { name: "Shed" });
   await expect(
     cardOfShed.getByRole("listitem").filter({ hasText: /^Apps\s+30\s+GB$/ }),

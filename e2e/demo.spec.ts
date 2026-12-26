@@ -1,5 +1,5 @@
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { expect, test } from "./app.ts";
+import { expect, test, touchAt } from "./app.ts";
 
 /** What `docs/interface.md` promises about the demo. Each test has a den of its own, in its own page. */
 type Place = Page | FrameLocator | Locator;
@@ -587,4 +587,190 @@ test("the line above the app covers nothing of it", async ({ page }) => {
     innerWidth,
   ]);
   expect(size[0]).toBe(size[1]);
+});
+
+test("edit Home with the keyboard, cancel a rename and restore the original groups", async ({
+  page,
+}) => {
+  await open(page);
+  const edit = page.getByRole("link", { name: "Edit Home" });
+  const popup = page.getByRole("dialog").filter({ has: page.locator("form") });
+  const choose = async (name: string, option: string) =>
+    popup
+      .getByRole("combobox", { name, exact: true })
+      .selectOption({ label: option });
+  const submit = async (name: string) => {
+    await button(popup, name).press("Enter");
+    await expect(popup).toHaveCount(0);
+  };
+  await edit.press("Enter");
+  await button(page, "Add section").press("Enter");
+  const field = popup.getByRole("textbox", { name: "Section name" });
+  await field.fill(" files ");
+  await button(popup, "Add section").press("Enter");
+  await expect(popup.getByRole("alert")).toContainText("Another section");
+  await field.fill("Favorites");
+  await choose("Position", "First");
+  await submit("Add section");
+  await expect(button(page, "Edit Favorites section")).toBeFocused();
+
+  await button(page, "Move Router").press("Enter");
+  await choose("Section", "Favorites");
+  await submit("Move item");
+  await expect(button(page, "Move Router")).toBeFocused();
+  await button(page, "Move Nextcloud").press("Enter");
+  await choose("Section", "Favorites");
+  await choose("Position", "First");
+  await submit("Move item");
+  await button(page, "Save layout").press("Enter");
+  const favorites = region(page, "Favorites");
+  const names = favorites.getByRole("listitem");
+  await expect(names).toContainText(["Nextcloud", "Router"]);
+  await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText(
+    "Favorites",
+  );
+  await expect(region(page, "Files")).not.toContainText("Nextcloud");
+
+  await edit.click();
+  await button(page, "Edit Favorites section").click();
+  await field.fill("Start");
+  await choose("Position", "After Files");
+  await submit("Apply changes");
+  await expect(button(page, "Edit Start section")).toBeFocused();
+  await button(page, "Cancel").click();
+  await expect(names).toContainText(["Nextcloud", "Router"]);
+  await edit.click();
+  await button(page, "Reset layout").click();
+  await answer(page, "Reset Home on all devices?", "Reset layout");
+  await expect(title(page, "Home")).toBeVisible();
+  await expect(favorites).toHaveCount(0);
+  await expect(region(page, "Files")).toContainText("Nextcloud");
+  await expect(region(page, "Network")).toContainText("Router");
+});
+
+test("drag apps and whole sections with a mouse or a finger", async ({
+  page,
+  isMobile,
+}) => {
+  await open(page);
+  await page.getByRole("link", { name: "Edit Home" }).click();
+  const drag = async (grip: Locator, destination: Locator) => {
+    const point = async (item: Locator) => {
+      const box = (await item.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const from = await point(grip);
+    const to = await point(destination);
+    if (isMobile) {
+      const finger = await touchAt(page, from);
+      await finger.move(0, -13);
+      await finger.move(to.x - from.x, to.y - from.y);
+      await finger.up();
+    } else {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 8 });
+      await page.mouse.up();
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  const grip = (name: string) => button(page, name).locator("span").first();
+  const files = button(page, "Edit Files section");
+  await drag(grip("Move Nextcloud"), button(page, "Edit Development section"));
+  const dev = region(page, "Edit Development section");
+  await expect(dev.getByRole("listitem")).toContainText([
+    "Nextcloud",
+    "Forgejo",
+  ]);
+  await drag(grip("Move Forgejo"), button(dev, "Move Nextcloud"));
+  await expect(dev.getByRole("listitem")).toContainText([
+    "Forgejo",
+    "Nextcloud",
+  ]);
+  await drag(
+    grip("Edit Files section"),
+    button(page, "Edit Development section"),
+  );
+  await expect(page.getByRole("heading", { level: 2 }).first()).toContainText(
+    "Files",
+  );
+  await expect(files).toBeFocused();
+  await button(page, "Save layout").click();
+  await expect(title(page, "Home")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText(
+    "Files",
+  );
+  await expect(region(page, "Development").getByRole("listitem")).toContainText(
+    ["Forgejo", "Nextcloud"],
+  );
+});
+
+test("clearing the Inbox leaves a read message and a dismissed message in Activity", async ({
+  page,
+}) => {
+  await open(page);
+  const inbox = page.getByRole("banner").getByRole("link", { name: /^Inbox/ });
+  await expect(inbox).toHaveAccessibleName(/unread/);
+  await inbox.click();
+  const message = page.getByRole("button", {
+    name: /^Unread: Couldn't restart Paperless-ngx/,
+  });
+  await message.click();
+  await expect(message).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /^Couldn't restart Paperless-ngx/ }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await button(page, "Dismiss cameras").click();
+  await expect(button(page, "Dismiss cameras")).toHaveCount(0);
+  await button(page, "Clear all").click();
+  await expect(page.getByText("Inbox is empty")).toBeVisible();
+  await expect(inbox).toHaveAccessibleName("Inbox");
+  await page
+    .getByRole("link", { name: "Notification history in Activity" })
+    .click();
+  await expect(title(page, "Activity")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Couldn't restart Paperless-ngx/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^cameras/ }).first(),
+  ).toBeVisible();
+  await inbox.click();
+  await expect(page.getByText("Inbox is empty")).toBeVisible();
+});
+
+test("Home editing fits between both phone bars in short landscape", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await open(page);
+  await page.getByRole("link", { name: "Edit Home" }).click();
+  await expect(title(page, "Edit Home")).toBeFocused();
+  const tile = button(page, "Move Duplicati");
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press("Tab");
+    if (await tile.evaluate((element) => document.activeElement === element))
+      break;
+  }
+  await expect(tile).toBeFocused();
+  const visible = async (button: Locator) => {
+    await expect
+      .poll(() =>
+        button.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          return [box.top + 2, box.bottom - 2].every((y) =>
+            el.contains(document.elementFromPoint(x, y)),
+          );
+        }),
+      )
+      .toBe(true);
+  };
+  await visible(tile);
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Move Duplicati" });
+  await visible(button(dialog, "Move item"));
+  await visible(button(dialog, "Cancel"));
+  await page.keyboard.press("Escape");
+  await expect(tile).toBeFocused();
 });

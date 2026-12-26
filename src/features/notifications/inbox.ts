@@ -26,7 +26,9 @@ export type NewEntry = Content & {
 };
 
 export type Entry = Notification &
-  Pick<NewEntry, "key" | "endTitle" | "silent" | "isOngoing" | "isUntold">;
+  Pick<NewEntry, "key" | "endTitle" | "silent" | "isOngoing" | "isUntold"> & {
+    dismissed: boolean;
+  };
 
 /** Whether the devices hear about a change, and with a sound or without one. */
 export type Push = "loud" | "quiet" | "none";
@@ -40,12 +42,13 @@ type Row = {
   source: string;
   at: number;
   read: number;
+  dismissed: number;
   resolved_at: number | null;
   content: string;
 };
 
 const pageSize = 50;
-/** Older entries disappear, except problems that still exist. */
+/** Activity retains at least this many messages. Undismissed messages and open problems last longer. */
 export const mostEntries = 2000;
 
 const isOpenProblem = `resolved_at IS NULL AND source IN (${problemSources.map((source) => `'${source}'`).join(", ")})`;
@@ -90,37 +93,44 @@ export class Inbox {
     const before = this.find(key);
     const isChange = before !== undefined && !before.resolvedAt;
     read ??= push === "none" && isChange && before.read;
+    const dismissed = push === "none" && isChange && before.dismissed;
     let id = before?.id;
     const values = {
       key,
       source,
       at,
       read: Number(read),
+      dismissed: Number(dismissed),
       content: JSON.stringify(content),
     };
     if (isChange) {
       this.database
         .query(
           `UPDATE notifications
-          SET source = $source, at = $at, read = $read, content = $content
+          SET source = $source, at = $at, read = $read, dismissed = $dismissed,
+            content = $content
           WHERE id = $id AND key = $key`,
         )
         .run({ ...values, id: before.id });
     } else {
       const { lastInsertRowid } = this.database
         .query(
-          `INSERT INTO notifications (key, source, at, read, content)
-          VALUES ($key, $source, $at, $read, $content)`,
+          `INSERT INTO notifications (key, source, at, read, dismissed, content)
+          VALUES ($key, $source, $at, $read, $dismissed, $content)`,
         )
         .run(values);
       id = Number(lastInsertRowid);
       this.database
         .query(
-          `DELETE FROM notifications WHERE NOT (${isOpenProblem}) AND id NOT IN (
-            SELECT id FROM notifications ORDER BY at DESC, id DESC LIMIT ?
-          )`,
+          // Late replays outside the history window must not generate fresh alerts.
+          // Messages already in the Inbox remain until someone dismisses them.
+          `DELETE FROM notifications
+            WHERE (dismissed = 1 OR id = ?) AND NOT (${isOpenProblem})
+            AND (at, id) < (
+              SELECT at, id FROM notifications ORDER BY at DESC, id DESC LIMIT 1 OFFSET ?
+            )`,
         )
-        .run(mostEntries);
+        .run(id, mostEntries - 1);
     }
     this.pushAndTell(id!, push);
   }
@@ -180,6 +190,20 @@ export class Inbox {
     );
   }
 
+  dismiss(id: number): void {
+    this.write(
+      `UPDATE notifications SET dismissed = 1, read = 1
+      WHERE id = ? AND (dismissed = 0 OR read = 0)`,
+      id,
+    );
+  }
+
+  clear(): void {
+    this.write(
+      "UPDATE notifications SET dismissed = 1, read = 1 WHERE dismissed = 0 OR read = 0",
+    );
+  }
+
   /** The newest entry about an event. */
   find(key: string): Entry | undefined {
     const row = this.database
@@ -223,7 +247,7 @@ export class Inbox {
   unread(): number {
     return this.database
       .query<{ count: number }, []>(
-        "SELECT count(*) AS count FROM notifications WHERE read = 0",
+        "SELECT count(*) AS count FROM notifications WHERE read = 0 AND dismissed = 0",
       )
       .get()!.count;
   }
@@ -231,10 +255,12 @@ export class Inbox {
   page({
     source,
     unread = false,
+    inbox = false,
     before,
   }: {
     source?: string;
     unread?: boolean;
+    inbox?: boolean;
     before?: string;
   }): NotificationPage {
     const [at, id] = (before ?? "").split("-").map(Number);
@@ -242,13 +268,15 @@ export class Inbox {
       .query<Row, Record<string, string | number | null>>(
         `SELECT * FROM notifications
         WHERE ($source IS NULL OR source = $source)
-          AND ($unread = 0 OR read = 0)
+          AND ($unread = 0 OR (read = 0 AND dismissed = 0))
+          AND ($inbox = 0 OR dismissed = 0)
           AND ($at IS NULL OR (at, id) < ($at, $id))
         ORDER BY at DESC, id DESC LIMIT $limit`,
       )
       .all({
         source: source ?? null,
         unread: Number(unread),
+        inbox: Number(inbox),
         at: before ? (at ?? 0) : null,
         id: id ?? 0,
         limit: pageSize + 1,
@@ -262,8 +290,8 @@ export class Inbox {
     };
   }
 
-  private write(sql: string, value: string | null): void {
-    if (this.database.query(sql).run(value).changes > 0) this.changed();
+  private write(sql: string, ...values: (string | number | null)[]): void {
+    if (this.database.query(sql).run(...values).changes > 0) this.changed();
   }
 
   private pushAndTell(id: number, push: Push): void {
@@ -288,6 +316,7 @@ function toEntry(row: Row): Entry {
     source: row.source,
     at: new Date(row.at).toISOString(),
     read: row.read === 1,
+    dismissed: row.dismissed === 1,
     resolvedAt:
       row.resolved_at === null
         ? undefined
@@ -296,7 +325,8 @@ function toEntry(row: Row): Entry {
 }
 
 function toNotification(entry: Entry): Notification {
-  const { key, endTitle, silent, isOngoing, isUntold, ...rest } = entry;
+  const { key, endTitle, silent, isOngoing, isUntold, dismissed, ...rest } =
+    entry;
   return rest;
 }
 

@@ -202,8 +202,6 @@ export type ConnectionEvent = {
 
 /** What a driver can do with its connection. */
 export type ConnectionDetails = {
-  /** What doesn't work without it, in a sentence. */
-  without: string;
   /** The page of the service. */
   link?: Link;
   /** A page of the app that belongs to it. `url` is only the path. */

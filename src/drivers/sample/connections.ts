@@ -5,7 +5,6 @@ import {
   type NewToken,
   Problem,
 } from "../../core/drivers.ts";
-import { withoutGithub } from "../github/connection.ts";
 import { topicSettings } from "../ntfy/connection.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { Wait } from "./index.ts";
@@ -36,7 +35,6 @@ async function tryTokens(wait: Wait, service: string, tokens: NewToken[]) {
 }
 
 export const githubSample = (wait: Wait): ConnectionDetails => ({
-  without: withoutGithub,
   link: { label: "Open GitHub", url: `https://github.com/${repo}` },
   read: async () => ({
     facts: [
@@ -65,7 +63,6 @@ export const ntfySample = (
   wait: Wait,
   topics: () => string[],
 ): ConnectionDetails => ({
-  without: "No messages from your apps. ntfy keeps them for some hours.",
   link: { label: "Open ntfy", url: "https://ntfy.example.com" },
   settings: topicSettings,
   read: async () => ({
@@ -92,7 +89,6 @@ export const machineSample = (
   wait: Wait,
   { name, isOffline }: { name: string; isOffline: () => boolean },
 ): ConnectionDetails => ({
-  without: "Only the last known state, and no changes from here.",
   read: async () => ({
     facts: [
       { name: "SnakeDen's program", value: "Version 131" },

@@ -142,6 +142,8 @@ test("machines that are offline keep the legend of what is on their disks", asyn
     ...{ ...state, machines: [{ ...machine, online: false }] },
   });
   const legend = page.getByRole("main").locator("ul[aria-hidden]").first();
+  await expect(legend).toHaveCount(0);
+  await page.getByRole("button", { name: "Cards", exact: true }).click();
   await expect(legend.locator("li")).toHaveText(["Apps", "Files", "System"]);
   await page.goto("/");
   await say("/api/events", "state", {
