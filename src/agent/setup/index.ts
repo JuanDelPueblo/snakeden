@@ -298,6 +298,7 @@ function ownDen(
     access,
     values,
     beforeDen = [],
+    onIntroduce,
   }: {
     app: string;
     url: string;
@@ -308,6 +309,8 @@ function ownDen(
     values: AppSecrets;
     /** What has to be over before the den runs for the first time. It may bring its data back. */
     beforeDen?: Step[];
+    /** Gets a way to undo the first introduction, in case setup stops before the den is restored. */
+    onIntroduce?: (undo: () => void) => void;
   },
 ): Step[] {
   const { run, root, store, service, client, forTests = {} } = options;
@@ -317,6 +320,7 @@ function ownDen(
   const isCurrent = (app: string) => () => hasSecrets(root, app, values[app]);
   const introduce = ownDenStep({
     ...{ run, root, store, service, denUser, ...names },
+    ...(onIntroduce && { onApply: onIntroduce }),
   });
   return [
     introduce,
@@ -453,7 +457,7 @@ SnakeDen runs. Open it on a device in your Tailscale network:
 
 /** Whatever runs for this machine according to Git, with the data that is still on its disk. */
 async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
-  const { run, root, client, say, temporary } = options;
+  const { run, root, client, say, service, temporary } = options;
   const { answers } = asking;
   const { repo, files, machine, key } = await askKnownMachine(asking);
   const den = denOn(files, machine);
@@ -474,10 +478,7 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
       : [];
   const missing = [...newDen, ...empty];
   const targets = backupTargets(files, machine);
-  const target =
-    missing.length > 0 && targets.length > 0
-      ? await askTarget(answers, targets, missing)
-      : undefined;
+  const target = await askTarget(answers, targets, missing, newDen.length > 0);
   let waiting: string[] = [];
   if (target) waiting = empty;
   else if (empty.length > 0) {
@@ -491,9 +492,32 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
   const starts = others
     .filter((app) => !waiting.includes(app))
     .map((app) => startStep(client, app, failed));
+  let undo = () => {};
+  const main =
+    den && target && newDen.includes(den.app)
+      ? {
+          app: den.app,
+          isBack: () => existsSync(join(dataOf(den.app), "snakeden.sqlite")),
+          failed: async () => {
+            // So the next run asks again, instead of repeating a target that failed.
+            answers.drop("SNAKEDEN_RESTORE");
+            answers.drop("SNAKEDEN_START_EMPTY");
+            try {
+              await service.stop();
+            } finally {
+              undo();
+            }
+          },
+        }
+      : undefined;
   // After the apps that still have their data, because what is installed already stays as it is.
   if (target) {
-    starts.push(restoreStep(client, target, missing, () => [...failed.keys()]));
+    starts.push(
+      restoreStep(client, target, missing, {
+        broken: () => [...failed.keys()],
+        ...(main && { main }),
+      }),
+    );
   }
 
   // A new installation has none, and the times of backups and automations are in it.
@@ -526,6 +550,11 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
         ...{ app: den.app, url: den.address, machine, name: machine, values },
         access: { repo: { url, token: found.readToken } },
         beforeDen: target ? starts : [],
+        ...(main && {
+          onIntroduce: (takeBack: () => void) => {
+            undo = takeBack;
+          },
+        }),
       }),
       ...(target ? [] : starts),
     );

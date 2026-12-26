@@ -406,13 +406,15 @@ curl -fsSL https://den.example.com/agent/install.sh | sudo sh -s -- https://den.
 2. Put the private key into the GitHub secret `AGENT_RELEASE_KEY`, and into a safe place of your own.
 3. Commit `release-key.ts`. Agents that were built before don't know the key, so run the command with `--update` on their machines once.
 
+Only the image build on a push to `main` receives the private signing key. Docker mounts it as a build secret. Pull requests build unsigned agents. Once you commit the public key, a release build fails if the private key is missing or belongs to another key pair.
+
 The program has the number of the GitHub build that made it, as the last part of the version of the den's image. So each new image offers its machines the program in it, also when nothing in it has changed. A program that somebody builds from the sources has the number 1.
 
 ## Restarting a machine
 
 The question names the apps that will stop. The den notes them and the boot id, and asks the agent to restart. It then waits for a report with another boot id, and until every one of these apps runs again. If an app doesn't come back within ten minutes, the change fails and names it.
 
-The den can run on the machine that restarts. It finds that out by comparing the boot id with its own, because a container has that of its machine. The note is in the database, so the den that starts afterwards checks the apps and shows that as a change of its own.
+The den can run on the machine that restarts. It finds that out by comparing the boot id with its own, because a container has that of its machine. The den that starts afterward reads the restart record from its database and checks whether the apps came back. You can choose "Go back" while it waits for reports. A second change to the machine still has to wait for the first change to finish.
 
 ## Updating the system
 

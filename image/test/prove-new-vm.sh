@@ -125,9 +125,17 @@ number() { jq -r "$2" "$answers/usage-$1.json"; }
 within() {
   awk -v n="$2" -v a="$3" -v b="$4" 'BEGIN { exit !(n != "" && n != "null" && n >= a && n <= b) }' || fail "$1 is $2, and not between $3 and $4"
 }
-# It has just started, and has more to do for a while.
-sleep 90
-usage idle
+# SSH can answer while Debian is still finishing startup after a restore.
+# Use the independent measurement from top to choose the idle sample. A bad
+# reading from the agent must still fail on that sample.
+limit=$((SECONDS + 360))
+while :; do
+  usage idle
+  measured="$(awk '$NF == "qemu-kvm" && $9 ~ /^[0-9.]+$/ {print $9 / 100}' "$answers/system-idle.txt")"
+  [ -n "$measured" ] || fail "Missing CPU measurement for qemu-kvm in top"
+  if awk -v n="$measured" 'BEGIN { exit !(n <= 0.5) }'; then break; fi
+  [ "$SECONDS" -lt "$limit" ] || fail "The virtual machine still uses $measured cores after startup"
+done
 within "What the idle virtual machine keeps busy" "$(number idle '.vms[0].cores')" 0 0.5
 # A container with one full thread, 300 MB of memory, and 200 MB of files that Linux only keeps for the
 # next time. The same in the virtual machine, whose files are inside its memory anyway.

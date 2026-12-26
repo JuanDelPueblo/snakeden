@@ -432,7 +432,7 @@ export function agentCare(options: CareOptions): {
   /** A den that ran on the machine, or was replaced meanwhile, couldn't see the end. */
   function resumeRestart(link: Link, note: Restarting): void {
     if (note.apps.length === 0) {
-      store.setRestarting(link.id, null);
+      store.clearRestarting(link.id, note.job);
       return;
     }
     startOperation(
@@ -450,7 +450,7 @@ export function agentCare(options: CareOptions): {
         try {
           await finishRestart(link, note, followed, progress);
         } finally {
-          store.setRestarting(link.id, null);
+          store.clearRestarting(link.id, note.job);
         }
       },
     );
@@ -593,7 +593,7 @@ export function agentCare(options: CareOptions): {
           );
           await finishRestart(link, note, followed, progress);
         } finally {
-          store.setRestarting(id, null);
+          store.clearRestarting(id, note.job);
         }
       },
     ),

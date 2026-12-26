@@ -139,6 +139,7 @@ test("both tokens are replaced together when both have ended", async ({
 }) => {
   const sent: unknown[] = [];
   let mark: object = { isRefused: true };
+  const say = await speakForDen(page);
   await logIn(page, "/settings");
   const answer = await page.request.get("/api/connections/one?id=github");
   const body = (await answer.json()) as ConnectionPage;
@@ -155,6 +156,9 @@ test("both tokens are replaced together when both have ended", async ({
   await page.goto("/settings/connections/github");
   const tokens = card(page, "Tokens");
   await expect(tokens.getByText("Doesn't work anymore")).toHaveCount(2);
+  // Another test may be saving the settings of the den, which hides the note
+  // about tokens that aren't saved yet while that operation runs.
+  await say("/api/events", "state", { operations: [] });
   await button(page, "Replace token GITHUB_TOKEN").click();
   const dialog = page.getByRole("dialog", { name: "Replace both tokens" });
   await dialog.getByLabel("New GITHUB_TOKEN").fill("ghp_the_first_new_one");

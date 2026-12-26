@@ -19,7 +19,7 @@ const harmless = [
   /^ERROR: \/.*: Vendor Extension has zero filled GUID at 0x\w+\. Fix \(y\/N\)\? n$/s,
 ];
 
-export type ExfatCheck = "good" | "errors" | "no room" | "no programs";
+export type ExfatCheck = "good" | "errors" | "no room" | "no programs" | "gone";
 
 /**
  * Whether nothing new can land on what is on an exFAT. It has no journal, so after somebody has pulled it
@@ -63,7 +63,13 @@ export async function checkExfat(
     return { ...answer, isFine, text };
   };
   try {
-    const sizes = await sizesOf(device);
+    let sizes;
+    try {
+      sizes = await sizesOf(device);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return "gone";
+      throw error;
+    }
     if (!sizes) return "errors";
     if (spareBytesOf(folder) < 2 * sizes.records + 64 * 1024 ** 2)
       return "no room";

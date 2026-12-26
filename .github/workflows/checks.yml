@@ -220,10 +220,11 @@ jobs:
         env:
           TESTS: ${{ matrix.tests }}
           ONLY: ${{ matrix.only || '.' }}
-        run: >
-          cd src/agent/backups &&
-          sudo env "PATH=$PATH" BACKUP_TEST=1 EXFAT_TEST=1 BACKUP_DOCKER_SOCKET=/var/run/docker.sock
-          bun test $TESTS --test-name-pattern "$ONLY"
+        run: |
+          cd src/agent/backups
+          read -ra files <<< "$TESTS"
+          sudo env "PATH=$PATH" BACKUP_TEST=1 EXFAT_TEST=1 BACKUP_DOCKER_SOCKET=/var/run/docker.sock \
+            bun test "${files[@]}" --test-name-pattern "$ONLY"
 
   private:
     name: Secrets and private details
@@ -248,7 +249,7 @@ jobs:
 
   image:
     name: Image
-    needs: [code, end-to-end, apps, backups, private]
+    needs: [code, end-to-end, apps, settings, vms, backups, private]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -262,9 +263,14 @@ jobs:
           persist-credentials: false
       # `snakeden setup` in the image installs a den of this version. The last number is also the version of
       # the program for the machines, so every machine can tell which one is newer.
-      - run: >
-          docker build --tag "$IMAGE"
-          --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}" .
+      - name: Build the den and its agents
+        env:
+          RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          AGENT_RELEASE_KEY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.AGENT_RELEASE_KEY || '' }}
+        run: |
+          docker build --tag "$IMAGE" --secret id=agent_release_key,env=AGENT_RELEASE_KEY \
+            --build-arg "SNAKEDEN_RELEASE=$RELEASE" \
+            --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE

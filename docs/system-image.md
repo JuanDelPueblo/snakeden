@@ -371,11 +371,13 @@ ZFS is not part of Linux, so its module has to be built for each kernel. That ha
 
 ### Every night
 
-The workflow runs every night. It takes the newest image of AlmaLinux, builds the system, and runs all proofs below in virtual machines. Only when all of them have passed, `image/publish.sh` signs the image and pushes it to `ghcr.io/juandelpueblo/snakeden-os`, once with the date as its tag, such as `20261223` or `20261223.1` for a second one on that day, and once as `stable`, which the machines follow. Old ones are never deleted. When neither a package nor `image/` has changed since the last one, nothing is published. The program in the image names the newest version of the den, which `snakeden setup` installs, so there must be a published one. When a run fails, GitHub sends a mail to the person who last changed the schedule. Somebody has to react within days, because until then no machine gets security fixes.
+The system image workflow runs nightly on `main` and can also be started manually. It builds two images and tests them in virtual machines. Publishing is disabled until you configure the [keys](#keys) and set `PUBLISH_IMAGE` to `true`. A manual run also requires you to select the publish option on `main`. Test runs use disposable module keys.
+
+After all proofs pass, an enabled release uses `image/publish.sh` to sign the verified image and push it to `ghcr.io/juandelpueblo/snakeden-os`. A date tag such as `20261223` identifies a release. A second release that day gets `20261223.1`. Machines follow `stable`. The script skips publication when the packages and image sources match the previous release. Setup needs a published den container, which has a separate release process. Check failed nightly runs promptly, since machines get security updates through this workflow.
 
 The proofs go from one version to the next. On `main`, both are built from the same files, on the two newest images of the same release of AlmaLinux. The job `update` also goes from the published version to the new one, as real machines do.
 
-On other branches and for a build by hand, the images of AlmaLinux are pinned in `image/Containerfile`, `image/install/Containerfile` and the workflow. An old one can't be built any more once AlmaLinux has a new minor release, because the packages come from the newest. `renovate.json` lets [Renovate](https://github.com/apps/renovate) open a pull request with newer ones every week, once the owner has installed it for this repository.
+On branches other than `main`, the images of AlmaLinux are pinned in `image/Containerfile`, `image/install/Containerfile` and the workflow. An old one can't be built any more once AlmaLinux has a new minor release, because the packages come from the newest. `renovate.json` lets [Renovate](https://github.com/apps/renovate) open a pull request with newer ones every week, once the owner has installed it for this repository.
 
 The image has these labels:
 
@@ -409,7 +411,7 @@ Publishing is off. It needs two keys, which the owner of the repository has to m
 3. In the repository on GitHub, open "Settings", "Secrets and variables", "Actions", and save them as secrets: `IMAGE_MODULE_KEY` (`module.key`), `IMAGE_MODULE_CERT` (`module.pem`), `IMAGE_SIGNING_KEY` (`image.private`) and `IMAGE_SIGNING_PASSWORD`.
 4. Commit `image.pub` as `image/root/usr/share/snakeden/image-signing.pub`. From then on, the image contains a rule that accepts updates from `ghcr.io/juandelpueblo/snakeden-os` only with this signature.
 5. On the same page as the secrets, open "Variables" and add `PUBLISH_IMAGE` with the value `true`. Without it, the workflow only builds and tests.
-6. Start the workflow "System image" on `main`, or wait for the night. It takes about 45 minutes.
+6. Run "System image" on `main` with the publish option selected, or wait for the next nightly run.
 7. After the first time, open the package `snakeden-os` on GitHub, and under "Package settings" change its visibility to "Public". Until then, no machine can download it.
 
 If the key for the image is lost, no machine takes an update any more until a person changes `/etc/containers/policy.json` on it. If the key for the module is lost, a person has to go to each machine with Secure Boot.
@@ -482,7 +484,7 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 
 ## What was tested, and what wasn't
 
-`.github/workflows/image.yml` builds two versions of the image from two images of AlmaLinux and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. By hand, start the workflow on any branch. It then publishes nothing.
+`.github/workflows/image.yml` builds two versions of the image from two images of AlmaLinux and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. For a test run, start the workflow on any branch and leave the publish option off.
 
 | Job            | What it proves                                                                                                                                                                                                                                                                                     |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
