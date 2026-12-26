@@ -1,0 +1,6 @@
+FROM busybox:1.37.0-musl
+# A package manager's log changes on every build. An ordinary file under
+# /tmp can be part of the app and must count as a change.
+RUN mkdir -p /var/log && date > /var/log/dpkg.log
+COPY clock /usr/local/bin/clock
+CMD ["sh", "/usr/local/bin/clock"]

@@ -1,10 +1,5 @@
 # A rented server. Its network stays as the system has it.
 
-# Notes has a private image. The token is REGISTRY_PASSWORD_GHCR_IO in secrets.env.
-[[registry]]
-host = "ghcr.io"
-user = "Someone"
-
 [[backup.target]]
 name = "Away"
 kind = "rest"

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeGithub, isBeyondRights, token } from "./fake-github.ts";
+import { fakeGithub, token } from "./fake-github.ts";
+import { isBeyondRights } from "./fake-repository.ts";
 
 test("works for someone whose Git signs commits with a key that isn't there", async () => {
   const folder = await mkdtemp(join(tmpdir(), "git-config-"));

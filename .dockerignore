@@ -5,3 +5,7 @@
 dist
 dist-demo
 node_modules
+artifacts
+registry
+registry.tar
+iso

@@ -9,39 +9,18 @@ at_cloud() {
 
 make_images() {
   say "Build the den and a pretended app, and fetch the images of the others"
-  local registry=localhost:5000/juandelpueblo files
-  sudo docker build --quiet --build-arg SNAKEDEN_VERSION=0.1.1 --tag "$registry/snakeden:0.1.1" "$top" > /dev/null
-  sudo docker push --quiet "$registry/snakeden:0.1.1"
-  sudo docker build --quiet --build-arg VERSION=1 --tag "$registry/pretend-notes:v1.0.0" "$here/notes" > /dev/null
-  sudo docker push --quiet "$registry/pretend-notes:v1.0.0"
+  local files
+  make_den
+  publish_films v1.0.0 1
   files="$(sed -n 's|.*image: ghcr.io/\(.*\)|\1|p' "$here/repo-home/home/files/compose.yaml")"
   skopeo copy --quiet --all --preserve-digests --retry-times 3 --dest-tls-verify=false "docker://ghcr.io/${files%%:*}@${files##*@}" "docker://localhost:5000/${files%%@*}"
-  skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:first" "docker://$registry/snakeden-os:stable"
-}
-
-# add_home_to_repo: the folder of the server, with secrets that only its own key opens. The owner makes that
-# key days before, as the guide for the secrets says.
-add_home_to_repo() {
-  say "The folder of the server at home in the config repo"
-  cp -r "$here/repo-home/." "$pc/"
-  age-keygen -o "$WORK/home.key" 2> /dev/null
-  home_key="$(grep AGE-SECRET-KEY "$WORK/home.key")"
-  printf '  - path_regex: ^home/([^/]+/)?secrets(\\.env|/[^/]+)$\n    age: %s\n' "$(age-keygen -y "$WORK/home.key")" >> "$pc/.sops.yaml"
-  films_secret="$(openssl rand -hex 16)"
-  (
-    cd "$pc"
-    printf 'REGISTRY_PASSWORD_GHCR_IO=pretend-images-token\nSHARE_PASSWORD_SAM=%s\n' "$sam_password" > home/secrets.env
-    printf 'ACME_EMAIL=owner@example.com\nCF_DNS_API_TOKEN=pretend-cloudflare-token\n' > home/traefik/secrets.env
-    printf 'SERVER_SECRET=%s\n' "$films_secret" > home/films/secrets.env
-    for file in home/secrets.env home/*/secrets.env; do sops encrypt --in-place "$file"; done
-  )
-  bun "$top/src/config/check.ts" "$pc" || fail "The config repo has mistakes"
-  push "Add the server at home"
+  published first
 }
 
 make_cloud() {
   say "The machine with the den"
   at_cloud
+  export VM_MEMORY=4096
   tag first
   truncate -s 0 "$WORK/cloud.raw"; truncate -s 40G "$WORK/cloud.raw"
   install_disk first "$WORK/cloud.raw" --key /key.pub --name cloud --erase
@@ -90,6 +69,7 @@ install_snakeden() {
   result "The disks with the pools after the installation" "the same, bit for bit"
   # shellcheck disable=SC2086
   vm_start home $boot $pools; vm_wait; vm_settled
+  check_installed_image first
   on '. /etc/os-release; echo "$PRETTY_NAME"; getenforce; hostname; ip -br address; lsblk -o NAME,SIZE,FSTYPE,LABEL,SERIAL; systemctl --failed --no-pager; zpool import' | tee "$answers/home-new.txt"
   trust_world
 }
@@ -99,6 +79,7 @@ open_pools() {
   on 'for pool in ignis terra; do zpool import -f -R /mnt -o cachefile=/etc/zfs/zpool.cache "$pool"; done; zpool status; zfs list' | tee "$answers/pools-open.txt"
   on "$inventory" > "$answers/inventory-after.txt"
   diff "$answers/inventory-before.txt" "$answers/inventory-after.txt" > "$answers/inventory-diff.txt" || { head -20 "$answers/inventory-diff.txt"; fail "Something in the pools is another one"; }
+  on 'test "$(cat /mnt/terra/home/sam/.zfs/snapshot/move/letter.txt)" = "a letter"' || fail "The home folder snapshot does not contain the original letter"
   result "Datasets, snapshots, files, their sums and owners" "the same as in TrueNAS"
   on 'zpool scrub -w ignis; zpool scrub -w terra; zpool status ignis terra' | tee "$answers/scrub-after.txt"
   [ "$(grep -c 'errors: No known data errors' "$answers/scrub-after.txt")" = 2 ] || fail "A pool has errors after the move"
@@ -234,6 +215,8 @@ shares_at_home() {
   pc Projects "cd den; put $WORK/pc/now.txt now.txt" || fail "$1: nobody can write into the share Projects"
 }
 files_at_home() {
+  page files '/api/resources/items?path=%2F&source=Home' -H 'Remote-User: sam' > "$answers/home-files.json" || true
+  grep -q letter.txt "$answers/home-files.json" || fail "$1: the file browser does not see the letter on the child dataset"
   page files '/api/resources/items?path=%2Ffilms&source=Media' -H 'Remote-User: sam' > "$answers/files.json" || true
   grep -q film.mkv "$answers/files.json" || { head -c 600 "$answers/files.json"; on docker logs --tail 20 files-files-1; fail "$1: the app for files does not show the films"; }
 }
@@ -267,6 +250,17 @@ everything_at_home_works() {
   say "$1: ${#broken[@]} things are broken so far"
 }
 
+# The system image of the server at home, updated through the den and back, with everything working after each start.
+home_system_update() {
+  local original
+  original="$(booted)"
+  [[ "$original" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Cannot identify the installed system"
+  system_image_update home second
+  everything_at_home_works "After the system update"
+  system_image_back home first "$original"
+  everything_at_home_works "After going back"
+}
+
 power_cut() {
   say "The power goes, without any warning"
   page films /api/notes -H "Authorization: Bearer $films_secret" --data 'just before the cut' > /dev/null || true
@@ -290,15 +284,100 @@ ups_shutdown() {
   on 'sed -i "s/ups.status: OB/ups.status: OL/" /etc/ups/auto; systemctl restart nut.target; journalctl -b -1 --no-pager -o cat | grep -E "on battery|power-fail|Journal stopped" | tail -3'
 }
 
-# replace_disk: one disk of the mirror dies, and the owner puts a new one of the same size in its place.
+# live_writer_start: a program in the server writes numbered files into Projects and waits for each one to be
+# on disk. It notes a file only after the write is acknowledged, so what it noted has to stay after a disk is lost.
+live_writer_start() {
+  on 'rm -rf /mnt/terra/projects/den/live /root/live-acked /root/live-writer /root/live-writer.log /root/live-writer.out /root/live-writer.pid
+    mkdir -p /mnt/terra/projects/den/live; sync' || fail "The folder for the live writes is not ready"
+  on 'cat > /root/live-writer' <<'SH'
+#!/bin/sh
+n=0
+while :; do
+  n=$((n + 1))
+  file="/mnt/terra/projects/den/live/$n"
+  if printf '%s\n' "$n" > "$file" && sync "$file" \
+    && printf '%s\n' "$n" >> /root/live-acked && sync /root/live-acked; then
+    :
+  else
+    printf 'write %s failed\n' "$n" >> /root/live-writer.log
+    sleep 0.2
+  fi
+  sleep 0.05
+done
+SH
+  on 'chmod 755 /root/live-writer; nohup /root/live-writer > /root/live-writer.out 2>&1 < /dev/null & echo $! > /root/live-writer.pid'
+}
+live_writer_stop() {
+  on 'pid="$(cat /root/live-writer.pid 2> /dev/null || true)"
+    if [ -n "$pid" ]; then kill "$pid" 2> /dev/null || true; fi
+    sleep 1
+    if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then kill -9 "$pid" 2> /dev/null || true; fi
+    sync'
+  on 'cat /root/live-acked' > "$WORK/live-acked.txt"
+}
+live_acked_count() {
+  local count
+  if ! count="$(on 'wc -l < /root/live-acked 2> /dev/null || echo 0' 2> /dev/null)"; then count=0; fi
+  count="${count//[^0-9]/}"
+  echo "${count:-0}"
+}
+# live_writes_intact WHEN: every file whose write was acknowledged is still there, with the number written in it.
+live_writes_intact() {
+  local count
+  if ! count="$(on 'set -e
+    total=0
+    while IFS= read -r n; do
+      [ "$(cat "/mnt/terra/projects/den/live/$n")" = "$n" ] || { echo "bad file $n"; exit 1; }
+      total=$((total + 1))
+    done < /root/live-acked
+    echo "$total"' 2>&1)"; then
+    echo "$count"
+    on 'zpool status terra; tail -20 /root/live-writer.log 2> /dev/null; dmesg | tail -20' || true
+    fail "$1: writes that were acknowledged did not survive"
+  fi
+  [ "$count" -gt 0 ] 2> /dev/null || fail "$1: there is no acknowledged write"
+  result "$1: acknowledged writes intact" "$count files"
+}
+
+# replace_disk: one disk of the mirror dies while data is being written, the server starts with the other one,
+# and the owner puts a new one of the same size in its place.
 replace_disk() {
-  say "A disk of the mirror dies"
-  local with="$pools" old
+  say "A disk of the mirror dies while data is being written"
+  local with="$pools" old before after film
+  film="$(sha256sum "$WORK/pc/film.mkv" | awk '{print $1}')"
+  live_writer_start
+  local limit=$((SECONDS + 60))
+  until [ "$(live_acked_count)" -ge 10 ]; do
+    [ "$SECONDS" -lt "$limit" ] || { on 'cat /root/live-writer.log 2> /dev/null; ls -lan /mnt/terra/projects/den/live | tail' || true; fail "The writes on the pool do not start"; }
+    sleep 1
+  done
+  before="$(live_acked_count)"
+  vm_monitor "drive_del terra2" | tee "$answers/live-disk-loss.txt"
+  limit=$((SECONDS + 120))
+  until on 'zpool status terra' > "$answers/pool-live-loss.txt" 2>&1 \
+    && grep -q 'state: DEGRADED' "$answers/pool-live-loss.txt" \
+    && [ "$(live_acked_count)" -gt "$before" ]; do
+    [ "$SECONDS" -lt "$limit" ] || { cat "$answers/pool-live-loss.txt"; on 'zpool status terra; dmesg | tail -40; tail -20 /root/live-writer.log 2> /dev/null' || true; fail "The pool does not notice the lost disk while the writes go on"; }
+    sleep 2
+  done
+  after="$(live_acked_count)"
+  result "Writes acknowledged after the disk was lost" "$((after - before)) files"
+  live_writer_stop
+  live_writes_intact "With a disk lost while writing"
+  [ "$(on sha256sum /mnt/terra/media/films/film.mkv | awk '{print $1}')" = "$film" ] || fail "The films are not the same after the disk was lost"
+  result "Reading the films with a disk lost" yes
+  everything_at_home_works "With a disk lost while writing"
+  try den_shows '[.pools[] | select(.name == "terra") | .condition] == ["degraded"]' 180
+  den_state | jq '.pools[] | select(.name == "terra") | {condition, problem, advice, disks}' | tee "$answers/den-without-disk-live.json"
+
+  say "The server starts with one disk of two"
   vm_stop
   pools="$(disk "$WORK/ignis.raw" ignis) $(disk "$WORK/terra1.raw" terra1)"
   # shellcheck disable=SC2086
   vm_start home $boot $pools; vm_wait
+  live_writes_intact "After a start with one disk of two"
   on 'zpool status terra' | tee "$answers/pool-without-disk.txt"
+  grep -q 'state: DEGRADED' "$answers/pool-without-disk.txt" || fail "The pool is not degraded without a disk"
   everything_at_home_works "With one disk of two"
   try den_shows '[.pools[] | select(.name == "terra") | .condition] == ["degraded"]' 180
   den_state | jq '.pools[] | select(.name == "terra") | {condition, problem, advice, disks}' | tee "$answers/den-without-disk.json"
@@ -309,13 +388,16 @@ replace_disk() {
   pools="$pools $(disk "$WORK/terra3.raw" terra3)"
   # shellcheck disable=SC2086
   vm_start home $boot $pools; vm_wait
-  old="$(on 'zpool status terra' | awk '/UNAVAIL|FAULTED|REMOVED/ && / was / { print $1 }')"
+  on 'zpool status terra' | tee "$answers/pool-before-replace.txt"
+  old="$(awk '/UNAVAIL|FAULTED|REMOVED/ && / was / { print $1; exit }' "$answers/pool-before-replace.txt")"
+  [ -n "$old" ] || old="$(on 'zpool status -P terra' | awk '/UNAVAIL|FAULTED|REMOVED/ { print $1; exit }')"
   [ -n "$old" ] || fail "The pool does not say which disk is gone"
   on "zpool replace terra $old /dev/disk/by-id/virtio-terra3" || fail "The new disk is not taken"
   on 'zpool wait -t resilver,replace terra; zpool scrub -w terra; zpool status terra; zpool get -H compatibility terra' | tee "$answers/pool-new-disk.txt"
   grep -q 'state: ONLINE' "$answers/pool-new-disk.txt" || fail "The pool is not whole again"
   grep -q 'errors: No known data errors' "$answers/pool-new-disk.txt" || fail "The pool has errors with the new disk"
   try den_shows '[.pools[] | select(.name == "terra") | .condition] == ["healthy"]' 180
+  live_writes_intact "After replacing the disk"
   everything_at_home_works "With the new disk"
   [ "$pools" != "$with" ] || fail "The new disk is not in use"
   result "A disk of the mirror replaced" yes

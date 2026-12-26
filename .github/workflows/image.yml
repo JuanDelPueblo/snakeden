@@ -85,7 +85,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: registry.tar
-          key: image-${{ matrix.version }}-${{ env.BASE }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
+          key: image-${{ matrix.version }}-${{ env.BASE }}-den-${{ needs.base.outputs.den }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
           DEN_VERSION: ${{ needs.base.outputs.den }}

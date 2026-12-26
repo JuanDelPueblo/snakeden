@@ -37,6 +37,7 @@ groups = ["apps"]
 
 [[snapshots]]
 dataset = "terra/home"
+children = true
 schedule = "0 3 * * *"
 keep = 28
 

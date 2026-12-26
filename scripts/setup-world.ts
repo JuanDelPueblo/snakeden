@@ -6,8 +6,7 @@
 //
 // The folder has the binary of Pebble, and gets ca.pem and the repositories.
 import { $ } from "bun";
-import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   allRights,
@@ -15,6 +14,7 @@ import {
   type PretendRecord,
   pretendCloudflare,
   pretendGithub,
+  type Rights,
 } from "../src/agent/setup/fake-hosts.ts";
 
 export const world = {
@@ -39,11 +39,13 @@ type More = {
   names?: Record<string, string>;
   /** Names behind which another server answers over HTTP. */
   proxies?: Record<string, string>;
-  /** Who may download private images from ghcr.io, and which those are. All others are for everybody. */
-  images?: { user: string; password: string; private: string[] };
   /** Names that aren't pretended, because the machine reaches the real ones. */
   real?: string[];
   records?: Omit<PretendRecord, "id">[];
+  /** More private repositories at GitHub, as "owner/name". They are empty. */
+  repos?: string[];
+  /** More tokens of GitHub, or others in place of those with the same name. */
+  tokens?: Record<string, Rights>;
 };
 const more: More = JSON.parse(process.env.WORLD ?? "{}");
 const { names = {}, proxies = {}, real = [] } = more;
@@ -124,6 +126,8 @@ function answerTo(
   ]);
 }
 
+/** The tokens in this file of the folder have ended, one in each line. */
+const endedFile = "ended-tokens";
 /** While this file is in the folder, no name server finds Let's Encrypt. */
 export const lostFile = "lets-encrypt-is-lost";
 
@@ -205,11 +209,6 @@ async function makeCertificate(folder: string) {
 async function passOn(request: Request, target: string): Promise<Response> {
   const { hostname, pathname, search } = new URL(request.url);
   const headers = new Headers(request.headers);
-  if (more.images && hostname === "ghcr.io") {
-    const refusal = refuseImage(request, more.images);
-    if (refusal) return refusal;
-    headers.delete("authorization");
-  }
   const { method } = request;
   const hasBody = method !== "GET" && method !== "HEAD";
   const answer = await fetch(target + pathname + search, {
@@ -221,45 +220,14 @@ async function passOn(request: Request, target: string): Promise<Response> {
   return new Response(await answer.arrayBuffer(), answer);
 }
 
-/** Asks for a token like the registry of GitHub: everybody gets one, but it doesn't open everything. */
-function refuseImage(
-  request: Request,
-  images: NonNullable<More["images"]>,
-): Response | undefined {
-  const { pathname } = new URL(request.url);
-  const [kind, value] = request.headers.get("authorization")?.split(" ") ?? [];
-  if (pathname === "/token") {
-    // Docker asks this way first, and with GET when it's refused.
-    if (request.method === "POST") return new Response(null, { status: 405 });
-    const login = Buffer.from(`${images.user}:${images.password}`);
-    if (!value) return Response.json({ token: "everybody" });
-    return value === login.toString("base64")
-      ? Response.json({ token: "owner" })
-      : Response.json({ errors: [{ code: "DENIED" }] }, { status: 403 });
-  }
-  const isPrivate = images.private.some((name) =>
-    pathname.startsWith(`/v2/${name}/`),
-  );
-  if (kind === "Bearer" && (value === "owner" || !isPrivate)) return undefined;
-  const errors = [{ code: "UNAUTHORIZED", message: "authentication required" }];
-  return Response.json(
-    { errors },
-    {
-      status: 401,
-      headers: {
-        "WWW-Authenticate": `Bearer realm="https://ghcr.io/token",service="ghcr.io"`,
-      },
-    },
-  );
-}
-
 async function serve(folder: string, domain: string) {
   const records: PretendRecord[] = (more.records ?? []).map((record) => ({
     ...record,
     id: Bun.randomUUIDv7(),
   }));
-  await mkdir(join(folder, "git"), { recursive: true });
-  await emptyRepository(join(folder, `git/${world.repo}.git`));
+  for (const repo of [world.repo, ...(more.repos ?? [])]) {
+    await emptyRepository(join(folder, `git/${repo}.git`));
+  }
   await makeCertificate(folder);
   await serveNames(folder, domain, records);
   await Bun.write(
@@ -294,6 +262,12 @@ async function serve(folder: string, domain: string) {
       [tokens.write]: { ...allRights, login },
       [tokens.read]: { contents: "read", login },
       [tokens.images]: { login, scopes: "read:packages" },
+      ...more.tokens,
+    },
+    hasEnded: (token) => {
+      const file = join(folder, endedFile);
+      const ended = existsSync(file) ? readFileSync(file, "utf8") : "";
+      return ended.split("\n").includes(token);
     },
   });
   const cloudflare = pretendCloudflare({

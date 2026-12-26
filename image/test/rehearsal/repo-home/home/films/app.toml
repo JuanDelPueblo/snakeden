@@ -1,3 +1,3 @@
 updates = "auto"
-needs = ["/mnt/terra"]
+needs = ["/mnt/terra/media"]
 owner = "568:100"

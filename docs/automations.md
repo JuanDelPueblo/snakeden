@@ -277,17 +277,17 @@ A build runs code of the project on your machine. Only name projects that you tr
 
 ### Memory
 
-A build gets half of the memory of the machine, but at least 1 GiB and at most 4 GiB. That's 2 GiB on a machine with 4 GB. If a build needs more, set it in `app.toml`:
+By default, a build can use half the machine's memory, rounded to the nearest 256 MiB. The default ranges from 1 GiB to 4 GiB. For example, on a machine with 4 GiB, the default limit is 2 GiB.
+
+If a build needs more, add a `memory` setting to its existing `[[build]]` section in `app.toml`. For a limit of 3 GiB, add this line.
 
 ```toml
-[[build]]
-name = "Build Notes"
 memory = "3GiB"
 ```
 
-The machine keeps an eighth of its memory for the system, and at least 640 MiB. A build never gets more than the rest, whatever `memory` says. On a machine with 4 GB, 3 GiB is possible.
+The agent caps increases to leave at least 640 MiB or one eighth of the machine's memory for the system, whichever is larger. If you request more, the build log shows the limit the agent used.
 
-A build that needs more than its limit ends, and nothing else does. When the build and the apps together need more memory than the machine has, Linux moves some of their memory into swap. If that isn't enough either, Linux ends the build first, and no app. A build itself gets no swap, so that all of it is there for the apps. On the system image of SnakeDen, swap is [compressed memory](system-image.md#limits). On another system without swap, apps can get slow while a large build runs, because Linux then reads their files from the disk again and again.
+The builder cannot use swap. A build that exceeds its limit can fail even if swap is available. Apps can use [compressed memory](system-image.md#memory) on SnakeDen. If the whole machine runs out of memory, the agent asks Linux to stop the build before it stops an app.
 
 ## Troubleshooting
 
