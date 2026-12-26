@@ -36,7 +36,6 @@ import { RemoveCard } from "./remove-card.tsx";
 import { AppsHere, VmsHere } from "./run-here.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
 import { SystemCard } from "./system-card.tsx";
-import { UpdatesCard } from "./updates-card.tsx";
 import { UpsCard } from "./ups-card.tsx";
 
 export default function MachineScreen() {
@@ -107,7 +106,9 @@ export default function MachineScreen() {
     <>
       <PageHeader
         title={machine?.name ?? "Machine"}
-        description={machine && <MachineSummary machine={machine} />}
+        description={
+          machine && <MachineSummary machine={machine} showConnectionLink />
+        }
         back={{ href: "/machines", label: "Machines" }}
       />
       {!machine && <CardSkeleton />}
@@ -131,7 +132,9 @@ export default function MachineScreen() {
                 )}
                 news={
                   system?.updates?.available
-                    ? "Update"
+                    ? system.updates.available.isUrgent
+                      ? "Security update"
+                      : "Update"
                     : system?.restartNeededSince
                       ? "Restart needed"
                       : undefined
@@ -203,10 +206,7 @@ export default function MachineScreen() {
         <Columns>
           <>
             {system && (
-              <>
-                <SystemCard machine={machine} system={system} seen={seen} />
-                <UpdatesCard machine={machine} system={system} seen={seen} />
-              </>
+              <SystemCard machine={machine} system={system} seen={seen} />
             )}
             {machine.ups && <UpsCard ups={machine.ups} seen={seen} />}
             {machine.dns && (

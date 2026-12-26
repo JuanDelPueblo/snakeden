@@ -133,7 +133,11 @@ export const installApi =
 
     return {
       "/api/install/catalog": {
-        GET: () => Response.json({ templates: catalog.map(entryOf) }),
+        GET: () =>
+          Response.json({
+            templates: catalog.map(entryOf),
+            needsGitHub: !state.updatesDriver(),
+          }),
       },
 
       "/api/install/site": {
@@ -147,7 +151,11 @@ export const installApi =
             if (!(error instanceof Problem) || error.status !== 409)
               throw error;
             const none = { taken: [], hosts: [], pools: [] };
-            return Response.json({ ...none, problem: error.message });
+            return Response.json({
+              ...none,
+              problem: error.message,
+              needsGitHub: !state.updatesDriver(),
+            });
           }
           const site = siteOf(await surroundingsOf(connected));
           return Response.json(site satisfies InstallSite);

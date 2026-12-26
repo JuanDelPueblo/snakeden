@@ -422,7 +422,7 @@ The whole system is one image, and `src/agent/bootc.ts` updates it with [bootc](
 
 SnakeDen checks for and downloads system updates between 2 and 5 a.m. If the machine was off, it catches up during the day. Downloads need 5 GB of free space and run at low priority.
 
-Choose **Install update and restart** to start the downloaded version. Check the version in the confirmation and review the apps and VMs that will stop. **Restart machine** does not select a downloaded update. After an ordinary restart, SnakeDen checks for it again and reuses any parts that are still on disk.
+Choose **Install update and restart** to start the downloaded version. Check the version in the confirmation and review the apps and VMs that will stop. Choose **Restart without updating** to restart on the current version. SnakeDen checks for the update again after the restart and reuses any parts still on disk. When updates are paused or no update has been downloaded, choose **Restart machine**.
 
 The version before stays on the machine too. When a new version doesn't work, [the machine goes back to it by itself](system-image.md#an-update-that-doesnt-work). The agent then leaves that version alone and waits for the next one. It also doesn't offer it as the version to go back to, because nothing watches a machine that goes back. If you chose the version yourself, updates aren't paused anymore, unless they were before.
 

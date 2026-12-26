@@ -73,7 +73,7 @@ export function LoginSettings() {
   }, [connected, reload]);
 
   return (
-    <SectionCard title="Login" padded={false}>
+    <SectionCard id="login" title="Login" padded={false}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 pt-1 pb-4">
         <div className="min-w-0 grow basis-60">
           <h3 ref={heading} tabIndex={-1} className="font-medium outline-none">

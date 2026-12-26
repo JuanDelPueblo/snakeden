@@ -6,9 +6,9 @@ import {
   SquareIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "wouter";
-import type { App, Machine } from "@/core/types.ts";
+import type { App, Machine, Operation } from "@/core/types.ts";
 import { AutomationsCard } from "@/features/automations/app-card.tsx";
 import { useAction } from "@/web/api.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -35,6 +35,7 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
 import { findSilent, useAppsOutdated } from "@/web/problems.ts";
 import {
+  actionLabel,
   actionsOf,
   actionWords,
   useAppChange,
@@ -42,10 +43,12 @@ import {
 } from "./actions.ts";
 import { BackupsCard } from "./backups-card.tsx";
 import { EarlierCard } from "./earlier-card.tsx";
-import { readImage, serviceRows, updateLabel } from "./describe.ts";
+import { nextUpdate, readImage, serviceRows, updateLabel } from "./describe.ts";
 import { FirstStep } from "./install/first-step.tsx";
 import { LogPanel } from "./log-panel.tsx";
 import { RemoveCard } from "./remove-card.tsx";
+import { ResultCard } from "./result-card.tsx";
+import { showsResultFirst } from "./result.ts";
 import { UnfinishedSettings, UpdatesCard } from "./updates.tsx";
 
 const back = { href: "/apps", label: "Apps" };
@@ -97,9 +100,22 @@ function AppPage({ app }: { app: App }) {
   const machine = useDen("machines")?.find(({ id }) => id === app.machineId);
   const logs = useLogsInAddress(app.id);
   const logsButton = useRef<HTMLButtonElement>(null);
+  const result = useResult(app.id);
+  const firstResult = result && showsResultFirst(result) ? result : undefined;
+  const resultRef = useRef<HTMLDivElement>(null);
+  const resultId = firstResult?.id;
+  useEffect(() => {
+    if (!resultId) return;
+    const node = resultRef.current;
+    if (!node) return;
+    node.scrollIntoView({ block: "start" });
+    node.focus({ preventScroll: true });
+  }, [resultId]);
   const [main, ...others] = app.links.filter(({ tile }) => !tile);
   const rows = serviceRows(app);
   const isOffline = machine?.online === false;
+  const needsLogs =
+    !isOffline && (app.state === "unhealthy" || app.state === "partial");
   // A single service has nothing to add to what the first card says.
   const showsServices =
     rows.length > 1 ||
@@ -107,13 +123,27 @@ function AppPage({ app }: { app: App }) {
       ({ part, service }) => part || (service && service.state !== app.state),
     );
 
+  const version = showsServices
+    ? undefined
+    : readImage(app.services[0]?.image ?? "").version;
   return (
     <>
       <div className="@container">
         <PageHeader
           title={app.name}
           icon={<AppIcon name={app.name} src={app.icon} size="lg" />}
-          description={app.description}
+          description={
+            <div className="flex flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
+              {machine ? (
+                <TextLink href={machinePath(machine.id)}>
+                  {machine.name}
+                </TextLink>
+              ) : (
+                app.machineId
+              )}
+              {version && <span>Version {version}</span>}
+            </div>
+          }
           back={back}
           actions={
             <>
@@ -122,7 +152,9 @@ function AppPage({ app }: { app: App }) {
                   href={main.url}
                   // Nobody can open it then, so it isn't what to do next.
                   look={
-                    isOffline || app.state === "stopped" ? "outline" : "default"
+                    isOffline || needsLogs || app.state === "stopped"
+                      ? "outline"
+                      : "default"
                   }
                 >
                   Open app
@@ -145,7 +177,7 @@ function AppPage({ app }: { app: App }) {
               )}
               <Button
                 ref={logsButton}
-                variant="outline"
+                variant={needsLogs ? "default" : "outline"}
                 aria-expanded={logs.open}
                 onClick={logs.toggle}
               >
@@ -159,15 +191,26 @@ function AppPage({ app }: { app: App }) {
         <FirstStep appId={app.id} />
         <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
           <div className="grid min-w-0 gap-4">
+            {firstResult && (
+              <div
+                ref={resultRef}
+                tabIndex={-1}
+                data-app-result
+                className="rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <ResultCard
+                  app={app}
+                  machine={machine}
+                  operation={firstResult}
+                />
+              </div>
+            )}
             <AppState
               app={app}
               machine={machine}
               isOffline={isOffline}
-              version={
-                showsServices
-                  ? undefined
-                  : readImage(app.services[0]?.image ?? "").version
-              }
+              result={result}
+              hideResult={firstResult !== undefined}
             />
             <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />
@@ -186,11 +229,10 @@ function AppPage({ app }: { app: App }) {
             )}
           </div>
           <div className="grid min-w-0 gap-4">
-            <RecentChanges kind="app" id={app.id} />
-            {/* Nothing can be changed on a machine that is off. */}
             {!isOffline && <EarlierCard app={app} />}
-            <AutomationsCard app={app} />
             <BackupsCard app={app} />
+            <RecentChanges kind="app" id={app.id} />
+            <AutomationsCard app={app} />
             {!isOffline && (
               <RemoveCard app={app} machine={machine?.name ?? app.machineId} />
             )}
@@ -253,12 +295,16 @@ function AppState({
   app,
   machine,
   isOffline,
-  version,
+  result,
+  hideResult = false,
 }: {
   app: App;
   machine?: Machine;
   isOffline: boolean;
-  version?: string;
+  /** The finished change that this page watched. */
+  result?: Operation;
+  /** Set when the result is shown above this card. */
+  hideResult?: boolean;
 }) {
   const { change, operation, busy, disabled } = useAppChange(app);
   const offered = actionsOf(app);
@@ -267,7 +313,6 @@ function AppState({
     offered.filter((one) => one !== "update" || !usesSettings(app)),
     busy || app.state === "starting",
   );
-  const result = useResult(app.id);
   // An update or a start can wait an hour for its image.
   const building = useDen("automations")?.find(
     ({ appId, builds, running }) => appId === app.id && builds && running,
@@ -291,9 +336,11 @@ function AppState({
                 aria-hidden
                 className={cn(
                   "size-4",
-                  app.updateAvailable
-                    ? "text-primary"
-                    : "text-muted-foreground",
+                  nextUpdate(app)?.failedBefore
+                    ? "text-warning"
+                    : app.updateAvailable
+                      ? "text-primary"
+                      : "text-muted-foreground",
                 )}
               />
               {updateLabel(app)}
@@ -305,7 +352,7 @@ function AppState({
         (actions.length > 0 || building) && (
           <>
             {actions.map((action) => {
-              const { verb, icon: Icon } = actionWords[action];
+              const { icon: Icon } = actionWords[action];
               const isNext = action === "start" && app.state === "stopped";
               return (
                 <Button
@@ -316,7 +363,7 @@ function AppState({
                   onClick={() => change(action)}
                 >
                   <Icon />
-                  {verb} app
+                  {actionLabel(app, action)}
                 </Button>
               );
             })}
@@ -375,17 +422,9 @@ function AppState({
           ))
         )
       }
-      operation={operation ?? result}
+      operation={operation ?? (hideResult ? undefined : result)}
       facts={
         <>
-          <Fact name="Machine">
-            {machine ? (
-              <TextLink href={machinePath(machine.id)}>{machine.name}</TextLink>
-            ) : (
-              app.machineId
-            )}
-          </Fact>
-          {version && <Fact name="Version">{version}</Fact>}
           {app.updatesItself && <Fact name="Updates">Automatic</Fact>}
           {needs && !isOffline && (
             <>

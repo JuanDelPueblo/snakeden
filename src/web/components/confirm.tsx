@@ -1,4 +1,10 @@
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Problem } from "@/core/drivers.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import {
@@ -62,6 +68,10 @@ export function ConfirmDialog() {
   if (current && current !== last) setLast(current);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const details = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (problem || current) details.current?.scrollTo(0, 0);
+  }, [current, problem]);
 
   function close() {
     question = undefined;
@@ -95,30 +105,37 @@ export function ConfirmDialog() {
         if (!open && !pending) close();
       }}
     >
-      <AlertDialogContent finalFocus={() => last?.focusAfter?.() ?? true}>
-        <AlertDialogHeader>
+      <AlertDialogContent
+        className="flex flex-col gap-3 [overflow-wrap:anywhere]"
+        finalFocus={() => last?.focusAfter?.() ?? true}
+      >
+        <AlertDialogHeader className="shrink-0">
           <AlertDialogTitle>{last?.title}</AlertDialogTitle>
-          {last?.description && (
-            <AlertDialogDescription>{last.description}</AlertDialogDescription>
-          )}
         </AlertDialogHeader>
-        {last?.details && (
-          // The keyboard can scroll it only when it takes the focus.
+        {(last?.description || last?.details || problem) && (
+          // On a short screen, scroll the details while the question and both actions stay visible.
           <div
-            tabIndex={0}
-            className="-mx-4 max-h-[50dvh] overflow-y-auto overscroll-contain px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            ref={details}
+            tabIndex={last?.details ? 0 : undefined}
+            className="-mx-4 flex min-h-10 flex-col gap-3 overflow-y-auto overscroll-contain px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&>*]:shrink-0"
           >
-            {last.details}
+            {problem && (
+              <div role="alert">
+                <ProblemNote>{problem}</ProblemNote>
+              </div>
+            )}
+            {last?.description && (
+              <AlertDialogDescription>
+                {last.description}
+              </AlertDialogDescription>
+            )}
+            {last?.details}
           </div>
         )}
-        {problem && (
-          <div role="alert">
-            <ProblemNote>{problem}</ProblemNote>
-          </div>
-        )}
-        <AlertDialogFooter>
+        <AlertDialogFooter className="shrink-0 flex-wrap min-[30rem]:flex-row min-[30rem]:justify-end">
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <Button
+            className="h-auto min-h-8 max-w-full py-1.5 whitespace-normal pointer-coarse:h-auto pointer-coarse:min-h-11"
             variant={last?.destructive ? "destructive" : "default"}
             disabled={pending}
             focusableWhenDisabled

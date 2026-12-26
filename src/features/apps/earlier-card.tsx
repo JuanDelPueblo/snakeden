@@ -1,10 +1,12 @@
 import { Undo2Icon } from "lucide-react";
-import type { App, EarlierState } from "@/core/types.ts";
+import { useEffect, useRef, useState } from "react";
+import type { App, EarlierState, Operation } from "@/core/types.ts";
 import { send } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
+import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { formatDate } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
@@ -21,18 +23,58 @@ const beforeWhat: Record<EarlierState["before"], string> = {
 
 /** The moments that an app can go back to, with its data. */
 export function EarlierCard({ app }: { app: App }) {
-  const { disabled } = useAppChange(app);
+  const { disabled, operation } = useAppChange(app);
   const machine = useDen("machines")?.find(({ id }) => id === app.machineId);
+  const machineName = machine?.name ?? app.machineId;
+  const operations = useDen("operations");
+  const [pending, setPending] = useState<{
+    stateId: string;
+    operationId?: string;
+  }>();
+  const pendingOperation = pending?.operationId
+    ? operations?.find(({ id }) => id === pending.operationId)
+    : undefined;
+  const sawRunning = useRef(false);
+  if (pending?.operationId && operation?.id === pending.operationId) {
+    sawRunning.current = true;
+  }
+  const isPendingDone =
+    (pendingOperation !== undefined && pendingOperation.status !== "running") ||
+    (sawRunning.current && operation?.id !== pending?.operationId);
+  useEffect(() => {
+    if (isPendingDone) {
+      sawRunning.current = false;
+      setPending(undefined);
+    }
+  }, [isPendingDone]);
   const { earlier = [], installed } = app;
   if (earlier.length === 0 || !installed) return null;
 
   function ask({ id, before }: EarlierState, saved: string) {
     confirm({
       title: `Take ${app.name} back to ${saved}?`,
-      description: `Restore the data saved on ${machine?.name ?? app.machineId} ${beforeWhat[before]}. Newer data will be replaced. You can undo this in Earlier states.`,
+      description: `Restore ${saved} and its data on ${machineName}, saved ${beforeWhat[before]}. Newer data will be replaced. You can undo this in Earlier states.`,
       action: "Go back",
       destructive: true,
-      run: () => send("/api/apps/undo", { id: app.id, earlier: id, installed }),
+      run: async () => {
+        setPending({ stateId: id });
+        try {
+          const started = await send<Operation>("/api/apps/undo", {
+            id: app.id,
+            earlier: id,
+            installed,
+          });
+          if (started.status === "running") {
+            setPending({ stateId: id, operationId: started.id });
+          } else {
+            setPending(undefined);
+          }
+          return started;
+        } catch (error) {
+          setPending(undefined);
+          throw error;
+        }
+      },
     });
   }
 
@@ -45,6 +87,7 @@ export function EarlierCard({ app }: { app: App }) {
               const version = versionOf(app, state);
               const date = formatDate(state.at);
               const saved = version ? `version ${version} from ${date}` : date;
+              const isPending = pending?.stateId === state.id && !isPendingDone;
               return (
                 <ListRow
                   key={state.id}
@@ -59,13 +102,25 @@ export function EarlierCard({ app }: { app: App }) {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={disabled}
+                      disabled={disabled || pending !== undefined}
                       focusableWhenDisabled
-                      aria-label={`Go back to ${saved}, ${beforeWhat[state.before]}`}
+                      aria-label={`Go back to ${saved} on ${machineName}, ${beforeWhat[state.before]}`}
                       onClick={() => ask(state, saved)}
                     >
-                      <Undo2Icon />
-                      Go back
+                      {isPending ? (
+                        <span
+                          role="status"
+                          className="inline-flex items-center gap-1.5"
+                        >
+                          <Spinner />
+                          Going back
+                        </span>
+                      ) : (
+                        <>
+                          <Undo2Icon />
+                          Go back
+                        </>
+                      )}
                     </Button>
                   }
                 />

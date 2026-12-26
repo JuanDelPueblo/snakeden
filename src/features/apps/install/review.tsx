@@ -51,6 +51,7 @@ export function Review({
       <SectionCard title="Summary">
         <div className="flex flex-col gap-4">
           <dl className="grid gap-x-8 gap-y-3 @md:grid-cols-2">
+            <Fact name="App">{name}</Fact>
             <Fact name="Machine">{machine}</Fact>
             <Fact name="Address">{url ?? "None"}</Fact>
             {access && (

@@ -32,10 +32,15 @@ function useLoaded<T>(path: string | undefined) {
 }
 
 export function useCatalog() {
-  const { value, ...rest } = useLoaded<{ templates: CatalogEntry[] }>(
-    "/api/install/catalog",
-  );
-  return { templates: value?.templates, ...rest };
+  const { value, ...rest } = useLoaded<{
+    templates: CatalogEntry[];
+    needsGitHub?: boolean;
+  }>("/api/install/catalog");
+  return {
+    templates: value?.templates,
+    needsGitHub: value?.needsGitHub,
+    ...rest,
+  };
 }
 
 export function useSite(machineId: string | undefined) {

@@ -897,6 +897,8 @@ export type Operation = {
     target: string;
     backup: string;
     version: "now" | "then";
+    /** The difference the machine reported and the owner accepted before restoring. */
+    difference?: string;
     /** Date shown when you chose the backup, available before the list loads again. */
     at?: string;
   };

@@ -11,7 +11,9 @@ import { formatDuration, formatPercent } from "@/web/format.ts";
 /** The battery that keeps a machine running for a while when the power fails. */
 export function UpsCard({ ups, seen }: { ups: Ups; seen: ReactNode }) {
   const { name, problem, charge, runtimeSeconds, load } = ups;
-  const hasFacts = runtimeSeconds !== undefined || load !== undefined;
+  const onBattery = ups.power === "battery" && !problem;
+  const hasFacts =
+    (!onBattery && runtimeSeconds !== undefined) || load !== undefined;
   return (
     <SectionCard id="ups" title="UPS" description={seen || name}>
       <div className="flex flex-col gap-4">
@@ -21,7 +23,7 @@ export function UpsCard({ ups, seen }: { ups: Ups; seen: ReactNode }) {
         )}
         {hasFacts && (
           <Facts>
-            {runtimeSeconds !== undefined && (
+            {!onBattery && runtimeSeconds !== undefined && (
               <Fact name="Lasts without power">
                 {formatDuration(Math.round(runtimeSeconds / 60) * 60_000)}
               </Fact>
@@ -37,7 +39,7 @@ export function UpsCard({ ups, seen }: { ups: Ups; seen: ReactNode }) {
 }
 
 function Power({
-  ups: { power, since, isLow, needsNewBattery },
+  ups: { power, since, isLow, needsNewBattery, runtimeSeconds },
 }: {
   ups: Ups;
 }) {
@@ -63,7 +65,12 @@ function Power({
       <p className="flex items-start gap-1.5">
         <Icon aria-hidden className={`mt-0.5 size-4 shrink-0 ${tone}`} />
         <span>
-          <span className="font-medium">{text}</span>
+          <span className="font-medium">
+            {text}
+            {power === "battery" &&
+              runtimeSeconds !== undefined &&
+              `, ${formatDuration(Math.round(runtimeSeconds / 60) * 60_000)} left`}
+          </span>
           {power === "battery" && since && (
             <span className="text-muted-foreground">
               , power went off <RelativeTime at={since} />

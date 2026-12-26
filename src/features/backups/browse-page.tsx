@@ -18,7 +18,7 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { formatBytes, formatDate } from "@/web/format.ts";
-import { useRunningOperation } from "@/web/live.ts";
+import { useDen, useRunningOperation } from "@/web/live.ts";
 import { restorePath } from "@/web/paths.ts";
 import { originOf, type Shown } from "./shown.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
@@ -39,6 +39,12 @@ export function BrowsePage({
   at?: string;
 }) {
   const { machineId, item, name } = shown;
+  const machine =
+    useDen("machines")?.find(({ id }) => id === machineId)?.name ?? machineId;
+  const source =
+    at && Number.isFinite(Date.parse(at))
+      ? formatDate(at)
+      : `backup ${backup.slice(0, 12)}`;
   const { value, problem, again } = useLoaded<{
     entries: BackupEntry[];
     isCut?: boolean;
@@ -71,7 +77,7 @@ export function BrowsePage({
   ) {
     confirm({
       title: `Restore ${name}?`,
-      description: "The copy goes next to the original, under another name.",
+      description: `SnakeDen saves a copy from ${targetName(target)} (${source}) under another name next to the original on ${machine}.`,
       action: kind === "folder" ? "Restore folder" : "Restore file",
       run: () => send("/api/backups/restore-files", { target, backup, path }),
     });
@@ -81,7 +87,7 @@ export function BrowsePage({
     <>
       <PageHeader
         title={parts.at(-1) ?? name}
-        description={[targetName(target), at && formatDate(at)]
+        description={[machine, targetName(target), source]
           .filter(Boolean)
           .join(", ")}
         back={back}

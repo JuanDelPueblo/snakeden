@@ -119,6 +119,83 @@ test("the sidebar stays narrow after a reload", async ({ page, isMobile }) => {
   await expect(page.getByRole("button", { name: "Hide menu" })).toBeVisible();
 });
 
+test("the menu has separate widths for a tablet and a desktop", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  const open = page.getByRole("button", { name: "Show menu" });
+  const close = page.getByRole("button", { name: "Hide menu" });
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await logIn(page);
+  await open.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await close.click();
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(close).toBeVisible();
+  await page.reload();
+  await expect(close).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(open).toBeVisible();
+});
+
+test("Activity and Settings remain reachable in landscape", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await logIn(page);
+  const main = page.getByRole("navigation", { name: "Main" });
+  const activity = main.getByRole("link", { name: /Activity/ });
+  await expect(activity).toBeInViewport({ ratio: 0.95 });
+  await activity.tap();
+  await expect(title(page, "Activity")).toBeVisible();
+  await main.getByRole("button", { name: "More" }).tap();
+  await page
+    .getByRole("navigation", { name: "More" })
+    .getByRole("link", { name: "Settings" })
+    .tap();
+  await expect(title(page, "Settings")).toBeVisible();
+});
+
+test("the keyboard jumps to each section in Settings", async ({ page }) => {
+  await logIn(page, "/settings");
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  for (const label of ["Device", "Connections", "Login", "Notifications"]) {
+    await nav.getByRole("link", { name: label }).focus();
+    await page.keyboard.press("Enter");
+    const section = page.locator(`#${label.toLowerCase()}`);
+    await expect(section).toBeFocused();
+    await expect(section).toBeInViewport();
+  }
+});
+
+test("short screens keep the restart question and both actions visible while the list scrolls", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 568, height: 320 });
+  await logIn(page, "/machines/cloud-server/system");
+  await page.getByRole("button", { name: "Restart without updating" }).tap();
+  const dialog = page.getByRole("alertdialog", {
+    name: "Restart Cloud server without updating?",
+  });
+  const app = dialog.getByRole("listitem").last();
+  await app.scrollIntoViewIfNeeded();
+  for (const item of [
+    app,
+    dialog.getByRole("heading"),
+    dialog.getByRole("button", { name: "Cancel" }),
+    dialog.getByRole("button", { name: "Restart without updating" }),
+  ]) {
+    await expect(item).toBeInViewport({ ratio: 0.95 });
+  }
+  await dialog.getByRole("button", { name: "Cancel" }).tap();
+  await expect(dialog).toBeHidden();
+});
+
 test("no page scrolls sideways, even at 200% zoom", async ({
   page,
   isMobile,

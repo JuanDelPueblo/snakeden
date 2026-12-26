@@ -112,9 +112,17 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 
 A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.
 
+## Navigation
+
+Use the bottom bar on narrow screens and in short landscape windows so that all sections remain reachable. The sidebar starts collapsed on tablets. Save the width that you choose on tablets separately from the desktop setting. The section links in Settings move focus as well as scrolling to the selected section.
+
+When a tab changes, preserve focus on the selected link. When you open a different page, focus its heading. In a confirmation with a long list, scroll the contents between the question and its buttons.
+
 ## The tiles on Home
 
-All groups share one grid. A group takes whole columns, and neither its edge nor its padding takes room from them: the space is inside the tiles. So the tiles stand below each other across all groups, at every width. Each picture has a plate of the same size, whatever its own shape is.
+Home shows one urgent problem and a link to the full list in Activity. A machine running on battery takes priority because time is limited. The Activity badge counts current problems. Notifications has a separate unread count, which can include messages about resolved problems. Choose Changes for the operation history.
+
+Stack groups in name order and use the same number of columns in each group. Choose three to five columns based on the space available for the tiles. Keep the keyboard order the same as the visual order, even when that leaves an incomplete row. Wrap app names and reserve the second line for state changes or problems. Use Apps to read descriptions.
 
 A tap or a click opens the app. `TileMenu` has everything else: the state of the app, the way to its page, and its actions.
 
@@ -135,7 +143,7 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 
 ### Bars of usage
 
-A bar shows what takes the space: apps, VMs, files, snapshots and the system, always in this order and in the same colours. `src/web/usage-parts.ts` puts everything into these groups. No part depends on its colour alone. A gap separates it from the next one, and its name and amount stand below the bar (`withAmounts`). Where many bars are close together, a legend stands above them instead, and only screen readers get the amounts of each bar.
+A bar shows what takes the space: apps, VMs, files, snapshots and the system, always in this order and in the same colours. `src/web/usage-parts.ts` puts everything into these groups. No part depends on its colour alone. A gap separates it from the next one, and its name and amount stand below the bar (`withAmounts`). In a compact list, put a legend above the bars. Include the amount in each category for screen readers and show the amounts when the browser forces system colors.
 
 These colours say nothing about how full something is. A bar that is nearly full gets an amber or red frame, a sign and the word "full".
 

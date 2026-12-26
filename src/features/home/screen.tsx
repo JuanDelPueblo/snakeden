@@ -4,11 +4,11 @@ import { useMemo } from "react";
 import { Link } from "wouter";
 import { Greeting } from "./greeting.tsx";
 import { MachineList } from "./machine-list.tsx";
+import { ProblemSummary } from "./problem-summary.tsx";
 import { TileGroups, TileSkeleton } from "./tile-groups.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { NoneLoaded } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { ProblemList } from "@/web/components/problem-list.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
@@ -31,12 +31,12 @@ export default function HomeScreen() {
 
   return (
     <div className="@container">
-      <PageHeader title="Home" headline={<Greeting problems={problems} />} />
-      {/* On a wide screen, problems come and go beside the tiles, so that they move no tile around. */}
+      <PageHeader title="Home" headline={<Greeting />} />
+      {/* On wide screens, showing or resolving a problem should never move a tile. */}
       <div className="grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_22.5rem] @4xl:grid-rows-[auto_1fr]">
         {hasProblems && (
           <div className="min-w-0 @4xl:col-start-2">
-            <ProblemList problems={problems} withHeading={false} />
+            <ProblemSummary problems={problems} />
           </div>
         )}
         <div className="@container min-w-0 @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1">

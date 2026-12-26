@@ -249,14 +249,14 @@ Use an existing snapshot from the list and a new destination volume. Verify the 
 
 ## Restoring
 
-In the app, open an app and choose "Restore data", or open a line under "Apps and data". You see the backups of all targets with their date. Choose "Restore" next to one of them, or open it to find a single file. On the machine itself, [the command line](command-line.md#backups) does the same.
+Open an app and choose **Restore data**, or select an item under **Apps and data** in Backups. Check the machine and the date of the copy. Choose **Browse files** to find a single file or **Restore** to restore the app. You can also [restore from the command line](command-line.md#backups).
 
 Nothing that you restore replaces something without a way back:
 
 - **A file or a folder** comes back next to where it was, as `<name>.restored-<date>`. If its folder is gone, it lands in the last one on the way that is still there. Files that were one file with several names are separate files afterwards.
 - **An app** stops, gets a snapshot, and starts with the old data. If it doesn't work with that, everything goes back to the state before. You can also undo a restore that worked. You choose whether it runs the version of now or the one that has written the data.
 - **A whole machine** gets the newest backup of each app that the config repo has for it. Apps that run already stay as they are, so you can start it again after an interruption. Apps without a backup are only named.
-- For an **incomplete backup**, check the warning and the source in the confirmation. Choose **Restore incomplete backup** only if the missing files are acceptable. Restoring app data replaces the current files, including newer files that the backup lacks.
+- For an **incomplete backup**, check the warning and the source in the confirmation. Choose **Restore incomplete backup** only if the missing files are acceptable. Restoring app data replaces the current files, including newer files that the backup lacks. The result and the entry in **Activity** under **Changes** repeat the warning after the restore.
 
 Folders of pools aren't part of the last one. Restore them one by one.
 

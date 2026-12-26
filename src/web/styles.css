@@ -7,6 +7,8 @@
 @source not "../demo";
 
 @custom-variant dark (&:is(.dark *));
+/* A landscape phone can be wide enough for a sidebar but too short to reach its last links. */
+@custom-variant sidebar (@media (width >= 48rem) and (height >= 33rem));
 
 /*
  * Only the letters of European languages, because the build puts fonts into this file. Other letters
@@ -155,9 +157,9 @@
   html {
     @apply bg-background;
     /* Room for the phone's bottom bar. Side panels and toasts use it as well. */
-    --bottom-bar: 0px;
-    @media (width < 48rem) {
-      --bottom-bar: calc(3.75rem + env(safe-area-inset-bottom));
+    --bottom-bar: calc(3.75rem + env(safe-area-inset-bottom));
+    @variant sidebar {
+      --bottom-bar: 0px;
     }
     /* A panel that stays open next to the page sets this to its width. */
     --docked-panel: 0px;

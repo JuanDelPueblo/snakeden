@@ -36,6 +36,11 @@ export function OperationProgress({ operation }: { operation: Operation }) {
           )}
         </span>
       </p>
+      {status === "succeeded" && operation.restores?.difference && (
+        <ProblemNote title="Restored from an incomplete backup">
+          {operation.restores.difference}
+        </ProblemNote>
+      )}
       <OperationSteps steps={steps} />
       {/* While it runs, this says that it takes longer than expected. */}
       {problem && <ProblemNote>{problem}</ProblemNote>}

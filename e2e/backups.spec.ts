@@ -100,7 +100,8 @@ test("an app gets its data back from a backup, after a question", async ({
   page,
   isMobile,
 }) => {
-  const [name, id] = isMobile ? ["Grafana", "grafana"] : ["Homebox", "homebox"];
+  const [name, id] = isMobile ? ["Immich", "immich"] : ["Homebox", "homebox"];
+  if (isMobile) await page.setViewportSize({ width: 568, height: 320 });
   await logIn(page, `/apps/home-server/${id}`);
   await page.getByRole("link", { name: "Restore data" }).click();
   await expect(title(page, `Backups of ${name}`)).toBeFocused();
@@ -110,11 +111,16 @@ test("an app gets its data back from a backup, after a question", async ({
   // One that misses something asks a second time.
   const incomplete = list
     .getByRole("listitem")
-    .filter({ hasText: "Some files are missing in it" });
+    .filter({ hasText: "Some files are missing" });
+  await expect(
+    incomplete.getByRole("link", { name: /Browse files/ }),
+  ).toBeVisible();
   await incomplete.getByRole("button", { name: "Restore" }).click();
   const question = page.getByRole("alertdialog", { name: `Restore ${name}` });
-  await expect(question).toContainText("Also go back to its version from then");
-  await expect(question).toContainText("Everything saved since then is gone");
+  await expect(question).toContainText("Restore the saved app version");
+  await expect(question).toContainText("replaces newer data on Home server");
+  await expect(question).toContainText("Some files are missing");
+  await expect(question).toContainText("Google Drive");
   const heading = await question.getByRole("heading").innerText();
   const date = heading.slice(`Restore ${name} from `.length, -1);
   expect(date).not.toBe("");
@@ -122,6 +128,9 @@ test("an app gets its data back from a backup, after a question", async ({
   await expect(
     page.getByRole("button", { name: "Restore incomplete backup" }),
   ).toBeVisible(patience);
+  await expect(
+    page.getByRole("button", { name: "Restore incomplete backup" }),
+  ).toBeInViewport();
   // The question is still there for whoever comes back later.
   await page.reload();
   await expect(page.getByText(/^3 files couldn't be read/)).toBeVisible();
@@ -139,6 +148,14 @@ test("an app gets its data back from a backup, after a question", async ({
     patience,
   );
 
+  const summary = page.getByRole("region", { name: "Restore", exact: true });
+  await expect(summary).toContainText("Restored from an incomplete backup");
+  await expect(summary).toContainText("3 files couldn't be read");
+  await page.reload();
+  await expect(summary).toContainText("3 files couldn't be read");
+  await expect(
+    summary.getByRole("button", { name: "Restore incomplete backup" }),
+  ).toHaveCount(0);
   await page.goto(`/apps/home-server/${id}`);
   await expect(page.getByText("before a backup restore").first()).toBeVisible();
 });
@@ -228,8 +245,11 @@ test("the first place for backups needs a password and a sign-in that are saved"
   await expect(title(page, "Backups")).toBeVisible(patience);
   const part = page.getByRole("region", { name, exact: true });
   await expect(
-    part.getByRole("region", { name: /^Google Drive/ }),
-  ).toBeVisible();
+    part
+      .getByRole("region", { name: /^Google Drive/ })
+      .getByRole("heading")
+      .first(),
+  ).toBeInViewport();
 });
 
 test("a mistake in the sign-in is explained, and nothing is lost", async ({

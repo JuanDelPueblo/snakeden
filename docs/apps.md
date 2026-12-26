@@ -66,7 +66,11 @@ On btrfs, the agent asks `btrfs filesystem usage` instead of Linux. Btrfs keeps 
 
 If anything fails in the second part, the agent removes the containers, puts back the snapshot, and starts the version before. The result says what failed, and how the app is now. The logs of the failed version stay.
 
-A failed update and a successful rollback have different results. Check the failed step and the result of going back before you retry. To restore an earlier state, open **Earlier states** and check the version, machine and time in the confirmation. Going back replaces the app's data with the saved copy.
+Check **Update result** before you retry. The result identifies the failed version and reports whether the machine confirmed recovery. If the running version is unknown, check the app and its logs. Choose **Show details** to see which step failed. Open **Activity**, then **Changes** to review a past attempt.
+
+To restore an earlier state, open **Earlier states** and check the machine, time and saved version in the confirmation. Going back replaces the app's data with the saved copy. You can undo the restore from the same list.
+
+When a proposed version is on hold, **Apply version from Git** installs the version already in the configuration repository. The proposed version remains on hold.
 
 The agent remembers the exact content of the folder that failed. It doesn't install that again by itself, only when a person asks for it. A new app that doesn't work is taken away again. Data that was there before it stays.
 

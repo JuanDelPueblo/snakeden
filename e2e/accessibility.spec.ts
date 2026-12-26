@@ -9,6 +9,7 @@ const pages: Record<string, string[]> = {
     "/",
     "/config",
     "/activity",
+    "/activity/problems",
     "/activity/history",
     "/no/such/page",
   ],
@@ -223,7 +224,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText("Serial number")).toBeVisible();
       await check(page, "an open disk");
       await page.goto("/machines/cloud-server/system");
-      await page.getByRole("button", { name: "Restart machine" }).click();
+      await page
+        .getByRole("button", { name: "Restart without updating" })
+        .click();
       await expect(page.getByRole("alertdialog")).toBeVisible();
       await check(page, "the question before a restart");
       await page.keyboard.press("Escape");

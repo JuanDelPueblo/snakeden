@@ -48,6 +48,7 @@ export const kindOf = (id: string) => `${id}_kind`;
 
 /** What a machine has already, and what an install there can use. */
 export type InstallSite = {
+  needsGitHub?: boolean;
   /** Why nothing can be installed there now. */
   problem?: string;
   /** What the person should know before. */

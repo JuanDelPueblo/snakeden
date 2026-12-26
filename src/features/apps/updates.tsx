@@ -202,7 +202,7 @@ function UpdateItem({
         (update.failedBefore || needsLook) && (
           <p className="text-muted-foreground">
             {update.failedBefore &&
-              "This version didn't work before, so the one from before came back. "}
+              "The last attempt to install this version failed. "}
             {major &&
               [...(why ?? []), `${app.name} may work differently afterwards.`] //
                 .join(" ")}

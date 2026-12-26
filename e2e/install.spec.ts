@@ -47,6 +47,9 @@ test("an app from the catalog is installed, and says what to do first", async ({
 
   const review = page.getByRole("group", { name: "Review install" });
   await expect(review).toBeFocused();
+  await expect(review.getByRole("region", { name: "Summary" })).toContainText(
+    name,
+  );
   await expect(review).toContainText(`https://${host}`);
   await expect(review).toContainText("/mnt/tank/films");
   await expect(review).toContainText("Automatic");
@@ -290,4 +293,40 @@ test("Back leads from the answers to the file, and from the review to the answer
   await expect(
     page.getByRole("alertdialog", { name: "Discard this install?" }),
   ).toBeVisible();
+});
+
+test("the catalog explains GitHub setup without losing the chosen app", async ({
+  page,
+}) => {
+  await page.route("**/api/install/catalog", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), needsGitHub: true },
+    });
+  });
+  await page.route("**/api/install/site?*", (route) =>
+    route.fulfill({
+      json: {
+        needsGitHub: true,
+        problem: "GitHub isn't connected.",
+        taken: [],
+        hosts: [],
+        pools: [],
+      },
+    }),
+  );
+  await logIn(page, "/install");
+  const setup = page.getByRole("link", { name: /Open setup instructions/ });
+  await expect(setup).toBeVisible();
+  await expect(setup).toHaveAttribute("target", "_blank");
+  await page.getByRole("link", { name: "Mealie" }).click();
+  await expect(page).toHaveURL(/install\/mealie$/);
+  await expect(setup).toBeVisible();
+  await expect(button(page, "Review install")).toBeHidden();
+  await page.unroute("**/api/install/site?*");
+  await page.unroute("**/api/install/catalog");
+  await page.reload();
+  await expect(field(page, "Name")).toHaveValue(/^Mealie/);
+  await expect(setup).toHaveCount(0);
 });

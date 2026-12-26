@@ -34,7 +34,15 @@ export function updateLabel(app: App): string {
   const next = nextUpdate(app);
   if (next?.settings) return "New settings not in use";
   if (next?.accepted) return "Update unfinished";
+  if (next?.failedBefore) return previousFailure(next);
   return app.updateAvailable ? "Update ready" : "Update on hold";
+}
+
+function previousFailure(update: AppUpdate) {
+  const versions = [...new Set(update.changes.map(({ to }) => to))];
+  return versions.length === 1
+    ? `Version ${versions[0]} failed last time`
+    : "Update failed last time";
 }
 
 /** What someone agrees to with an update, for the question before it. */
@@ -44,7 +52,8 @@ export function aboutUpdate(
 ): string | undefined {
   const about = update ? describeUpdate(update) : describeHeld(app);
   const others = app.otherChanges && otherChangesText;
-  return [about, others].filter(Boolean).join(" ") || undefined;
+  const retry = update?.failedBefore && `${previousFailure(update)}.`;
+  return [retry, about, others].filter(Boolean).join(" ") || undefined;
 }
 
 export const otherChangesText =

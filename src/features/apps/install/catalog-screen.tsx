@@ -12,6 +12,7 @@ import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { addMachinePath, installPath } from "@/web/paths.ts";
+import { SetupNote } from "./setup-note.tsx";
 import { canInstall, useCatalog } from "./load.ts";
 import type { CatalogEntry } from "./shared.ts";
 
@@ -41,7 +42,7 @@ export default function CatalogScreen() {
 }
 
 function Catalog() {
-  const { templates, problem, reload } = useCatalog();
+  const { templates, problem, reload, needsGitHub } = useCatalog();
   // The search is part of the address, so that it is still there after a look at one app.
   const [params, setParams] = useSearchParams();
   const search = params.get("q") ?? "";
@@ -57,6 +58,7 @@ function Catalog() {
 
   return (
     <div className="flex flex-col gap-4">
+      {needsGitHub && <SetupNote />}
       {templates && (
         <div className="flex">
           <SearchField

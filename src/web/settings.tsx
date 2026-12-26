@@ -6,6 +6,7 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { Link } from "wouter";
 import { forgetFarewells } from "@/features/machines/farewells.tsx";
 import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
 import {
@@ -49,8 +50,29 @@ export default function SettingsScreen() {
     <>
       <PageHeader title="Settings" />
       <div className="flex max-w-2xl flex-col gap-4">
-        {!isHome && <NameSetting />}
-        <SectionCard title="This device">
+        {!isHome && (
+          <>
+            <nav
+              aria-label="Settings sections"
+              className="flex flex-wrap gap-x-4"
+            >
+              {["Device", "Connections", "Login", "Notifications"].map(
+                (label) => (
+                  <Link
+                    key={label}
+                    href={`/settings#${label.toLowerCase()}`}
+                    replace
+                    className="inline-flex min-h-11 items-center rounded-md font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    {label}
+                  </Link>
+                ),
+              )}
+            </nav>
+            <NameSetting />
+          </>
+        )}
+        <SectionCard id="device" title="Device">
           <div className="divide-y">
             <Setting title="Theme">
               <ThemePicker />

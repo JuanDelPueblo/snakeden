@@ -10,7 +10,7 @@ export function Header({ onSearch }: { onSearch: () => void }) {
       <Link
         href="/"
         aria-label="SnakeDen, go to Home"
-        className="flex h-11 items-center gap-2 rounded-md font-semibold md:hidden"
+        className="flex h-11 items-center gap-2 rounded-md font-semibold sidebar:hidden"
       >
         <Mark className="size-6 text-primary" />
         SnakeDen
@@ -19,7 +19,7 @@ export function Header({ onSearch }: { onSearch: () => void }) {
         type="button"
         onClick={onSearch}
         aria-keyshortcuts="/ Control+K Meta+K"
-        className="hidden h-9 w-72 items-center pointer-coarse:h-11 gap-2 rounded-lg border bg-card px-3 text-muted-foreground transition-colors hover:border-input md:flex"
+        className="hidden h-9 w-72 items-center pointer-coarse:h-11 gap-2 rounded-lg border bg-card px-3 text-muted-foreground transition-colors hover:border-input sidebar:flex"
       >
         <SearchIcon aria-hidden className="size-4" />
         Search
@@ -37,7 +37,7 @@ export function Header({ onSearch }: { onSearch: () => void }) {
           size="icon"
           aria-label="Search"
           onClick={onSearch}
-          className="-mr-2 md:hidden"
+          className="-mr-2 sidebar:hidden"
         >
           <SearchIcon className="size-5" />
         </Button>

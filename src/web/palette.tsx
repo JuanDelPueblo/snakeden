@@ -47,6 +47,7 @@ type Entry = {
   words: string[];
   icon: ReactNode;
   hint?: ReactNode;
+  machine?: string;
   /** What Enter opens. */
   href: string;
   /** Its page in this app, when Enter opens something else. */
@@ -126,11 +127,16 @@ export default function Palette({
                   className="min-h-10 gap-3 pointer-coarse:min-h-12"
                 >
                   {entry.icon}
-                  <span className="min-w-0 truncate font-medium">
+                  <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
                     {entry.leadsToDetails && (
                       <span className="sr-only">Details of </span>
                     )}
                     {entry.name}
+                    {entry.machine && (
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        {entry.machine}
+                      </span>
+                    )}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-2 text-muted-foreground">
                     {entry.hint}
@@ -144,9 +150,10 @@ export default function Palette({
                           event.stopPropagation();
                           go(entry.details!);
                         }}
-                        className="-my-1.5 -mr-1 grid size-9 cursor-pointer place-items-center rounded-lg hover:bg-foreground/10 hover:text-foreground pointer-coarse:size-12"
+                        className="-my-1.5 -mr-1 flex min-h-9 cursor-pointer items-center gap-1 rounded-lg px-2 text-sm font-medium hover:bg-foreground/10 hover:text-foreground pointer-coarse:min-h-12"
                       >
-                        <InfoIcon />
+                        <InfoIcon className="max-sm:hidden" />
+                        Details
                       </span>
                     )}
                   </span>
@@ -258,17 +265,15 @@ function listEntries({
           leadsToDetails: isDead(state),
           words: [machine, app.name, group ?? "", description ?? ""],
           icon: <AppIcon name={name ?? app.name} src={icon} size="sm" />,
-          hint:
-            (state === "running" || state === "unknown") &&
-            !isOffline(app.machineId) ? (
-              <span className="hidden sm:inline">{machine}</span>
-            ) : (
-              <StateBadge
-                state={state}
-                isOffline={isOffline(app.machineId)}
-                isOld={findAppsOutdated(connections) !== undefined}
-              />
-            ),
+          machine,
+          hint: ((state !== "running" && state !== "unknown") ||
+            isOffline(app.machineId)) && (
+            <StateBadge
+              state={state}
+              isOffline={isOffline(app.machineId)}
+              isOld={findAppsOutdated(connections) !== undefined}
+            />
+          ),
           href: link && !isDead(state) ? link : details,
           details: link && !isDead(state) ? details : undefined,
         });
