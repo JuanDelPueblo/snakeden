@@ -167,11 +167,10 @@ services:
     environment: { POSTGRES_HOST_AUTH_METHOD: trust }
     volumes: ["/var/lib/snakeden/apps/diary/data:/var/lib/postgresql"]
 YAML
-diary() { on docker exec diary-db-1 psql -U postgres -tAqc "'$1'"; }
+diary() { postgres_query diary-db-1 "$1"; }
 diary_up() {
   on "docker compose --progress quiet -f $folder/compose/compose.yaml up -d --wait 2>&1 | tail -3"
-  for _ in $(seq 60); do diary 'select 1' > /dev/null 2>&1 && return; sleep 1; done
-  fail "The app on the system disk does not start"
+  wait_for_postgres diary-db-1
 }
 diary_up
 diary 'create table notes (text varchar)'; diary 'insert into notes values ($$before$$)'
