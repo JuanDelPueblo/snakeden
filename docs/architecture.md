@@ -54,7 +54,7 @@ All other operations are interrupted when the den restarts, and it does not resu
 | `src/demo`             | The app and a den in one page without a server. See [The demo](interface.md#the-demo).                               |
 | `e2e`                  | Tests in a real browser, run against the sample system                                                               |
 
-Features may import from `src/core`, `src/config` and `src/web`, never from each other or from a driver. There are two exceptions: the activity page shows the inbox of the notifications, and the home den shares the devices for notifications and tells them when the main den is down. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
+Features may import from `src/core`, `src/config` and `src/web`, never from each other or from a driver. There are two exceptions: Activity and Inbox display messages from notifications, and the home den shares the devices for notifications and tells them when the main den is down. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
 ## HTTP API
 
@@ -135,7 +135,8 @@ Every path except the login and the app shell needs a session, and a few also ta
 | `GET /api/connections/one?id=`                     | A `ConnectionPage`: facts, tokens without their values, the last 24 hours and the latest events. `id` is that of a `ListedConnection`.                                                                                                                                                                                       |
 | `POST /api/connections/test`                       | `{ id }`, asks the service at the address from the settings, and answers with `{ tookMs }`                                                                                                                                                                                                                                   |
 | `POST /api/connections/replace-token`              | `{ id, tokens: [{ name, value }], otherChanges }`, tests the new tokens, saves them encrypted and answers with the `Operation`. Without tokens, it saves those that are in use and not saved. See [Connections](#connections).                                                                                               |
-| `POST /api/profile`                                | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                                                                                        |
+| `POST /api/profile`                                | Send `{ name }` to set the greeting for every device. An empty name removes it.                                                                                                                                                                                                                                              |
+| `POST /api/profile/home`                           | In the main den, send `{ revision, sections }` to save the shared Home layout. Use `null` for `sections` to reset it.                                                                                                                                                                                                        |
 | `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                                                                                      |
 | `GET /api/passkeys`                                | `{ passkeys }`, each with its name, when it was added and when it was last used. `isOwn` marks the one that has opened this session, and `otherHost` one of an earlier `DEN_URL`.                                                                                                                                            |
 | `POST /api/passkeys/begin`                         | `{ password, name }`, answers with a `NewPasskeyRequest` for the browser                                                                                                                                                                                                                                                     |
@@ -160,6 +161,12 @@ Every path except the login and the app shell needs a session, and a few also ta
 Both streams close when the session ends, and after a day at the latest, so that the login is checked again. Both send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
 Ids travel in the body or the query because they contain a slash.
+
+## Shared Home layout
+
+The main den stores a separate Home layout in its SQLite preferences. Each section contains a name and an ordered list of tile IDs. The client derives the IDs from the existing app or bookmark keys. The layout contains no bookmark URLs. At display time the client matches these IDs to available links. New links appear in their default categories. A missing machine leaves its links out of view and preserves their positions for its return.
+
+The main den accepts a write only if its revision matches the stored value. The first write uses revision zero. Save and reset both increase the revision. A stale editor receives HTTP 409 and must reload before saving. The home den receives the layout with the shared profile and caches it for outages. The Machines list or card preference belongs to each browser.
 
 ## Settings
 
@@ -514,7 +521,9 @@ The den collects news in an inbox and sends it to the browsers that asked for it
 | `automations`  | Automations that failed when nobody started them in SnakeDen            |
 | `topic:<name>` | Every message on that topic                                             |
 
-Every event has a key. News with the same key changes the entry in the inbox and replaces the notification on the device. The inbox keeps 2000 entries, and all problems that still exist.
+Each event has a key. Updates to an active event replace its message and device notification. A new alert can return a dismissed event to the Inbox. Routine status updates preserve dismissal.
+
+The Inbox lists messages until you dismiss them, including messages you have read. Activity shows the same history, including dismissed messages. The den retains the 2,000 most recent entries, plus undismissed messages and unresolved problems. Each den stores its read and dismissal states in SQLite.
 
 `watcher.ts` compares the live state with the inbox every five seconds. These rules keep it quiet:
 
@@ -573,28 +582,30 @@ The den sends requests to an address that a browser names. So that nobody can po
 
 ### Requests
 
-| Request                                         | What it does                                                                                  |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `GET /api/notifications?source=&unread&before=` | A `NotificationPage` with up to 50 entries. Pass its `next` as `before` to get the next page. |
-| `GET /api/notifications/one?id=`                | One `Notification`                                                                            |
-| `POST /api/notifications/read`                  | `{ ids }`, marks entries as read                                                              |
-| `POST /api/notifications/read-all`              | `{ source? }`, marks all entries as read, or those of one source                              |
-| `GET /api/notifications/sources`                | Every `NotificationSource`                                                                    |
-| `POST /api/notifications/sources`               | `{ id, push }`, answers with every `NotificationSource`                                       |
-| `GET /api/notifications/topics`                 | `TopicSettings`                                                                               |
-| `POST /api/notifications/topics`                | `{ name }`, follows a topic if ntfy allows it, and answers with the `TopicSettings`           |
-| `POST /api/notifications/topics/remove`         | `{ name }`, answers with the `TopicSettings`                                                  |
-| `POST /api/notifications/topics/test`           | `{ name }`, sends a message to the topic. `{ isSent: false }` when the token can only read    |
-| `GET /api/notifications/key`                    | `{ key }`, the `applicationServerKey` for the browser                                         |
-| `GET /api/notifications/devices`                | Every `PushDevice`                                                                            |
-| `POST /api/notifications/devices`               | A `NewDevice`, adds or refreshes it and answers with the `PushDevice`                         |
-| `POST /api/notifications/devices/change`        | `{ id, name?, push? }`, answers with the `PushDevice`                                         |
-| `POST /api/notifications/devices/remove`        | `{ id }`                                                                                      |
-| `POST /api/notifications/devices/test`          | `{ id }`, sends a test message now and fails if it can't                                      |
+| Request                                                 | What it does                                                                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/notifications?source=&unread&before=&inbox=1` | Request up to 50 messages. Use `inbox=1` to hide dismissed messages. Omit it for history. Pass `next` as `before` for the next page. |
+| `GET /api/notifications/one?id=`                        | One `Notification`                                                                                                                   |
+| `POST /api/notifications/read`                          | `{ ids }`, marks entries as read                                                                                                     |
+| `POST /api/notifications/read-all`                      | Send `{ source? }` to mark all messages or those from one source as read.                                                            |
+| `POST /api/notifications/dismiss`                       | Send `{ id }` to mark a message as read and dismiss it from the Inbox.                                                               |
+| `POST /api/notifications/clear`                         | Send `{}` to mark all messages as read and dismiss them, including unloaded pages.                                                   |
+| `GET /api/notifications/sources`                        | Every `NotificationSource`                                                                                                           |
+| `POST /api/notifications/sources`                       | `{ id, push }`, answers with every `NotificationSource`                                                                              |
+| `GET /api/notifications/topics`                         | `TopicSettings`                                                                                                                      |
+| `POST /api/notifications/topics`                        | `{ name }`, follows a topic if ntfy allows it, and answers with the `TopicSettings`                                                  |
+| `POST /api/notifications/topics/remove`                 | `{ name }`, answers with the `TopicSettings`                                                                                         |
+| `POST /api/notifications/topics/test`                   | `{ name }`, sends a message to the topic. `{ isSent: false }` when the token can only read                                           |
+| `GET /api/notifications/key`                            | `{ key }`, the `applicationServerKey` for the browser                                                                                |
+| `GET /api/notifications/devices`                        | Every `PushDevice`                                                                                                                   |
+| `POST /api/notifications/devices`                       | A `NewDevice`, adds or refreshes it and answers with the `PushDevice`                                                                |
+| `POST /api/notifications/devices/change`                | `{ id, name?, push? }`, answers with the `PushDevice`                                                                                |
+| `POST /api/notifications/devices/remove`                | `{ id }`                                                                                                                             |
+| `POST /api/notifications/devices/test`                  | `{ id }`, sends a test message now and fails if it can't                                                                             |
 
 Requests without an answer return status 204.
 
-The live state has `notifications: { unread, revision, diskIsFull? }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
+The live state includes `notifications: { unread, revision, diskIsFull? }`. The Inbox badge uses `unread`. Each update increments `revision` so Inbox and Activity reload their visible pages.
 
 A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off. It also remembers its last id, because a browser can forget a subscription that has ended.
 

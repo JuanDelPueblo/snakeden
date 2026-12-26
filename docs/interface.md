@@ -30,15 +30,15 @@ A long list can open with its first rows and add the others in a transition, as 
 
 A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are. Only what a screen loads by itself can be missing then, and `useIsLost()` tells when to say so.
 
-`useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Unread messages alone only give the badge a dot.
+`useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Show the unread count on the Inbox link in the header.
 
 The title of a problem must be enough on its own, because lists and notifications show nothing else. Say in one short line what is wrong with which thing, for example "Prowlarr in Media is stopped" or "Home server has 25 minutes left on battery". Leave out advice that everybody knows, such as to check a cable.
 
 Facts that the title has no room for, such as "12 damaged sectors", belong on the page that the entry leads to:
 
 - Most pages have them already, because they are part of the state.
-- Anything else goes into the `text` of the alert. The page of the app shows it. For a machine, that is the row of the disk or the card "System", and for a token of the den the connection in the settings. The command line also prints it.
-- An alert about a machine leads to one card with `part`, and one about a disk opens its row. `usePlace` finds the place that the address names after "#". `SectionCard` and `StateCard` take it as `id`.
+- Anything else goes into the `text` of the alert. The page of the app shows it. For a machine, that is the row of the disk or the System section, and for a token of the den the connection in the settings. The command line also prints it.
+- An alert about a machine opens the section identified by `part`, and one about a disk opens its row. `usePlace` finds the place that the address names after "#". `SectionCard` and `StateCard` take it as `id`.
 
 A device hears "Resolved: " and the title when an alert is over. Where that sounds wrong, give the alert an `endTitle`, such as "Home server is back on mains power".
 
@@ -59,7 +59,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | -------------------------------------------- | ------------------------------------------------------------------ |
 | A group with a heading                       | `SectionCard`                                                      |
 | One list or an empty page without a heading  | `Card`                                                             |
-| Things of the same kind                      | `List` with `ListRow`, in a card without padding                   |
+| Things of the same kind                      | `List` with `ListRow`, in a section without padding                |
 | When something in a row happened             | `RowTime` in `trailing`                                            |
 | A row that opens to show more below it       | `ExpandableRow`                                                    |
 | A list that can get long                     | `ShowMore`                                                         |
@@ -96,12 +96,14 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 
 ## Look
 
+Use a page heading and separate sections with space and dividers. `SectionCard` and `Card` have no border or background by default. Use `variant="panel"` for a distinct item, summary or action. Give nested headings the next level, especially for machines and their pools on Storage.
+
 - The colours are in [`src/web/styles.css`](../src/web/styles.css) and have names for their purpose. Use `text-muted-foreground`, never `text-gray-500`.
 - Green marks the main action, the current section and a good result. Amber and red are only for what needs attention, so a healthy homelab looks quiet.
 - Red is for what is critical, such as a failed disk, and for the button that stops or removes something. Everything else that is wrong is amber, also a change that failed. What went well some time ago is grey.
 - Colour never carries a meaning alone. An icon or a word says the same.
 - Screens work from 320 px wide. The sidebar gives way to the bottom bar below 768 px. Check long names and 200% zoom.
-- Lay out a row by the width of its card with container queries such as `@3xl:`, not by the width of the window. With the sidebar open, a tablet has less room for a row than its window suggests.
+- Lay out a row by the width of its section with container queries such as `@3xl:`. With the sidebar open, a tablet has less room for a row than its window suggests.
 - Nothing depends on hovering. A tooltip may only repeat or refine what is already there. A control that waits for a mouse, such as the menu on a tile of Home, also appears with the focus of the keyboard, moves nothing, and takes no taps while it's invisible. Another way leads to the same place.
 - Nothing depends on a long press either, because nobody sees that it exists. It opens the same as other pages do.
 - A contrast theme of the device removes shadows and replaces the colours of backgrounds. The rules at the end of `styles.css` draw a line around what is chosen and what has the focus. Anything else that only a background shows needs a class for `forced-colors`.
@@ -118,11 +120,23 @@ Use the bottom bar on narrow screens and in short landscape windows so that all 
 
 When a tab changes, preserve focus on the selected link. When you open a different page, focus its heading. For a direct link to the ntfy topics, focus the topics section after it loads. In a confirmation with a long list, scroll the contents between the question and its buttons.
 
+Machines opens in **List** view by default. Use **Cards** for a breakdown of resource use. Each browser remembers the view. Storage groups pools, shares and snapshots by machine. Machines that support storage appear even when they have no pools. Select the machine heading to open its page.
+
+## Inbox and Activity
+
+Open **Inbox** from the header. The count shows unread messages. Opening a message marks it as read. Select its dismiss button to remove it from the Inbox, or **Clear all** to dismiss all messages, including older pages. These changes apply to every device using that den.
+
+Open **Activity** and choose **Notifications** for message history, **Problems** for current issues or **Changes** for operations. Dismissing a message leaves the history and any unresolved problem available. The Activity badge counts current problems.
+
 ## The tiles on Home
 
-Home shows one urgent problem and a link to the full list in Activity. A machine running on battery takes priority because time is limited. The Activity badge counts current problems. Notifications has a separate unread count, which can include messages about resolved problems. Choose Changes for the operation history.
+Home shows one urgent problem and a link to the full list in Activity. A machine running on battery takes priority because time is limited.
 
-Stack groups in name order and use the same number of columns in each group. Choose three to five columns based on the space available for the tiles. Keep the keyboard order the same as the visual order, even when that leaves an incomplete row. Wrap app names and reserve the second line for state changes or problems. Use Apps to read descriptions.
+By default, Home uses the configured groups and sorts groups and tiles by name. In the main den, select **Edit Home** to add, rename, remove or reorder sections. Drag a section by its handle or an app or bookmark by its icon. You can also select the section or tile with the keyboard or by tapping it, then choose its position. Removing a section moves its items to the section named in the confirmation.
+
+Select **Save layout** to share the arrangement across devices. An editor with an older version must reload before saving. **Reset layout** restores the configured groups on every device after confirmation. Neither action edits the settings of the apps or bookmarks.
+
+Render each section in order with three to five columns based on the available width. Use the same order for the keyboard. Wrap names and reserve the second line for state changes or problems. Use Apps to read descriptions.
 
 A tap or a click opens the app. `TileMenu` has everything else: the state of the app, the way to its page, and its actions.
 
@@ -141,11 +155,11 @@ Many app icons are black, so `AppIcon` puts them on a light plate in the dark th
 
 The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `src/web/components/mark.tsx` and run `bun scripts/make-icons.ts`.
 
-### Bars of usage
+### Resource usage
 
-A bar shows what takes the space: apps, VMs, files, snapshots and the system, always in this order and in the same colours. `src/web/usage-parts.ts` puts everything into these groups. No part depends on its colour alone. A gap separates it from the next one, and its name and amount stand below the bar (`withAmounts`). In a compact list, put a legend above the bars. Include the amount in each category for screen readers and show the amounts when the browser forces system colors.
+Home shows a labeled ring with a percentage for the processor, memory and each pool. A machine without pools reports file systems instead. Hide the rings for an offline machine. Use a dash while waiting for a reading.
 
-These colours say nothing about how full something is. A bar that is nearly full gets an amber or red frame, a sign and the word "full".
+Use `UsageBar` for details on other screens. [Resource categories](../src/web/usage-parts.ts) determine the order and colors of both rings and bars. With `withAmounts`, the amounts appear below the bar. In a compact display, put the legend above the charts and include each amount for screen readers and forced colors. Flag a nearly full disk with an icon and the word "full".
 
 ## Write text
 

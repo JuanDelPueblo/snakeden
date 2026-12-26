@@ -72,9 +72,10 @@ The main den sends these to the home den at each change:
 - The keys for the command line, as hashes.
 - The names and public keys of the [passkeys](architecture.md#passkeys). You add, rename and remove them in the main den.
 - The keys and the list of devices for notifications.
-- The names and public keys of the machines, your name, and the name of the config repo.
+- The machine names and public keys, your name and the name of the config repo.
+- The [Home layout](interface.md#the-tiles-on-home) saved in the main den. The home den displays the last layout it received, including during an outage. Only apps and bookmarks available there appear in it.
 
-If the home den was off, it gets them when it's back. A new password or session key is the exception: it closes the home den, because you may have changed it to lock somebody out. SnakeDen tells you, and "Add home den" on the page of its machine opens it again. Which notifications you have read isn't shared.
+If the home den was off, it gets them when it's back. A new password or session key is the exception: it closes the home den, because you may have changed it to lock somebody out. SnakeDen tells you, and "Add home den" on the page of its machine opens it again. Each den tracks read and dismissed messages separately. Clearing the Inbox in one den leaves the other den's messages unchanged.
 
 With a home den, the login cookie is good for the name of the main den and for all names below it. The browser would send it to any site there. So don't give another app a name such as `photos.den.example.com`. SnakeDen doesn't add a home den while it knows of such an app, and gives no app such a name while there is a home den.
 

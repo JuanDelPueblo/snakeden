@@ -148,7 +148,7 @@ Keep these things in mind:
 - `proxy` is `172.30.255.0/24`. Traefik can have the fixed address `172.30.255.2` for apps that trust only their proxy. All other addresses come from `172.30.255.128/25`.
 - The network `den` is only for Traefik and SnakeDen itself. [The network `den`](#the-network-den) has the lines.
 - The agent makes the folders that you mount from `APP_DATA` and `APP_CACHE`. A new folder begins as Docker begins a new volume: with the files that the image has at that place, and with their owners and rights. If `app.toml` has an `owner`, or the service that mounts the folder has a `user` with numbers, everything in the folder belongs to that user instead. An empty folder belongs to the user of the image, if that is a number. Otherwise it belongs to root.
-- The labels `homepage.name`, `homepage.group`, `homepage.icon`, `homepage.description` and `homepage.href` say how the app appears in SnakeDen. They are the ones of the start page [Homepage](https://gethomepage.dev/), and icons have the same short names.
+- The labels `homepage.name`, `homepage.group`, `homepage.icon`, `homepage.description` and `homepage.href` set the default appearance of an app in SnakeDen. They use the labels and icon names from [Homepage](https://gethomepage.dev/). Use [Edit Home](interface.md#the-tiles-on-home) to change the layout across devices without editing the labels.
 
 ### The network `den`
 
