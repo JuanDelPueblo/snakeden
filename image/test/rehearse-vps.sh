@@ -135,6 +135,7 @@ look_at_system() {
   [ "$(on hostname)" = cloud ] || fail "The machine has another name"
   [ -z "$(on systemctl --failed --plain --no-legend)" ] || fail "A service has failed"
   vm_settled
+  check_installed_image first
 }
 
 data_back() {
@@ -228,9 +229,12 @@ updates() {
   expected+=('after the update'); version=2
 }
 system_update() {
+  local original
+  original="$(booted)"
+  [[ "$original" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Cannot identify the installed system"
   system_image_update cloud second
   everything_works "$version"; notes_are "${expected[@]}"
-  system_image_back cloud first
+  system_image_back cloud first "$original"
   everything_works "$version"; notes_are "${expected[@]}"
 }
 

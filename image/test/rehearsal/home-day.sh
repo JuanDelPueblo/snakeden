@@ -69,6 +69,7 @@ install_snakeden() {
   result "The disks with the pools after the installation" "the same, bit for bit"
   # shellcheck disable=SC2086
   vm_start home $boot $pools; vm_wait; vm_settled
+  check_installed_image first
   on '. /etc/os-release; echo "$PRETTY_NAME"; getenforce; hostname; ip -br address; lsblk -o NAME,SIZE,FSTYPE,LABEL,SERIAL; systemctl --failed --no-pager; zpool import' | tee "$answers/home-new.txt"
   trust_world
 }
@@ -248,9 +249,12 @@ everything_at_home_works() {
 
 # The system image of the server at home, updated through the den and back, with everything working after each start.
 home_system_update() {
+  local original
+  original="$(booted)"
+  [[ "$original" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Cannot identify the installed system"
   system_image_update home second
   everything_at_home_works "After the system update"
-  system_image_back home first
+  system_image_back home first "$original"
   everything_at_home_works "After going back"
 }
 

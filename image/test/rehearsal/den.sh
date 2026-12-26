@@ -51,6 +51,16 @@ den_does() {
 }
 # image_digest VERSION: the digest of the system image with this tag.
 image_digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$REGISTRY/$NAME:$1"; }
+# The installer stores uncompressed layers, which changes the manifest digest.
+# The image config still identifies the build and all uncompressed layers.
+check_installed_image() {
+  local version="$1" expected actual
+  expected="$(skopeo inspect --tls-verify=false --raw "docker://$REGISTRY/$NAME:$version" | jq -er '.config.digest')"
+  actual="$(on rpm-ostree status --json | jq -er '
+    .deployments[] | select(.booted) | .["base-commit-meta"]["ostree.manifest"] | fromjson | .config.digest')"
+  [ "$actual" = "$expected" ] || fail "Installed another system: expected config $expected, got $actual"
+  result "Installed system image config" "$actual"
+}
 # published VERSION: what the server gets as the newest system.
 published() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$registry/snakeden-os:stable"; }
 # restart_from_den MACHINE NAME [UPDATE]: as the button does it, for one machine. With UPDATE, it comes back
@@ -96,18 +106,19 @@ system_image_update() {
   now="$(booted)"
   [ "$now" = "$expected" ] || fail "The new system does not run: expected $expected, got $now"
 }
-# system_image_back MACHINE VERSION: the version before, installed from the den, and the expected image runs
-# afterwards. VERSION is then the newest system again.
+# system_image_back MACHINE VERSION DIGEST: return to the exact deployment that ran before the update.
+# VERSION then becomes the newest system again.
 system_image_back() {
-  local machine="$1" version="$2" expected previous now
+  local machine="$1" version="$2" expected="$3" previous now
   say "Back to the version before"
-  expected="$(image_digest "$version")"
+  [ "$(booted)" != "$expected" ] || fail "The system never changed"
   den_shows ".machines[] | select(.id == \"$machine\") | .system.previous.id != null"
   previous="$(den_state | jq -r --arg id "$machine" '.machines[] | select(.id == $id) | .system.previous.id')"
   den_does /api/machines/go-back "$(jq -nc --arg id "$machine" --arg seen "$previous" '{id: $id, $seen}')"
   restart_from_den "$machine" "Restart into the version before"
   now="$(booted)"
   [ "$now" = "$expected" ] || fail "The version before does not run: expected $expected, got $now"
+  result "Restored system image" "$now"
   published "$version"
 }
 # trust_world: a Linux takes the pretended internet for the real one.
