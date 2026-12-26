@@ -8,7 +8,10 @@ test("a problem leads to the place where it can be looked into", async ({
   await page
     .getByRole("link", { name: "Disk nvme1n1 in pool fast has failed" })
     .click();
-  await expect(title(page, "Storage")).toBeVisible();
+  await expect(title(page, "Home server")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "fast", exact: true }),
+  ).toBeFocused();
 });
 
 test("the problems page clears an old warning when it is resolved", async ({

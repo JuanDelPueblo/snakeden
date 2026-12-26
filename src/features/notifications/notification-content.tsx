@@ -129,7 +129,9 @@ function SubjectLink({
   const subject =
     problem && isIn(backupsPath)
       ? { href: problem.href, name: "backups" }
-      : problem && isIn("/storage")
+      : problem &&
+          (isIn("/storage") ||
+            (machine && isIn(machinePath(machine.id, "storage"))))
         ? { href: problem.href, name: "storage" }
         : problem && vm
           ? { href: problem.href, name: vm.name }

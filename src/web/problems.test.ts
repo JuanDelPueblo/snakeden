@@ -93,7 +93,7 @@ test("an alert and the state it is about are one problem, and lead to its page",
     ],
   });
   expect(found.map(({ title, href }) => [title, href])).toEqual([
-    ["disk failed", "/storage#home/tank"],
+    ["disk failed", "/machines/home/storage#home/tank"],
     ["one isn't healthy", "/apps/home/one"],
   ]);
 });
@@ -239,6 +239,16 @@ test("a problem without a page of its own leads to its place on the page of its 
     alert("battery", { machineId: "home", part: "ups" }),
     alert("copied", { machineId: "home" }),
     alert("silent", { machineId: "home", appId: "home/pihole", part: "dns" }),
+    alert("share", {
+      machineId: "home",
+      isAboutStorage: true,
+      shareId: "home/share Music",
+    }),
+    alert("snapshot", {
+      machineId: "home",
+      isAboutStorage: true,
+      snapshotId: "home/tank/photos daily",
+    }),
     alert("off", { machineId: "home", isAboutStorage: true }),
     alert("strange", { machineId: "none" }),
   ];
@@ -251,6 +261,8 @@ test("a problem without a page of its own leads to its place on the page of its 
     "/machines/home/system#ups",
     "/machines/home/system#system",
     "/machines/home/system#dns",
+    "/machines/home/storage#share%20home/share%20Music",
+    "/machines/home/storage#snapshot%20home/tank/photos%20daily",
     "/storage",
     "/settings",
   ]);

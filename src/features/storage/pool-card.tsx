@@ -9,9 +9,8 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 import { Link } from "wouter";
-import { StorageSection } from "./storage-section.tsx";
 import { completeContents, type Content, describeSafety } from "./words.ts";
 import { poolProblem } from "@/core/pool-problem.ts";
 import type { Disk, Machine, Pool } from "@/core/types.ts";
@@ -29,25 +28,29 @@ import { poolLevel } from "@/web/problems.ts";
 export function PoolCard({
   pool,
   machine,
-  className,
+  children,
 }: {
   pool: Pool;
   machine: Machine | undefined;
-  className?: string;
+  children?: ReactNode;
 }) {
   const { id, name, problem, advice, usage, checkedAt } = pool;
   const safety = describeSafety(pool);
   const isSafe = pool.toleratesFailures > 0;
   // A pool that could not be opened since the den started has no size.
   const isSizeKnown = usage.totalBytes > 0;
+  const heading = useId();
   return (
-    <StorageSection
-      id={id}
-      title={name}
-      level={4}
-      className={className}
-      action={<Condition pool={pool} />}
-    >
+    <section id={id} className="@container min-w-0" aria-labelledby={heading}>
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+        <h3
+          id={heading}
+          className="min-w-0 text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
+        >
+          {name}
+        </h3>
+        <PoolCondition pool={pool} />
+      </div>
       <div className="flex flex-col gap-4">
         {problem && (
           <ProblemNote
@@ -86,18 +89,19 @@ export function PoolCard({
             </Remark>
           )}
         </ul>
-        <div className="mt-1 grid empty:hidden gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="mt-1 grid empty:hidden gap-x-10 gap-y-6 @3xl:grid-cols-2">
           {isSizeKnown && <Contents pool={pool} />}
           {pool.disks.length > 0 && (
             <Disks disks={pool.disks} machine={machine} />
           )}
         </div>
+        {children}
       </div>
-    </StorageSection>
+    </section>
   );
 }
 
-function Condition({ pool }: { pool: Pool }) {
+export function PoolCondition({ pool }: { pool: Pool }) {
   const level = poolLevel(pool);
   return (
     <span className="inline-flex shrink-0 items-center gap-1.5">
@@ -138,7 +142,7 @@ function Remark({
 }
 
 function PartTitle({ children }: { children: ReactNode }) {
-  return <h5 className="mb-1.5 font-medium">{children}</h5>;
+  return <h4 className="mb-1.5 text-base font-semibold">{children}</h4>;
 }
 
 function Contents({ pool }: { pool: Pool }) {

@@ -7,19 +7,41 @@ const currentPage = () =>
   location.pathname + (isInBackup() ? location.search : "");
 
 let path = currentPage();
+const currentAddress = () =>
+  location.pathname + location.search + location.hash;
+let address = currentAddress();
 let navigated = false;
 let wentBack = false;
-let returningFrom: string | undefined;
+let returningFrom:
+  { address: string; path: string; section?: string } | undefined;
 /** The page that led to this one, as long as going back leads there. */
-let cameFrom: string | undefined;
+let cameFrom: { path: string; section?: string } | undefined;
 
 // wouter turns every change of address into one of these events.
 for (const type of ["pushState", "replaceState", "popstate"]) {
   addEventListener(type, () => {
     const next = currentPage();
+    const previous = address;
+    address = currentAddress();
     if (next === path) return;
-    cameFrom = type === "pushState" ? path : undefined;
-    returningFrom = type === "popstate" ? path : undefined;
+    returningFrom =
+      type === "popstate"
+        ? {
+            address: previous,
+            path,
+            section: cameFrom?.path === next ? cameFrom.section : undefined,
+          }
+        : undefined;
+    // A folder can appear both in Shares and in the pool breakdown.
+    cameFrom =
+      type === "pushState"
+        ? {
+            path,
+            section: document.activeElement
+              ?.closest("main a[href]")
+              ?.closest("[id]")?.id,
+          }
+        : undefined;
     path = next;
     navigated = true;
     wentBack = type === "popstate";
@@ -44,7 +66,7 @@ export const cameWithBack = (): boolean => wentBack;
  */
 export function goBackTo(page: string): boolean {
   // An address with something behind it may have a step of its own, such as open logs.
-  if (cameFrom !== page.split("#")[0]) return false;
+  if (cameFrom?.path !== page.split("#")[0]) return false;
   if (location.search !== "" && !isInBackup()) return false;
   history.back();
   return true;
@@ -54,9 +76,16 @@ export function goBackTo(page: string): boolean {
 export function useReturnToLink(ready: boolean, page: string) {
   useEffect(() => {
     if (!ready || !returningFrom) return;
-    const link = Array.from(
+    // Several rows can open different parts of the same page.
+    const links = Array.from(
       document.querySelectorAll<HTMLAnchorElement>("main a[href]"),
-    ).find((a) => a.getAttribute("href") === returningFrom);
+    );
+    const { address, path, section } = returningFrom;
+    const matches = links.filter((a) => a.getAttribute("href") === address);
+    const link =
+      (section && matches.find((a) => a.closest("[id]")?.id === section)) ??
+      matches[0] ??
+      links.find((a) => a.getAttribute("href") === path);
     if (!link) return;
     const frame = requestAnimationFrame(() => {
       link.focus({ preventScroll: true });
@@ -95,9 +124,11 @@ export function usePlace(
     // The first leads to another page, which can be of the same kind, and the second stays on this one.
     addEventListener("pushState", onLink);
     addEventListener("replaceState", onLink);
+    addEventListener("popstate", onLink);
     return () => {
       removeEventListener("pushState", onLink);
       removeEventListener("replaceState", onLink);
+      removeEventListener("popstate", onLink);
     };
   }, []);
   useEffect(() => {
@@ -210,7 +241,7 @@ const addGuard = () => history.pushState({ guard: true }, "", location.href);
 /** Leaves a page that is done for the one above it, so that Back doesn't lead to it again. */
 export function leaveTo(page: string) {
   const steps = history.state?.guard ? 2 : 1;
-  if (cameFrom === page) history.go(-steps);
+  if (cameFrom?.path === page.split("#")[0]) history.go(-steps);
   else navigate(page, { replace: true });
 }
 

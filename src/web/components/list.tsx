@@ -43,6 +43,7 @@ export function RowTime({
  * their own. An address outside the app opens in a new tab.
  */
 export function ListRow({
+  id,
   href,
   icon,
   title,
@@ -50,6 +51,7 @@ export function ListRow({
   trailing,
   actions,
 }: {
+  id?: string;
   href?: string;
   icon?: ReactNode;
   title: ReactNode;
@@ -65,6 +67,7 @@ export function ListRow({
     "outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
   return (
     <li
+      id={id}
       className={cn(
         "relative flex min-h-14 items-center gap-3 px-4 py-2.5",
         href && "transition-colors hover:bg-muted/60 active:bg-muted",

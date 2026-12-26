@@ -144,11 +144,15 @@ export function storageOf(
         }))
     );
   }
-  return (system?.fileSystems ?? []).map((one) => ({
+  return (system?.fileSystems ?? []).map(fileSystemStorage);
+}
+
+export function fileSystemStorage(one: FileSystem): Storage {
+  return {
     name: one.path === "/" ? "System disk" : one.path,
     usage: one.usage,
     level: one.level ?? null,
     // One that nothing can write to is often full, which is no problem.
     ...(!one.readOnly && { parts: fileSystemParts(one) }),
-  }));
+  };
 }
