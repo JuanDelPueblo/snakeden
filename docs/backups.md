@@ -107,14 +107,48 @@ If you change the password later, the machine can't open its backups any more, a
 rclone does the work for Google Drive. The machine also takes remotes of the types `dropbox`, `onedrive`, `box`, `pcloud`, `b2`, `s3`, `webdav` and `sftp`. It refuses others, and settings that could start a program or read files of the machine, because rclone runs as root.
 
 1. Create an OAuth client of your own in the Google Cloud console, and publish it. The one that all users of rclone share is slow, and the sign-in of an unpublished client ends after a week. The scope `drive.file` is enough. rclone then only sees what it has made itself.
-2. Sign in, as below. The result is a file `rclone.conf` with a section such as `[drive]`. This name is the part before the colon in `path`.
-3. Save the file as `home/backup/rclone.conf` and encrypt it as a whole: `sops encrypt --input-type binary --output-type binary --in-place home/backup/rclone.conf`.
+2. [Sign in](#sign-in) on a computer with a browser. The remote name, such as `drive`, must match the part before the colon in `path`.
+3. For setup in the app, paste the saved section when prompted. If you manage the files in Git, [encrypt the configuration](#save-a-new-remote-in-git) before committing it.
 
 ### Sign in
 
-Run `rclone config` on a computer with a browser, choose a new remote of the type `drive`, and follow its questions.
+Install rclone. Use a temporary file so you can copy the backup credentials without including any other accounts. Run these commands in the same terminal.
 
-Run `rclone config show`. Copy only the section for this backup, including the line with the name in brackets. Other sections can contain credentials for unrelated accounts.
+```bash
+backup_config=$(mktemp -d) && rclone --config "$backup_config/rclone.conf" config
+```
+
+Create a remote named `drive` of type `drive`. Enter the OAuth client ID and secret, choose the `drive.file` scope and complete the sign-in. Display just this remote.
+
+```bash
+rclone --config "${backup_config:?}/rclone.conf" config show drive
+```
+
+The first line should be `[drive]`. Save the complete section in your password manager. Anyone with these credentials can access the files stored by this remote. You'll also need the backup password to restore their contents.
+
+### Save a new remote in Git
+
+For a first backup to Google Drive on the machine named `home`, run these commands from the configuration repository. SOPS uses the rule for `home/backup/rclone.conf`. The command refuses to overwrite an existing configuration. If you already have other remotes in that file, add the new destination through the app.
+
+```bash
+(
+  set -eC
+  encrypted=$(sops encrypt --filename-override home/backup/rclone.conf --input-type binary --output-type binary \
+    < "${backup_config:?}/rclone.conf")
+  mkdir -p home/backup
+  printf '%s\n' "$encrypted" > home/backup/rclone.conf
+)
+```
+
+Run the [configuration checks](config-repo.md#checks) before committing.
+
+### Remove the temporary file
+
+Once you've saved and verified your sign-in, remove the temporary file, whether you used Git or the app.
+
+```bash
+rm -- "${backup_config:?}/rclone.conf" && rmdir -- "$backup_config" && unset backup_config
+```
 
 The service can give rclone a new sign-in from time to time. The machine keeps that one in `/var/lib/snakeden/backup/rclone` and goes on with it. The file in Git is only the beginning. When you replace the file in Git, the machine begins with the new one.
 

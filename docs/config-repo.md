@@ -24,7 +24,22 @@ A folder at the top is a machine when it has a `machine.toml`, which may be empt
 
 The name of the folder is the name of the machine or the app everywhere. It has lower case letters, digits and single dashes, and 40 characters at most. The Compose project has the name of the app. Leave `name:` out of the Compose file, or write the same name.
 
-Use the public age key that setup generates for each machine. SnakeDen needs an X25519 identity, whose public key starts with `age1` and has 62 characters. If you prepare the configuration in advance, check the format before encrypting any files. A hybrid age key alone can work with SOPS but cannot be imported during setup. Additional recipients for recovery are allowed.
+## Machine keys
+
+Use the public age key that setup generates for each machine. If you prepare the configuration before installing SnakeDen, create a separate X25519 key for each machine. Some versions of `age-keygen` default to a hybrid key that SOPS accepts but SnakeDen setup cannot import.
+
+Install age on a trusted computer. In Bash, choose a new filename outside the repository for each machine. For the machine named `home`, run the following commands.
+
+```bash
+key="$HOME/home.key"
+if age-keygen --help 2>&1 | grep -q -- '-pq'; then
+  age-keygen -pq=false -o "$key"
+else
+  age-keygen -o "$key"
+fi && age-keygen -y "$key"
+```
+
+Stop if the file already exists or the command fails. The public key starts with `age1` and has 62 characters. Put it in `.sops.yaml`. Save the private key from `home.key` in your password manager before encrypting anything. Keep using that private key for recovery. You can add separate recipients for recovery.
 
 ## A small example
 
