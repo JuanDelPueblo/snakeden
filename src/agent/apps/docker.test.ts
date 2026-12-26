@@ -169,6 +169,15 @@ const ask = (path: string) =>
         ...{ servername: host, headers: { host }, rejectUnauthorized: false },
       },
       (response) => {
+        if (response.statusCode !== 200) {
+          response.resume();
+          reject(
+            new Error(
+              `Traefik returned HTTP ${response.statusCode} for ${path}.`,
+            ),
+          );
+          return;
+        }
         const parts: Buffer[] = [];
         response.on("data", (part: Buffer) => parts.push(part));
         response.on("end", () => resolve(Buffer.concat(parts).toString()));
@@ -740,6 +749,12 @@ networks: { proxy: { external: true } }
       return child.stdout.toString().trim();
     };
 
+    async function readVersion() {
+      const version = await ask("/version");
+      expect(version).toMatch(/^\d+\n$/);
+      return Number(version);
+    }
+
     /** The app is whole, whichever version it is. */
     const expectWhole = async (numbers: number[]) => {
       const now = await ask("/version");
@@ -768,7 +783,7 @@ networks: { proxy: { external: true } }
     testIn("kills")(
       "a kill at every point of an update that works",
       async () => {
-        let number = Number(await ask("/version"));
+        let number = await readVersion();
         const seen = new Set<string>();
         for (let point = 1; ; point++) {
           const commit = repo.save(app, wiki({ number: number + 1 }));
@@ -791,7 +806,7 @@ networks: { proxy: { external: true } }
     testIn("kills")(
       "a kill at each point of the way back",
       async () => {
-        const number = Number(await ask("/version"));
+        const number = await readVersion();
         for (const point of ["stopped", "restored", "written down"]) {
           const version = { number: number + 1, isBroken: true };
           const commit = repo.save(app, wiki(version));
@@ -806,7 +821,7 @@ networks: { proxy: { external: true } }
     testIn("copies", "kills")(
       "a kill at any other moment",
       async () => {
-        let number = Number(await ask("/version"));
+        let number = await readVersion();
         for (const wait of [50, 300, 700, 1500]) {
           const commit = repo.save(app, wiki({ number: number + 1 }));
           die({ commit }, -wait);
@@ -820,7 +835,7 @@ networks: { proxy: { external: true } }
     (restartDocker ? testIn("kills") : test.skip)(
       "a restart of the machine in the middle of a change",
       async () => {
-        const number = Number(await ask("/version"));
+        const number = await readVersion();
         const commit = repo.save(app, wiki({ number: number + 1 }));
         expect(die({ commit }, "up")).toBe("up");
         must("sh", "-c", restartDocker!);

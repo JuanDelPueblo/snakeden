@@ -1,5 +1,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import type { RequestListener } from "node:http";
+import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FakeDocker } from "../docker/fake-docker.ts";
@@ -9,6 +11,31 @@ import { layoutOf } from "./layout.ts";
 import type { AppEngine } from "./types.ts";
 
 export const machine = "home";
+
+/** Serve the response the agent would receive through the reverse proxy. */
+export async function testTraefik(handler: RequestListener) {
+  const certificate = Bun.spawnSync([
+    ...["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes"],
+    ...["-keyout", "-", "-out", "-", "-subj", "/CN=x"],
+  ]);
+  if (certificate.exitCode !== 0) {
+    throw new Error("Couldn't create a temporary HTTPS certificate.");
+  }
+  const made = certificate.stdout.toString();
+  const server = createServer({ key: made, cert: made }, handler);
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as { port: number };
+  return {
+    host: "127.0.0.1",
+    port,
+    [Symbol.dispose]() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
 
 /** The files of an app, by their path in its folder. Undefined takes one away. */
 export type AppFiles = Record<string, string | undefined>;

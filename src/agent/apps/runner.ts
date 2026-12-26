@@ -73,7 +73,7 @@ export class Runner {
     /** Nobody has asked for it now. */
     byItself = false,
   ): Promise<void> {
-    const { docker, traefik, timing, atPoint } = this.options;
+    const { docker, timing, atPoint } = this.options;
     step("Starting the app");
     try {
       await this.start(app, version, step, byItself);
@@ -88,16 +88,25 @@ export class Runner {
       throw error;
     }
     await atPoint("up");
+    await this.waitUntilReady(app, version, step);
+  }
+
+  async waitUntilReady(
+    app: string,
+    version: Version,
+    step: Step,
+  ): Promise<void> {
+    const { docker, traefik, timing } = this.options;
     step("Waiting until it works");
     await waitUntilHealthy(docker, app, version, traefik, timing);
   }
 
   /** Only while the app doesn't run, or it could change its folders after somebody has looked at them. */
-  async start(
+  private async start(
     app: string,
     version: Version,
-    step?: Step,
-    byItself = false,
+    step: Step,
+    byItself: boolean,
   ): Promise<void> {
     const { docker, atPoint } = this.options;
     await this.ensureImages(app, version, byItself, step);

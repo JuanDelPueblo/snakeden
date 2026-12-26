@@ -293,7 +293,7 @@ export class Changes {
       const why = change?.why ?? "The change stopped before it was done.";
       return await this.goBack(app, why, step, change?.failedAt);
     }
-    // The version has worked, so whatever is wrong now isn't about it.
+    // The app may have accepted writes since it passed its checks. Recheck it without rolling back.
     const version = change.version!;
     let down: AppState["down"];
     const runs =
@@ -301,11 +301,11 @@ export class Changes {
       !runner.missingMount(version) &&
       isRunning(version.services, await docker.containers(app));
     if (!runs) await runner.takeDown(app);
-    if (!runs && !stopped) {
-      step("Starting the app");
+    if (!stopped) {
       try {
         runner.requireMounts(version);
-        await runner.start(app, version);
+        if (runs) await runner.waitUntilReady(app, version, step);
+        else await runner.bringUp(app, version, step);
       } catch (error) {
         const why = runner.explain(app, error);
         down = { id: change.id, why, mount: runner.missingMount(version) };
@@ -316,7 +316,7 @@ export class Changes {
       ...outcome,
       state: { ...state, down },
       ...(down && {
-        message: `The new version is installed, but it doesn't start. ${down.why}`,
+        message: `The new version is installed, but it isn't ready. ${down.why}`,
       }),
     };
   }
