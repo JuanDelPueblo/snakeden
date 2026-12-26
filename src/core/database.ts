@@ -249,10 +249,9 @@ const day = 24 * 60 * 60 * 1000;
 /** Writes `backup/snakeden.sqlite` when the last one is older than a day. */
 export function backUpDaily(database: Database, folder: string): void {
   const backup = join(folder, "backup", "snakeden.sqlite");
-  const age =
-    Date.now() -
-    (fs.statSync(backup, { throwIfNoEntry: false })?.mtimeMs ?? -Infinity);
-  // One from the future was written by a clock that was wrong.
+  const written = fs.statSync(backup, { throwIfNoEntry: false })?.mtimeMs;
+  // Compare whole milliseconds so a new file doesn't look like a clock error.
+  const age = Date.now() - Math.floor(written ?? -Infinity);
   if (age >= 0 && age < day) return;
   backUp(database, folder, "snakeden.sqlite");
 }
