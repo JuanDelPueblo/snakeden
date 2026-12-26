@@ -35,6 +35,8 @@ import {
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { formatBytes, formatUpcoming } from "@/web/format.ts";
+import { TextLink } from "@/web/components/text-link.tsx";
+import { connectionPath } from "@/web/paths.ts";
 import { useRunningOperation } from "@/web/live.ts";
 import { targetLevel } from "./words.ts";
 
@@ -202,6 +204,16 @@ export function TargetCard({
         <div className="border-t pt-3">
           <Facts>
             <Next target={target} />
+            <Fact name="Connection">
+              <TextLink href={connectionPath(`backups/${id}`)}>
+                Check connection
+                <span className="sr-only">
+                  {" "}
+                  to {name}
+                  {whose && ` from ${whose}`}
+                </span>
+              </TextLink>
+            </Fact>
             {target.bytes !== undefined && (
               <Fact name="Space in use">{formatBytes(target.bytes)}</Fact>
             )}

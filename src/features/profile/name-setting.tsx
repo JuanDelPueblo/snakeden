@@ -31,7 +31,9 @@ export function NameSetting() {
     <SectionCard title="You">
       <form onSubmit={save} className="flex flex-wrap items-end gap-2">
         <label className="min-w-0 grow basis-60">
-          <span className="mb-1.5 block font-medium">Your name</span>
+          <span className="mb-1.5 block font-medium">
+            Name on Home (optional)
+          </span>
           <Input
             value={name}
             maxLength={40}

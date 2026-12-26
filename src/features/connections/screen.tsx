@@ -3,8 +3,8 @@ import { ArrowUpRightIcon, HistoryIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, Redirect, useParams } from "wouter";
 import type { ListedConnection } from "@/core/connection-list.ts";
-import type { ConnectionToken } from "@/core/drivers.ts";
-import { useAction } from "@/web/api.ts";
+import { Problem, type ConnectionToken } from "@/core/drivers.ts";
+import { send, useAction } from "@/web/api.ts";
 import { Fact, Facts } from "@/web/components/facts.tsx";
 import { List, ListRow, RowTime } from "@/web/components/list.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
@@ -15,7 +15,6 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
-import { toast } from "@/web/components/ui/toast.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { formatDate, formatDuration } from "@/web/format.ts";
 import { useDen, useLive, useRunningOperation } from "@/web/live.ts";
@@ -28,6 +27,11 @@ import { ConnectionIcon, ConnectionState } from "./parts.tsx";
 import type { ConnectionPage, PastEvent } from "./shared.ts";
 import { ReplaceDialog, type Replacing, TokenCard } from "./token-card.tsx";
 
+// A short phone can fit the test button above the bottom bar while the result is below it.
+function revealTestResult(element: HTMLDivElement | null) {
+  element?.scrollIntoView({ block: "nearest" });
+}
+
 const settings = { href: "/settings", label: "Settings" };
 
 export default function ConnectionScreen() {
@@ -37,7 +41,7 @@ export default function ConnectionScreen() {
     name?: string;
   }>();
   const all = useConnections();
-  // The list of all is in Settings.
+  // Preserve bookmarks for the former list.
   if (!kind) return <Redirect href={settings.href} replace />;
   if (!all) return <PageHeader title="Connection" back={settings} />;
   const id = [kind, machine, name].filter(Boolean).join("/");
@@ -49,6 +53,19 @@ export default function ConnectionScreen() {
       back={{ ...settings, label: "Go to Settings" }}
     />
   );
+}
+
+function parentOf({ kind, id, machineId }: ListedConnection) {
+  if (kind === "machine" && machineId)
+    return { href: machinePath(machineId), label: "Machine overview" };
+  if (kind === "backups")
+    return {
+      href: backupTargetPath(id.slice("backups/".length)),
+      label: "Backups",
+    };
+  if (id === "ntfy")
+    return { href: "/settings/notifications#topics", label: "Notifications" };
+  return settings;
 }
 
 function Page({ connection }: { connection: ListedConnection }) {
@@ -73,7 +90,10 @@ function Page({ connection }: { connection: ListedConnection }) {
   if (page && (page.tokenApp ?? "") !== tokenApp) {
     setTokenApp(page.tokenApp ?? "");
   }
-  const test = useAction<{ tookMs: number }>("/api/connections/test");
+  const [testing, setTesting] = useState(false);
+  const [tested, setTested] = useState<
+    { tookMs: number } | { problem: string }
+  >();
 
   async function save() {
     // Whoever saves installs these too, so they have to be seen first.
@@ -83,14 +103,19 @@ function Page({ connection }: { connection: ListedConnection }) {
   }
 
   async function runTest() {
-    const answer = await test.run({ id });
-    setTests((count) => count + 1);
-    if (!answer) return;
-    toast.add({
-      type: "success",
-      title: `${name} answered`,
-      description: `Took ${formatDuration(answer.tookMs)}.`,
-    });
+    setTesting(true);
+    setTested(undefined);
+    try {
+      setTested(
+        await send<{ tookMs: number }>("/api/connections/test", { id }),
+      );
+    } catch (error) {
+      if (!(error instanceof Problem)) throw error;
+      setTested({ problem: error.message });
+    } finally {
+      setTests((count) => count + 1);
+      setTesting(false);
+    }
   }
 
   return (
@@ -99,17 +124,17 @@ function Page({ connection }: { connection: ListedConnection }) {
         title={name}
         description={purpose}
         icon={<ConnectionIcon connection={connection} large />}
-        back={settings}
+        back={parentOf(connection)}
         actions={
           <>
             {!page?.isUntestable && (
               <Button
                 variant="outline"
-                disabled={!page || test.pending}
+                disabled={!page || testing}
                 focusableWhenDisabled
                 onClick={runTest}
               >
-                {test.pending ? <Spinner /> : <RefreshCwIcon />}
+                {testing ? <Spinner /> : <RefreshCwIcon />}
                 Test connection
               </Button>
             )}
@@ -117,6 +142,19 @@ function Page({ connection }: { connection: ListedConnection }) {
           </>
         }
       />
+      {tested && (
+        <div role="status" ref={revealTestResult} className="mb-4">
+          {"problem" in tested ? (
+            <ProblemNote title={`Couldn't reach ${name}`}>
+              {tested.problem}
+            </ProblemNote>
+          ) : (
+            <ProblemNote level="info" title={`${name} answered`}>
+              Took {formatDuration(tested.tookMs)}.
+            </ProblemNote>
+          )}
+        </div>
+      )}
       {failure && !page && (
         <ProblemNote
           title="Couldn't load this connection"
@@ -329,9 +367,9 @@ function Events({ events }: { events: PastEvent[] }) {
   );
 }
 
-/** The place where the rest is: the service itself, or the page of the machine or its backups. */
+/** External services and the machine that runs the home den. */
 function WhereTo({
-  connection: { id, kind, machineId },
+  connection: { kind, machineId },
   link,
 }: {
   connection: ListedConnection;
@@ -347,17 +385,7 @@ function WhereTo({
       </a>
     );
   }
-  if (kind === "backups") {
-    return (
-      <Link
-        href={backupTargetPath(id.slice("backups/".length))}
-        className={look}
-      >
-        Show backups
-      </Link>
-    );
-  }
-  if (!machineId) return null;
+  if (kind !== "den" || !machineId) return null;
   return (
     <Link href={machinePath(machineId)} className={look}>
       Show machine

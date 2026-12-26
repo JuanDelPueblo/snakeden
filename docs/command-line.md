@@ -128,7 +128,7 @@ The code is in `src/agent/command` and `src/agent/local.ts`.
 
 ### Set it up
 
-1. In the app, open Settings, Command line. It shows a command that puts the program on a computer with Linux. Run it there as yourself.
+1. In Settings, open Access and select Command line. Run the installation command on your Linux computer as your regular user.
 2. Run the second command, for example:
 
    ```bash

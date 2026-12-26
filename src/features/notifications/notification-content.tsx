@@ -101,9 +101,9 @@ export function NotificationContent({
 const pages: Record<string, { href: string; name: string }> = {
   operations: { href: "/activity/history", name: "changes" },
   automations: { href: "/automations", name: "automations" },
-  machines: { href: "/settings", name: "settings" },
-  critical: { href: "/settings", name: "settings" },
-  alerts: { href: "/settings", name: "settings" },
+  machines: { href: "/settings/notifications", name: "notification settings" },
+  critical: { href: "/settings/notifications", name: "notification settings" },
+  alerts: { href: "/settings/notifications", name: "notification settings" },
 };
 
 const linkLook = cn(

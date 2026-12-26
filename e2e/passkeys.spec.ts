@@ -61,6 +61,11 @@ async function choose(page: Page, name: string, action: string) {
 const button = (page: Page) =>
   page.getByRole("button", { name: "Use passkey" });
 
+const settingsTab = (page: Page, name: "General" | "Access") =>
+  page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("link", { name, exact: true });
+
 async function checkAccess(page: Page) {
   await page.evaluate(() =>
     Promise.allSettled(document.getAnimations().map((one) => one.finished)),
@@ -76,7 +81,7 @@ test("a passkey is added, renamed, used and removed", async ({ page }) => {
   const name = nameFor("Key");
   await suggestNothing(page);
   const { credentials } = await addAuthenticator(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
 
   await login(page).getByRole("button", { name: "Add passkey" }).click();
   const dialog = page.getByRole("dialog", { name: "Add passkey" });
@@ -114,11 +119,15 @@ test("a passkey is added, renamed, used and removed", async ({ page }) => {
 
   await checkAccess(page);
 
-  await page.getByRole("button", { name: "Log out" }).click();
+  await settingsTab(page, "General").click();
+  const logOut = page.getByRole("button", { name: "Log out" });
+  await expect(logOut).toBeVisible();
+  await logOut.click();
   await expect(button(page)).toBeVisible();
   await checkAccess(page);
   await button(page).click();
   await expect(title(page, "Settings")).toBeVisible();
+  await settingsTab(page, "Access").click();
   await expect(
     login(page).getByRole("listitem").filter({ hasText: better }),
   ).toContainText("last used just now");
@@ -130,7 +139,7 @@ test("a passkey is added, renamed, used and removed", async ({ page }) => {
   await question.getByRole("button", { name: "Remove passkey" }).click();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
   await expect(page.getByText("Your login has ended.")).toBeVisible();
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   await expect(login(page).getByText("Password").first()).toBeVisible();
   await expect(login(page).getByText(better)).toBeHidden();
 });
@@ -141,7 +150,7 @@ test("the keyboard keeps its place after a removal, and nothing else ends", asyn
   const name = nameFor("Removed");
   await suggestNothing(page);
   await addAuthenticator(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   await addPasskey(page, name);
   const more = page.getByRole("button", {
     name: `More for the passkey ${name}`,
@@ -176,7 +185,7 @@ test("closing the dialog stops the passkey, whatever the device still does", asy
     };
   });
   await addAuthenticator(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   let sent = 0;
   await page.route("**/api/passkeys/add", (route) => {
     sent++;
@@ -202,7 +211,7 @@ test("a name of spaces is refused before the device makes a passkey", async ({
   page,
 }) => {
   const { credentials } = await addAuthenticator(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   await login(page).getByRole("button", { name: "Add passkey" }).click();
   const dialog = page.getByRole("dialog", { name: "Add passkey" });
   await dialog.getByLabel("Password").fill("snakeden-sample");
@@ -223,13 +232,13 @@ test("the browser offers a passkey in the field for the password", async ({
 }) => {
   const name = nameFor("Suggestion");
   await addAuthenticator(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   await addPasskey(page, name);
   await page.context().clearCookies();
   await page.goto("/apps");
   // The pretend device accepts the suggestion by itself.
   await expect(title(page, "Apps")).toBeVisible();
-  await page.goto("/settings");
+  await page.goto("/settings/access");
   await expect(
     login(page).getByRole("listitem").filter({ hasText: name }),
   ).toContainText("last used");
@@ -242,10 +251,10 @@ test("a passkey that doesn't work leaves the password", async ({ page }) => {
   const name = nameFor("Lost");
   await suggestNothing(page);
   const { verify } = await addAuthenticator(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   await addPasskey(page, name);
   await page.context().clearCookies();
-  await page.goto("/settings");
+  await page.goto("/settings/access");
 
   await verify(false);
   await expect(button(page)).toBeVisible();
@@ -289,7 +298,7 @@ test("the button is there again after a moment without the den", async ({
   await page.clock.install();
   await suggestNothing(page);
   await addAuthenticator(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   await addPasskey(page, nameFor("Away"));
   await page.context().clearCookies();
   const path = "**/api/login/passkey/begin";
@@ -327,9 +336,34 @@ test("a browser without passkeys gets no button for them", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   await expect(button(page)).toBeHidden();
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/access");
   await expect(login(page)).toContainText("doesn't support passkeys");
   await expect(
     login(page).getByRole("button", { name: "Add passkey" }),
   ).toBeHidden();
+});
+
+test("the passkey dialog can be read and canceled in mobile landscape", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await page.setViewportSize({ width: 568, height: 320 });
+  await logIn(page, "/settings/access");
+  await login(page).getByRole("button", { name: "Add passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add passkey" });
+  await dialog.getByLabel("Password").fill("wrong");
+  await page.keyboard.press("Enter");
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("isn't right");
+  for (const part of [
+    dialog.getByRole("heading", { name: "Add passkey" }),
+    alert,
+    dialog.getByRole("button", { name: "Cancel" }),
+    dialog.getByRole("button", { name: "Add passkey" }),
+  ]) {
+    await expect(part).toBeInViewport({ ratio: 1 });
+  }
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
 });

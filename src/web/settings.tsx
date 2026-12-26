@@ -6,14 +6,14 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link } from "wouter";
+import { Redirect, useParams } from "wouter";
 import { forgetFarewells } from "@/features/machines/farewells.tsx";
 import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
 import {
   clearNotifications,
   leaveDevices,
 } from "@/features/notifications/this-device.ts";
-import { ConnectionsCard } from "@/features/connections/list-card.tsx";
+import { GeneralConnections } from "@/features/connections/list-card.tsx";
 import { NameSetting } from "@/features/profile/name-setting.tsx";
 import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
@@ -23,15 +23,103 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useIsHome } from "@/web/dens.ts";
-import { endSession, readLive } from "@/web/live.ts";
+import { endSession, readLive, useDen } from "@/web/live.ts";
+import { Tab, Tabs } from "@/web/components/tabs.tsx";
+import { NotFoundScreen } from "@/web/not-found.tsx";
+import { usePlace, useReturnToLink } from "@/web/navigation.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
 import { LoginSettings } from "@/web/login-settings.tsx";
 import { commandLineSection } from "@/web/routes.tsx";
 import { setTheme, type Theme, useTheme } from "@/web/theme.ts";
 
 export default function SettingsScreen() {
-  const logOut = useAction("/api/logout");
+  const { view } = useParams<{ view?: string }>();
   const isHome = useIsHome();
+  const connections = useDen("connections");
+  const machines = useDen("machines");
+  useReturnToLink(!!connections && !!machines, view ?? "general");
+  if (view && view !== "notifications" && view !== "access") {
+    return (
+      <NotFoundScreen
+        title="Settings page not found"
+        back={{ href: "/settings", label: "Go to Settings" }}
+      />
+    );
+  }
+  if (isHome && view) return <Redirect href="/settings" replace />;
+  return (
+    <>
+      <PageHeader title="Settings" />
+      {!isHome && (
+        <Tabs label="Settings sections" className="mb-4 gap-4 sm:gap-5">
+          <Tab href="/settings" current={!view}>
+            General
+          </Tab>
+          <Tab href="/settings/access" current={view === "access"}>
+            Access
+          </Tab>
+          <Tab
+            href="/settings/notifications"
+            current={view === "notifications"}
+          >
+            Notifications
+          </Tab>
+        </Tabs>
+      )}
+      <div className="flex max-w-2xl flex-col gap-4">
+        {view === "access" ? (
+          <Access />
+        ) : view === "notifications" ? (
+          <NotificationSettings />
+        ) : (
+          <General isHome={isHome} />
+        )}
+      </div>
+    </>
+  );
+}
+
+function Access() {
+  return (
+    <>
+      <LoginSettings />
+      <Card>
+        <List>
+          <ListRow
+            href={commandLineSection.href}
+            icon={
+              <TerminalIcon
+                aria-hidden
+                className="size-5 shrink-0 text-muted-foreground"
+              />
+            }
+            title={commandLineSection.label}
+            detail="Use SnakeDen from a terminal on another computer"
+          />
+        </List>
+      </Card>
+    </>
+  );
+}
+
+function General({ isHome }: { isHome: boolean }) {
+  const logOut = useAction("/api/logout");
+  // Older bookmarks and installed clients link directly to sections of the original page.
+  const { id } = usePlace(true);
+  if (!isHome && id === "login")
+    return <Redirect href="/settings/access" replace />;
+  if (!isHome && (id === "notifications" || id === "topics")) {
+    return (
+      <Redirect
+        href={
+          id === "topics"
+            ? "/settings/notifications#topics"
+            : "/settings/notifications"
+        }
+        replace
+      />
+    );
+  }
 
   async function leave() {
     const hasLeft = await leaveDevices();
@@ -48,73 +136,25 @@ export default function SettingsScreen() {
 
   return (
     <>
-      <PageHeader title="Settings" />
-      <div className="flex max-w-2xl flex-col gap-4">
-        {!isHome && (
-          <>
-            <nav
-              aria-label="Settings sections"
-              className="flex flex-wrap gap-x-4"
-            >
-              {["Device", "Connections", "Login", "Notifications"].map(
-                (label) => (
-                  <Link
-                    key={label}
-                    href={`/settings#${label.toLowerCase()}`}
-                    replace
-                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md font-medium text-primary underline-offset-4 hover:underline"
-                  >
-                    {label}
-                  </Link>
-                ),
-              )}
-            </nav>
-            <NameSetting />
-          </>
-        )}
-        <SectionCard id="device" title="Device">
-          <div className="divide-y">
-            <Setting title="Theme">
-              <ThemePicker />
-            </Setting>
-            <InstallSetting />
-            <Setting
-              title="Log out"
-              description="Removes what this browser remembers about your homelab."
-            >
-              <Button
-                variant="outline"
-                disabled={logOut.pending}
-                onClick={leave}
-              >
-                {logOut.pending ? <Spinner /> : <LogOutIcon />}
-                Log out
-              </Button>
-            </Setting>
-          </div>
-        </SectionCard>
-        {!isHome && (
-          <Card>
-            <List>
-              <ListRow
-                href={commandLineSection.href}
-                icon={
-                  <TerminalIcon
-                    aria-hidden
-                    className="size-5 shrink-0 text-muted-foreground"
-                  />
-                }
-                title={commandLineSection.label}
-                detail="Use SnakeDen from a terminal on another computer"
-              />
-            </List>
-          </Card>
-        )}
-        <ConnectionsCard />
-        {!isHome && <LoginSettings />}
-        {/* These ask the den first and grow when it answers, so nothing comes below them. */}
-        {!isHome && <NotificationSettings />}
-      </div>
+      {!isHome && <NameSetting />}
+      <SectionCard id="device" title="Device">
+        <div className="divide-y">
+          <Setting title="Theme">
+            <ThemePicker />
+          </Setting>
+          <InstallSetting />
+          <Setting
+            title="Log out"
+            description="Removes what this browser remembers about your homelab."
+          >
+            <Button variant="outline" disabled={logOut.pending} onClick={leave}>
+              {logOut.pending ? <Spinner /> : <LogOutIcon />}
+              Log out
+            </Button>
+          </Setting>
+        </div>
+      </SectionCard>
+      <GeneralConnections />
     </>
   );
 }

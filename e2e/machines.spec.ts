@@ -388,7 +388,7 @@ test("an offline machine links to its connection test in Settings", async ({
     machines: [{ ...shed, online: false, offlineSince: ago(2) }],
   });
   const link = page.getByRole("link", {
-    name: "Check connection in Settings",
+    name: "Check connection",
   });
   await expect(link).toHaveAttribute(
     "href",

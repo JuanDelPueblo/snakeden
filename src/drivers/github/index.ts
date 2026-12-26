@@ -39,7 +39,8 @@ export type GithubOptions = {
   onNewMachinesToken?: (token: string) => void;
 };
 
-const newTokenTodo = "Then replace it under Connections in Settings.";
+const newTokenTodo =
+  "Then open GitHub under General in Settings to replace it.";
 const tokenInterval = 12 * 60 * 60_000;
 const readInterval = 5 * 60_000;
 const longestWait = 5 * 60_000;

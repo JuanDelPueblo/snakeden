@@ -219,7 +219,7 @@ A passkey opens the den in place of the password, with a fingerprint, a face or 
 - **Adding one needs the password again.** Otherwise anyone who finds an open browser could add a passkey, and come back with it at any time. Keys of the command line can't see, add or remove passkeys.
 - **A new password keeps the passkeys.** It ends every session, but a passkey is no copy of the password. So if somebody else knew the password, also remove each passkey that you don't know.
 - **A lost device.** Remove its passkey. The browser on it may also know the password, so change that too. Then remove the device under Notifications in Settings. Keys for the command line that somebody has allowed from it end with the old password.
-- **An old backup.** It brings back passkeys that you have removed since then, and their sessions. After you have restored the database, look at the list under Login in Settings.
+- **An old backup.** It brings back passkeys that you have removed since then, and their sessions. After you have restored the database, review Login on the Access tab in Settings.
 
 The password always works, so losing all devices with a passkey locks nobody out. [Setting up](setup.md#change-the-password) explains how to change it, also when it's lost.
 
@@ -446,7 +446,9 @@ Saved settings aren't ["other changes"](#other-changes-in-git). The den recognis
 
 ## Connections
 
-"Connections" in Settings lists everything that the den depends on and doesn't run itself: GitHub, ntfy, each machine, each place for backups and the home den. `listConnections` in `src/core/connection-list.ts` makes this list from the live state, for the browser and for the den, so both count the same ones. A driver that belongs to a service says so with `purpose`, and `details` has what its page shows and can do.
+In Settings, open General to check the other den and shared services such as GitHub. For ntfy, open Notifications and use the connection next to the topics. Use "Check connection" on a machine or backup destination to see its diagnostics. The link remains available when the machine or drive is offline.
+
+Search by name to open any connection directly. Each detail page has a stable address under `/settings/connections/`. The browser and the den build the same list from live state with `listConnections` in `src/core/connection-list.ts`. A driver describes the service in `purpose` and supplies the state and actions in `details`.
 
 ### The last 24 hours
 
@@ -538,7 +540,7 @@ The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT 
 
 ### Topics
 
-"Messages from ntfy" in Settings adds and removes topics, and the den makes a new connection at once. A topic is only added when ntfy answers and lets the den read it. The list is in the table `followed_topics` of the database.
+To add or remove topics, open Notifications in Settings and find "Messages from ntfy". The den reconnects automatically. A topic is only added when ntfy answers and lets the den read it. The list is in the table `followed_topics` of the database.
 
 `NTFY_TOPICS` is only the start. The den takes it over once, when it has no list of its own yet. From then on, or from the first topic that you add in the app, it doesn't look at the variable again: changing or removing it does nothing.
 

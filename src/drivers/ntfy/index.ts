@@ -37,7 +37,8 @@ const patienceMs = 10_000;
 
 /** Twice a day is enough to see that somebody has given it another end. */
 const tokenInterval = 12 * 60 * 60_000;
-const newTokenTodo = "Then replace it under Connections in Settings.";
+const newTokenTodo =
+  "Then open ntfy under Notifications in Settings to replace it.";
 
 const unreachable = "ntfy doesn't answer.";
 const whenUnreachable = "Check that ntfy runs and that NTFY_URL is right.";

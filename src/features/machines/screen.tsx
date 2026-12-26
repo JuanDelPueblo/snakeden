@@ -15,7 +15,7 @@ import { TextLink } from "@/web/components/text-link.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
-import { leaveTo, usePlace } from "@/web/navigation.ts";
+import { leaveTo, usePlace, useReturnToLink } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { machinePath, machineSetupPath, poolPath } from "@/web/paths.ts";
 import {
@@ -44,6 +44,7 @@ export default function MachineScreen() {
     view?: string;
   }>();
   const machines = useDen("machines");
+  useReturnToLink(!!machines, view ?? "overview");
   const apps = useDen("apps");
   const vms = useDen("vms");
   const pools = useDen("pools");

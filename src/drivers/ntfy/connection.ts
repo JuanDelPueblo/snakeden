@@ -11,7 +11,7 @@ export const purpose = "Messages from your apps";
 /** Where people choose the topics. */
 export const topicSettings = {
   label: "Change topics",
-  url: "/settings#topics",
+  url: "/settings/notifications#topics",
 };
 
 const patienceMs = 15_000;

@@ -88,7 +88,7 @@ for (const frame of ["/framed", "/framed-same-origin"]) {
     ).toContainText("Stopped");
     // Without the right to send forms, a browser would do nothing here.
     await goTo(place, "Settings");
-    await place.getByLabel("Your name").fill("Sam");
+    await place.getByLabel("Name on Home").fill("Sam");
     await button(place, "Save name").click();
     await goTo(place, "Home");
     await expect(place.getByText("Welcome, Sam")).toBeVisible();
@@ -348,9 +348,12 @@ test("settings are kept, and what the demo can't do says so", async ({
   await open(page, "Settings");
   await page.getByText("Dark", { exact: true }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
+  const settings = page.getByRole("navigation", { name: "Settings sections" });
+  await settings.getByRole("link", { name: "Notifications" }).click();
   await button(page, "Turn on notifications").click();
   await expect(page.getByText("The demo can't send notifications.")) //
     .toBeVisible();
+  await settings.getByRole("link", { name: "Access" }).click();
   await button(page, "Add passkey").click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Password").fill("snakeden");
@@ -358,6 +361,7 @@ test("settings are kept, and what the demo can't do says so", async ({
   await expect(dialog).toContainText("The demo can't keep passkeys.");
   await page.keyboard.press("Escape");
 
+  await settings.getByRole("link", { name: "General" }).click();
   await button(page, "Log out").click();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
   await expect(page.getByText("Demo password: snakeden")).toBeVisible();

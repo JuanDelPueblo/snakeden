@@ -54,10 +54,10 @@ const screens: Record<string, Screen> = {
   "/notifications/:id?": () =>
     import("@/features/notifications/notification-screen.tsx"),
   "/config": () => import("@/features/config/screen.tsx"),
-  "/settings": () => import("@/web/settings.tsx"),
   "/settings/connections/:kind?/:machine?/:name?": () =>
     import("@/features/connections/screen.tsx"),
   "/settings/command-line": () => import("@/features/command-line/screen.tsx"),
+  "/settings/:view?": () => import("@/web/settings.tsx"),
 };
 
 if (process.env.NODE_ENV !== "production") {
@@ -139,6 +139,11 @@ export function visibleSections(machines: Machine[] | undefined): Section[] {
 }
 
 export function isCurrent({ href, also }: Section, path: string): boolean {
+  // Preserve existing diagnostic addresses while highlighting the page that owns the check.
+  if (path.startsWith("/settings/connections/machine/"))
+    return href === "/machines";
+  if (path.startsWith("/settings/connections/backups/"))
+    return href === "/storage";
   const within = (start: string) =>
     path === start || path.startsWith(`${start}/`);
   if (also !== undefined && within(also)) return true;

@@ -1,4 +1,13 @@
-import { InfoIcon, MonitorIcon, PlusIcon, ServerIcon } from "lucide-react";
+import { listConnections } from "@/core/connection-list.ts";
+import {
+  BellIcon,
+  KeyRoundIcon,
+  PlugIcon,
+  InfoIcon,
+  MonitorIcon,
+  PlusIcon,
+  ServerIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -25,6 +34,7 @@ import { open as openAddress, useCloseOnBack } from "@/web/navigation.ts";
 import {
   addMachinePath,
   appPath,
+  connectionPath,
   installPath,
   machinePath,
   vmPath,
@@ -181,7 +191,9 @@ type Group = { heading: string; entries: Entry[] };
 
 /** What fits, the best first. The group with the best entry comes first too. */
 function findEntries(groups: Group[], search: string): Group[] {
-  if (search.trim() === "") return groups;
+  // The machine and its connection share a name. Show the extra lookup only when searching.
+  if (search.trim() === "")
+    return groups.filter((group) => group.heading !== "Connections");
   return groups
     .map(({ heading, entries }) => {
       const scored = entries
@@ -321,6 +333,25 @@ function listEntries({
       })),
     },
     {
+      heading: "Connections",
+      entries: listConnections({
+        apps,
+        backups,
+        connections,
+        dens,
+        machines,
+        vms,
+      }).map(({ name, id, kind, machineId, purpose }) => ({
+        key: `connection ${id}`,
+        name: `${name} connection`,
+        words: [kind, purpose, "test", "connections"],
+        machine:
+          kind === "backups" && machineId ? machineName(machineId) : undefined,
+        icon: <PlugIcon aria-hidden className="mx-1" />,
+        href: connectionPath(id),
+      })),
+    },
+    {
       heading: "Pages",
       entries: [
         ...visibleSections(machines),
@@ -332,13 +363,28 @@ function listEntries({
           ? []
           : [
               { href: installPath(), label: "Install app", icon: PlusIcon },
+              { href: "/settings/access", label: "Access", icon: KeyRoundIcon },
+              {
+                href: "/settings/notifications",
+                label: "Notification settings",
+                icon: BellIcon,
+              },
               commandLineSection,
               { href: addMachinePath, label: "Add machine", icon: PlusIcon },
             ]),
       ].map(({ href, label, icon: Icon }) => ({
         key: `page ${href}`,
         name: label,
-        words: ["page"],
+        words: [
+          "page",
+          ...(href === "/settings/access"
+            ? ["login", "password", "passkey", "settings"]
+            : href === "/settings/notifications"
+              ? ["notifications", "alerts", "topics"]
+              : href === "/settings"
+                ? ["theme", "general", "device"]
+                : []),
+        ],
         icon: <Icon aria-hidden className="mx-1" />,
         href,
       })),

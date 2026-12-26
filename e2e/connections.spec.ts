@@ -9,22 +9,19 @@ const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const slow = { timeout: 20_000 };
 
-test("the list has everything once, and what needs a hand first", async ({
+test("General lists shared services without machine, backup or ntfy connections", async ({
   page,
 }) => {
   await logIn(page, "/settings");
-  const rows = card(page, "Connections").getByRole("listitem");
-  await expect(rows.first()).toContainText("Workshop server");
-  await expect(rows.first()).toContainText("Not connected");
-  await expect(rows.nth(1)).toContainText("USB disk");
+  const rows = card(page, "Shared services").getByRole("listitem");
   await expect(rows.filter({ hasText: "GitHub" })).toContainText(
     "The settings of your apps and machines",
   );
-  // Other tests send backups of more machines there.
   await expect(
-    rows.filter({ hasText: /Google Drive.*from Home server/ }),
-  ).toContainText("Works");
-
+    page.locator(
+      'main a[href*="/connections/machine/"], main a[href*="/connections/backups/"], main a[href$="/connections/ntfy"]',
+    ),
+  ).toHaveCount(0);
   await rows.getByRole("link", { name: "GitHub" }).click();
   await expect(title(page, "GitHub")).toBeFocused();
   await expect(card(page, "State")).toContainText("Works");
@@ -40,7 +37,7 @@ test("the list has everything once, and what needs a hand first", async ({
 test("the address of the whole list leads to Settings", async ({ page }) => {
   await logIn(page, "/settings/connections");
   await expect(title(page, "Settings")).toBeVisible();
-  await expect(card(page, "Connections")).toBeVisible();
+  await expect(card(page, "Shared services")).toBeVisible();
   await page.goto("/settings/connections/nothing/here");
   await expect(title(page, "Connection not found")).toBeVisible();
 });
@@ -58,7 +55,7 @@ test("a connection is tested, and says what went wrong", async ({ page }) => {
   await expect(
     page.getByText("Workshop server doesn't answer. Make sure"),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Show machine" }).click();
+  await page.getByRole("link", { name: "Machine overview" }).click();
   await expect(title(page, "Workshop server")).toBeVisible();
 });
 
@@ -202,8 +199,10 @@ test("something wrong with a connection that works is in the list too", async ({
       },
     ],
   });
-  const row = card(page, "Connections").getByRole("link", { name: "GitHub" });
-  await expect(card(page, "Connections")).toContainText("Needs attention");
+  const row = card(page, "Shared services").getByRole("link", {
+    name: "GitHub",
+  });
+  await expect(card(page, "Shared services")).toContainText("Needs attention");
   await row.click();
   await expect(card(page, "State")).toContainText("Needs attention");
   await card(page, "State")
@@ -218,7 +217,7 @@ test("the page of a service also says what else is wrong there", async ({
   page,
 }) => {
   const say = await speakForDen(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   await say("/api/events", "state", {
     operations: [],
     connections: [
@@ -236,9 +235,12 @@ test("the page of a service also says what else is wrong there", async ({
       },
     ],
   });
-  const row = card(page, "Connections").getByRole("listitem").filter({
-    hasText: "ntfy",
-  });
+  const row = page
+    .getByRole("list", { name: "ntfy connection" })
+    .getByRole("listitem")
+    .filter({
+      hasText: "ntfy",
+    });
   await expect(row).toContainText("Needs attention");
   await row.getByRole("link").click();
   await expect(card(page, "State")).toContainText(
@@ -261,8 +263,97 @@ test("a token that ends soon counts as something to do", async ({ page }) => {
     ],
   });
   await expect(
-    card(page, "Connections").getByRole("listitem").filter({
+    card(page, "Shared services").getByRole("listitem").filter({
       hasText: "GitHub",
     }),
   ).toContainText("Token ends soon");
+});
+
+test("online and offline machines both lead to their own diagnostics", async ({
+  page,
+}) => {
+  for (const machine of ["home-server", "workshop-server"]) {
+    await logIn(page, `/machines/${machine}`);
+    await page
+      .getByRole("link", { name: "Check connection", exact: true })
+      .click();
+    await expect(card(page, "State")).toBeVisible();
+    if (await page.locator("aside").isVisible()) {
+      await expect(
+        page
+          .getByRole("navigation", { name: "Main" })
+          .getByRole("link", { name: "Machines", exact: true }),
+      ).toHaveAttribute("aria-current", "page");
+    }
+    const back = page.getByRole("link", { name: "Machine overview" });
+    await expect(back).toHaveAttribute("href", `/machines/${machine}`);
+    await back.click();
+    await expect(
+      page.getByRole("link", { name: "Check connection", exact: true }),
+    ).toBeVisible();
+  }
+});
+
+test("a disconnected backup can be checked without opening its disabled menu", async ({
+  page,
+  isMobile,
+}) => {
+  if (isMobile) await page.setViewportSize({ width: 568, height: 320 });
+  await logIn(page, "/storage/backups");
+  const link = page
+    .getByRole("link", { name: /Check connection to USB disk/ })
+    .first();
+  await link.click();
+  await expect(title(page, "USB disk")).toBeVisible();
+  if (await page.locator("aside").isVisible()) {
+    await expect(
+      page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: "Storage", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+  }
+  await button(page, "Test connection").click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Couldn't reach USB disk" }),
+  ).toBeVisible();
+  if (isMobile) {
+    const warning = page
+      .getByRole("status")
+      .filter({ hasText: "Couldn't reach USB disk" });
+    const box = await warning.boundingBox();
+    const bar = await page
+      .getByRole("navigation", { name: "Main" })
+      .boundingBox();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y);
+  }
+  await page
+    .locator("header")
+    .getByRole("link", { name: "Backups", exact: true })
+    .click();
+  await expect(link).toBeInViewport();
+  await expect(link).toBeFocused();
+  await page
+    .getByRole("link", { name: /Check connection to Google Drive/ })
+    .first()
+    .click();
+  await expect(title(page, "Google Drive")).toBeVisible();
+  await expect(
+    page.getByText(/isn't plugged in|Couldn't reach USB disk/),
+  ).toHaveCount(0);
+});
+
+test("search finds a connection or a Settings tab directly", async ({
+  page,
+}) => {
+  await logIn(page);
+  for (const [term, result, region] of [
+    ["Workshop connection", "Workshop server connection", "State"],
+    ["passkey", "Access", "Login"],
+    ["topics", "Notification settings", "Messages from ntfy"],
+  ] as const) {
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByPlaceholder("Search apps").fill(term);
+    await page.getByRole("option", { name: result, exact: true }).click();
+    await expect(card(page, region)).toBeVisible();
+  }
 });

@@ -1,6 +1,7 @@
 import { Problem } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
-import { denImageOf, ownApp, type SetUpOptions, updateHome } from "./set-up.ts";
+import { denImageOf } from "../../core/den-image.ts";
+import { ownApp, type SetUpOptions, updateHome } from "./set-up.ts";
 
 const minute = 60_000;
 const defaultTiming = {

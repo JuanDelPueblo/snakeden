@@ -9,6 +9,7 @@ const currentPage = () =>
 let path = currentPage();
 let navigated = false;
 let wentBack = false;
+let returningFrom: string | undefined;
 /** The page that led to this one, as long as going back leads there. */
 let cameFrom: string | undefined;
 
@@ -18,6 +19,7 @@ for (const type of ["pushState", "replaceState", "popstate"]) {
     const next = currentPage();
     if (next === path) return;
     cameFrom = type === "pushState" ? path : undefined;
+    returningFrom = type === "popstate" ? path : undefined;
     path = next;
     navigated = true;
     wentBack = type === "popstate";
@@ -42,10 +44,26 @@ export const cameWithBack = (): boolean => wentBack;
  */
 export function goBackTo(page: string): boolean {
   // An address with something behind it may have a step of its own, such as open logs.
-  if (cameFrom !== page) return false;
+  if (cameFrom !== page.split("#")[0]) return false;
   if (location.search !== "" && !isInBackup()) return false;
   history.back();
   return true;
+}
+
+/** The browser restores the scroll position after Back. Resume on the link that opened the detail page. */
+export function useReturnToLink(ready: boolean, page: string) {
+  useEffect(() => {
+    if (!ready || !returningFrom) return;
+    const link = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>("main a[href]"),
+    ).find((a) => a.getAttribute("href") === returningFrom);
+    if (!link) return;
+    const frame = requestAnimationFrame(() => {
+      link.focus({ preventScroll: true });
+      link.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, page]);
 }
 
 function placeInAddress(): string {
@@ -62,7 +80,10 @@ function placeInAddress(): string {
  * it exists. A link to another place on the same page moves the focus there too, and gives a new `visit`, so
  * that the place can open once more.
  */
-export function usePlace(isReady: boolean): { id: string; visit: number } {
+export function usePlace(
+  isReady: boolean,
+  { focusOnEntry = false } = {},
+): { id: string; visit: number } {
   const wasReady = useRef(isReady);
   const [place, setPlace] = useState(() => ({
     id: placeInAddress(),
@@ -88,10 +109,10 @@ export function usePlace(isReady: boolean): { id: string; visit: number } {
     if (!found) return;
     found.scrollIntoView();
     // After a navigation, the heading of the page has the focus.
-    if (visit === 0) return;
+    if (visit === 0 && !focusOnEntry) return;
     found.tabIndex = -1;
     found.focus({ preventScroll: true });
-  }, [isReady, place]);
+  }, [isReady, place, focusOnEntry]);
   return place;
 }
 

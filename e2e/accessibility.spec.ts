@@ -60,7 +60,12 @@ const pages: Record<string, string[]> = {
     "/automations/add?app=home-server/immich",
     "/automations/change?automation=cloud-server%2Flinkding%2Fbuild",
   ],
-  settings: ["/settings", "/settings/command-line"],
+  settings: [
+    "/settings",
+    "/settings/access",
+    "/settings/notifications",
+    "/settings/command-line",
+  ],
   connections: [
     "/settings/connections/github",
     "/settings/connections/machine/workshop-server",
@@ -238,7 +243,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("everyone can read how an app sends to a topic", async ({ page }) => {
-      await logIn(page, "/settings");
+      await logIn(page, "/settings/notifications");
       await page.getByRole("button", { name: "More for cameras" }).click();
       await page.getByRole("menuitem", { name: "Connect an app" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
@@ -331,13 +336,14 @@ test.describe("in a contrast theme of the device", () => {
     await page.route("**/api/notifications/sources", (route) =>
       route.fulfill({ json: sources }),
     );
-    await logIn(page, "/settings");
+    await logIn(page, "/settings/notifications");
     const [on, off] = await Promise.all(
       sources.map(({ name }) =>
         page.getByRole("switch", { name }).screenshot(),
       ),
     );
     expect.soft(on!.equals(off!), "switch").toBe(false);
+    await page.getByRole("link", { name: "General", exact: true }).click();
     const light = page.locator("label").filter({ hasText: "Light" });
     const choose = async () => {
       await light.click();
@@ -357,7 +363,7 @@ test.describe("in a contrast theme of the device", () => {
 
   test("the keyboard's place can be seen", async ({ page }) => {
     for (const [path, find] of [
-      ["/settings", () => page.getByRole("switch").last()],
+      ["/settings/notifications", () => page.getByRole("switch").last()],
       ["/apps", () => page.getByRole("link", { name: "Grafana" })],
       ["/machines", () => page.getByRole("link", { name: "Home server" })],
       ["/", () => page.getByRole("main").getByRole("link", { name: "Router" })],
