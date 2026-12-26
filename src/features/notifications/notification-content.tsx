@@ -99,7 +99,7 @@ export function NotificationContent({
 
 /** Where to find more about news that is about no app or machine. */
 const pages: Record<string, { href: string; name: string }> = {
-  operations: { href: "/activity/history", name: "history" },
+  operations: { href: "/activity/history", name: "changes" },
   automations: { href: "/automations", name: "automations" },
   machines: { href: "/settings", name: "settings" },
   critical: { href: "/settings", name: "settings" },

@@ -632,7 +632,7 @@ function UpdatesItself({
     <Card className="flex items-start justify-between gap-4 p-4">
       <div className="min-w-0">
         <p id={label} className="font-medium">
-          Update by itself
+          Automatic updates
         </p>
         <p id={about} className="text-muted-foreground">
           Install new versions without asking, and take back one that doesn't

@@ -5,6 +5,10 @@ html {
   --demo-bar: 2.5rem;
   scroll-padding-top: calc(5rem + var(--demo-bar));
 }
+/* Its own box would end with the line, and take it along when the page scrolls. */
+#demo {
+  display: contents;
+}
 #root {
   .min-h-dvh {
     min-height: calc(100dvh - var(--demo-bar));

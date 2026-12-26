@@ -30,12 +30,14 @@ test("without a problem, the page starts with the messages", async ({
   });
   await expect(problem).toHaveCount(0);
   await expect(page.getByText("All is well")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "History" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Changes", exact: true }),
+  ).toBeVisible();
 });
 
 test("the history finds what failed, and says why", async ({ page }) => {
   await logIn(page, "/activity");
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("link", { name: "Changes", exact: true }).click();
   const history = page.getByRole("main");
   // Other tests make changes too, and then it's further down.
   const good = history.getByText("Immich updated").first();
@@ -56,7 +58,7 @@ test("the history finds what failed, and says why", async ({ page }) => {
 
 test("older entries of the history can be loaded", async ({ page }) => {
   await logIn(page, "/activity");
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("link", { name: "Changes", exact: true }).click();
   const history = page.getByRole("main");
   const more = history.getByRole("button", { name: "Show older" });
   await expect(more).toBeVisible();

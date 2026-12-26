@@ -26,7 +26,7 @@ import type {
   SystemDisk,
   Vm,
 } from "../../core/types.ts";
-import { automationsIn, sampleTimeZone } from "./automations.ts";
+import { automationsIn, failedRun, sampleTimeZone } from "./automations.ts";
 import { sampleBackups } from "./backups.ts";
 import { fileOf, filesOf } from "./files.ts";
 import {
@@ -190,12 +190,9 @@ export function buildHomelab(kind: SampleKind): Homelab {
     backups: sampleBackups([home, cloud, garage], allApps, kind === "calm"),
     alerts: alerts(),
     storageAlerts: storageAlerts(),
-    automations: [
-      ...automations(),
-      ...allApps.flatMap((app) =>
-        automationsIn(app, files.get(app.id), lastRuns),
-      ),
-    ],
+    automations: allApps.flatMap((app) =>
+      automationsIn(app, files.get(app.id), lastRuns),
+    ),
     configSources: configSources(),
     proposals: proposals(),
     undeployed: new Map([[grafana, clockChange(files)]]),
@@ -1151,8 +1148,6 @@ function storageAlerts(): Alert[] {
   ];
 }
 
-export const cleanUpProblem = "Workshop server is offline.";
-
 /** What some automations of apps have done already. */
 const lastRuns: Automation[] = [
   {
@@ -1177,56 +1172,15 @@ const lastRuns: Automation[] = [
       succeeded: true,
     },
   },
+  {
+    id: `${home}/paperless-ngx/run.export-the-documents`,
+    ...{ name: "", running: false },
+    lastRun: {
+      ...{ startedAt: ago(7 * hour + 3000), at: ago(7 * hour) },
+      ...{ succeeded: false, problem: failedRun },
+    },
+  },
 ];
-
-/** Those that belong to no app. */
-function automations(): Automation[] {
-  const nextAt = (hours: number) => {
-    const next = new Date();
-    next.setHours(hours, 0, 0, 0);
-    if (next.getTime() < Date.now()) next.setDate(next.getDate() + 1);
-    return next.toISOString();
-  };
-  const nextSunday = new Date(nextAt(5));
-  nextSunday.setDate(nextSunday.getDate() + ((7 - nextSunday.getDay()) % 7));
-  return [
-    {
-      id: "back-up-to-cloud",
-      name: "Back up to the cloud",
-      description: "Copies photos, files and app data to another place.",
-      running: false,
-      schedule: "Every day at 03:00",
-      nextRunAt: nextAt(3),
-      lastRun: { at: ago(8 * hour), succeeded: true },
-    },
-    {
-      id: "update-all-apps",
-      name: "Update all apps",
-      description: "Installs every update that is available.",
-      disruptive: true,
-      running: false,
-      schedule: "Every Sunday at 05:00",
-      nextRunAt: nextSunday.toISOString(),
-      lastRun: { at: ago(3 * day), succeeded: true },
-    },
-    {
-      id: "clean-up-images",
-      name: "Clean up old images",
-      description: "Deletes downloads that no app uses anymore.",
-      disruptive: true,
-      running: false,
-      schedule: "Every day at 04:00",
-      nextRunAt: nextAt(4),
-      lastRun: { at: ago(7 * hour), succeeded: false, problem: cleanUpProblem },
-    },
-    {
-      id: "test-restore",
-      name: "Test the backup",
-      description: "Restores a few files and compares them.",
-      running: false,
-    },
-  ];
-}
 
 function configSources(): ConfigSource[] {
   const shared = {

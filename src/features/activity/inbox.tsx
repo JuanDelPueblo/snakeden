@@ -66,14 +66,16 @@ export function Inbox() {
       {!entries && isLost && (
         <EmptyState
           icon={<CloudOffIcon />}
-          title="Messages need a connection"
+          title="Notifications need a connection"
         />
       )}
       {entries?.length === 0 && (
         <EmptyState
           icon={<InboxIcon />}
           title={
-            source ? "No messages from this source yet" : "No messages yet"
+            source
+              ? "No notifications from this source yet"
+              : "No notifications yet"
           }
         />
       )}

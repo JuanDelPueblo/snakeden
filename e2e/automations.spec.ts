@@ -1,43 +1,49 @@
 import type { Page } from "@playwright/test";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
-test("an automation that can do harm asks first, and says why it failed", async ({
-  page,
-  isMobile,
-}) => {
+test("an automation says why it failed", async ({ page, isMobile }) => {
   test.skip(isMobile, "Both sizes share one pretend homelab.");
   await logIn(page, "/automations");
   await expect(title(page, "Automations")).toBeVisible();
+  const run = page.getByRole("button", {
+    name: "Run now: Export the documents in Paperless-ngx",
+  });
   const row = page.getByRole("listitem").filter({
-    has: page.getByRole("button", { name: "Run now: Clean up old images" }),
+    has: page.getByRole("heading", { name: "Export the documents" }),
   });
-  await row.getByRole("button").click();
-  const question = page.getByRole("alertdialog", {
-    name: "Run Clean up old images?",
-  });
-  await question.getByRole("button", { name: "Cancel" }).click();
-  await expect(question).toBeHidden();
-  await expect(row).not.toContainText("Getting ready");
-
-  await row.getByRole("button").click();
-  await question.getByRole("button", { name: "Run automation" }).click();
+  await run.click();
   await expect(row).toContainText("Getting ready");
-  await expect(row.getByRole("button")).toBeDisabled();
   await expect(row).toContainText("Failed just now", { timeout: 10_000 });
-  await expect(row).toContainText("Workshop server is offline");
+  await expect(row).toContainText("Exit code 1");
   // The row says it all, and a failure in a message would stay in the way until it is closed.
   await expect(page.getByLabel("Close message")).toHaveCount(0);
 });
 
-test("a harmless automation starts at once", async ({ page, isMobile }) => {
+test("an automation without a schedule runs by hand", async ({
+  page,
+  isMobile,
+}) => {
   test.skip(!isMobile, "Both sizes share one pretend homelab.");
   await logIn(page, "/automations");
-  const row = page.getByRole("listitem").filter({
-    has: page.getByRole("button", { name: "Run now: Test the backup" }),
+  const run = page.getByRole("button", {
+    name: "Run now: Copy the database in Vaultwarden",
   });
-  await row.getByRole("button").click();
+  const row = page.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "Copy the database" }),
+  });
+  await expect(row).toContainText("Only when you run it");
+  await run.click();
   await expect(row).toContainText("Getting ready");
   await expect(row).toContainText("Finished just now", { timeout: 10_000 });
+});
+
+/** Nothing in the list is a dead end: whoever sees an automation can also change it. */
+test("every automation has a menu", async ({ page }) => {
+  await logIn(page, "/automations");
+  const list = page.getByRole("list", { name: "Automations" });
+  const menus = list.getByRole("button", { name: /^More for / });
+  await expect(menus.first()).toBeVisible();
+  await expect(menus).toHaveCount(await list.locator("> li").count());
 });
 
 test("a run that didn't start in time says so", async ({ page }) => {

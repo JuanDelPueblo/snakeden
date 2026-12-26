@@ -386,9 +386,7 @@ function AppState({
             )}
           </Fact>
           {version && <Fact name="Version">{version}</Fact>}
-          {app.updatesItself && (
-            <Fact name="New versions">Installed by themselves</Fact>
-          )}
+          {app.updatesItself && <Fact name="Updates">Automatic</Fact>}
           {needs && !isOffline && (
             <>
               <Fact name="Memory">{formatMemory(needs.memoryBytes)}</Fact>

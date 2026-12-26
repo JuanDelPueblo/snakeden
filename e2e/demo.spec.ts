@@ -196,7 +196,7 @@ volumes: { data: {} }
   await openApp(page, "Food");
   await openApp(page, "Notes");
   await goTo(page, "Activity");
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("link", { name: "Changes", exact: true }).click();
   await expect(page.getByText("Notes installed")).toBeVisible();
 });
 
@@ -266,9 +266,9 @@ test("a folder is shared and changed", async ({ page }) => {
 test("an automation runs by hand", async ({ page }) => {
   await open(page, "Automations");
   const row = page.getByRole("listitem").filter({
-    has: button(page, "Run now: Test the backup"),
+    has: page.getByRole("heading", { name: "Copy the database" }),
   });
-  await row.getByRole("button").click();
+  await button(page, "Run now: Copy the database in Vaultwarden").click();
   await expect(row).toContainText("Finished just now", slow);
 });
 
@@ -370,6 +370,8 @@ test("the line above the app covers nothing of it", async ({ page }) => {
   const { height = 0 } = (await bar.boundingBox()) ?? {};
   await page.mouse.wheel(0, 600);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(300);
+  // Without the line, the page would show above the app.
+  expect((await bar.boundingBox())!.y).toBe(0);
   const top = await page.getByRole("banner").boundingBox();
   expect(top!.y).toBeGreaterThanOrEqual(height);
   const size = await page.evaluate(() => [

@@ -77,8 +77,8 @@ export function Review({
                 {ports.join(", ")}
               </Fact>
             )}
-            <Fact name="New versions">
-              {updatesItself ? "Installed by themselves" : "Wait for you"}
+            <Fact name="Updates">
+              {updatesItself ? "Automatic" : "After you confirm"}
             </Fact>
           </dl>
           {plan.warnings.map((warning) => (

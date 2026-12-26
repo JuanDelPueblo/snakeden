@@ -42,7 +42,7 @@ export default function ActivityScreen() {
         <Card>
           <nav aria-label="Activity" className="mb-3 flex gap-5 border-b px-4">
             <Tab href="/activity" current={view === undefined}>
-              Messages
+              Notifications
               {unread > 0 && (
                 <span className="text-sm font-normal text-muted-foreground">
                   {unread} unread
@@ -50,7 +50,7 @@ export default function ActivityScreen() {
               )}
             </Tab>
             <Tab href="/activity/history" current={view === "history"}>
-              History
+              Changes
             </Tab>
           </nav>
           {view === "history" ? <OperationList /> : <Inbox />}

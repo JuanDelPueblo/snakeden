@@ -27,6 +27,20 @@ service = "database"
 command = "pg_dumpall -U postgres | gzip > /var/lib/postgresql/dump.sql.gz"
 schedule = "30 2 * * 1-5"
 `,
+  "Paperless-ngx": `
+# The folder is missing, so each run fails
+[[job]]
+name = "Export the documents"
+service = "web"
+command = "document_exporter /export"
+schedule = "0 4 * * *"
+`,
+  Vaultwarden: `
+[[job]]
+name = "Copy the database"
+service = "vaultwarden"
+command = "/vaultwarden backup"
+`,
   Caddy: `
 # Each Sunday, with the newest version of the plugin
 [[build]]
@@ -103,12 +117,19 @@ export function sampleLog(id: string, command = ""): string[] {
   if (id.endsWith("/caddy/build")) return folderLog;
   if (id.endsWith("/build")) return buildLog;
   if (/^php occ files:scan/.test(command)) return scanLog;
+  if (exportFails.test(command)) {
+    return ["CommandError: That path doesn't exist"];
+  }
   if (failsIn(command)) return [`sh: ${command.split(" ")[0]}: not found`];
   return ["Starting", "Done"];
 }
 
+const exportFails = /^document_exporter \/export\b/;
+
 /** So that a mistake in a command can be tried too. */
-export const failsIn = (command: string) => /oops|\bexit [1-9]/.test(command);
+export const failsIn = (command: string) =>
+  exportFails.test(command) || /oops|\bexit [1-9]/.test(command);
+export const failedRun = "Exit code 1. The log has the details.";
 
 const folderLog = [
   "#1 [internal] load build definition from Dockerfile",

@@ -679,7 +679,6 @@ export type Automation = {
   name: string;
   /** Only its own name, for where the app stands next to it. */
   shortName?: string;
-  description?: string;
   appId?: string;
   running: boolean;
   /** A schedule in words, for example "Every day at 04:00". */
@@ -716,8 +715,6 @@ export type Automation = {
     /** Why it failed, in words for people, where the driver can tell. */
     problem?: string;
   };
-  /** Set when a run can stop, restart or delete something, as far as the driver can tell. */
-  disruptive?: boolean;
 };
 
 /** One difference between Git and what the servers run. */
