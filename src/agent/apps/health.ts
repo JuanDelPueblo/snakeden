@@ -313,10 +313,19 @@ export const isRunning = (
       return own.length > 0 && own.every(({ state }) => state === "running");
     });
 
-export const isHealthy = (
-  services: Version["services"],
+/** Check once before clearing a startup problem, without restarting a running app. */
+export async function isHealthy(
+  version: Version,
   containers: Container[],
-): boolean => judge(services, containers, 0, defaultTiming).is === "good";
+  traefik: Traefik,
+): Promise<boolean> {
+  const verdict = judge(version.services, containers, 0, defaultTiming);
+  if (verdict.is !== "good") return false;
+  const why = await findSilent(version, containers, traefik, {
+    isTraefikReady: true,
+  });
+  return why === undefined;
+}
 
 /** How a service is now, for the report. */
 export function stateOf(

@@ -1465,8 +1465,15 @@ class Engine implements AppEngine {
     const containers = await this.docker.containers(app);
     // One that runs but isn't healthy may still need time, and to start it anew would take that away.
     if (isRunning(deployed.services, containers)) {
-      const isGood = isHealthy(deployed.services, containers);
-      if (isGood) this.states.update(app, { down: undefined });
+      const isGood = await isHealthy(
+        deployed,
+        containers,
+        this.preparing.traefik,
+      );
+      // A different change may have failed while the proxy was responding.
+      if (isGood && this.states.read(app).down?.id === down.id) {
+        this.states.update(app, { down: undefined });
+      }
       return;
     }
     // The same id, so that the history only has the last try.

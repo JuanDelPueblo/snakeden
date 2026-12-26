@@ -80,14 +80,14 @@ If even going back fails, for example because the disk is full, the snapshot sta
 
 What the agent has written down says how far it got. When it starts again, it ends the change before it takes any request:
 
-| Written down | What it means                                       | What the agent does                    |
-| ------------ | --------------------------------------------------- | -------------------------------------- |
-| `untouched`  | Everything is as before, but the app may not run    | Starts the version before              |
-| `switching`  | The snapshot is complete, the rest can be half done | Puts the snapshot back, and starts it  |
-| `proven`     | The new version has worked                          | Makes sure that it runs, and cleans up |
-| `removing`   | A person has removed the app                        | Goes on with it                        |
+| Written down | What it means                                       | What the agent does                   |
+| ------------ | --------------------------------------------------- | ------------------------------------- |
+| `untouched`  | Everything is as before, but the app may not run    | Starts the version before             |
+| `switching`  | The snapshot is complete, the rest can be half done | Puts the snapshot back, and starts it |
+| `proven`     | The new version passed its checks                   | Rechecks the app and finishes cleanup |
+| `removing`   | A person has removed the app                        | Goes on with it                       |
 
-Each of these steps can stop in the middle again, and then starts from the beginning.
+If the agent stops again, it repeats the interrupted step. Once the new version has passed its checks, the app may have saved new data. The agent keeps that version and reports any new health check failure instead of restoring an older snapshot. If you stopped the app, the agent leaves it stopped.
 
 If an app fails to start, check its reported error. For example, Docker can try to bind a port before the machine has its network address. The agent checks for failed starts at boot and when Docker reconnects, including services with `restart: always` or `restart: unless-stopped`. If the start still fails, the agent retries every 10 minutes. If a required disk is missing, the agent waits for it to return.
 

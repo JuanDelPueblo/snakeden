@@ -21,6 +21,7 @@ import {
   read,
   settings,
   TestMachine,
+  testTraefik,
   wiki,
 } from "./test-machine.ts";
 import type { AppReport } from "./types.ts";
@@ -622,6 +623,82 @@ test("one change at a time for each app, and none while the system changes", asy
   await Promise.all([first, other]);
   (await held)();
   await engine.stop("wiki");
+});
+
+/** The agent stopped between passing the checks and recording the new version. */
+async function interruptAfterChecks() {
+  await deploy("1");
+  const checked = Promise.withResolvers<void>();
+  home.start({
+    atPoint: async (name) => {
+      if (name !== "proven") return;
+      checked.resolve();
+      await new Promise(() => {});
+    },
+  });
+  await Promise.race([
+    checked.promise,
+    deploy("2").then(() => {
+      throw new Error("The update finished before the interruption.");
+    }),
+  ]);
+}
+
+test("rechecks a proven version without restarting running containers", async () => {
+  await interruptAfterChecks();
+  home.docker.change("wiki", { health: "unhealthy" });
+  home.docker.calls.length = 0;
+  const [result] = await home.start().recover();
+  expect(home.docker.calls).not.toContain("up wiki");
+  expect(downs()).toEqual([]);
+  expectVersion("2");
+  expect((await report()).problem).toContain("health check");
+  expect(result?.message).toContain("health check");
+});
+
+test("rechecks a proven version after recreating missing containers", async () => {
+  await interruptAfterChecks();
+  home.docker.running.clear();
+  home.docker.behaviours.set(imageOf("2"), "-sick");
+  const [result] = await home.start().recover();
+  expectVersion("2");
+  expect((await report()).problem).toContain("health check");
+  expect(result?.message).toContain("health check");
+});
+
+test("waits for Traefik to reach a proven version again", async () => {
+  await interruptAfterChecks();
+  let requests = 0;
+  using traefik = await testTraefik((_, response) => {
+    response.writeHead(++requests === 1 ? 502 : 200);
+    response.end();
+  });
+  await home
+    .start({ traefik, timing: { limitMs: 2000, everyMs: 5 } })
+    .recover();
+  expect(requests).toBe(2);
+  expectVersion("2");
+  expect(home.data("wiki")).toBe("1\n2\n");
+  expect(await report()).not.toHaveProperty("problem");
+});
+
+test("reports an unreachable proven version without restoring old data", async () => {
+  await interruptAfterChecks();
+  let status = 502;
+  using traefik = await testTraefik((_, response) => {
+    response.writeHead(status);
+    response.end();
+  });
+  await home.start({ traefik }).recover();
+  expectVersion("2");
+  expect(home.data("wiki")).toBe("1\n2\n");
+  expect((await report()).problem).toContain("Traefik can't reach this app");
+  await tenMinutesLater();
+  expect((await report()).problem).toContain("Traefik can't reach this app");
+  status = 200;
+  await tenMinutesLater();
+  expect(await report()).not.toHaveProperty("problem");
+  expect(home.data("wiki")).toBe("1\n2\n");
 });
 
 test("doesn't start without the disk it needs", async () => {
