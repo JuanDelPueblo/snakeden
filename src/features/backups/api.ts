@@ -14,6 +14,9 @@ import {
   readRemoteName,
 } from "../../config/add-backup.ts";
 
+import { selectionApi } from "./selection-api.ts";
+import { vmCopyApi } from "./vm-copy-api.ts";
+
 const hour = 60 * 60_000;
 /** A first backup of everything can take days on a slow line. */
 const longMs = 3 * 24 * hour;
@@ -45,7 +48,8 @@ const works: Record<string, Work> = {
   },
 };
 
-export function backupsApi({ state, operations }: Den): Api {
+export function backupsApi(den: Den): Api {
+  const { state, operations } = den;
   function findMachine(id: string) {
     const found = state.find("backups", id);
     if (!found) throw new Problem("This machine has no backups.", 404);
@@ -81,6 +85,8 @@ export function backupsApi({ state, operations }: Den): Api {
   }
 
   return {
+    ...selectionApi(den),
+    ...vmCopyApi(den),
     "/api/backups/run": {
       async POST(request) {
         const body = await readBody(request);
