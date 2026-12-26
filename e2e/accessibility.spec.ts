@@ -34,6 +34,8 @@ const pages: Record<string, string[]> = {
   backups: [
     "/storage/backups",
     "/storage/backups/add?machine=home-server",
+    "/storage/backups/select?machine=home-server",
+    "/storage/backups/vm?id=home-server%2Fhome-assistant",
     "/storage/backups/restore?machine=home-server&item=app:immich",
     "/storage/backups/restore?machine=home-server&item=app:immich&target=home-server%2FGoogle+Drive&backup=12a0c0ffee",
   ],

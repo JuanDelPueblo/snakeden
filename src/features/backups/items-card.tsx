@@ -13,8 +13,9 @@ import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { formatBytes } from "@/web/format.ts";
+import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
-import { restorePath, vmPath } from "@/web/paths.ts";
+import { restorePath, vmCopiesPath, vmPath } from "@/web/paths.ts";
 import { isUnprotected } from "./words.ts";
 
 /** Everything that could be lost, and where its copies are. */
@@ -87,13 +88,32 @@ function Row({
   const { id, kind, name, copies, isLeftOut, problem, note } = item;
   const app = useDen("apps")?.find((one) => one.id === item.appId);
   const hasCopy = copies.some(({ at }) => at);
+  const places = useDen("backups")?.find(
+    (one) => one.machineId === machineId,
+  )?.targets;
+  const needsDisk =
+    copies.length === 1 &&
+    places?.some(
+      (place) =>
+        place.name === copies[0]!.target && place.disk?.isThere === false,
+    );
+  const missing = needsDisk
+    ? `Plug in ${copies[0]!.target}`
+    : kind === "vm" && !problem
+      ? "Waiting for first copy"
+      : "No backup";
   const size = Math.max(0, ...copies.map(({ bytes = 0 }) => bytes));
-  // A VM comes back by hand, and the files of the machine only with all of it.
+  const isHome = useIsHome();
   const canRestore = (kind === "app" || kind === "folder") && copies.length > 0;
   const vm = useDen("vms")?.find(
     (one) => kind === "vm" && one.id === `${machineId}/${name}`,
   );
-  const href = canRestore ? restorePath(machineId, id) : vm && vmPath(vm.id);
+  const vmId = `${machineId}/${name}`;
+  const href = canRestore
+    ? restorePath(machineId, id)
+    : kind === "vm" && !isHome
+      ? vmCopiesPath(vmId)
+      : vm && vmPath(vm.id);
   const Icon = { folder: FolderIcon, vm: MonitorIcon, machine: ServerCogIcon };
   const Other = kind === "app" ? undefined : Icon[kind];
   return (
@@ -108,7 +128,7 @@ function Row({
           <AppIcon name={name} src={app?.icon} />
         )
       }
-      title={name}
+      title={vm?.name ?? name}
       detail={
         <>
           {hasCopy &&
@@ -131,9 +151,9 @@ function Row({
           {isLeftOut ? (
             "Left out"
           ) : !hasCopy ? (
-            <span className="inline-flex items-center gap-1.5 font-medium text-warning">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-warning [overflow-wrap:anywhere]">
               <TriangleAlertIcon aria-hidden className="size-4 shrink-0" />
-              No backup
+              {missing}
             </span>
           ) : (
             columns.map((target) => {

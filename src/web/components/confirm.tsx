@@ -117,7 +117,7 @@ export function ConfirmDialog() {
           <div
             ref={details}
             tabIndex={last?.details ? 0 : undefined}
-            className="-mx-4 flex min-h-10 flex-col gap-3 overflow-y-auto overscroll-contain px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&>*]:shrink-0"
+            className="confirmation-details -mx-4 flex min-h-10 flex-col gap-3 overflow-y-auto overscroll-contain px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&>*]:shrink-0"
           >
             {problem && (
               <div role="alert">

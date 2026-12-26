@@ -12,7 +12,7 @@ import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
 import { usePlace, useReturnToLink } from "@/web/navigation.ts";
-import { addBackupPath } from "@/web/paths.ts";
+import { addBackupPath, backupSelectionPath } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
 import { ItemsCard } from "./items-card.tsx";
 import { TargetCard } from "./target-card.tsx";
@@ -26,8 +26,11 @@ export default function BackupsScreen() {
     const own = backups?.find(({ machineId }) => machineId === machine.id);
     return own ? [{ machine, own }] : [];
   });
-  const started = parts.filter(({ own }) => own.targets.length > 0);
-  const rest = parts.filter(({ own }) => own.targets.length === 0);
+  // A VM can copy its disk to another pool without a file backup destination.
+  const selected = ({ own }: { own: MachineBackups }) =>
+    own.targets.length > 0 || own.items.some((item) => item.kind === "vm");
+  const started = parts.filter(selected);
+  const rest = parts.filter((one) => !selected(one));
 
   // The browser looks for the place in the address before it is on the page.
   usePlace(known);
@@ -40,7 +43,7 @@ export default function BackupsScreen() {
         back={{ href: "/storage", label: "Storage" }}
         actions={
           started.length === 1 && rest.length === 0 ? (
-            <AddLink machine={started[0]!.machine} />
+            <BackupActions machine={started[0]!.machine} />
           ) : undefined
         }
       />
@@ -73,13 +76,39 @@ export default function BackupsScreen() {
                   }
                   title={machine.name}
                   detail="Nothing is backed up yet"
-                  actions={<AddLink machine={machine} isFirst />}
+                  actions={
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <SelectLink machine={machine} />
+                      <AddLink machine={machine} isFirst />
+                    </div>
+                  }
                 />
               ))}
             </List>
           </Card>
         )}
       </div>
+    </>
+  );
+}
+
+function SelectLink({ machine }: { machine: Machine }) {
+  if (useIsHome() || !machine.canChange) return null;
+  return (
+    <Link
+      href={backupSelectionPath(machine.id)}
+      className={buttonVariants({ variant: "outline" })}
+    >
+      Choose folders and VMs<span className="sr-only"> on {machine.name}</span>
+    </Link>
+  );
+}
+
+function BackupActions({ machine }: { machine: Machine }) {
+  return (
+    <>
+      <SelectLink machine={machine} />
+      <AddLink machine={machine} />
     </>
   );
 }
@@ -121,9 +150,12 @@ function NothingYet({ machines }: { machines: Machine[] }) {
         title="Nothing is backed up yet"
         action={
           only && !second && !isHome ? (
-            <Link href={addBackupPath(only.id)} className={buttonVariants()}>
-              Set up backups
-            </Link>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link href={addBackupPath(only.id)} className={buttonVariants()}>
+                Set up backups
+              </Link>
+              <SelectLink machine={only} />
+            </div>
           ) : undefined
         }
       >
@@ -137,7 +169,12 @@ function NothingYet({ machines }: { machines: Machine[] }) {
               <ListRow
                 key={machine.id}
                 title={machine.name}
-                actions={<AddLink machine={machine} isFirst />}
+                actions={
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <SelectLink machine={machine} />
+                    <AddLink machine={machine} isFirst />
+                  </div>
+                }
               />
             ))}
           </List>
@@ -165,11 +202,13 @@ function OneMachine({
   return (
     <section aria-label={machine.name} className="flex flex-col gap-4">
       {!isOnly && (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
             {machine.name}
           </h2>
-          <AddLink machine={machine} />
+          <div className="flex flex-wrap gap-2">
+            <BackupActions machine={machine} />
+          </div>
         </div>
       )}
       {outdated && <OutdatedNote machine={machine.name} outdated={outdated} />}

@@ -37,6 +37,9 @@ const screens: Record<string, Screen> = {
   "/storage": () => import("@/features/storage/screen.tsx"),
   "/storage/backups": () => import("@/features/backups/screen.tsx"),
   "/storage/backups/add": () => import("@/features/backups/add-screen.tsx"),
+  "/storage/backups/select": () =>
+    import("@/features/backups/selection-screen.tsx"),
+  "/storage/backups/vm": () => import("@/features/backups/vm-copy-screen.tsx"),
   "/storage/backups/restore": () =>
     import("@/features/backups/restore-screen.tsx"),
   "/storage/shares/add": () => import("@/features/storage/share-screen.tsx"),

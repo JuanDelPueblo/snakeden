@@ -24,6 +24,10 @@ export const changeAutomationPath = (automation: string) =>
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;
 export const backupsPath = "/storage/backups";
+export const backupSelectionPath = (machine: string) =>
+  `${backupsPath}/select?${new URLSearchParams({ machine })}`;
+export const vmCopiesPath = (id: string, from?: "vm") =>
+  `${backupsPath}/vm?${new URLSearchParams({ id, ...(from && { from }) })}`;
 /** One place that copies go to, on the page of the backups. `id` is that of a `BackupTarget`. */
 export const backupTargetPath = (id: string) =>
   `${backupsPath}#${encodeURIComponent(id)}`;
@@ -75,6 +79,8 @@ export function targetPath({ kind, id }: Operation["target"]): string {
       // Its changes are shown there: a restart, an update, and that it goes away.
       return machinePath(id, "system");
     case "backup":
+      if (id.endsWith("/settings/selection"))
+        return backupSelectionPath(id.slice(0, -"/settings/selection".length));
       return backupTargetPath(id.replace(/\/files$/, ""));
   }
 }

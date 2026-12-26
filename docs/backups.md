@@ -1,14 +1,14 @@
 # Backups
 
-Each machine backs itself up, also when the den isn't there. It copies the data of its apps, folders of its pools and the disks of its VMs to other places. The settings are in the config repo, in the `machine.toml` of the machine and in two encrypted files next to it. The code is in `src/agent/backups`.
+Each machine runs its scheduled backups even when the den is offline. Use the main den to change what gets backed up or restore a virtual machine (VM). SnakeDen saves your choices in the machine's `machine.toml` file in the config repo and stores credentials in encrypted files next to it.
 
 ## What is in a backup
 
 | What                                           | When                                                                          |
 | ---------------------------------------------- | ----------------------------------------------------------------------------- |
 | The data of an app (`APP_DATA`)                | Always, also for a new app. `backup = false` in its `app.toml` leaves it out. |
-| Folders of pools                               | The ones that you name under `[[backup.folder]]`                              |
-| Disks of VMs                                   | The ones that you name under `[[backup.vm]]`                                  |
+| Folders of pools                               | Select folders and destinations in Backups (`[[backup.folder]]`)              |
+| Disks of VMs                                   | Select a second pool for each disk in Backups (`[[backup.vm]]`)               |
 | The keys that connect the machine with the den | Always                                                                        |
 
 A backup never has the caches of apps (`APP_CACHE`), decrypted secrets, images, or the age key of the machine. Keep these in your password manager, because no backup helps without them:
@@ -19,7 +19,9 @@ A backup never has the caches of apps (`APP_CACHE`), decrypted secrets, images, 
 
 ## Setting it up in the app
 
-Open "Backups" under Storage and choose "Set up backups". The app asks where the copies should go:
+Open **Storage**, then **Backups**. For app data or folders, choose **Set up backups** or **Add place** on the machine. For VM disks alone, go straight to [Choose folders and VMs](#choose-folders-and-vms).
+
+Choose a destination for your file backups.
 
 - **Google Drive**, or another online storage. Paste what [rclone](#google-drive) shows after you have signed in.
 - **Another pool** in the same machine. It helps when a disk fails, but not when the whole machine is gone.
@@ -33,7 +35,17 @@ A completed backup covers only the data selected for that destination. Check "Ap
 
 Several targets can be in different accounts, although rclone calls each of them `drive` at first. The machine then adds a number to the name of the new one, such as `drive-2`. It never replaces a sign-in that is there. To renew one, [replace the file in Git](#google-drive).
 
-Everything else, such as folders of pools, disks of VMs, and how long backups stay, is only in `machine.toml`.
+## Choose folders and VMs
+
+Connect the machine to the main den and configure its Git repository. Open the pools you want to use. For folders, set up at least one file backup destination first.
+
+1. In **Storage**, open **Backups** and choose **Choose folders and VMs** on the machine.
+2. For a folder, select a suggested path or enter its full path under `/mnt`. Choose **Add folder** and check each destination. Plug in a disconnected USB disk to start a backup to it.
+3. For a VM, select a different pool on the same machine. Only ZFS volumes support disk copies. A new selection defaults to 4 AM on the machine and retains seven copies. Edit `schedule` and `keep` in `machine.toml` to change those defaults.
+4. Choose **Save selection** and review which backups will start or stop. Confirm the changes to save them in Git.
+5. Check **Apps and data** after the next backup. A VM has a separate schedule from your file backups. Wait for a successful copy before relying on the new destination.
+
+Removing a folder or choosing **Don't back up** for a VM stops future copies. To see saved copies again, add the folder with its previous destination or select the same pool for the VM. If you customized the VM's backup dataset or schedule in Git, restore the previous `[[backup.vm]]` entry from Git history instead. Choosing a pool again uses the default settings for that disk.
 
 ## Settings
 
@@ -234,18 +246,32 @@ SnakeDen uses the standard pack size and lets the file system manage writes. The
 
 ### Disks of VMs
 
-ZFS itself copies these to another pool, and only the blocks that have changed. On the first pool, a bookmark remembers what the copy has. A copy that is interrupted begins again the next time.
+ZFS copies the disk to another pool. After the first copy, it sends only the blocks that have changed. Leave the backup volume and its snapshots under SnakeDen's control. Other writes or snapshots can prevent the next incremental copy.
 
-Nothing else may change the copy or make snapshots of it, because then nothing new fits to it. SnakeDen says which snapshot is in the way. It never renames or deletes a copy by itself.
+### Restore a VM to a new disk
 
-To use a copy, stop the VM, and send the copy back under a new name:
+Use the main den with both pools available. The pool for the VM needs space for a separate disk. If you replaced a failed pool, open the replacement under the original pool name first.
+
+1. Open the VM and choose **View disk copies**, or select the VM under **Apps and data** in Backups.
+2. Choose a copy by date and time. Check the current disk and the name of the new disk.
+3. Choose **Restore to new disk** and review the destination for future copies. Confirm the restore. A running VM restarts when SnakeDen switches disks. A stopped VM remains stopped.
+4. Start the VM if needed. Check its files and services before making new changes.
+5. Check for a successful backup of the new disk after the next scheduled run. Its copies use a separate dataset. The original disk and its copies remain available if their pools are intact.
+
+To return to the previous disk, open **View disk copies** and choose **Switch back**. Changes on the restored disk won't transfer. The restored disk remains on the pool. If backups are enabled, the original backup dataset becomes active again. Only the most recent switch has a **Switch back** action. An earlier disk requires a manual change in Git.
+
+If a switch fails, check the active disk on the VM page and review **Config changes** before retrying. A completed copy can remain on the pool even if the switch failed. Each retry uses a new disk name. Don't remove a disk until you've verified which one is active and which one you need for rollback.
+
+### Recover a VM without the den
+
+Use a terminal on the machine with both pools open. Stop the VM before switching its disk. For example, list the available snapshots for `dev` and send one to an unused volume. Substitute the snapshot name from the list and a new destination name.
 
 ```bash
 zfs list -t snapshot -r vault/vms/dev
 zfs send vault/vms/dev@snakeden-copy-20260105T033000Z | zfs receive tank/vms/dev-restored
 ```
 
-Use an existing snapshot from the list and a new destination volume. Verify the restored data before switching the VM to that `disk` in `machine.toml`. Keep the original disk until you have booted the restored VM and checked its files. If the VM used a clone source (`from`), remove that setting when switching to the restored disk. Use a new destination for future copies so they cannot overwrite backups of the original disk.
+Verify the restored volume before changing `disk` in `machine.toml`. Remove disk creation and installation settings such as `from`, `size`, `image`, `login`, `ssh_keys` and `iso`. Set `to` in `[[backup.vm]]` to a fresh dataset on the backup pool. Apply the changes and check the VM before retiring the original disk.
 
 ## Restoring
 
