@@ -284,7 +284,7 @@ SNAKEDEN_RESTORE=no snakeden setup --again
 
 `snakeden setup --again` also starts a machine for the first time, when its folder is in the config repo already. Use it when you move apps from another system, and have prepared everything on your computer:
 
-1. Make the key of the machine with `age-keygen`, save it in your password manager, and write its public half into `.sops.yaml`.
+1. [Create a machine key](config-repo.md#machine-keys), save the private key in your password manager and put the public key in `.sops.yaml`.
 2. Write the files of the machine, and encrypt its secrets. [The config repo](config-repo.md) explains both. Run its checks until they find nothing.
 3. Install the system, and copy the data of the apps to it, as above.
 4. To create the first den from this folder, run the command below as root and enter the machine key when asked. Use it only for a new den. To recover an existing den, follow the restore steps above.
@@ -337,7 +337,7 @@ The file has one `NAME=value` on each line, without quotes. Setup never changes 
 | `SNAKEDEN_CLOUDFLARE_TOKEN` | The Cloudflare token                                                                                                                   |
 | `SNAKEDEN_ADDRESS`          | The address of SnakeDen. Without it, `den.` and the domain.                                                                            |
 | `SNAKEDEN_PASSWORD`         | The password. Without it, setup makes one, and says where it is.                                                                       |
-| `SNAKEDEN_KEY`              | The key for secrets. Make one with `age-keygen`, and save it before you begin.                                                         |
+| `SNAKEDEN_KEY`              | The private [machine key](config-repo.md#machine-keys). For recovery, use the original key.                                            |
 | `SNAKEDEN_CHANGE_DNS`       | `yes` allows setup to change a DNS record that exists. Without it, setup stops.                                                        |
 | `SNAKEDEN_RESTORE`          | With `--again`: the name of the target to restore missing data from, or `no`. Without it, setup takes the first one in `machine.toml`. |
 | `SNAKEDEN_START_EMPTY`      | With `--again`: `yes` also starts apps whose data is missing.                                                                          |
