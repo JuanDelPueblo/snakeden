@@ -38,6 +38,7 @@ app_updates() {
   notes_run 2 || fail "The version before is not back"
   in_config notes/compose.yaml 'local/notes:v1.1.0' || fail "Git still has the broken version"
   notes_are "${expected[@]}"
+  message_is_there "Couldn't update Notes to v1.2.0. Previous app state restored"
   den_shows "$(offer notes v1.2.0) | .failedBefore"
   version=2
 }
@@ -53,7 +54,7 @@ automatic_updates() {
   den_shows "$by_itself | any(.status == \"failed\")" 300
   films_run 2 || fail "The version before is not back"
   in_config films/compose.yaml 'pretend-films:v1.1.0' || fail "Git still has the broken version"
-  message_is_there "Couldn't update Films to v1.1.1"
+  message_is_there "Couldn't update Films to v1.1.1. Previous app state restored"
   # The den looks every 30 seconds.
   look_for_versions; sleep 70
   local count; count="$(den_state | jq "$by_itself | length")"
