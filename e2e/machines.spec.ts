@@ -69,13 +69,15 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await openTab(page, "System");
 
   await updates
-    .getByRole("button", { name: "Restart into new version" })
+    .getByRole("button", { name: "Install update and restart" })
     .click();
-  await question(page, `Restart ${name} into the version of`)
-    .getByRole("button", { name: "Restart machine" })
+  await question(page, `update on ${name}?`)
+    .getByRole("button", { name: "Install update and restart" })
     .click();
-  await expect(page.getByText(`Restarting ${name}`).first()).toBeVisible();
-  await expect(page.getByText(`${name} restarted in`)).toBeVisible({
+  await expect(
+    page.getByText(`Updating and restarting ${name}`).first(),
+  ).toBeVisible();
+  await expect(page.getByText(`${name} updated and restarted in`)).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.getByText("No restart needed")).toBeVisible();
@@ -637,11 +639,16 @@ test("an update that waits says what it's good for and what went wrong", async (
     return route.fulfill({ status: 409, json: { problem: "Not now." } });
   });
   await updates
-    .getByRole("button", { name: "Restart into new version" })
+    .getByRole("button", { name: "Install update and restart" })
     .click();
-  const restart = question(page, "into the version of December 18, 2026?");
+  const restart = question(
+    page,
+    "Install the December 18, 2026 update on Shed?",
+  );
   await expect(restart.getByRole("listitem")).toHaveText([/Sensors/]);
-  await restart.getByRole("button", { name: "Restart machine" }).click();
+  await restart
+    .getByRole("button", { name: "Install update and restart" })
+    .click();
   await expect(restart.getByRole("alert")).toContainText("Not now.");
   await restart.getByRole("button", { name: "Cancel" }).click();
   expect(sent).toEqual([

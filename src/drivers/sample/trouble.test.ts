@@ -42,11 +42,12 @@ test("an update that fails puts everything back, and works the next time", async
   trouble.failNextUpdate();
   const failed = await update(id);
   expect(failed.status).toBe("failed");
-  expect(failed.problem).toContain("The version before runs again");
-  expect(failed.steps.at(-1)).toEqual({
-    title: "Going back to the version before",
-    status: "failed",
-  });
+  expect(failed.problem).toContain("The previous version is running again");
+  expect(failed.appRecovered).toBe(true);
+  expect(failed.steps.slice(-2)).toEqual([
+    { title: "Waiting until it's healthy", status: "failed" },
+    { title: "Going back to the version before", status: "succeeded" },
+  ]);
   expect(find(id)).toMatchObject({ state: "running", services: [{ image }] });
   expect(find(id).updates).toMatchObject([{ failedBefore: true }]);
   expect(await read()).toBe(before);

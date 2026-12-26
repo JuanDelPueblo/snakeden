@@ -888,10 +888,20 @@ export type Operation = {
   problem?: string;
   /** Takes the place of the usual words when it failed only in part. */
   outcome?: string;
+  /** The machine confirmed that it restored the app after an unsuccessful change. */
+  appRecovered?: true;
   /** Nothing has changed yet. Whoever wants it anyway agrees to exactly this. */
   asks?: string;
   /** Which backup an app gets its data from, for whoever agrees to `asks`. */
-  restores?: { target: string; backup: string; version: "now" | "then" };
+  restores?: {
+    target: string;
+    backup: string;
+    version: "now" | "then";
+    /** Date shown when you chose the backup, available before the list loads again. */
+    at?: string;
+  };
+  /** A restart that also installs the selected system update. */
+  installsUpdate?: true;
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
   /** What to do with a new app once it's there. */

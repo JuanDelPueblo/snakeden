@@ -610,7 +610,7 @@ export class Requests {
         const ending = isOwn(request)
           ? await machine.own.endingOf(request)
           : await machine.apps.endingOf(request, startedAt);
-        end(id, { ...ending, step: undefined });
+        end(id, { step: undefined, recovery: undefined, ...ending });
       } catch (error) {
         end(id, { status: "failed", problem: problemOf(error) });
       }
@@ -776,8 +776,8 @@ async function carryOut(
     const result = await handlerOf(request).run(
       request as never,
       machine,
-      (step) => {
-        jobs.change(id, { step });
+      (step, recovery) => {
+        jobs.change(id, { step, recovery });
         onStep?.();
       },
       id,

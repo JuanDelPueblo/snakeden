@@ -111,6 +111,52 @@ test("a check runs next to a change, and actual changes stay in line", async () 
   operations.start(change("Restart Home"), async () => {});
 });
 
+test.each([true, false])(
+  "a failed update records recovery separately (restored %s)",
+  async (restored) => {
+    const { operations, latest } = setUp();
+    const failedAt = "Checking the new version";
+    const title = "Restoring the previous version";
+    operations.start(
+      { ...restart(), action: "update", title: "Update Jellyfin" },
+      async (progress) => {
+        progress.step(failedAt);
+        progress.step(title, { recovery: { failedAt, status: "running" } });
+        if (restored) {
+          progress.step(title, { recovery: { failedAt, status: "succeeded" } });
+          // The final job report repeats the last step with the failure of the overall update.
+          progress.step(title, { recovery: { failedAt, status: "succeeded" } });
+        }
+        throw new Problem("The new version couldn't start.");
+      },
+    );
+    await Bun.sleep(5);
+    expect(latest()?.status).toBe("failed");
+    expect(!!latest()?.appRecovered).toBe(restored);
+    expect(latest()?.steps).toEqual([
+      { title: failedAt, status: "failed" },
+      { title, status: restored ? "succeeded" : "failed" },
+    ]);
+  },
+);
+
+test("the last report identifies a failed step even when the den missed it", async () => {
+  const { operations, latest } = setUp();
+  operations.start(restart(), async (progress) => {
+    progress.step("Saving the data");
+    progress.step("Restoring", {
+      recovery: { failedAt: "Starting", status: "succeeded" },
+    });
+    throw new Problem("The new version couldn't start.");
+  });
+  await Bun.sleep(5);
+  expect(latest()?.steps).toEqual([
+    { title: "Saving the data", status: "succeeded" },
+    { title: "Starting", status: "failed" },
+    { title: "Restoring", status: "succeeded" },
+  ]);
+});
+
 test("a failure frees the target and hides unexpected errors from people", async () => {
   const { operations, latest } = setUp();
   const log = spyOn(console, "error").mockImplementation(() => {});
@@ -194,6 +240,22 @@ test("a den that restarts itself has not failed", async () => {
   expect(latest?.status).toBe("succeeded");
   expect(latest?.finishedAt).toBeDefined();
   expect(latest?.problem).toBeUndefined();
+});
+
+test("a restart during recovery doesn't turn the failed update into a success", () => {
+  const first = setUp();
+  first.operations.start(restart(), (progress) => {
+    progress.step("Installing the update", { restartsDen: true });
+    progress.step("Going back", {
+      restartsDen: true,
+      recovery: { status: "succeeded" },
+    });
+    return new Promise(() => {});
+  });
+  expect(setUp(first.database).latest()).toMatchObject({
+    status: "interrupted",
+    steps: [{ status: "failed" }, { status: "succeeded" }],
+  });
 });
 
 test("the history comes in pages, newest first, for one target or all", async () => {

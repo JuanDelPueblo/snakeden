@@ -222,7 +222,7 @@ Nothing that you restore replaces something without a way back:
 - **A file or a folder** comes back next to where it was, as `<name>.restored-<date>`. If its folder is gone, it lands in the last one on the way that is still there. Files that were one file with several names are separate files afterwards.
 - **An app** stops, gets a snapshot, and starts with the old data. If it doesn't work with that, everything goes back to the state before. You can also undo a restore that worked. You choose whether it runs the version of now or the one that has written the data.
 - **A whole machine** gets the newest backup of each app that the config repo has for it. Apps that run already stay as they are, so you can start it again after an interruption. Apps without a backup are only named.
-- **A backup that misses something**, because files couldn't be read or a repair has taken them out, comes back only when you agree to what SnakeDen says about it.
+- For an **incomplete backup**, check the warning and the source in the confirmation. Choose **Restore incomplete backup** only if the missing files are acceptable. Restoring app data replaces the current files, including newer files that the backup lacks.
 
 Folders of pools aren't part of the last one. Restore them one by one.
 

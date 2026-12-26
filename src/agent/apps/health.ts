@@ -12,7 +12,7 @@ export type HealthTiming = {
   startingLimitMs: number;
   /** How long a service without a health check has to run before anybody believes it. */
   steadyMs: number;
-  /** After this time, a service that ends again and again won't recover. */
+  /** After this time, a service that exited repeatedly won't recover. */
   crashingMs: number;
   /** How long Traefik needs at the most to see a new file. */
   traefikMs: number;
@@ -105,10 +105,14 @@ function judgeOne(
       const age = startedAt ? Date.now() - Date.parse(startedAt) : 0;
       return health === "healthy" || age >= timing.steadyMs
         ? { is: "good" }
-        : waiting(`${name} ends again and again.`);
+        : waiting(
+            restarts > 1
+              ? `${name} exited repeatedly.`
+              : `${name} hasn't run long enough to confirm it started.`,
+          );
     }
     case "restarting": {
-      const why = `${name} ends again and again, the last time with exit code ${exitCode}.`;
+      const why = `${name} exited repeatedly, most recently with exit code ${exitCode}.`;
       const isHopeless = restarts >= 5 && passed > timing.crashingMs;
       return { is: isHopeless ? "bad" : "waiting", why };
     }

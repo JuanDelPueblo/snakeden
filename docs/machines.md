@@ -420,7 +420,9 @@ The den can run on the machine that restarts. It finds that out by comparing the
 
 The whole system is one image, and `src/agent/bootc.ts` updates it with [bootc](https://bootc.dev). The agent never restarts the machine by itself.
 
-Each night between two and five, `src/agent/system-care.ts` looks for a new version and downloads it. The download gets the processor and the disk only when nothing else wants them, and needs 5 GB of free space. A machine that was off for some nights does this by day. The new version is then on the disk, and a restart for another reason doesn't start it. bootc forgets it with such a restart, so the agent gets it again soon after. That takes little, because its parts are still there. Only "Restart into new version" does. It names the apps and VMs that stop until the machine is back.
+SnakeDen checks for and downloads system updates between 2 and 5 a.m. If the machine was off, it catches up during the day. Downloads need 5 GB of free space and run at low priority.
+
+Choose **Install update and restart** to start the downloaded version. Check the version in the confirmation and review the apps and VMs that will stop. **Restart machine** does not select a downloaded update. After an ordinary restart, SnakeDen checks for it again and reuses any parts that are still on disk.
 
 The version before stays on the machine too. When a new version doesn't work, [the machine goes back to it by itself](system-image.md#an-update-that-doesnt-work). The agent then leaves that version alone and waits for the next one. It also doesn't offer it as the version to go back to, because nothing watches a machine that goes back. If you chose the version yourself, updates aren't paused anymore, unless they were before.
 

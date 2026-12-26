@@ -365,6 +365,14 @@ export function parseRequest(value: unknown): Request {
 
 // What the agent says.
 
+/** An update can fail even when the machine restores the previous state successfully. */
+const recoveryFields = {
+  failedAt: optional(text(100)),
+  status: oneOf("running", "succeeded"),
+};
+export const recoveryProgress = object(recoveryFields);
+export const recordedRecovery = object({ title: text(100), ...recoveryFields });
+
 /** One request that is being carried out. The agent keeps the last few on its disk. */
 const job = object({
   /** The den's id of the request. */
@@ -373,6 +381,7 @@ const job = object({
   status: oneOf("running", "succeeded", "failed"),
   /** What it does now, for example "Downloading the new version". */
   step: optional(text(100)),
+  recovery: optional(recoveryProgress),
   /** Why it failed and what to do, in a sentence for people. */
   problem: optional(text(1500)),
   /** The app that it changes. */
@@ -602,6 +611,7 @@ const appResult = object({
   succeeded: flag,
   message: optional(sentences),
   step: optional(text(300)),
+  recovery: optional(recordedRecovery),
   commit: optional(commit),
   job: optional(service),
   stopped: optional(oneOfTrue),

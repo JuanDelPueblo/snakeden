@@ -14,7 +14,12 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Job, parseRequest, type Request } from "./protocol.ts";
+import {
+  type Job,
+  parseRequest,
+  recoveryProgress,
+  type Request,
+} from "./protocol.ts";
 import { hashOf, isKeyPair, type KeyPair, newKeyPair } from "./seal.ts";
 import {
   date,
@@ -157,6 +162,7 @@ const parseStoredJob = object({
   request: parseRequest as Shape<Request>,
   status: oneOf("running", "succeeded", "failed"),
   step: optional(text(100)),
+  recovery: optional(recoveryProgress),
   problem: optional(text(1500)),
   note: optional(text(500)),
   asks: optional(text(500)),
@@ -170,6 +176,7 @@ type JobChange = Partial<
   Pick<StoredJob, "begun" | "status" | "problem" | "note" | "asks">
 > & {
   step?: string;
+  recovery?: Job["recovery"];
 };
 
 /**
@@ -249,11 +256,20 @@ export class JobStore {
   change(id: string, change: JobChange): Job {
     const stored = this.stored(id);
     if (!stored) throw new Error(`There is no job ${id}.`);
-    const { step, problem, note, ...rest } = { ...stored, ...change };
+    const { step, recovery, problem, note, ...rest } = { ...stored, ...change };
     const next: StoredJob = {
       ...rest,
       // What a tool said can be longer than the den accepts.
       ...(step && { step: shorten(step, 100) }),
+      ...(step &&
+        recovery && {
+          recovery: {
+            status: recovery.status,
+            ...(recovery.failedAt && {
+              failedAt: shorten(recovery.failedAt, 100),
+            }),
+          },
+        }),
       ...(problem && { problem: shorten(problem, 1500) }),
       ...(note && { note: shorten(note, 500) }),
       ...(rest.status !== "running" && {
@@ -308,6 +324,7 @@ function toJob(
     kind: request.kind,
     status,
     ...(step && { step }),
+    ...(step && about.recovery && { recovery: about.recovery }),
     ...(problem && { problem }),
     ...(note && { note }),
     ...(asks && { asks }),

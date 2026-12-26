@@ -152,7 +152,14 @@ export type Report = (update: DriverUpdate) => void;
 /** Tells a person what a running change is doing. */
 export type Progress = {
   /** Finishes the current step and starts the next one. */
-  step: (title: string, options?: { restartsDen?: boolean }) => void;
+  step: (
+    title: string,
+    options?: {
+      restartsDen?: boolean;
+      /** The failed step and the result of restoring the previous state have separate outcomes. */
+      recovery?: { failedAt?: string; status: "running" | "succeeded" };
+    },
+  ) => void;
   /** The current step didn't work, but the change goes on with others. */
   fail?: () => void;
   /**

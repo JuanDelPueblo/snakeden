@@ -225,7 +225,7 @@ test("an install that doesn't work leaves nothing behind", async () => {
   );
   const failed = await system.endOf(id);
   expect(failed.status).toBe("failed");
-  expect(failed.problem).toContain("ends again and again");
+  expect(failed.problem).toContain("exited repeatedly");
   expect(failed.problem).toEndWith(
     "Nothing of Broken is left on the machine or in Git.",
   );

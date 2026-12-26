@@ -10,6 +10,7 @@ import {
   text,
   whole,
 } from "../shape.ts";
+import { recordedRecovery } from "../protocol.ts";
 import { readJson, writeSafely } from "../store.ts";
 import type { Layout } from "./layout.ts";
 import { isName } from "../../config/files.ts";
@@ -157,6 +158,7 @@ const parseChange = object({
   asked: optional(word),
   /** Why it is being taken back. */
   why: optional(sentences),
+  failedAt: optional(word),
   /** Why it could be neither finished nor taken back. It's tried again later. */
   stuck: optional(sentences),
 });
@@ -181,6 +183,7 @@ const parseResult: Shape<AppResult> = object({
   succeeded: flag,
   message: optional(sentences),
   step: optional(word),
+  recovery: optional(recordedRecovery),
   commit: optional(word),
   job: optional(word),
   stopped: optional(isTrue),

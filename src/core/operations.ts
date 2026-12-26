@@ -9,11 +9,11 @@ import {
 } from "./drivers.ts";
 import { logError } from "./log.ts";
 import type { LiveState } from "./state.ts";
-import type { Operation, TargetKind } from "./types.ts";
+import type { Operation, OperationStep, TargetKind } from "./types.ts";
 
 export type NewOperation = Pick<
   Operation,
-  "title" | "action" | "target" | "automatic" | "firstStep"
+  "title" | "action" | "target" | "automatic" | "firstStep" | "installsUpdate"
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
@@ -98,6 +98,7 @@ export class Operations {
       target,
       timeoutMs,
       automatic,
+      installsUpdate,
       firstStep,
       restores,
       context = {},
@@ -126,6 +127,7 @@ export class Operations {
       startedAt: elsewhere?.startedAt ?? new Date().toISOString(),
       ...(elsewhere && { isElsewhere: true }),
       ...(automatic && { automatic }),
+      ...(installsUpdate && { installsUpdate }),
       ...(firstStep && { firstStep }),
       ...(from && { from }),
       ...(restores && { restores }),
@@ -145,7 +147,7 @@ export class Operations {
   }
 
   /** Adds one that has ended elsewhere, unless the history knows its end already. */
-  record(ended: Omit<Operation, "steps">): void {
+  record(ended: Omit<Operation, "steps">, steps: OperationStep[] = []): void {
     const { id } = ended;
     if (this.running.values().some((one) => one.id === id)) return;
     const known = this.database
@@ -154,7 +156,7 @@ export class Operations {
       )
       .get(id);
     if (known && !["running", "interrupted"].includes(known.status)) return;
-    const operation: Operation = { ...ended, steps: [] };
+    const operation: Operation = { ...ended, steps };
     this.save(operation);
     this.recent = [operation, ...this.recent.filter((one) => one.id !== id)]
       .sort((a, b) => (a.id < b.id ? 1 : -1))
@@ -203,6 +205,10 @@ export class Operations {
     const lock = lockOf(operation);
     this.running.set(lock, operation);
     this.publish();
+    const append = (step: OperationStep) => {
+      if (operation.steps.length === mostSteps) operation.steps.pop();
+      operation.steps.push(step);
+    };
     const progress: Progress = {
       fail: () => {
         finishStep(operation, "failed");
@@ -214,18 +220,35 @@ export class Operations {
         operation.continuation = { job, context, ...(isPart && { isPart }) };
         this.save(operation);
       },
-      step: (stepTitle, { restartsDen } = {}) => {
+      step: (stepTitle, { restartsDen, recovery } = {}) => {
         if (operation.status !== "running") return;
         const last = operation.steps.at(-1);
-        // The machine names it again to the den that goes on with a change.
-        if (last?.status === "running" && last.title === stepTitle) return;
-        finishStep(operation, "succeeded");
-        if (operation.steps.length === mostSteps) operation.steps.pop();
-        operation.steps.push({
-          title: stepTitle,
-          status: "running",
-          ...(restartsDen && { restartsDen }),
-        });
+        if (
+          last?.title === stepTitle &&
+          (last.status === "running" || recovery)
+        ) {
+          // Repeated reports can confirm recovery, but can't undo that confirmation.
+          if (last.status !== "running" || recovery?.status !== "succeeded")
+            return;
+          last.status = "succeeded";
+        } else {
+          const failed = recovery?.failedAt;
+          finishStep(
+            operation,
+            recovery && (!failed || failed === last?.title)
+              ? "failed"
+              : "succeeded",
+          );
+          // A fast failure can happen between two reports from the machine.
+          if (failed && failed !== last?.title)
+            append({ title: failed, status: "failed" });
+          append({
+            title: stepTitle,
+            status: recovery?.status ?? "running",
+            ...(!recovery && restartsDen && { restartsDen }),
+          });
+        }
+        if (recovery?.status === "succeeded") operation.appRecovered = true;
         this.save(operation);
         this.publish();
       },
