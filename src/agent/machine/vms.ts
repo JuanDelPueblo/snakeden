@@ -517,18 +517,32 @@ async function setState(
   if ((now.status === "Stopped") === (action === "stop")) return;
   if (action === "start") await checkDisks(now, incus, memory, paths);
   const timeout = Math.ceil(timeoutMs / 1000);
-  await attempt(
+  const sentence =
     action === "start"
       ? `Couldn't start the VM ${name}.`
-      : `The VM ${name} didn't shut down, so it stays as it is.`,
-    () =>
-      incus.change(
+      : `The VM ${name} didn't shut down, so it stays as it is.`;
+  await attempt(sentence, async () => {
+    try {
+      await incus.change(
         "PUT",
         `${instancePath(name)}/state`,
         { action, timeout, force: false },
         timeoutMs + 15_000,
-      ),
-  );
+      );
+    } catch (error) {
+      // Another start, such as autostart, can win between the status read and this request.
+      if (
+        action !== "start" ||
+        !(error instanceof IncusError) ||
+        error.message.trim() !== "The instance is already running"
+      ) {
+        throw error;
+      }
+      const after = await incus.find<Instance>(instancePath(name));
+      if (after?.status === "Running") return;
+      throw error;
+    }
+  });
 }
 
 /**
