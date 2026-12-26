@@ -17,7 +17,7 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
-import { formatBytes, formatDate } from "@/web/format.ts";
+import { formatBytes, formatRecoveryTime } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { appPath, backupsPath, restorePath } from "@/web/paths.ts";
 import { originOf, type Shown } from "./shown.ts";
@@ -108,7 +108,7 @@ export function CopiesPage({ shown }: { shown: Shown }) {
                       );
                       const at = copy?.at ?? restores.at;
                       const source = at
-                        ? formatDate(at)
+                        ? formatRecoveryTime(at)
                         : `backup ${backup.slice(0, 12)}`;
                       const replaces =
                         version === "then"
@@ -220,7 +220,7 @@ function Row({
   function ask() {
     let version: From["version"] = "now";
     confirm({
-      title: `Restore ${name} from ${formatDate(at)}?`,
+      title: `Restore ${name} from ${formatRecoveryTime(at)}?`,
       description: `${isIncomplete ? "Some files are missing. " : ""}Restoring from ${targetName(target)} replaces newer data on ${machine}. To undo the restore, open Earlier states.`,
       details: (
         <OldVersion onChange={(isOld) => (version = isOld ? "then" : "now")} />
@@ -236,7 +236,7 @@ function Row({
       href={inside}
       title={
         <>
-          {formatDate(at)}
+          {formatRecoveryTime(at)}
           <span className="block text-sm text-primary">
             Browse files
             <span className="sr-only"> in {targetName(target)}</span>
@@ -265,7 +265,7 @@ function Row({
             variant="outline"
             disabled={disabled}
             focusableWhenDisabled
-            aria-label={`Restore ${name} from ${formatDate(at)} in ${targetName(target)} on ${machine}`}
+            aria-label={`Restore ${name} from ${formatRecoveryTime(at)} in ${targetName(target)} on ${machine}`}
             onClick={ask}
           >
             <ArchiveRestoreIcon />

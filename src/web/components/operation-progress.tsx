@@ -11,7 +11,7 @@ import { describeChange } from "@/core/change-words.ts";
 import type { Operation, OperationStep } from "@/core/types.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
-import { formatDate } from "@/web/format.ts";
+import { formatRecoveryTime } from "@/web/format.ts";
 import { took } from "@/web/operations.ts";
 
 const words: Record<OperationStep["status"], string> = {
@@ -47,7 +47,7 @@ export function OperationProgress({
       </p>
       {operation.vmCopyAt && (
         <p className="text-muted-foreground">
-          Copy from {formatDate(operation.vmCopyAt)}
+          Copy from {formatRecoveryTime(operation.vmCopyAt)}
         </p>
       )}
       {status === "succeeded" && operation.restores?.difference && (

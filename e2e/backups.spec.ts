@@ -123,7 +123,7 @@ test("an app gets its data back from a backup, after a question", async ({
   await expect(question).toContainText("Google Drive");
   const heading = await question.getByRole("heading").innerText();
   const date = heading.slice(`Restore ${name} from `.length, -1);
-  expect(date).not.toBe("");
+  expect(date).toMatch(/\d+:\d{2}:\d{2}/);
   await question.getByRole("button", { name: "Restore app" }).click();
   await expect(
     page.getByRole("button", { name: "Restore incomplete backup" }),

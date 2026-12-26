@@ -8,7 +8,7 @@ import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { formatDate } from "@/web/format.ts";
+import { formatRecoveryTime } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { backupSelectionPath, backupsPath, vmPath } from "@/web/paths.ts";
 import { ChangePanel, type StartChange } from "./change-panel.tsx";
@@ -73,7 +73,7 @@ function Disks({
       details: (
         <>
           <Facts>
-            <Fact name="Copy from">{formatDate(copy.at)}</Fact>
+            <Fact name="Copy from">{formatRecoveryTime(copy.at)}</Fact>
             <Fact name="Current disk">{disk}</Fact>
             <Fact name="New disk">{next.disk}</Fact>
             <Fact name="Future copies">
@@ -188,7 +188,9 @@ function Disks({
                       onChange={() => setSelected(one.guid)}
                     />
                     <span className="flex grow flex-wrap justify-between gap-x-3 gap-y-1">
-                      <span className="font-medium">{formatDate(one.at)}</span>
+                      <span className="font-medium">
+                        {formatRecoveryTime(one.at)}
+                      </span>
                       <span className="text-muted-foreground">
                         {index === 0 && "Latest, "}
                         <RelativeTime at={one.at} />

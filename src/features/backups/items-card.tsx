@@ -100,7 +100,7 @@ function Row({
   const missing = needsDisk
     ? `Plug in ${copies[0]!.target}`
     : kind === "vm" && !problem
-      ? "Waiting for first copy"
+      ? "No backup run recorded"
       : "No backup";
   const size = Math.max(0, ...copies.map(({ bytes = 0 }) => bytes));
   const isHome = useIsHome();

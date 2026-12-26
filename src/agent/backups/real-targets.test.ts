@@ -392,13 +392,21 @@ every = "30d"
           lab.configure(toml());
           lab.plugIn(usb);
           await lab.backups.backUp("USB disk");
+          // Restic renames temporary files while writing. Walking the directory
+          // can lose a file between reading its name and asking for its size.
+          const look = join(lab.folder, "look");
+          usb.mount(look);
+          const free = statfsSync(look).bfree;
+          sh(["umount", look]);
           fill(150);
           const going = lab.backups.backUp("USB disk").catch(String);
           const place = join(lab.places, usb.uuid.toLowerCase());
           const data = join(place, "snakeden", "home", "data");
-          const size = () =>
-            existsSync(data) ? sh(["du", "-s", data]).split("\t")[0] : 0;
-          await until("40 MB on the disk", () => Number(size()) >= 40_000);
+          await until("40 MB written to the disk", () => {
+            if (!existsSync(data)) return false;
+            const { bfree, bsize } = statfsSync(data);
+            return (free - bfree) * bsize >= 40_000 * 1024;
+          });
           // What is on it at this moment is all that it ever gets.
           const pulled = lab.copyDisk(usb);
           lab.pullOut(usb);

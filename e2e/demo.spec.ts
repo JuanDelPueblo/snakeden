@@ -330,10 +330,19 @@ test("choosing folders and VM disks for backup saves only confirmed changes", as
       .getByRole("listitem")
       .filter({ has: page.getByRole("link", { name, exact: true }) });
   await expect(entry("/mnt/fast/projects")).toContainText("Plug in USB disk");
-  await expect(entry("Windows 11")).toContainText("Waiting for first copy");
+  await expect(entry("Windows 11")).toContainText("No backup run recorded");
   await choose.click();
   await expect(usb).toBeChecked();
   await expect(windows).toHaveValue("tank");
+  await windows.selectOption("");
+  await button(page, "Save selection").click();
+  await expect(question).toContainText("Existing copies won't be deleted.");
+  await expect(question).toContainText("restore them from Git history");
+  await button(question, "Cancel").click();
+  await expect(question).toHaveCount(0);
+  await expect(windows).toHaveValue("");
+  await windows.selectOption("tank");
+  await expect(button(page, "Save selection")).toBeDisabled();
 });
 
 test("a VM restores an older copy to a new disk and can switch back from Backups", async ({
@@ -355,12 +364,14 @@ test("a VM restores an older copy to a new disk and can switch back from Backups
     .locator("..")
     .locator(".font-medium")
     .innerText();
+  expect(chosenDate).toMatch(/\d+:\d{2}:\d{2}/);
   const restore = button(region(page, "Saved copies"), "Restore to new disk");
   await restore.click();
   const question = page.getByRole("alertdialog", {
     name: "Restore Home Assistant to a new disk?",
   });
   await expect(question).toContainText("fast/vms/home-assistant-restored");
+  await expect(question).toContainText(chosenDate);
   await expect(question).toContainText("tank/vms-restored/home-assistant");
   await button(question, "Cancel").click();
   await expect(question).toBeHidden();
@@ -396,6 +407,11 @@ test("a VM restores an older copy to a new disk and can switch back from Backups
   await expect(disk).toContainText("tank/vms/home-assistant");
   await expect(disk).not.toContainText("-restored");
   await expect(region(page, "Previous disk")).toHaveCount(0);
+  await goTo(page, "Activity");
+  await page.getByRole("link", { name: "Changes", exact: true }).click();
+  await expect(
+    page.getByText(`Copy from ${chosenDate}`, { exact: true }),
+  ).toBeVisible();
 });
 
 test("a VM is made, stopped and started, and its console says what it is", async ({

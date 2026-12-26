@@ -4,11 +4,20 @@ import {
   formatDay,
   formatDuration,
   formatMemory,
+  formatRecoveryTime,
   formatRelative,
   formatSchedule,
   formatTime,
   formatUpcoming,
 } from "@/web/format.ts";
+
+test("copies made seconds apart have different recovery times", () => {
+  const early = formatRecoveryTime("2026-06-12T09:35:12Z");
+  const later = formatRecoveryTime("2026-06-12T09:35:40Z");
+  expect(early).not.toBe(later);
+  expect(early).toContain(":12");
+  expect(later).toContain(":40");
+});
 
 test("sizes use the unit that keeps them short", () => {
   expect(formatBytes(0)).toBe("0 B");
