@@ -334,6 +334,15 @@ test("choosing folders and VM disks for backup saves only confirmed changes", as
   await choose.click();
   await expect(usb).toBeChecked();
   await expect(windows).toHaveValue("tank");
+  await windows.selectOption("");
+  await button(page, "Save selection").click();
+  await expect(question).toContainText("Existing copies won't be deleted.");
+  await expect(question).toContainText("restore them from Git history");
+  await button(question, "Cancel").click();
+  await expect(question).toHaveCount(0);
+  await expect(windows).toHaveValue("");
+  await windows.selectOption("tank");
+  await expect(button(page, "Save selection")).toBeDisabled();
 });
 
 test("a VM restores an older copy to a new disk and can switch back from Backups", async ({

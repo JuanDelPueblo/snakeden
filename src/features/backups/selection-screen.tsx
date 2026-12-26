@@ -134,7 +134,7 @@ function Selection({
             ? "Changes apply to the next backup."
             : "",
         stoppedDisk
-          ? "To see earlier VM copies, select the same backup pool again."
+          ? "To see earlier VM copies, select the same pool again. If you used custom settings, restore them from Git history instead."
           : "",
       ]
         .join(" ")
