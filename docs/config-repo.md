@@ -24,6 +24,8 @@ A folder at the top is a machine when it has a `machine.toml`, which may be empt
 
 The name of the folder is the name of the machine or the app everywhere. It has lower case letters, digits and single dashes, and 40 characters at most. The Compose project has the name of the app. Leave `name:` out of the Compose file, or write the same name.
 
+Use the public age key that setup generates for each machine. SnakeDen needs an X25519 identity, whose public key starts with `age1` and has 62 characters. If you prepare the configuration in advance, check the format before encrypting any files. A hybrid age key alone can work with SOPS but cannot be imported during setup. Additional recipients for recovery are allowed.
+
 ## A small example
 
 A machine with a pool named `tank`, and one app with a database and a web address:

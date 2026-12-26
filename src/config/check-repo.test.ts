@@ -198,6 +198,13 @@ test(".sops.yaml has a key for every machine", () => {
   expect(problemsWith({ ".sops.yaml": undefined })).toEqual([
     ".sops.yaml This file is missing. SOPS needs it to know which key encrypts which secrets.",
   ]);
+  const hybrid = `age1pq${"k".repeat(1953)}`;
+  const unsupported = problemsWith(rules(homeKey, hybrid)).join();
+  expect(unsupported).toContain("cloud needs a 62-character age public key");
+  expect(unsupported).not.toContain(hybrid);
+  expect(
+    problemsWith(rules(homeKey, `${cloudKey},${hybrid}`)).join(),
+  ).not.toContain("cloud needs a 62-character age public key");
   expect(cloudKey).not.toBe(homeKey);
 });
 
