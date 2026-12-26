@@ -91,6 +91,7 @@ in_guest 'sudo sed -i -E "/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g; /vm
 if in_guest 'grep -E "vmlinuz.*ttyS0" /boot/grub/grub.cfg'; then fail "The guest still writes to the serial console"; fi
 
 say "A snapshot, and a larger disk"
+in_guest 'timeout 300 cloud-init status --wait' || fail "Debian did not finish its first boot cleanly"
 in_guest 'echo before > note; sync'
 agent save web > /dev/null
 state="$(agent state | jq -r '.vms[0].states[0].id')"
@@ -110,6 +111,17 @@ app_is_back 1
 
 say "How busy the machine is"
 image="$(on docker inspect --format '{{.Config.Image}}' notes-db-1)"
+check_load() {
+  local boot
+  boot="$(in_guest cat /proc/sys/kernel/random/boot_id)" || fail "$1: the guest stopped answering"
+  [ "$boot" = "$load_boot" ] || fail "$1: the guest restarted during measurement ($load_boot to $boot)"
+  in_guest 'systemctl is-active --quiet vm-load &&
+    pid=$(systemctl show -p MainPID --value vm-load) &&
+    test "$(sudo stat -c %s "/proc/$pid/root/dev/shm/x")" = 300000000' || {
+    in_guest 'sudo journalctl -b -u vm-load --no-pager | tail -20' || true
+    fail "$1: the guest lost its CPU or memory load"
+  }
+}
 # usage NAME: what the agent says, next to what the system says about the same 20 seconds.
 usage() {
   on 'nohup sh -c "vmstat 20 2 | tail -1 > /run/vmstat & top -b -d 20 -n 2 -p $(pgrep -x qemu-kvm) | tail -1 > /run/top" > /dev/null 2>&1 &'
@@ -118,6 +130,7 @@ usage() {
     grep -E "^Pss_(Anon|Shmem)" "/proc/$(pgrep -x qemu-kvm)/smaps_rollup"' > "$answers/system-$1.txt" 2>&1
   on 'grep -E "^(MemTotal|MemAvailable|SReclaimable|SUnreclaim)" /proc/meminfo' >> "$answers/system-$1.txt"
   jq -c . "$answers/usage-$1.json"; cat "$answers/system-$1.txt"
+  if [ "$1" != idle ]; then check_load "$1"; fi
 }
 # number NAME FILTER: from what the agent has said.
 number() { jq -r "$2" "$answers/usage-$1.json"; }
@@ -141,7 +154,12 @@ within "What the idle virtual machine keeps busy" "$(number idle '.vms[0].cores'
 # next time. The same in the virtual machine, whose files are inside its memory anyway.
 on "docker run --detach --name busy --label com.docker.compose.project=busy --shm-size 400m --entrypoint sh $image \
   -c 'head -c 300000000 /dev/zero > /dev/shm/x; head -c 200000000 /dev/zero > /tmp/x; while :; do :; done'"
-in_guest 'head -c 300000000 /dev/zero > /dev/shm/x; nohup sh -c "while :; do :; done" > /dev/null 2>&1 & echo $! > busy'
+# Run the load outside the SSH session. A private /dev/shm prevents logout
+# from clearing the file and releases the memory when the service stops.
+load_boot="$(in_guest cat /proc/sys/kernel/random/boot_id)"
+in_guest 'sudo systemd-run --quiet --unit=vm-load --uid=sam -p RuntimeMaxSec=30min \
+  -p TemporaryFileSystem=/dev/shm:size=400M,mode=1777 \
+  sh -ec "head -c 300000000 /dev/zero > /dev/shm/x; while :; do :; done"'
 sleep 10
 usage busy
 app="$(number busy '.apps[] | select(.app == "busy")')"
@@ -178,6 +196,8 @@ on /usr/libexec/snakeden/limit-zfs-memory
 on 'echo 1500000000 > /sys/module/zfs/parameters/zfs_arc_dnode_limit; mkdir /mnt/tank/notes/many; cd /mnt/tank/notes/many
   for folder in $(seq 100); do mkdir "$folder"; (cd "$folder"; seq 4000 | split -l 1 -a 3 -); done; sync'
 usage many
+in_guest 'sudo systemctl stop vm-load'
+result "The guest kept its load through all four measurements without restarting" yes
 known="$(awk '$1 == "dnode_size" { print $3 }' "$answers/system-many.txt")"
 within "What ZFS knows about the small files" "$known" 250000000 1500000000
 many="$(number many .machine.memory.usedBytes)"
@@ -185,7 +205,6 @@ many="$(number many .machine.memory.usedBytes)"
 within "What the agent counts more" "$((many - small))" -100000000 "$(($(used_by_linux many) - $(used_by_linux small) + 50000000))"
 result "With 400,000 small files, of which ZFS holds $((known / 1000000)) MB" "the machine uses $((many / 1000000)) MB, and $(($(used_by_linux many) / 1000000)) MB for Linux"
 on 'docker rm --force busy; rm -r /mnt/tank/notes/large /mnt/tank/notes/many; echo 0 > /sys/module/zfs/parameters/zfs_arc_dnode_limit'
-in_guest 'kill "$(cat busy)"; rm busy /dev/shm/x'
 
 say "Remove it"
 toml "$base"
