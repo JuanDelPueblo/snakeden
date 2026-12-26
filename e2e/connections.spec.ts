@@ -59,6 +59,22 @@ test("a connection is tested, and says what went wrong", async ({ page }) => {
   await expect(title(page, "Workshop server")).toBeVisible();
 });
 
+test("connection details don't say what breaks without them", async ({
+  page,
+}) => {
+  for (const path of [
+    "/settings/connections/ntfy",
+    "/settings/connections/github",
+    "/settings/connections/machine/home-server",
+  ]) {
+    await logIn(page, path);
+    await expect(card(page, "Latest events")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Without / })).toHaveCount(
+      0,
+    );
+  }
+});
+
 test("a token is replaced only by one that works", async ({
   page,
   isMobile,

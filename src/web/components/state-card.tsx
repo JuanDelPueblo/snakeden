@@ -31,7 +31,12 @@ export function StateCard({
   facts: ReactNode;
 }) {
   return (
-    <SectionCard id={id} title={title} description={description}>
+    <SectionCard
+      variant="panel"
+      id={id}
+      title={title}
+      description={description}
+    >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

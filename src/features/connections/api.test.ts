@@ -73,11 +73,13 @@ const pageOf = async (id: string) =>
   (await ask<ConnectionPage>("one", { id })) as ConnectionPage;
 
 test("each connection has a page, and an unknown one says so", async () => {
-  expect(await pageOf("github")).toMatchObject({
+  const github = await pageOf("github");
+  expect(github).toMatchObject({
     tokenApp: "cloud-server/snakeden",
     tokens: [{ name: "GITHUB_TOKEN" }, { name: "GITHUB_MACHINES_TOKEN" }],
     link: { label: "Open GitHub" },
   });
+  expect(github).not.toHaveProperty("without");
   const machine = await pageOf("machine/home-server");
   expect(machine.tokens).toEqual([]);
   expect(machine.tokenApp).toBeUndefined();

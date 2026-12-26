@@ -4,7 +4,7 @@ import { useDen } from "@/web/live.ts";
 export function Greeting() {
   const name = useDen("profile")?.name;
   return (
-    <p className="text-2xl font-semibold tracking-tight text-balance [overflow-wrap:anywhere]">
+    <p className="text-[1.75rem] leading-tight font-semibold tracking-tight text-balance md:text-3xl [overflow-wrap:anywhere]">
       {name ? `Welcome, ${name}` : "Welcome"}
     </p>
   );

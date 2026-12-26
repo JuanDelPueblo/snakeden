@@ -56,7 +56,7 @@ export function ChangePanel<T>({
           ref={result}
           className="scroll-my-5 rounded-2xl outline-none [overflow-wrap:anywhere]"
         >
-          <Card className="p-4">
+          <Card variant="panel" className="p-4">
             <OperationProgress operation={current} collapseSuccess />
           </Card>
         </div>

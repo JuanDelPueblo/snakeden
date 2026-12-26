@@ -54,24 +54,19 @@ export const connectionsApi =
     }
 
     /** The driver that knows this connection. A place for backups belongs to the one of its machine. */
-    function detailsOf(one: ListedConnection): ConnectionDetails {
+    function detailsOf(
+      one: ListedConnection,
+    ): Omit<ConnectionDetails, "without"> {
       const own = one.source && state.driver(one.source)?.details;
       if (own) return own;
       const { machineId = "", name, id } = one;
       if (one.kind === "backups") {
         return {
-          without: `No new copies of your data in ${name}.`,
           read: async () => ({ facts: factsOf(one), tokens: [] }),
           test: () => testBackups(machineId, id.slice("backups/".length), name),
         };
       }
       return {
-        without:
-          id === "main-den"
-            ? "Changes that only the main den makes have to wait."
-            : one.kind === "den"
-              ? "Nobody gets to SnakeDen at home while this den is away."
-              : "Only the last known state, and no changes from here.",
         read: async () => ({ facts: [], tokens: [] }),
       };
     }
@@ -133,7 +128,7 @@ export const connectionsApi =
       const refusedAt = history.lastRefusal(one.id);
       return {
         ...(since !== undefined && { since: new Date(since).toISOString() }),
-        ...{ without: details.without, facts },
+        facts,
         ...(details.link && { link: details.link }),
         ...(details.settings && { settings: details.settings }),
         ...(!details.test && { isUntestable: true }),

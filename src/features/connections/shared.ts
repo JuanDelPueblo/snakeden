@@ -24,7 +24,6 @@ export type PastEvent = {
 export type ConnectionPage = {
   /** ISO date since when it is as it is now. */
   since?: string;
-  without: string;
   link?: Link;
   settings?: Link;
   facts: ConnectionFact[];

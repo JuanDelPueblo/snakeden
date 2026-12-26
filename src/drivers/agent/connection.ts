@@ -9,8 +9,6 @@ export const agentDetails = (
   findRelease: FindRelease,
   pace: Pace,
 ): ConnectionDetails => ({
-  without: "Only the last known state, and no changes from here.",
-
   async read() {
     const { report, apps } = link;
     const facts: ConnectionFact[] = [

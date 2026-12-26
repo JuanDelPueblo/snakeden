@@ -32,8 +32,7 @@ import { isOff, type Tile } from "@/web/tiles.ts";
 const tileGrid =
   "grid grid-cols-3 gap-1.5 px-1 @md:grid-cols-4 @min-[40rem]:grid-cols-5 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
 
-const groupLook =
-  "relative min-w-0 rounded-2xl bg-card py-2 after:pointer-events-none after:absolute after:inset-0 after:rounded-2xl after:border after:border-border";
+const groupLook = "relative min-w-0";
 
 export function TileGroups({
   groups,
@@ -45,7 +44,7 @@ export function TileGroups({
 }) {
   const machines = useDen("machines");
   return (
-    <div className="flex flex-col gap-2 @min-[40rem]:gap-3">
+    <div className="flex flex-col gap-6 @min-[40rem]:gap-7">
       {groups.map(({ name, tiles }) => (
         <Group
           key={name ?? ""}
@@ -111,7 +110,7 @@ function GroupName({ id, children }: { id: string; children: ReactNode }) {
   return (
     <h2
       id={id}
-      className="px-3 pt-1 pb-1 text-sm font-semibold [overflow-wrap:anywhere] @min-[40rem]:px-3.5"
+      className="mb-2 border-b pb-2 text-xl font-semibold tracking-tight [overflow-wrap:anywhere]"
     >
       {children}
     </h2>

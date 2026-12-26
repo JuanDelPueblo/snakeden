@@ -27,8 +27,8 @@ export function CardSkeleton({ cards = 2 }: { cards?: number }) {
     <div role="status" className={`grid gap-4 md:grid-cols-2 ${late}`}>
       <span className="sr-only">Loading</span>
       {Array.from({ length: cards }, (_, index) => (
-        <div key={index} className="space-y-3 rounded-2xl border bg-card p-4">
-          <Skeleton className="h-4 w-1/3" />
+        <div key={index} className="space-y-3 border-b py-4">
+          <Skeleton className="h-6 w-1/3" />
           <Skeleton className="h-3 w-full" />
           <Skeleton className="h-3 w-2/3" />
         </div>

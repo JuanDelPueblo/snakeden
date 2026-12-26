@@ -738,7 +738,10 @@ function ReviewBar() {
   }, []);
   if (!isBelow) return null;
   return (
-    <Card className="sticky bottom-[calc(var(--bottom-bar)+0.75rem)] z-20 shadow-lg">
+    <Card
+      variant="panel"
+      className="sticky bottom-[calc(var(--bottom-bar)+0.75rem)] z-20 shadow-lg"
+    >
       <div className="flex items-center justify-between gap-4 py-2 pr-2 pl-4">
         <span className="font-medium">Not saved yet</span>
         <Button

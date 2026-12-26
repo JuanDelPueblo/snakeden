@@ -69,7 +69,7 @@ export function PageHeader({
               className={
                 headline
                   ? "sr-only"
-                  : "text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] text-balance outline-none"
+                  : "text-[1.75rem] leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] text-balance outline-none md:text-3xl"
               }
             >
               {title}

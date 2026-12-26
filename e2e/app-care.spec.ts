@@ -229,6 +229,9 @@ test("an app is removed with the choice about its data, and can come back", asyn
   await expect(page.getByText(/^Its data is in /)).toBeVisible();
 
   // What is left of it in Git can go too.
+  // The success message can cover the second removal button on a phone.
+  const close = page.getByLabel("Close message").first();
+  await page.addLocatorHandler(close, () => close.click(), { times: 1 });
   const rest = page.getByRole("region", { name: "Remove from Git" });
   await rest.getByRole("button", { name: "Remove app" }).click();
   await question.getByRole("button", { name: "Remove app" }).click();
