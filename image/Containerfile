@@ -154,7 +154,7 @@ RUN set -eux; \
     # The last three are only for older versions of NFS, and would listen for them.
     systemctl mask dnf-makecache.timer rpcbind.socket rpcbind.service rpc-statd.service; \
     systemctl enable docker.service containerd.service tailscaled.service smartd.service \
-      snakeden-firewall.service snakeden-guard-pools.service \
+      snakeden-boot-brand.service snakeden-firewall.service snakeden-guard-pools.service \
       snakeden-hostid.service snakeden-recall-pools.service snakeden-agent.service \
       snakeden-zfs-memory.service snakeden-give-up.timer \
       incus.socket incus-startup.service \

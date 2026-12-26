@@ -58,6 +58,40 @@ on bootc status > "$answers/installed.txt"
 on 'cat /usr/share/snakeden/release /etc/os-release' | tee "$answers/release.txt"
 grep -q '^NAME="SnakeDen"' "$answers/release.txt" || fail "The system has another name"
 
+# A running getty may still be waiting for its terminal before it prints the prompt.
+console_version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$answers/release.txt" | head -n 1)"
+[ -n "$console_version" ] || fail "The release file has no version"
+check_console() {
+  local log="$1" from="$2" art=../root/usr/share/snakeden/boot-logo-ascii.txt
+  local limit=$((SECONDS + 30)) row index=0 line expected banner
+  until sudo tail -c "+$from" "$WORK/den.log" | tr -d '\r' > "$log" && grep -aq 'login:' "$log"; do
+    [ "$SECONDS" -lt "$limit" ] || fail "The boot console doesn't show the login prompt"
+    sleep 1
+  done
+  on 'for unit in snakeden-boot-brand.service getty@tty1.service serial-getty@ttyS0.service; do systemctl is-active --quiet "$unit" || exit 1; done' ||
+    fail "A console service isn't active"
+  row=$((($(wc -l < "$art") + 1) / 2))
+  while IFS= read -r line; do
+    index=$((index + 1))
+    expected="$line"
+    if [ "$index" = "$row" ]; then
+      expected="$line  SnakeDen $console_version"
+      banner="$expected"
+    fi
+    grep -aFxq -- "$expected" "$log" || fail "The console doesn't show the logo line: $expected"
+  done < "$art"
+  # The welcome message also includes the version. Start counting from the logo itself.
+  awk -v banner="$banner" '
+    $0 == banner { logo = NR }
+    logo && /Starting |Finished |Reached target / { messages = NR }
+    messages && /login:/ { ok = 1 }
+    END { exit !ok }
+  ' "$log" || fail "Expected startup messages and a login prompt after the logo"
+}
+say "The boot console"
+check_console "$answers/console-first.txt" 1
+result "The boot console shows the SnakeDen logo, version, service messages and login prompt" "$console_version"
+
 say "What the first start changes in /etc"
 on 'ostree admin config-diff | sort' | tee "$answers/changed-in-etc.txt"
 
@@ -88,9 +122,12 @@ on 'zpool create -R /mnt -o cachefile=/etc/zfs/zpool.cache -O canmount=off -O mo
 flat() { [ "$(on cat /mnt/flat/files/note)" = here ] && ! on lsattr -d /mnt/flat | grep -q -- '-i-'; }
 
 say "Restart it"
+console_offset="$(sudo stat -c %s "$WORK/den.log")"
 result "Restart until SSH answers" "$(vm_reboot)"
 healthy 1
 flat || fail "The pool without a folder of its own is not there"
+check_console "$answers/console-restart.txt" "$((console_offset + 1))"
+result "After a restart the console shows the logo again, before service messages and the login prompt" yes
 result "Proof 3, an app is back after a restart with its data on the pool" yes
 
 say "The firewall"

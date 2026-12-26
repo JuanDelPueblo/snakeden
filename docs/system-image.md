@@ -104,6 +104,12 @@ SSH waits until the pools are open. A pool that takes minutes to open keeps the 
 
 The image itself doesn't start a scrub, which finds silent damage on the disks. The agent does, once a month for each pool in `machine.toml`. It also reads what smartd and the event daemon of ZFS write to the journal, and tells the den about it. What they said in the last 24 hours stays known when the agent restarts.
 
+### The console at startup
+
+During startup, `snakeden-boot-brand.service` prints the SnakeDen logo and the version in `/usr/share/snakeden/release`. A local screen shows the logo in green. A serial console shows an ASCII version. Startup messages, including failures, continue on the same screen. The service stops writing to an unresponsive console after three seconds.
+
+If you change the app icon in `src/web/icons/mark.svg`, run `bun scripts/make-boot-logo.ts` from the project root with Playwright's Chromium installed. Commit both generated text files in `image/root/usr/share/snakeden`.
+
 ## Installing
 
 What belongs to one machine arrives with the installation: who may log in, the name, and the address that updates come from. One program does the work in all cases, `/usr/libexec/snakeden/install` in the image. It touches only the disk that you name.
