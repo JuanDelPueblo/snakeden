@@ -59,12 +59,7 @@ import {
 } from "./secrets.ts";
 import { apply, plan, type Say, type Step } from "./steps.ts";
 import { renewTokens } from "./renew.ts";
-import {
-  askTarget,
-  backupTargets,
-  recoveryProblem,
-  restoreStep,
-} from "./restore.ts";
+import { askTarget, backupTargets, restoreStep } from "./restore.ts";
 import { readTailscale, signInToTailscale } from "./tailscale.ts";
 import type { Ask } from "./terminal.ts";
 
@@ -483,20 +478,7 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
       : [];
   const missing = [...newDen, ...empty];
   const targets = backupTargets(files, machine);
-  // A config repo without backup targets can describe either a first install or a lost den.
-  if (
-    newDen.length > 0 &&
-    targets.length === 0 &&
-    answers.find("SNAKEDEN_RESTORE") !== "no"
-  ) {
-    throw recoveryProblem(
-      "The main den has no local database or backup destination. Restore its data or add a backup destination to machine.toml.",
-    );
-  }
-  const target =
-    missing.length > 0 && targets.length > 0
-      ? await askTarget(answers, targets, missing)
-      : undefined;
+  const target = await askTarget(answers, targets, missing, newDen.length > 0);
   let waiting: string[] = [];
   if (target) waiting = empty;
   else if (empty.length > 0) {

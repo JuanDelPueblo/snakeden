@@ -274,7 +274,7 @@ Without backups, setup asks whether to start these apps anyway. Say no if you st
 snakeden update photos
 ```
 
-If the main den has no local database and no usable backup, setup stops. A new den loses the old history. You will need to add your other machines again and set up notifications on your devices. Only if you want a new den, run this command as root.
+If the main den has no local database and no usable backup, setup stops. Typing `no` at the restore prompt also stops setup. To retry, run `snakeden setup --again` and select a working backup. A new den loses the old history. You will need to add your other machines again and set up notifications on your devices. Only if you want a new den, run this command as root.
 
 ```bash
 SNAKEDEN_RESTORE=no snakeden setup --again

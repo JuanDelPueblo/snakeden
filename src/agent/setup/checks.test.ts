@@ -49,14 +49,16 @@ test("the clock, one place and the whole internet have different sentences", asy
   });
   const here = `http://127.0.0.1:${server.port}/`;
   const away = "http://127.0.0.1:9/";
+  const withIpv4 = (urls: string[], now = Date.now) =>
+    checkInternet(urls, now, () => true);
   try {
-    expect(await checkInternet([here, here])).toEqual([]);
-    expect((await checkInternet([here, away]))[0]).toContain(
+    expect(await withIpv4([here, here])).toEqual([]);
+    expect((await withIpv4([here, away]))[0]).toContain(
       "can't reach 127.0.0.1:9.",
     );
-    expect((await checkInternet([away]))[0]).toContain("reach the internet");
+    expect((await withIpv4([away]))[0]).toContain("reach the internet");
     const late = () => Date.now() + 3_600_000;
-    expect((await checkInternet([here], late))[0]).toContain("clock");
+    expect((await withIpv4([here], late))[0]).toContain("clock");
     const onlyIpv6 = await checkInternet([here, away], Date.now, () => false);
     expect(onlyIpv6[0]).toStartWith("This machine needs an IPv4 address");
   } finally {

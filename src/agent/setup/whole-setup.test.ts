@@ -591,12 +591,15 @@ test.skipIf(!hasSops)(
     expect(
       existsSync(joinPath(second.root, "apps/snakeden/den-key.json")),
     ).toBe(false);
-    expect(
-      await second.setUp({
+    await expect(
+      second.setUp({
         environment: { ...environment, SNAKEDEN_RESTORE: "no" },
         again: true,
+        until: at("Introduce this machine"),
       }),
-    ).toBe(0);
+    ).rejects.toThrow("Interrupted");
+    expect(await second.setUp({ again: true })).toBe(0);
+    expect(existsSync(joinPath(second.root, "setup.env"))).toBe(false);
     expect(second.said.join("\n")).toContain("wait for their data: notes");
     const { apps } = await second.apps();
     expect(apps.apps.find(({ id }) => id === "notes")?.state).toBe("missing");
@@ -781,6 +784,21 @@ schedule = "0 3 * * *"
     expect((retry as Error).message).toContain(
       "SNAKEDEN_RESTORE=no snakeden setup --again",
     );
+    expect(existsSync(joinPath(second.root, "state.json"))).toBe(false);
+
+    // Declining the prompt must not turn a later retry into a fresh start.
+    await expect(
+      second.setUp({
+        again: true,
+        ask: async (question) => {
+          expect(question).toContain("Restore from");
+          return "no";
+        },
+      }),
+    ).rejects.toThrow("SNAKEDEN_RESTORE=no snakeden setup --again");
+    expect(
+      readFileSync(joinPath(second.root, "setup.env"), "utf8"),
+    ).not.toContain("SNAKEDEN_RESTORE=");
     expect(existsSync(joinPath(second.root, "state.json"))).toBe(false);
 
     // Only a deliberate rerun without restore starts a new SnakeDen.

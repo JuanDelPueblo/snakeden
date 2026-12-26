@@ -22,14 +22,33 @@ export async function askTarget(
   answers: Answers,
   targets: string[],
   apps: string[],
+  mainMissing: boolean,
 ): Promise<string | undefined> {
+  if (apps.length === 0) return;
+  if (targets.length === 0) {
+    if (!mainMissing) return;
+    // A prepared repo can describe either a first install or a lost den.
+    if (answers.find("SNAKEDEN_RESTORE") !== "no") {
+      throw recoveryProblem(
+        "The main den has no local database or backup destination. Restore its data or add a backup destination to machine.toml.",
+      );
+    }
+    answers.keep("SNAKEDEN_RESTORE", "no");
+    return;
+  }
   const target = await answers.need("SNAKEDEN_RESTORE", {
     suggestion: targets[0],
     before: `This machine has no data for ${apps.join(", ")}. Setup can restore it from its newest backup. Places that may have one: ${targets.join(", ")}.`,
-    check: (target) =>
-      target === "no" || targets.includes(target)
+    check: (target, isTyped) => {
+      if (target === "no" && mainMissing && isTyped) {
+        throw recoveryProblem(
+          "The main den has no local database. Choose a backup to restore it.",
+        );
+      }
+      return target === "no" || targets.includes(target)
         ? undefined
-        : `No place is called ${target}. Type one of these: ${targets.join(", ")}.`,
+        : `No place is called ${target}. Type one of these: ${targets.join(", ")}.`;
+    },
   });
   return target === "no" ? undefined : target;
 }
