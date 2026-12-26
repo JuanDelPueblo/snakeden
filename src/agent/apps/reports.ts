@@ -77,13 +77,13 @@ export class Reports {
   async watch(
     tell: (apps: AppReport[]) => void,
     signal: AbortSignal,
-    lookAfter: () => void,
+    lookAfter: (reconnected?: boolean) => void,
   ): Promise<void> {
     const stopped = new Promise<void>((resolve) => {
       if (signal.aborted) resolve();
       signal.addEventListener("abort", () => resolve(), { once: true });
     });
-    void this.listen(signal);
+    void this.listen(signal, () => lookAfter(true));
     const clock = setInterval(() => {
       lookAfter();
       // A line to Docker can be silent for another reason than that nothing happens.
@@ -124,14 +124,26 @@ export class Reports {
     }
   }
 
-  private async listen(signal: AbortSignal): Promise<void> {
+  private async listen(
+    signal: AbortSignal,
+    reconnected: () => void,
+  ): Promise<void> {
+    let retrying = false;
     while (!signal.aborted) {
       try {
-        await this.options.docker.events((app) => this.wake(app), signal);
+        await this.options.docker.events((app) => {
+          // Docker sends the first notification once the new event stream is open.
+          if (retrying && app === undefined) {
+            retrying = false;
+            reconnected();
+          }
+          this.wake(app);
+        }, signal);
       } catch {
         // Docker restarts, or isn't there yet.
       }
       if (signal.aborted) return;
+      retrying = true;
       this.wake();
       await sleep(1_000);
     }

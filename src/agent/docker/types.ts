@@ -196,15 +196,21 @@ export type Container = {
   /** Missing without a health check. */
   health?: "starting" | "healthy" | "unhealthy";
   exitCode: number;
-  /** Docker itself couldn't start it. */
+  /** Docker couldn't start it, or the kernel killed it for using too much memory. */
   hasFailed: boolean;
   restarts: number;
-  /** Whether Docker starts it again when it ends. */
-  comesBack: boolean;
+  /** Docker starts only "always" and "unless-stopped" services when the daemon starts. */
+  restart: "always" | "unless-stopped" | "on-failure" | "no";
   startedAt?: string;
   /** Its names and its address in each network. */
   networks: { network: string; names: string[]; address: string }[];
 };
+
+/** Compose can add a retry limit to "on-failure". The engine reports the policy separately. */
+export function restartPolicy(value?: string): Container["restart"] {
+  if (value === "always" || value === "unless-stopped") return value;
+  return value?.split(":")[0] === "on-failure" ? "on-failure" : "no";
+}
 
 export type Image = {
   /** Folders in which it wants to keep data. */

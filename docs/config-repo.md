@@ -50,7 +50,7 @@ pools = ["tank"]
 services:
   photos:
     image: ghcr.io/example/photos:2.4.1
-    restart: unless-stopped
+    restart: on-failure
     environment:
       TZ: ${TZ}
       DATABASE: postgres://photos:${DB_PASSWORD}@database/photos
@@ -65,7 +65,7 @@ services:
 
   database:
     image: postgres:18.2
-    restart: unless-stopped
+    restart: on-failure
     environment:
       POSTGRES_USER: photos
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -83,6 +83,10 @@ networks:
 updates = "auto"
 needs = ["/mnt/tank"]
 ```
+
+List the exact filesystems the app needs. Run `findmnt -n -o TARGET -T /mnt/tank/photos` while the storage is available. SnakeDen may show `/mnt` as `/var/mnt`. If `photos` is a separate dataset mounted at `/mnt/tank/photos`, use `needs = ["/mnt/tank/photos"]` instead. Mounting the parent pool alone would leave the app looking at an empty folder.
+
+Use `restart: on-failure` for the long-running services in an app that depends on these mounts. Docker retries crashes, but waits for SnakeDen to check the mounts at startup. Use `snakeden stop photos` to keep the app stopped across restarts.
 
 `home/photos/traefik.yaml`
 

@@ -83,7 +83,7 @@ test("reads the containers of an app", async () => {
       ...{ state: "running", health: "healthy", exitCode: 0, restarts: 2 },
       ...{
         hasFailed: false,
-        comesBack: true,
+        restart: "unless-stopped",
         startedAt: "2026-12-22T10:00:00.123Z",
       },
       networks: [{ network: "proxy", names: ["films"], address: "172.18.0.2" }],
@@ -92,6 +92,20 @@ test("reads the containers of an app", async () => {
   expect(asked[0]).toBe(
     'GET /containers/json?all=true&filters={"label":["com.docker.compose.project=films"]}',
   );
+});
+
+test("a service that ran out of memory was not stopped on request", async () => {
+  serve({
+    "GET /containers/json": () => [{ Id: "a1" }],
+    "GET /containers/a1/json": () =>
+      inspected({
+        State: { Status: "exited", ExitCode: 137, OOMKilled: true },
+        HostConfig: { RestartPolicy: { Name: "on-failure" } },
+      }),
+  });
+  expect(await docker.containers("films")).toMatchObject([
+    { restart: "on-failure", hasFailed: true, exitCode: 137 },
+  ]);
 });
 
 test("tells which app has changed, and when it has missed something", async () => {

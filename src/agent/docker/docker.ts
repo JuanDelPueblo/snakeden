@@ -18,6 +18,7 @@ import {
   type Network,
   type Project,
   type ResolvedProject,
+  restartPolicy,
 } from "./types.ts";
 
 const projectLabel = "com.docker.compose.project";
@@ -473,6 +474,7 @@ type ApiContainer = {
     Status: Container["state"];
     Pid?: number;
     ExitCode: number;
+    OOMKilled?: boolean;
     Error?: string;
     StartedAt?: string;
     Health?: { Status: string };
@@ -510,11 +512,9 @@ function readContainer(one: ApiContainer): Container {
       health === "healthy" ||
       health === "unhealthy") && { health }),
     exitCode: one.State.ExitCode,
-    hasFailed: !!one.State.Error,
+    hasFailed: !!one.State.Error || !!one.State.OOMKilled,
     restarts: one.RestartCount ?? 0,
-    comesBack: /^(always|unless-stopped)$/.test(
-      one.HostConfig.RestartPolicy?.Name ?? "",
-    ),
+    restart: restartPolicy(one.HostConfig.RestartPolicy?.Name),
     // One that has never started has the year 1.
     ...(startedAt &&
       Date.parse(startedAt) > 0 && {

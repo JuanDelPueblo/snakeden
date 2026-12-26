@@ -26,6 +26,7 @@ import {
   type Network,
   type Project,
   type ResolvedProject,
+  restartPolicy,
 } from "./types.ts";
 
 /** Linux has no process with such a number. */
@@ -72,6 +73,7 @@ export class FakeDocker implements Docker {
   private readonly ends = new Map<string, () => void>();
   private number = 0;
   private tell: ((project: string | undefined) => void) | undefined;
+  private disconnect?: () => void;
 
   async containers(project?: string): Promise<Container[]> {
     return structuredClone(
@@ -222,9 +224,28 @@ export class FakeDocker implements Docker {
     signal: AbortSignal,
   ): Promise<void> {
     this.tell = tell;
-    await new Promise<void>((resolve) =>
-      signal.addEventListener("abort", () => resolve(), { once: true }),
-    );
+    tell(undefined);
+    await new Promise<void>((resolve) => {
+      this.disconnect = resolve;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    this.disconnect = undefined;
+    this.tell = undefined;
+  }
+
+  /** A restart of Docker closes the event stream. Only some services start again. */
+  restartDaemon(): void {
+    for (const containers of this.running.values()) {
+      for (const one of containers) {
+        if (
+          one.state === "running" &&
+          (one.restart === "on-failure" || one.restart === "no")
+        ) {
+          one.state = "exited";
+        }
+      }
+    }
+    this.disconnect?.();
   }
 
   /** Changes containers behind the back of the agent. */
@@ -329,7 +350,7 @@ export class FakeDocker implements Docker {
             : (this.behaviours.get(image) ?? behaviour),
         ),
         hasFailed: false,
-        comesBack: restart !== "no",
+        restart: restartPolicy(restart),
         startedAt: new Date(0).toISOString(),
         networks: [],
       });

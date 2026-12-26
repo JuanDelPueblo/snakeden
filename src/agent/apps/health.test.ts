@@ -13,7 +13,7 @@ import type { Version } from "./state.ts";
 const container = (more: Partial<Container> = {}): Container => ({
   ...{ id: "1", name: "films-web-1", project: "films", service: "web" },
   ...{ isOneOff: false, image: "films:1", state: "running", exitCode: 0 },
-  ...{ hasFailed: false, restarts: 0, comesBack: true, networks: [] },
+  ...{ hasFailed: false, restarts: 0, restart: "unless-stopped", networks: [] },
   startedAt: new Date(Date.now() - 60_000).toISOString(),
   ...more,
 });
@@ -31,7 +31,7 @@ test("an app is healthy when all that should run does", () => {
     ...[service("web"), service("setup", "once"), service("clean", "job")],
   ];
   const setup = container({
-    ...{ service: "setup", state: "exited", comesBack: false },
+    ...{ service: "setup", state: "exited", restart: "no" },
   });
   const web = container();
   const judgeAll = (containers: Container[]) =>
@@ -58,7 +58,7 @@ test("waits for what can still become good, and not for the rest", () => {
     is: "bad",
     why: "web ends again and again, the last time with exit code 2.",
   });
-  const gone = { state: "exited", comesBack: false } as const;
+  const gone = { state: "exited", restart: "no" } as const;
   expect(says([container(gone)]).is).toBe("bad");
   expect(says([container(gone)], { role: "once" }).is).toBe("good");
   const failed = container({ ...gone, exitCode: 3 });
@@ -69,11 +69,15 @@ test("waits for what can still become good, and not for the rest", () => {
 
 test("tells a stop by hand from a problem", () => {
   const stopped = container({ state: "exited", exitCode: 137 });
-  const setup = container({ service: "setup", comesBack: false });
+  const setup = container({ service: "setup", restart: "no" });
   expect(isStoppedByHand([stopped, setup])).toBe(true);
   expect(isStoppedByHand([stopped, container()])).toBe(false);
   expect(isStoppedByHand([{ ...stopped, hasFailed: true }])).toBe(false);
   expect(isStoppedByHand([setup])).toBe(false);
+  const onFailure = container({ restart: "on-failure", state: "exited" });
+  expect(isStoppedByHand([onFailure, setup])).toBe(true);
+  expect(isStoppedByHand([{ ...onFailure, exitCode: 143 }])).toBe(true);
+  expect(isStoppedByHand([{ ...onFailure, exitCode: 1 }])).toBe(false);
   expect(isStoppedByHand([])).toBe(false);
 });
 

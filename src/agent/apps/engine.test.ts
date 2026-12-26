@@ -1274,6 +1274,92 @@ test("a link in its own data is never followed", async () => {
   expect(home.docker.running.has("wiki")).toBe(false);
 });
 
+const afterFailure = (tag: string) => ({
+  "compose.yaml": wiki(tag)["compose.yaml"]!.replace(
+    "unless-stopped",
+    "on-failure",
+  ),
+});
+
+async function afterDockerRestart(recovered: () => boolean) {
+  const ended = new AbortController();
+  const ready = Promise.withResolvers<void>();
+  const watching = home.engine.watch(() => ready.resolve(), ended.signal);
+  try {
+    await ready.promise;
+    home.docker.restartDaemon();
+    const until = Date.now() + 3000;
+    while (!recovered() && Date.now() < until) await Bun.sleep(10);
+    expect(recovered()).toBe(true);
+  } finally {
+    ended.abort();
+    await watching;
+  }
+}
+
+test("a Docker restart brings back services after the agent has checked their disks", async () => {
+  home.mounts.add("/mnt/films");
+  const app = {
+    ...afterFailure("1"),
+    "app.toml": settings('needs = ["/mnt/films"]'),
+  };
+  await deploy("1", app);
+  const filmsCommit = home.repo.save("films", films());
+  await home.engine.deploy("films", filmsCommit);
+  home.docker.change("films", { state: "exited" });
+  const old = home.docker.running.get("wiki")![0]!.id;
+  await afterDockerRestart(() => {
+    const web = home.docker.running.get("wiki")?.[0];
+    return !!web && web.id !== old && web.state === "running";
+  });
+  expect(home.docker.running.get("wiki")).toMatchObject([
+    { state: "running", restart: "on-failure" },
+  ]);
+  expect(home.docker.running.get("films")).toMatchObject([{ state: "exited" }]);
+});
+
+test("on Docker reconnect the agent waits for the missing disk and respects a stopped app", async () => {
+  home.mounts.add("/mnt/films");
+  const app = {
+    ...afterFailure("1"),
+    "app.toml": settings('needs = ["/mnt/films"]'),
+  };
+  await deploy("1", app);
+  const filmsCommit = home.repo.save(
+    "films",
+    films({
+      "compose.yaml": films()["compose.yaml"]!.replace(
+        "unless-stopped",
+        "on-failure",
+      ),
+    }),
+  );
+  await home.engine.deploy("films", filmsCommit);
+  await home.engine.stop("films");
+  home.mounts.clear();
+  await afterDockerRestart(
+    () => home.state("wiki").down?.mount === "/mnt/films",
+  );
+  expect(home.docker.running.has("wiki")).toBe(false);
+  expect(home.docker.running.has("films")).toBe(false);
+  expect(home.state("films").stopped).toBe(true);
+  expect(home.state("wiki").down?.mount).toBe("/mnt/films");
+  home.mounts.add("/mnt/films");
+  await home.start().recover();
+  expect(home.docker.running.get("wiki")).toMatchObject([{ state: "running" }]);
+  expect(home.docker.running.has("films")).toBe(false);
+});
+
+test("updating an on-failure service respects an external stop", async () => {
+  await deploy("1", afterFailure("1"));
+  home.docker.change("wiki", { state: "exited", exitCode: 0 });
+  await deploy("2", afterFailure("2"));
+  expect(await report()).toMatchObject({ state: "stopped", stopped: true });
+  expect(home.data("wiki")).toBe("1\n");
+  await home.start().recover();
+  expect(home.docker.running.has("wiki")).toBe(false);
+});
+
 test("a service that starts again only after an error still has to run", async () => {
   const compose = wiki("1-done")["compose.yaml"]!.replace(
     "unless-stopped",
