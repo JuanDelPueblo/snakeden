@@ -7,6 +7,7 @@ import {
   test,
 } from "bun:test";
 import {
+  chmodSync,
   chownSync,
   existsSync,
   linkSync,
@@ -14,6 +15,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -59,7 +61,9 @@ to = ["Vault"]
       writeFileSync(lab.data("wiki", `pages/${i}.txt`), `page ${i}\n`);
     }
     const odd = lab.data("wiki", "pages/a, b/what? [x]*\\ü.txt");
-    writeFileSync(odd, "odd", { mode: 0o640 });
+    writeFileSync(odd, "odd");
+    // The service starts with a restrictive umask. Test the mode of the file being backed up.
+    chmodSync(odd, 0o640);
     chownSync(odd, 1000, 1001);
     linkSync(odd, lab.data("wiki", "pages/hard"));
     symlinkSync("/etc/passwd", lab.data("wiki", "pages/soft"));
@@ -153,7 +157,8 @@ to = ["Vault"]
       ...{ target: "Vault", path: "" },
       backup: await newest({ kind: "folder", path: photos() }),
     });
-    expect(album.path).toStartWith(`${photos()}.restored-`);
+    // On the installed system, /mnt points to /var/mnt.
+    expect(album.path).toStartWith(`${realpathSync(photos())}.restored-`);
     expect(readFileSync(join(album.path, "2026/cat.jpg"), "utf8")).toBe("meow");
 
     await expect(
@@ -304,6 +309,9 @@ to = ["Vault"]
       "latest",
       "--tag",
       "app:wiki",
+      "--verify",
+      "--exclude-xattr",
+      "security.selinux",
       "--target",
       place,
     );
