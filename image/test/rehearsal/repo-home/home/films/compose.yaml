@@ -3,7 +3,7 @@
 services:
   films:
     image: ghcr.io/juandelpueblo/pretend-films:v1.0.0
-    restart: unless-stopped
+    restart: on-failure
     user: "568:100"
     environment:
       SERVER_SECRET: ${SERVER_SECRET}

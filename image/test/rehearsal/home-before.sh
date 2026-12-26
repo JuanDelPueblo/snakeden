@@ -67,7 +67,7 @@ make_home() {
     name() { lsblk -dno NAME,SERIAL | awk -v serial=\"\$1\" '\$2 == serial { print \$1 }'; }
     job pool.create '{\"name\": \"ignis\", \"topology\": {\"data\": [{\"type\": \"STRIPE\", \"disks\": [\"'\$(name ignis)'\"]}]}}' > /dev/null
     job pool.create '{\"name\": \"terra\", \"topology\": {\"data\": [{\"type\": \"MIRROR\", \"disks\": [\"'\$(name terra1)'\", \"'\$(name terra2)'\"]}]}}' > /dev/null
-    for name in media home projects; do api pool.dataset.create '{\"name\": \"terra/'\$name'\", \"share_type\": \"SMB\"}' > /dev/null; done
+    for name in media home home/sam projects; do api pool.dataset.create '{\"name\": \"terra/'\$name'\", \"share_type\": \"SMB\"}' > /dev/null; done
     api pool.dataset.create '{\"name\": \"ignis/apps\"}' > /dev/null
     users=\"\$(api group.query '[[\"group\", \"=\", \"users\"]]' '{\"get\": true}' | field id)\"
     api user.create '{\"username\": \"sam\", \"full_name\": \"Sam\", \"uid\": 1000, \"group\": '\$users', \"smb\": true, \"password\": \"$sam_password\"}' > /dev/null
@@ -90,8 +90,7 @@ make_home() {
 
   say "Shares, an export, and files on them"
   tn "
-    mkdir -p /mnt/terra/home/sam
-    for name in media home projects; do
+    for name in media home home/sam projects; do
       job filesystem.chown '{\"path\": \"/mnt/terra/'\$name'\", \"uid\": 1000, \"gid\": 100, \"options\": {\"recursive\": true}}' > /dev/null
     done
     api sharing.smb.create '{\"name\": \"Media\", \"path\": \"/mnt/terra/media\"}' > /dev/null
@@ -106,8 +105,8 @@ make_home() {
   pc Media "mkdir films; cd films; put $WORK/pc/film.mkv film.mkv"
   pc Home "put $WORK/pc/letter.txt letter.txt"
   pc Projects "mkdir den; cd den; put $WORK/pc/main.c main.c"
-  tn 'api pool.snapshottask.create "{\"dataset\": \"terra/home\", \"recursive\": false, \"lifetime_value\": 4, \"lifetime_unit\": \"WEEK\", \"naming_schema\": \"auto-%Y-%m-%d_%H-%M\", \"schedule\": {\"minute\": \"0\", \"hour\": \"3\"}}" > /dev/null
-    for name in media home projects; do zfs snapshot "terra/$name@auto-2026-12-20_03-00"; done'
+  tn 'api pool.snapshottask.create "{\"dataset\": \"terra/home\", \"recursive\": true, \"lifetime_value\": 4, \"lifetime_unit\": \"WEEK\", \"naming_schema\": \"auto-%Y-%m-%d_%H-%M\", \"schedule\": {\"minute\": \"0\", \"hour\": \"3\"}}" > /dev/null
+    for name in media home projects; do zfs snapshot -r "terra/$name@auto-2026-12-20_03-00"; done'
 
   say "The data of apps"
   tn 'cd /mnt/ignis/apps; mkdir -p dns films/uploads files
@@ -199,6 +198,7 @@ leave_truenas() {
   # Save the old permissions before changing them. Take the VM snapshot only after shutdown.
   tn 'zfs snapshot -r terra@move; zfs list -H -t snapshot -o name' | tee "$answers/truenas-snapshots.txt"
   grep -qx terra@move "$answers/truenas-snapshots.txt" || fail "The shared files have no snapshot to go back to"
+  grep -qx terra/home/sam@move "$answers/truenas-snapshots.txt" || fail "The home folder has no snapshot of its files"
   tn '
     for name in media projects home; do
       job filesystem.setperm "{\"path\": \"/mnt/terra/$name\", \"mode\": \"775\", \"uid\": 1000, \"gid\": 100, \"options\": {\"stripacl\": true, \"recursive\": true, \"traverse\": true}}" > /dev/null

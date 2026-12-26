@@ -2,7 +2,7 @@
 services:
   files:
     image: ghcr.io/gtsteffaniak/filebrowser:2.1.1-stable@sha256:a4b5a66f29307f288f38e418a0bf0ed0bd28b47f0993131339d84de07550022b
-    restart: unless-stopped
+    restart: on-failure
     user: "1000:100"
     environment:
       TZ: ${TZ}

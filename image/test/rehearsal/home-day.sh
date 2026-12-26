@@ -79,6 +79,7 @@ open_pools() {
   on 'for pool in ignis terra; do zpool import -f -R /mnt -o cachefile=/etc/zfs/zpool.cache "$pool"; done; zpool status; zfs list' | tee "$answers/pools-open.txt"
   on "$inventory" > "$answers/inventory-after.txt"
   diff "$answers/inventory-before.txt" "$answers/inventory-after.txt" > "$answers/inventory-diff.txt" || { head -20 "$answers/inventory-diff.txt"; fail "Something in the pools is another one"; }
+  on 'test "$(cat /mnt/terra/home/sam/.zfs/snapshot/move/letter.txt)" = "a letter"' || fail "The home folder snapshot does not contain the original letter"
   result "Datasets, snapshots, files, their sums and owners" "the same as in TrueNAS"
   on 'zpool scrub -w ignis; zpool scrub -w terra; zpool status ignis terra' | tee "$answers/scrub-after.txt"
   [ "$(grep -c 'errors: No known data errors' "$answers/scrub-after.txt")" = 2 ] || fail "A pool has errors after the move"
@@ -214,6 +215,8 @@ shares_at_home() {
   pc Projects "cd den; put $WORK/pc/now.txt now.txt" || fail "$1: nobody can write into the share Projects"
 }
 files_at_home() {
+  page files '/api/resources/items?path=%2F&source=Home' -H 'Remote-User: sam' > "$answers/home-files.json" || true
+  grep -q letter.txt "$answers/home-files.json" || fail "$1: the file browser does not see the letter on the child dataset"
   page files '/api/resources/items?path=%2Ffilms&source=Media' -H 'Remote-User: sam' > "$answers/files.json" || true
   grep -q film.mkv "$answers/files.json" || { head -c 600 "$answers/files.json"; on docker logs --tail 20 files-files-1; fail "$1: the app for files does not show the films"; }
 }
