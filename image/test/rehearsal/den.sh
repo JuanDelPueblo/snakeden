@@ -54,12 +54,15 @@ image_digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docke
 # The installer stores uncompressed layers, which changes the manifest digest.
 # The image config still identifies the build and all uncompressed layers.
 check_installed_image() {
-  local version="$1" expected actual
+  local version="$1" expected actual agent
   expected="$(skopeo inspect --tls-verify=false --raw "docker://$REGISTRY/$NAME:$version" | jq -er '.config.digest')"
   actual="$(on rpm-ostree status --json | jq -er '
     .deployments[] | select(.booted) | .["base-commit-meta"]["ostree.manifest"] | fromjson | .config.digest')"
   [ "$actual" = "$expected" ] || fail "Installed another system: expected config $expected, got $actual"
   result "Installed system image config" "$actual"
+  agent="$(on snakeden version)"
+  [ "$agent" = "snakeden 1 x64" ] || fail "Expected the agent for test den 0.1.1, got $agent"
+  result "Installed agent" "$agent"
 }
 # published VERSION: what the server gets as the newest system.
 published() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$registry/snakeden-os:stable"; }

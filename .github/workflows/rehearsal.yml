@@ -32,9 +32,11 @@ jobs:
     name: Build (${{ matrix.version }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # Setup needs the version of the den built in rehearsal/world.sh, even on a cache miss.
+      DEN_VERSION: "0.1.1"
     strategy:
       matrix:
-        # The same two as in image.yml, so that both can use the cache of the other.
         include:
           - version: first
             base: quay.io/almalinuxorg/almalinux-bootc:10.3-20261215-amd64_v2@sha256:4e2f007b123c0ab3e2e4552aa29a95de9b9eece1be85d6300682be0ec6895f81
@@ -48,7 +50,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: registry.tar
-          key: image-${{ matrix.version }}-${{ matrix.base }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
+          key: image-${{ matrix.version }}-${{ matrix.base }}-den-${{ env.DEN_VERSION }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
           VERSION: ${{ matrix.version }}

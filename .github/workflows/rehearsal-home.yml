@@ -47,6 +47,9 @@ jobs:
     name: Build the system and the installer
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Standalone runs build the same test agent as the paired rehearsal.
+      DEN_VERSION: "0.1.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,7 +71,7 @@ jobs:
           path: |
             registry.tar
             iso/snakeden-os.iso
-          key: home-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/install/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
+          key: home-den-${{ env.DEN_VERSION }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/install/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
       - if: ${{ !inputs.shared && steps.cache.outputs.cache-hit != 'true' }}
         # The base that the image names itself.
         run: image/test/build.sh first "$(sed -n 's/^ARG BASE=//p' image/Containerfile)"
