@@ -15,6 +15,7 @@ import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { denNetworkRange, sharedNetworkRange } from "../../config/compose.ts";
+import { keyFileIn, newAgeKey, saveAgeKey } from "../age-key.ts";
 import { connectDocker } from "../docker/docker.ts";
 import { readSpace } from "../disk-space.ts";
 import { run } from "../run.ts";
@@ -30,7 +31,7 @@ import { Volumes } from "./volumes.ts";
 //   DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
 //
 // With "btrfs", "copies" or "kills" in place of 1, only that part runs, for example on machines of its own.
-// It needs sops, age-keygen and mkfs.btrfs. Everything made in Docker is called "dentest-...", except for
+// It needs sops and mkfs.btrfs. Everything made in Docker is called "dentest-...", except for
 // the networks "proxy" and "den". DOCKER_SOCKET names another socket, and with RESTART_DOCKER, a command that restarts
 // Docker, it also plays a restart of the machine.
 const wanted = process.env.DOCKER_TEST;
@@ -189,8 +190,9 @@ const stopApps = () => {
 describe.skipIf(!wanted)("with a real Docker", () => {
   beforeAll(() => {
     folder = mkdtempSync(join(tmpdir(), "apps-docker-"));
-    must("age-keygen", "-o", join(folder, "key"));
-    recipient = must("age-keygen", "-y", join(folder, "key"));
+    const key = newAgeKey();
+    saveAgeKey(folder, key);
+    recipient = key.publicKey;
     stopApps();
     for (const image of [...images, "traefik:v3.6"]) {
       if (!docker("images", "--quiet", image)) docker("pull", image);
@@ -239,7 +241,7 @@ describe.skipIf(!wanted)("with a real Docker", () => {
       options = {
         machine: "home",
         repo: { url: repo.folder },
-        keyFile: join(folder, "key"),
+        keyFile: keyFileIn(folder),
         ...{ root, socket, home: join(folder, "home") },
         traefik: { host: "127.0.0.1", port: traefikPort },
         leastFreeBytes: 0,

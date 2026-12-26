@@ -235,6 +235,13 @@ function checkRules(
       );
       continue;
     }
+    // SOPS accepts other recipients too, but setup needs a native X25519
+    // identity. A second recipient can still be used for recovery.
+    if (keys.every(isRecipient) && !keys.some((key) => key.length === 62)) {
+      report(
+        `${machine.id} needs a 62-character age public key for setup. Add the X25519 key from that machine, then update the encrypted files with sops updatekeys.`,
+      );
+    }
     const same = machines
       .slice(0, i)
       .find((other) => keysOf(other).join() === keys.join());
