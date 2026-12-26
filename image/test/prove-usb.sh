@@ -6,7 +6,7 @@ answers="$WORK/answers"; mkdir -p "$answers"
 sudo apt-get install -q -y --no-install-recommends ntfs-3g > /dev/null
 tag second
 install_disk second "$WORK/system.raw"
-truncate -s 4G "$WORK/one.raw"
+truncate -s 4G "$WORK/one.raw" "$WORK/two.raw"
 truncate -s 3G "$WORK/films.raw" "$WORK/pulled.raw"
 truncate -s 200M "$WORK/windows.raw"
 printf 'label: gpt\nstart=1MiB, size=198MiB, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n' | sfdisk --quiet "$WORK/windows.raw"
@@ -20,7 +20,7 @@ for name in films windows pulled; do
   usb+=(-blockdev "driver=raw,node-name=$name,file.driver=file,file.filename=$WORK/$name.raw")
 done
 # shellcheck disable=SC2046
-vm_start den $(disk "$WORK/system.raw" system) $(disk "$WORK/one.raw" one) "${usb[@]}"
+vm_start den $(disk "$WORK/system.raw" system) $(disk "$WORK/one.raw" one) $(disk "$WORK/two.raw" two) "${usb[@]}"
 vm_wait
 vm_settled
 [ "$(on getenforce)" = Enforcing ] || fail "SELinux is not on"
@@ -44,6 +44,12 @@ use() {
 }
 use usb src/whole-system.usb-disk.test.ts -E USB_FOLDER=/mnt/tank/photos | tee "$answers/usb.txt" || done=$?
 use pulls src/agent/backups/usb-pulls.test.ts -E USB_PULLS=60 | tee --append "$answers/usb.txt" || done=$?
+say "Copy a VM disk to another pool and restore its snapshots"
+on 'zpool create -R /mnt -O mountpoint=/vault vault /dev/disk/by-id/virtio-two'
+use copies src/agent/backups/vm-copies.real.test.ts -E VM_COPY_TEST=1 | tee "$answers/vm-copies.txt" || fail "The real VM copy test"
+if grep -qE '[1-9][0-9]* skip' "$answers/vm-copies.txt"; then fail "The real VM copy test was skipped"; fi
+grep -q '^RESULT real VM copy:' "$answers/vm-copies.txt" || fail "The real VM copy test did not prove a copy and restore"
+result "A VM disk is copied by ZFS to another pool, incrementally, and both snapshots are restored to fresh volumes" yes
 on 'dmesg | grep -iE "exfat|usb|sd[a-z]" | tail -100' > "$answers/usb-kernel.txt"
 # The disk with exFAT is still plugged in, and the program of the image looks at it before the machine is in a den.
 on '/usr/lib/snakeden/snakeden check-disks' | tee "$answers/usb-check.txt" || true
