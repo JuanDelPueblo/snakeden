@@ -5,6 +5,7 @@ import {
   defaultTiming,
   isStoppedByHand,
   judge,
+  needsStart,
   stateOf,
   waitUntilHealthy,
 } from "./health.ts";
@@ -13,7 +14,7 @@ import type { Version } from "./state.ts";
 const container = (more: Partial<Container> = {}): Container => ({
   ...{ id: "1", name: "films-web-1", project: "films", service: "web" },
   ...{ isOneOff: false, image: "films:1", state: "running", exitCode: 0 },
-  ...{ hasFailed: false, restarts: 0, restart: "unless-stopped", networks: [] },
+  ...{ restarts: 0, restart: "unless-stopped", networks: [] },
   startedAt: new Date(Date.now() - 60_000).toISOString(),
   ...more,
 });
@@ -67,6 +68,26 @@ test("waits for what can still become good, and not for the rest", () => {
   });
 });
 
+test("a failed start needs repair even if Docker normally restarts the service", () => {
+  for (const state of ["created", "exited"] as const) {
+    const failed = container({ state, failure: "start", exitCode: 128 });
+    expect(needsStart([service("web", "once")], [failed])).toBe(true);
+    expect(says([failed]).is).toBe("bad");
+    expect(says([failed], { role: "once" }).is).toBe("bad");
+    expect(stateOf(service("web"), [failed]).state).toBe("failed");
+  }
+  const killed = container({
+    state: "exited",
+    failure: "memory",
+    exitCode: 137,
+  });
+  expect(says([killed]).is).toBe("waiting");
+  expect(needsStart([service("web")], [killed])).toBe(false);
+  const restarting = container({ state: "restarting", failure: "start" });
+  expect(needsStart([service("web")], [restarting])).toBe(false);
+  expect(says([restarting]).is).toBe("waiting");
+});
+
 test("a service in its first seconds hasn't necessarily crashed", () => {
   const startedAt = new Date().toISOString();
   expect(says([container({ startedAt })])).toEqual({
@@ -84,7 +105,8 @@ test("tells a stop by hand from a problem", () => {
   const setup = container({ service: "setup", restart: "no" });
   expect(isStoppedByHand([stopped, setup])).toBe(true);
   expect(isStoppedByHand([stopped, container()])).toBe(false);
-  expect(isStoppedByHand([{ ...stopped, hasFailed: true }])).toBe(false);
+  expect(isStoppedByHand([{ ...stopped, failure: "start" }])).toBe(false);
+  expect(isStoppedByHand([{ ...stopped, failure: "memory" }])).toBe(false);
   expect(isStoppedByHand([setup])).toBe(false);
   const onFailure = container({ restart: "on-failure", state: "exited" });
   expect(isStoppedByHand([onFailure, setup])).toBe(true);

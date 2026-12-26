@@ -499,6 +499,11 @@ function readContainer(one: ApiContainer): Container {
   const version = labels["org.opencontainers.image.version"];
   const health = one.State.Health?.Status;
   const startedAt = one.State.StartedAt;
+  const failure = one.State.Error
+    ? "start"
+    : one.State.OOMKilled
+      ? "memory"
+      : undefined;
   return {
     id: one.Id,
     name: one.Name.replace(/^\//, ""),
@@ -512,7 +517,7 @@ function readContainer(one: ApiContainer): Container {
       health === "healthy" ||
       health === "unhealthy") && { health }),
     exitCode: one.State.ExitCode,
-    hasFailed: !!one.State.Error || !!one.State.OOMKilled,
+    ...(failure && { failure }),
     restarts: one.RestartCount ?? 0,
     restart: restartPolicy(one.HostConfig.RestartPolicy?.Name),
     // One that has never started has the year 1.

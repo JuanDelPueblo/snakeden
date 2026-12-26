@@ -89,7 +89,7 @@ What the agent has written down says how far it got. When it starts again, it en
 
 Each of these steps can stop in the middle again, and then starts from the beginning.
 
-If an app should run and doesn't start, for example because another program holds its port for a moment, the report says why, and the agent tries again every 10 minutes. An app whose disk was missing starts as soon as the disk is back.
+If an app fails to start, check its reported error. For example, Docker can try to bind a port before the machine has its network address. The agent checks for failed starts at boot and when Docker reconnects, including services with `restart: always` or `restart: unless-stopped`. If the start still fails, the agent retries every 10 minutes. If a required disk is missing, the agent waits for it to return.
 
 When Docker reconnects, the agent checks installed services again. Docker starts services with `restart: always` or `restart: unless-stopped` before the agent can check their disks. For apps that depend on mounted filesystems, [list each required mount](config-repo.md#apptoml) and set `restart: on-failure` on the long-running services. After a reboot or a Docker restart, the agent starts them only when their filesystems are mounted. Docker still retries a service that exits with an error.
 

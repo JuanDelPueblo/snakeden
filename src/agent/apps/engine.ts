@@ -45,6 +45,7 @@ import {
   type HealthTiming,
   isHealthy,
   isRunning,
+  needsStart,
   type Traefik,
 } from "./health.ts";
 import { type Layout, layoutOf } from "./layout.ts";
@@ -1406,24 +1407,9 @@ class Engine implements AppEngine {
         return undefined;
       });
     }
-    // What Docker doesn't start again after a restart of the machine is missing too.
     const containers = await this.docker.containers(app);
-    const isWhole = deployed.services.every(
-      ({ name, role }) =>
-        role === "job" ||
-        containers.some(
-          ({ service, restart, state, isOneOff }) =>
-            service === name &&
-            !isOneOff &&
-            (role === "once" ||
-              restart === "always" ||
-              restart === "unless-stopped" ||
-              state === "running" ||
-              state === "restarting" ||
-              state === "paused"),
-        ),
-    );
-    if (isWhole && !restarts) return undefined;
+    if (!restarts && !needsStart(deployed.services, containers))
+      return undefined;
     return await this.startByItself(app, deployed, begun);
   }
 
