@@ -44,6 +44,9 @@ use() {
 }
 use usb src/whole-system.usb-disk.test.ts -E USB_FOLDER=/mnt/tank/photos | tee "$answers/usb.txt" || done=$?
 use pulls src/agent/backups/usb-pulls.test.ts -E USB_PULLS=60 | tee --append "$answers/usb.txt" || done=$?
+say "Recover files, apps and machine state with the installed restic and SELinux policy"
+use recovery src/agent/backups/real.test.ts -E BACKUP_TEST=1 | tee "$answers/recovery.txt" || fail "Backup and recovery"
+grep -q '(pass).*a new machine gets everything back' "$answers/recovery.txt" || fail "Machine recovery did not run"
 say "Copy a VM disk to another pool and restore its snapshots"
 on 'zpool create -R /mnt -O mountpoint=/vault vault /dev/disk/by-id/virtio-two'
 use copies src/agent/backups/vm-copies.real.test.ts -E VM_COPY_TEST=1 | tee "$answers/vm-copies.txt" || fail "The real VM copy test"
