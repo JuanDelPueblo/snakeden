@@ -236,45 +236,62 @@ First look for the cause, such as a disk with errors. If something was only miss
 
 If the backups are gone altogether, SnakeDen doesn't make new ones in the same place without a word. Give the target a new name when you want to begin anew.
 
-## Restoring by hand
+## Restore without SnakeDen
 
-You need nothing of SnakeDen for this. A computer with [restic](https://restic.net), the password, and access to the target are enough. For Google Drive, you also need rclone and the `rclone.conf`. Take it from your password manager, or decrypt the one in Git with the age key:
+Use a Linux computer with [restic](https://restic.net), access to the repository and the backup password. Run these commands as root to preserve file ownership. To start the app afterward, you also need the configuration repository, the machine key, SOPS and Docker Compose.
 
-```bash
-SOPS_AGE_KEY_FILE=key.txt sops decrypt --output-type binary home/backup/rclone.conf > rclone.conf
-export RCLONE_CONFIG=$PWD/rclone.conf
-```
+1. Choose a file system with enough free space for the restore. Create a private directory there, outside any Git checkout.
 
-1. Say where the backups are. restic asks for the password.
+   ```bash
+   umask 077
+   recovery=$(mktemp -d "$PWD/recovery.XXXXXXXX")
+   ```
+
+2. Set the repository address. For a removable disk, use the mounted path.
 
    ```bash
    export RESTIC_REPOSITORY=/media/disk/snakeden/home
-   export RESTIC_REPOSITORY=rclone:drive:backups/home # or this one
    ```
 
-2. Look at what is there. The tags say what each backup is of: `app:<name>`, `folder:<path>` or `machine`. Leave out the ones with the tag `incomplete` when there are others.
+   For Google Drive, install rclone. Use the saved `rclone.conf` or change to your configuration checkout and decrypt it. Replace `key.txt` with the path to the machine key.
+
+   ```bash
+   export SOPS_AGE_KEY_FILE="$PWD/key.txt"
+   export RCLONE_CONFIG="$recovery/rclone.conf"
+   sops decrypt --input-type binary --output-type binary home/backup/rclone.conf > "$RCLONE_CONFIG"
+   export RESTIC_REPOSITORY=rclone:drive:backups/home
+   ```
+
+3. List the snapshots. Restic asks for the backup password. Choose a complete snapshot with the tag `app:photos` for the example below. Other tags identify a folder (`folder:<path>`) or machine state (`machine`). Skip snapshots tagged `incomplete` when a complete copy is available.
 
    ```bash
    restic snapshots --group-by tags
-   restic ls latest --tag app:photos
+   read -rp "Snapshot ID: " snapshot
+   restic ls "$snapshot"
    ```
 
-3. Restore one of them into an empty folder. Run this as root, so that the files get their owners back.
+4. Restore that snapshot into a new directory. The `--verify` option checks the restored contents. Exclude the SELinux label so the destination system assigns it. Otherwise restic can fail with `security.selinux: permission denied` when restoring a snapshot from a different file system.
 
    ```bash
-   restic restore latest --tag app:photos --target /tmp/photos
+   test -n "$snapshot" && restic restore "$snapshot" --verify --exclude-xattr security.selinux --target "$recovery/photos"
    ```
 
-   `data` has the files. `snakeden.json` says which version of the app they belong to, by its commit in the config repo and by its images.
+   Stop if verification fails. Inspect `data` for the files and `snakeden.json` for the configuration commit and image versions.
 
-4. To run the app with them, copy `data` to the place that the Compose file calls `APP_DATA`. Set the other variables, and start it with that version:
+5. To run the recovered app, change to the root of a separate checkout of that commit. Set `SOPS_AGE_KEY_FILE` to the absolute path of the machine key. Stop if `/srv/photos` already exists. Adapt the variables and networks to the app's Compose file. This example uses an external network named `proxy` and a `secrets.env` file.
 
    ```bash
-   cp -a /tmp/photos/data /srv/photos
-   cd config-repo/home/photos
-   sops decrypt secrets.env > /tmp/photos.env
-   docker network create proxy
-   APP_DATA=/srv/photos APP_CACHE=/srv/photos-cache docker compose --env-file /tmp/photos.env up -d
+   (
+     set -eu
+     test ! -e /srv/photos
+     cp -a "$recovery/photos/data" /srv/photos
+     cd home/photos
+     sops decrypt secrets.env > "$recovery/photos.env"
+     docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
+     APP_DATA=/srv/photos APP_CACHE=/srv/photos-cache docker compose --env-file "$recovery/photos.env" up -d
+   )
    ```
 
-If restic says that the repository is locked, and nothing uses it any more, run `restic unlock`. Don't run `restic prune` or `restic repair` before you have everything that you need.
+   Check the app and its data before directing traffic to it. Remove the temporary credentials and restored files once you have verified the copy.
+
+If restic reports a lock, confirm no other process is using the repository before running `restic unlock`. Recover the files you need before running `restic prune` or `restic repair`.
