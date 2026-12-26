@@ -10,6 +10,7 @@ import {
   expect,
   finger,
   logIn,
+  openTab,
   speakForDen,
   test,
   tileOf,
@@ -563,6 +564,7 @@ test("a pool that never opened doesn't claim to be empty or unchecked", async ({
   const card = page.getByRole("region", { name: "fast" });
   await card.getByRole("link", { name: "Home server" }).click();
   await expect(title(page, "Home server")).toBeVisible();
+  await openTab(page, "Storage");
   await expect(
     page.getByRole("link", { name: "fast", exact: true }),
   ).toBeVisible();
