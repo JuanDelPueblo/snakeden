@@ -851,6 +851,27 @@ test("tile names are complete, and Home has no descriptions", async ({
   }
 });
 
+test("moving a shortcut gives focus back before the next keystroke", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await logIn(page, "/home/edit");
+  const router = page.getByRole("button", { name: "Move Router", exact: true });
+  await router.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Move Router" });
+  await dialog.getByRole("combobox", { name: "Section" }).selectOption({
+    label: "Files",
+  });
+  // A second keypress can arrive before the browser paints another frame.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await dialog.getByRole("button", { name: "Move item" }).press("Enter");
+  await expect(router).toBeFocused();
+  const save = page.getByRole("button", { name: "Save layout" });
+  await save.focus();
+  await page.clock.runFor(100);
+  await expect(save).toBeFocused();
+});
+
 test("a slow save does not reopen Home after leaving the editor", async ({
   page,
 }) => {

@@ -5,7 +5,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Redirect } from "wouter";
 import type { App, Bookmark, HomeLayout } from "@/core/types.ts";
@@ -60,6 +60,7 @@ function Editor({
   const [announcement, setAnnouncement] = useState("");
   const save = useAction<HomeLayout>("/api/profile/home");
   const root = useRef<HTMLDivElement>(null);
+  const focusAfterMove = useRef<Place | undefined>(undefined);
   const dirty =
     JSON.stringify(toLayout(base.sections)) !== JSON.stringify(toLayout(draft));
   const changedElsewhere = (saved?.revision ?? 0) !== base.revision;
@@ -77,6 +78,7 @@ function Editor({
     }),
   );
   function change(next: Section[], focus: Place) {
+    focusAfterMove.current = focus;
     setEditing(undefined);
     setDraft(next);
     const group = next[focus.section]!;
@@ -87,17 +89,26 @@ function Editor({
         ? `${item.name}, position ${focus.tile! + 1} in ${group.name}`
         : `${group.name}, section ${focus.section + 1} of ${next.length}`,
     );
-    requestAnimationFrame(() => {
+  }
+  useLayoutEffect(() => {
+    const focus = focusAfterMove.current;
+    if (!focus) return;
+    focusAfterMove.current = undefined;
+    // Let the dialog return focus first. Waiting for the next frame can steal
+    // the next keystroke from a control the user has already moved to.
+    queueMicrotask(() => {
       const section = root.current?.querySelector(
         `[data-home-section="${focus.section}"]`,
       );
       const button = section?.querySelector<HTMLButtonElement>(
-        item ? `[data-home-tile="${focus.tile}"] button` : "h2 button",
+        focus.tile === undefined
+          ? "h2 button"
+          : `[data-home-tile="${focus.tile}"] button`,
       );
       button?.focus({ preventScroll: true });
       button?.scrollIntoView({ block: "nearest" });
     });
-  }
+  });
   const { drag, handle } = useLayoutDrag((from, to) => {
     if (to.tile !== undefined && from.section === to.section) {
       to = {
