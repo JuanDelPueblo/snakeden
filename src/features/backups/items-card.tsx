@@ -86,7 +86,7 @@ function Row({
 }) {
   const { id, kind, name, copies, isLeftOut, problem, note } = item;
   const app = useDen("apps")?.find((one) => one.id === item.appId);
-  const made = copies.filter(({ at }) => at);
+  const hasCopy = copies.some(({ at }) => at);
   const size = Math.max(0, ...copies.map(({ bytes = 0 }) => bytes));
   // A VM comes back by hand, and the files of the machine only with all of it.
   const canRestore = (kind === "app" || kind === "folder") && copies.length > 0;
@@ -111,14 +111,15 @@ function Row({
       title={name}
       detail={
         <>
-          {made.map(({ target, at }) => (
-            <span
-              key={target}
-              className={cn("block", columns.length > 0 && "@3xl:hidden")}
-            >
-              {target} <RelativeTime at={at!} />
-            </span>
-          ))}
+          {hasCopy &&
+            copies.map(({ target, at }) => (
+              <span
+                key={target}
+                className={cn("block", columns.length > 0 && "@3xl:hidden")}
+              >
+                {target}: {at ? <RelativeTime at={at} /> : "No backup yet"}
+              </span>
+            ))}
           {note && <span className="block">{note}</span>}
           {problem && (
             <span className="block font-medium text-warning">{problem}</span>
@@ -129,17 +130,24 @@ function Row({
         <div className="flex items-center gap-4 text-muted-foreground">
           {isLeftOut ? (
             "Left out"
-          ) : made.length === 0 ? (
+          ) : !hasCopy ? (
             <span className="inline-flex items-center gap-1.5 font-medium text-warning">
               <TriangleAlertIcon aria-hidden className="size-4 shrink-0" />
               No backup
             </span>
           ) : (
             columns.map((target) => {
-              const at = made.find((one) => one.target === target)?.at;
+              const copy = copies.find((one) => one.target === target);
               return (
                 <span key={target} className="hidden w-32 @3xl:block">
-                  {at && <RelativeTime at={at} />}
+                  <span className="sr-only">{target}: </span>
+                  {copy?.at ? (
+                    <RelativeTime at={copy.at} />
+                  ) : copy ? (
+                    "No backup yet"
+                  ) : (
+                    "Not included"
+                  )}
                 </span>
               );
             })

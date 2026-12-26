@@ -150,7 +150,7 @@ const parts: Record<
     plain: "back up",
     doing: "Backing up",
     done: "Backed up",
-    what: "everything",
+    what: "selected data",
     at: "to",
   },
   "check-backups": {

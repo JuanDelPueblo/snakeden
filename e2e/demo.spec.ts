@@ -208,7 +208,9 @@ test("backups run now, and one brings the data of an app back", async ({
   await page.getByRole("link", { name: "Backups" }).click();
   const drive = region(page, "Google Drive of Home server");
   await drive.getByRole("button", { name: /^Back up/ }).click();
-  await expect(drive.getByText(/^Backed up everything to/)).toBeVisible(slow);
+  await expect(drive.getByText(/^Backed up selected data to/)).toBeVisible(
+    slow,
+  );
   await expect(drive).toContainText("Backed up just now");
 
   await openApp(page, "Homebox");

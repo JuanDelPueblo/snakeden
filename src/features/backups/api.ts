@@ -28,7 +28,7 @@ type Work = {
 };
 const works: Record<string, Work> = {
   "back-up": {
-    title: (name) => `Back up everything to ${name}`,
+    title: (name) => `Back up selected data to ${name}`,
     run: (driver, target, progress) => driver.backUp(target, progress),
   },
   "check-backups": {
@@ -348,7 +348,11 @@ function readTarget(
   const schedule = () => textField(body, "schedule");
   switch (body.kind) {
     case "cloud": {
-      if (!rclone) throw new Problem("Paste what rclone shows first.", 400);
+      if (!rclone)
+        throw new Problem(
+          "Paste the rclone section for this destination.",
+          400,
+        );
       const remote = readRemoteName(rclone);
       if ("mistake" in remote) throw new Problem(remote.mistake, 400);
       const folder = textField(body, "path").trim() || `backups/${machineId}`;
