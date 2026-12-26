@@ -27,6 +27,8 @@ import {
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { run, type Run } from "../run.ts";
+import { backupLayoutOf } from "./layout.ts";
+import { BackupState } from "./state.ts";
 import { Exfat, hashOf } from "./test-exfat.ts";
 import {
   hasExfat,
@@ -947,6 +949,39 @@ uuid = "${usb.uuid}"
     await expect(again).rejects.toThrow("Somebody stopped it.");
     // It waits for its next time, because somebody wanted it so.
     expect(Date.parse((await targetOf()).nextAt!)).toBeGreaterThan(Date.now());
+  });
+
+  test("a scheduled backup tests a restore again after a month", async () => {
+    lab.configure(
+      lab.target().replace('schedule = "0 3 1 1 *"', 'schedule = "0 3 * * *"'),
+    );
+    const past = new Date(Date.now() - 31 * 86_400_000).toISOString();
+    const state = () => new BackupState(backupLayoutOf(lab.root));
+    state().updateTarget("Vault", { since: past });
+    lab.start();
+    await watchUntil(
+      "the first scheduled backup and restore test",
+      ({ targets: [target] }) => target?.test?.succeeded === true,
+    );
+
+    // Make the backup and restore test due again without changing restic's clock.
+    const previous = state().target("Vault");
+    expect(previous.test?.succeeded).toBe(true);
+    state().updateTarget("Vault", {
+      endedAt: past,
+      test: { ...previous.test!, at: past },
+    });
+    lab.start();
+    const report = await watchUntil(
+      "a new backup and its monthly restore test",
+      ({ targets: [target] }) =>
+        target?.test?.succeeded === true && target.test.at > past,
+    );
+    const target = report.targets[0]!;
+    expect(target.last?.succeeded).toBe(true);
+    expect(target.last?.startedAt).not.toBe(previous.startedAt);
+    expect(target.alerts).toEqual([]);
+    expect(lab.leftovers()).toEqual([]);
   });
 
   test("a restart in the very first moment leaves nothing half made", async () => {

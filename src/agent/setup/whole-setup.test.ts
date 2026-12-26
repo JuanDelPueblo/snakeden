@@ -112,10 +112,13 @@ function accessFrom(root: string) {
 }
 
 /** Runs the den on a machine for as long as Docker there says so. */
-function denOn(root: string) {
-  const free = Bun.serve({ port: 0, fetch: () => new Response() });
-  const { port } = free;
-  void free.stop(true);
+function denOn(root: string, fixedPort?: number) {
+  let port = fixedPort;
+  if (port === undefined) {
+    const free = Bun.serve({ port: 0, fetch: () => new Response() });
+    port = free.port;
+    void free.stop(true);
+  }
   const origin = `http://localhost:${port}`;
   const data = joinPath(root, "apps/snakeden");
   /** The pretended Docker looks at it. */
@@ -198,6 +201,7 @@ function denOn(root: string) {
   }
   return {
     origin,
+    port,
     async invite(name: string | { id: string }): Promise<string> {
       const body = typeof name === "string" ? { name } : name;
       const answer = await post("/api/machines/invite", body, await logIn());
@@ -241,8 +245,10 @@ function newMachine(
   root = mkdtempSync(joinPath(world.folder, "machine-")),
   /** Where the den is, for a machine without its own. */
   denAt?: string,
+  /** A restored den can take over the address of the one that was lost. */
+  denPort?: number,
 ) {
-  const den = denOn(root);
+  const den = denOn(root, denPort);
   const log = joinPath(root, "../agent.log");
   let agent: Bun.Subprocess | undefined;
   let isSignedIn = false;
@@ -624,7 +630,12 @@ test.skipIf(!hasSops)(
     const values = { BACKUP_PASSWORD: "only for tests, and very long" };
     const memory = joinPath(world.folder, "memory");
     const secrets = await encryptValues(realRun, memory, publicKey, values);
+    const atticKey = await newKey();
+    const rules = (await world.files()).get(".sops.yaml")!;
+    const { addKey } = await import("../../config/add-key.ts");
     await push(world, {
+      ".sops.yaml": addKey(rules, "attic", ageKeyOf(atticKey)!.publicKey)!,
+      "attic/machine.toml": "",
       "home-server/machine.toml": `pools = ["tank"]
 [[backup.target]]
 name = "Vault"
@@ -634,6 +645,27 @@ schedule = "0 3 * * *"
 `,
       "home-server/backup.env": secrets,
     });
+    // A second machine joins and trusts the den before the den is lost.
+    const attic = newMachine(world, undefined, first.den.origin);
+    const command = await first.den.invite("Attic");
+    await attic.setUp({
+      again: true,
+      environment: {
+        SNAKEDEN_REPO: repo,
+        SNAKEDEN_READ_TOKEN: tokens.read,
+        SNAKEDEN_KEY: atticKey,
+        SNAKEDEN_COMMAND: command,
+      },
+    });
+    await first.den.until(({ machines }) =>
+      machines.some(({ id, online }) => id === "attic" && online === true),
+    );
+    const atticState = () =>
+      ["state.json", "state.copy.json", "age.key", "access.json"].map((name) =>
+        readFileSync(joinPath(attic.root, name), "utf8"),
+      );
+    const atticBefore = atticState();
+
     const client = new Client(joinPath(first.root, "run"));
     for (const app of ["notes", "films"]) {
       await installApp(client, app, () => {});
@@ -645,11 +677,17 @@ schedule = "0 3 * * *"
     expect(status).toBe("succeeded");
     await first.service.stop();
     await first.den.stop();
+    for (let i = 0; i < 100 && (await attic.service.isConnected()); i++) {
+      await Bun.sleep(50);
+    }
+    expect(await attic.service.isConnected()).toBe(false);
+    const denPort = first.den.port;
     const denKey: unknown = JSON.parse(
       readFileSync(joinPath(first.root, "apps/snakeden/den-key.json"), "utf8"),
     );
 
-    const second = newMachine(world);
+    // The lost den comes back at the same address, with its data from the backup.
+    const second = newMachine(world, undefined, undefined, denPort);
     renameSync(joinPath(first.root, "copies"), joinPath(second.root, "copies"));
     mkdirSync(joinPath(second.root, "apps/films"), { recursive: true });
     writeFileSync(joinPath(second.root, "apps/films/page"), "newer");
@@ -671,14 +709,27 @@ schedule = "0 3 * * *"
         "utf8",
       );
     expect(JSON.parse(keyOfDen(second))).toEqual(denKey);
+    // The already-joined machine reconnects with its old keys, without a new command.
     const state = await second.den.until(
-      ({ machines }) => machines[0]?.name === "Home server",
+      ({ machines }) =>
+        machines.length === 2 &&
+        machines.every(({ online }) => online === true) &&
+        machines.some(({ id }) => id === "attic"),
     );
-    expect(state.machines).toHaveLength(1);
+    expect(
+      state.machines.map(({ id, name }) => `${id}:${name}`).sort(),
+    ).toEqual(["attic:Attic", "home-server:Home server"]);
+    expect(atticState()).toEqual(atticBefore);
+    attic.commands.length = 0;
+    attic.said.length = 0;
+    expect(await attic.setUp()).toBe(0);
+    expect(attic.said.at(-1)).toContain("set up and connected already");
+    expect(attic.commands).toEqual([]);
+    expect(atticState()).toEqual(atticBefore);
     // Nobody has ever made a backup of this one.
     expect(second.said.join("\n")).toContain("wait for their data: newer");
   },
-  60_000,
+  120_000,
 );
 
 test.skipIf(!hasSops)(

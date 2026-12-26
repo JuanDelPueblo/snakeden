@@ -190,15 +190,11 @@ The disk is mounted with `dirsync`. Without it, each of eight disks had errors. 
 - When restic asks for a file to be saved, the driver writes the content first, then the record of the file, and only then the list of free space. In between, the space of the file counts as free. All 4 errors were of this kind.
 - When the file then gets its final name, the record doesn't fit its own checksum for a moment.
 
-Two changes could make errors rarer still. They were measured, but aren't built:
+Larger restic pack files reduce the number of files created during a backup. A separate experiment also flushed the block device every 100 milliseconds with `fdatasync`. With a virtual disk limited to 300 operations and 80 MB per second, the standard settings left errors after 4 of 150 pulls. Flushing left errors after 3 of 150. Flushing with 64 MB packs instead of 16 MB left none in 150 attempts. That sample cannot establish that a pull is safe.
 
-| Way of writing                                                                         | Errors after 150 pulls    | A backup of 120 MB |
-| -------------------------------------------------------------------------------------- | ------------------------- | ------------------ |
-| As it is                                                                               | 4                         | 4.6 seconds        |
-| The list of free space is written out again and again while restic writes              | 3, all of the second kind | 4.7 seconds        |
-| The same, and restic makes files of 64 MB instead of 16 MB, so there are fewer of them | 0                         | 10.6 seconds       |
+The larger packs took 10.6 seconds for 120 MB in the original experiment, compared with 4.6 seconds for the standard settings. Repeating the test with the same rate limit showed why. The larger packs issued between 1,723 and 2,211 writes, compared with 501 to 1,083 for the smaller packs, for the same amount of data. Without the limit, both sizes took about 1.1 to 1.3 seconds. The extra flushes did not explain the difference.
 
-The numbers are small, so only the last row says something, and it isn't certain either. Whoever builds it should find out first why the backup took twice as long. The first part is a loop that calls `fdatasync` on the device, from when the disk is mounted until it is unmounted, and the second is `--pack-size 64`.
+SnakeDen uses the standard pack size and lets the file system manage writes. The larger packs can slow down disks that accept few requests per second. Flushing the device outside the file system adds complexity without a demonstrated benefit on physical disks. Wait for the completion message before unplugging a disk.
 
 ### Disks of VMs
 
@@ -209,11 +205,11 @@ Nothing else may change the copy or make snapshots of it, because then nothing n
 To use a copy, stop the VM, and send the copy back under a new name:
 
 ```bash
-zfs list -t snapshot vault/vms/dev
+zfs list -t snapshot -r vault/vms/dev
 zfs send vault/vms/dev@snakeden-copy-20260105T033000Z | zfs receive tank/vms/dev-restored
 ```
 
-Then write the new name into `disk` of the VM in `machine.toml`.
+Use an existing snapshot from the list and a new destination volume. Verify the restored data before switching the VM to that `disk` in `machine.toml`. Keep the original disk until you have booted the restored VM and checked its files. If the VM used a clone source (`from`), remove that setting when switching to the restored disk. Use a new destination for future copies so they cannot overwrite backups of the original disk.
 
 ## Restoring
 
