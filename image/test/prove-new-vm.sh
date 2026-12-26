@@ -107,6 +107,7 @@ agent undo web "$state" > /dev/null
 result "Going back to a snapshot" "takes $((SECONDS - start)) seconds"
 guest_answers "At the snapshot"
 [ "$(in_guest cat note)" = before ] || fail "This is not the snapshot"
+in_guest 'timeout 300 cloud-init status --wait' || fail "Debian did not finish starting after the restore"
 app_is_back 1
 
 say "How busy the machine is"
@@ -138,17 +139,21 @@ number() { jq -r "$2" "$answers/usage-$1.json"; }
 within() {
   awk -v n="$2" -v a="$3" -v b="$4" 'BEGIN { exit !(n != "" && n != "null" && n >= a && n <= b) }' || fail "$1 is $2, and not between $3 and $4"
 }
-# SSH can answer while Debian is still finishing startup after a restore.
-# Use the independent measurement from top to choose the idle sample. A bad
-# reading from the agent must still fail on that sample.
-limit=$((SECONDS + 360))
-while :; do
-  usage idle
-  measured="$(awk '$NF == "qemu-kvm" && $9 ~ /^[0-9.]+$/ {print $9 / 100}' "$answers/system-idle.txt")"
-  [ -n "$measured" ] || fail "Missing CPU measurement for qemu-kvm in top"
-  if awk -v n="$measured" 'BEGIN { exit !(n <= 0.5) }'; then break; fi
-  [ "$SECONDS" -lt "$limit" ] || fail "The virtual machine still uses $measured cores after startup"
-done
+# Startup jobs can also begin after the first idle reading. Only the independent
+# measurement can tell us to wait. Never retry a low load or a bad agent reading.
+settled_usage() {
+  local limit=$((SECONDS + 360)) measured
+  while :; do
+    usage "$1"
+    measured="$(awk '$NF == "qemu-kvm" && $9 ~ /^[0-9.]+$/ {print $9 / 100}' "$answers/system-$1.txt")"
+    [ -n "$measured" ] || fail "Missing CPU measurement for qemu-kvm in top"
+    if awk -v n="$measured" -v max="$2" 'BEGIN { exit !(n <= max) }'; then return; fi
+    echo "$1: top measured $measured cores. Checking for other work in the guest."
+    in_guest 'top -b -d 2 -n 2 -o %CPU | awk "/^top -/ { sample++ } sample == 2 && ++n <= 15"'
+    [ "$SECONDS" -lt "$limit" ] || fail "$1: the virtual machine still uses $measured cores"
+  done
+}
+settled_usage idle 0.5
 within "What the idle virtual machine keeps busy" "$(number idle '.vms[0].cores')" 0 0.5
 # A container with one full thread, 300 MB of memory, and 200 MB of files that Linux only keeps for the
 # next time. The same in the virtual machine, whose files are inside its memory anyway.
@@ -161,7 +166,7 @@ in_guest 'sudo systemd-run --quiet --unit=vm-load --uid=sam -p RuntimeMaxSec=30m
   -p TemporaryFileSystem=/dev/shm:size=400M,mode=1777 \
   sh -ec "head -c 300000000 /dev/zero > /dev/shm/x; while :; do :; done"'
 sleep 10
-usage busy
+settled_usage busy 1.4
 app="$(number busy '.apps[] | select(.app == "busy")')"
 within "What the container keeps busy" "$(jq .cores <<< "$app")" 0.85 1.05
 within "The memory of the container" "$(jq .memoryBytes <<< "$app")" 300000000 330000000
