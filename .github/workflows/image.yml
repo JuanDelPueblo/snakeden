@@ -90,9 +90,10 @@ jobs:
         env:
           DEN_VERSION: ${{ needs.base.outputs.den }}
           NUMBER: ${{ github.ref == 'refs/heads/main' && needs.base.outputs.number || 'dev' }}
-          # Only main gets the lasting key for the ZFS module.
-          MODULE_KEY: ${{ github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true' && (github.event_name == 'schedule' || inputs.publish) && secrets.IMAGE_MODULE_KEY || '' }}
-          MODULE_CERT: ${{ github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true' && (github.event_name == 'schedule' || inputs.publish) && secrets.IMAGE_MODULE_CERT || '' }}
+          # Only the second image can ship. The rollback test needs the first image
+          # signed with a different module key that the machine never enrolled.
+          MODULE_KEY: ${{ matrix.version == 'second' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true' && (github.event_name == 'schedule' || inputs.publish) && secrets.IMAGE_MODULE_KEY || '' }}
+          MODULE_CERT: ${{ matrix.version == 'second' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true' && (github.event_name == 'schedule' || inputs.publish) && secrets.IMAGE_MODULE_CERT || '' }}
           VERSION: ${{ matrix.version }}
         run: image/test/build.sh "$VERSION" "$BASE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -176,6 +177,7 @@ jobs:
       - env:
           NUMBER: ${{ needs.base.outputs.number }}
           DEN_VERSION: ${{ needs.base.outputs.den }}
+          MODULE_CERT: ${{ secrets.IMAGE_MODULE_CERT }}
           SIGNING_KEY: ${{ secrets.IMAGE_SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.IMAGE_SIGNING_PASSWORD }}
           REGISTRY_USER: ${{ github.actor }}

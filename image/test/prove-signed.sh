@@ -104,14 +104,32 @@ SIGNING_KEY="$(cat "$WORK/right.private")"; export SIGNING_KEY
 # publish NUMBER: "nothing" when there was nothing to publish.
 publish() { (cd ../.. && DEN_VERSION="${2-1.2.3}" image/publish.sh "$1" 2>&1) | tee "$answers/publish-$1.txt" | tail -2 || true; }
 digest() { skopeo inspect --format '{{.Digest}}' "docker://$PUBLISH_TO:$1" 2> /dev/null || true; }
+# The candidate can already have a release certificate. Prepare the refusal
+# cases explicitly in this job's local registry, separate from the publish job.
+with_certificate() {
+  mkdir -p "$WORK/module"
+  cat > "$WORK/module/module-signing.der"
+  printf 'FROM %s\nCOPY module-signing.der /usr/share/snakeden/\n' "$REGISTRY/$NAME:second" > "$WORK/module/Containerfile"
+  sudo podman build --quiet --tag "$REGISTRY/$NAME:second" "$WORK/module"
+  sudo podman push --quiet --tls-verify=false "$REGISTRY/$NAME:second"
+}
+sudo podman run --rm "$REGISTRY/$NAME:first" cat /usr/share/snakeden/module-signing.der | with_certificate
 publish 1
 grep -q 'lasting key' "$answers/publish-1.txt" && [ -z "$(digest 1)" ] || fail "An image with a throwaway key for ZFS is published"
-# The same image with another certificate for the module stands for one with the lasting key.
-mkdir -p "$WORK/lasting"
-openssl req -new -x509 -newkey rsa:2048 -noenc -days 30 -subj '/CN=SnakeDen test key/' -keyout /dev/null -outform DER -out "$WORK/lasting/module-signing.der" 2> /dev/null
-printf 'FROM %s\nCOPY module-signing.der /usr/share/snakeden/\n' "$REGISTRY/$NAME:second" > "$WORK/lasting/Containerfile"
-sudo podman build --quiet --tag "$REGISTRY/$NAME:second" "$WORK/lasting"
-sudo podman push --quiet --tls-verify=false "$REGISTRY/$NAME:second"
+printf 'invalid certificate\n' | with_certificate
+publish unreadable
+grep -q 'Could not read' "$answers/publish-unreadable.txt" && [ -z "$(digest unreadable)" ] || fail "An unreadable certificate did not stop publication"
+result "Unreadable ZFS module certificate" "refused before publication"
+# Two certificates with the same subject must still be distinguished.
+test_certificate() {
+  openssl req -new -x509 -newkey rsa:2048 -noenc -days 30 -subj '/CN=SnakeDen test key/' -keyout /dev/null 2> /dev/null
+}
+MODULE_CERT="$(test_certificate)"; export MODULE_CERT
+openssl x509 -outform DER <<< "$MODULE_CERT" | with_certificate
+other="$(test_certificate)"
+MODULE_CERT="$other" publish other
+grep -q 'does not match' "$answers/publish-other.txt" && [ -z "$(digest other)" ] || fail "Another module certificate did not stop publication"
+result "Different ZFS module certificate with the same subject" "refused before publication"
 publish 2 ''
 [ -z "$(digest 2)" ] || fail "An image without the version of the den is published"
 publish 3
