@@ -9,7 +9,7 @@ import {
   OperationSteps,
 } from "@/web/components/operation-progress.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
-import { formatDate } from "@/web/format.ts";
+import { formatRecoveryTime } from "@/web/format.ts";
 import { took } from "@/web/operations.ts";
 import { targetPath } from "@/web/paths.ts";
 import {
@@ -40,10 +40,13 @@ function metadataOf(
   const machineId = machineIdOf(operation);
   const machine = machines?.find(({ id }) => id === machineId);
   if (machine && machine.name !== target.name) items.push(machine.name);
+  if (operation.vmCopyAt)
+    items.push(`Copy from ${formatRecoveryTime(operation.vmCopyAt)}`);
   if (restores) {
     const place = restores.target.slice(restores.target.indexOf("/") + 1);
     if (place) items.push(`Backup in ${place}`);
-    if (restores.at) items.push(`Backup from ${formatDate(restores.at)}`);
+    if (restores.at)
+      items.push(`Backup from ${formatRecoveryTime(restores.at)}`);
     if (restores.difference && operation.status === "succeeded")
       items.push(restores.difference);
   }

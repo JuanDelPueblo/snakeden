@@ -17,7 +17,7 @@ import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { formatBytes, formatDate } from "@/web/format.ts";
+import { formatBytes, formatDate, formatRecoveryTime } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { restorePath } from "@/web/paths.ts";
 import { originOf, type Shown } from "./shown.ts";
@@ -43,7 +43,7 @@ export function BrowsePage({
     useDen("machines")?.find(({ id }) => id === machineId)?.name ?? machineId;
   const source =
     at && Number.isFinite(Date.parse(at))
-      ? formatDate(at)
+      ? formatRecoveryTime(at)
       : `backup ${backup.slice(0, 12)}`;
   const { value, problem, again } = useLoaded<{
     entries: BackupEntry[];

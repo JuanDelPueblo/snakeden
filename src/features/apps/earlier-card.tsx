@@ -8,7 +8,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { formatDate } from "@/web/format.ts";
+import { formatRecoveryTime } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { useAppChange } from "./actions.ts";
 import { readImage } from "./describe.ts";
@@ -85,7 +85,7 @@ export function EarlierCard({ app }: { app: App }) {
           <List>
             {shown.map((state) => {
               const version = versionOf(app, state);
-              const date = formatDate(state.at);
+              const date = formatRecoveryTime(state.at);
               const saved = version ? `version ${version} from ${date}` : date;
               const isPending = pending?.stateId === state.id && !isPendingDone;
               return (

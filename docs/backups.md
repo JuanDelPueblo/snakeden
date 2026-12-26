@@ -252,8 +252,8 @@ ZFS copies the disk to another pool. After the first copy, it sends only the blo
 
 Use the main den with both pools available. The pool for the VM needs space for a separate disk. If you replaced a failed pool, open the replacement under the original pool name first.
 
-1. Open the VM and choose **View disk copies**, or select the VM under **Apps and data** in Backups.
-2. Choose a copy by date and time. Check the current disk and the name of the new disk.
+1. Open the VM and choose **View disk copies**, or select the VM under **Apps and data** in Backups. After a reinstall, the machine might have no record of earlier backup runs. Open the list to check for existing copies on the backup pool.
+2. Choose a copy by date and time, including seconds. Check the current disk and the name of the new disk.
 3. Choose **Restore to new disk** and review the destination for future copies. Confirm the restore. A running VM restarts when SnakeDen switches disks. A stopped VM remains stopped.
 4. Start the VM if needed. Check its files and services before making new changes.
 5. Check for a successful backup of the new disk after the next scheduled run. Its copies use a separate dataset. The original disk and its copies remain available if their pools are intact.

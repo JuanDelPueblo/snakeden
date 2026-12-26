@@ -63,6 +63,14 @@ export function formatDate(iso: string): string {
   }).format(new Date(iso));
 }
 
+// A backup and a retry can finish in the same minute.
+const recoveryTime = new Intl.DateTimeFormat(locale, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
+export const formatRecoveryTime = (iso: string): string =>
+  recoveryTime.format(new Date(iso));
+
 /** Only the day, with its year. */
 export const formatFullDay = (iso: string): string =>
   new Intl.DateTimeFormat(locale, { dateStyle: "long" }).format(new Date(iso));
