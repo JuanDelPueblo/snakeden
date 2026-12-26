@@ -1,0 +1,14 @@
+[Unit]
+Description=SnakeDen logo and version on the console
+Documentation=https://github.com/JuanDelPueblo/snakeden
+DefaultDependencies=no
+After=systemd-remount-fs.service systemd-tmpfiles-setup-dev.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/libexec/snakeden/boot-brand
+TimeoutStartSec=5s
+
+[Install]
+WantedBy=sysinit.target

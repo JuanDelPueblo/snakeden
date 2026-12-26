@@ -1,0 +1,56 @@
+#!/bin/bash
+# Shows the logo and version of this system on the consoles that the kernel uses
+# at startup. Normal service messages follow it. The arguments are console devices,
+# for tests. With no arguments, it uses the active consoles.
+set -u
+
+here="$(cd "$(dirname "$0")" && pwd)" || exit 0
+share="$(cd "$here/../../share/snakeden" && pwd)" || exit 0
+
+version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$share/release" 2>/dev/null | head -n 1)"
+if [ -z "$version" ] && [ -r /usr/lib/os-release ]; then
+  version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' /usr/lib/os-release | head -n 1)"
+fi
+[ -n "$version" ] || version=unknown
+label="SnakeDen $version"
+
+# Color only the mark. A serial console may not support block characters or colors.
+banner() {
+  local asset="$1" green="${2:-}" reset="${3:-}" middle
+  local lines=()
+  if [ -r "$asset" ]; then mapfile -t lines < "$asset"; fi
+  if [ "${#lines[@]}" -eq 0 ]; then
+    printf '%s\n' "$label"
+    return
+  fi
+  middle=$(((${#lines[@]} - 1) / 2))
+  lines[middle]="${lines[middle]}${reset}  ${label}${green}"
+  printf '%s' "$green"
+  printf '%s\n' "${lines[@]}"
+  printf '%s' "$reset"
+}
+
+graphics="$(banner "$share/boot-logo.txt" $'\033[92m' $'\033[0m')"
+plain="$(banner "$share/boot-logo-ascii.txt")"
+
+devices=("$@")
+if [ "$#" -eq 0 ]; then
+  consoles=()
+  if [ -r /sys/class/tty/console/active ]; then
+    read -r -a consoles < /sys/class/tty/console/active || true
+  fi
+  if [ "${#consoles[@]}" -eq 0 ]; then consoles=(console); fi
+  devices=("${consoles[@]/#//dev/}")
+fi
+
+for device in "${devices[@]}"; do
+  case "${device##*/}" in
+    tty[0-9]*) text="$graphics" ;;
+    *) text="$plain" ;;
+  esac
+  [ -e "$device" ] || continue
+  # A dead or flow-controlled console must not hold up the start of the machine.
+  timeout 3 bash -c 'printf "\n%s\n\n" "$1" > "$2"' _ "$text" "$device" 2>/dev/null &
+done
+wait || true
+exit 0
