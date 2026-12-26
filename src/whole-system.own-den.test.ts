@@ -340,7 +340,7 @@ describe.skipIf(!isWanted)("a den that updates itself", () => {
       await Bun.sleep(6000);
       expect(await own()).toMatchObject([
         {
-          title: `Couldn't update Snakeden to ${version}`,
+          title: `Couldn't update Snakeden to ${version}. Previous app state restored`,
           text: failed.problem,
         },
       ]);

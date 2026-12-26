@@ -49,7 +49,7 @@ The second part is the change:
 6. Write down that the new version has worked.
 7. Delete old snapshots and images. The five newest snapshots stay for up to 14 days, and the newest one stays however old it is. The images of the version before stay too. When the disk gets full, more goes: see [below](#when-the-disk-gets-full).
 
-An app that somebody has stopped goes through the same steps, but isn't started. It doesn't matter whether they stopped it in SnakeDen or with `docker stop`.
+When you stop an app in SnakeDen, an update still replaces its files, but the app remains stopped until you start it. An update also respects `docker stop` when all the long-running containers have stopped normally. Use `snakeden stop NAME` to persist your choice across restarts. With `restart: on-failure`, Docker cannot tell the agent whether a service stopped during shutdown or you stopped it separately.
 
 ### When the disk gets full
 
@@ -65,6 +65,8 @@ On btrfs, the agent asks `btrfs filesystem usage` instead of Linux. Btrfs keeps 
 ### When a version doesn't work
 
 If anything fails in the second part, the agent removes the containers, puts back the snapshot, and starts the version before. The result says what failed, and how the app is now. The logs of the failed version stay.
+
+A failed update and a successful rollback have different results. Check the failed step and the result of going back before you retry. To restore an earlier state, open **Earlier states** and check the version, machine and time in the confirmation. Going back replaces the app's data with the saved copy.
 
 The agent remembers the exact content of the folder that failed. It doesn't install that again by itself, only when a person asks for it. A new app that doesn't work is taken away again. Data that was there before it stays.
 
@@ -85,7 +87,9 @@ Each of these steps can stop in the middle again, and then starts from the begin
 
 If an app should run and doesn't start, for example because another program holds its port for a moment, the report says why, and the agent tries again every 10 minutes. An app whose disk was missing starts as soon as the disk is back.
 
-The agent always removes containers and never only stops them. Otherwise, Docker could start half of a change by itself when the machine starts.
+When Docker reconnects, the agent checks installed services again. Docker starts services with `restart: always` or `restart: unless-stopped` before the agent can check their disks. For apps that depend on mounted filesystems, [list each required mount](config-repo.md#apptoml) and set `restart: on-failure` on the long-running services. After a reboot or a Docker restart, the agent starts them only when their filesystems are mounted. Docker still retries a service that exits with an error.
+
+The agent removes containers when you stop an app. Otherwise, Docker could restart a partially updated app at boot.
 
 ### An install
 

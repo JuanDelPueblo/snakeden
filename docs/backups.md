@@ -25,9 +25,11 @@ Open "Backups" under Storage and choose "Set up backups". The app asks where the
 - **Another pool** in the same machine. It helps when a disk fails, but not when the whole machine is gone.
 - **A USB disk** that you plug in from time to time. SnakeDen reminds you of it.
 
-SnakeDen makes a password for the backups and shows it once. Save it in your password manager, and paste it from there into the last field. Without it, nobody can open the backups when the machine is gone. For an online storage, the sign-in from rclone belongs to it: "Copy both" gives you one text with the two, and the field wants both back. A second target has the same password, so then you only save its sign-in.
+Save the backup password in your password manager. SnakeDen shows it once. For your first online backup, select "Copy both" and save the full text. Paste the password and sign-in together to confirm that you saved both. If the machine already has a backup password, save and paste only the new sign-in.
 
-The den then sends the password and the sign-in to the machine, which encrypts them, and commits the encrypted files and the new part of `machine.toml` to Git. It doesn't keep them itself. The first backup begins at once.
+SnakeDen sends the credentials to the machine, which encrypts them and commits the encrypted files and the changes to `machine.toml`. The first backup starts automatically.
+
+A completed backup covers only the data selected for that destination. Check "Apps and data" for the latest copy of each item. In the table, "Not included" means the destination excludes that item. "No backup yet" means the destination includes it but has no recorded successful copy.
 
 Several targets can be in different accounts, although rclone calls each of them `drive` at first. The machine then adds a number to the name of the new one, such as `drive-2`. It never replaces a sign-in that is there. To renew one, [replace the file in Git](#google-drive).
 
@@ -112,7 +114,7 @@ rclone does the work for Google Drive. The machine also takes remotes of the typ
 
 Run `rclone config` on a computer with a browser, choose a new remote of the type `drive`, and follow its questions.
 
-<!-- Replace this section if you sign in another way. -->
+Run `rclone config show`. Copy only the section for this backup, including the line with the name in brackets. Other sections can contain credentials for unrelated accounts.
 
 The service can give rclone a new sign-in from time to time. The machine keeps that one in `/var/lib/snakeden/backup/rclone` and goes on with it. The file in Git is only the beginning. When you replace the file in Git, the machine begins with the new one.
 
@@ -220,7 +222,7 @@ Nothing that you restore replaces something without a way back:
 - **A file or a folder** comes back next to where it was, as `<name>.restored-<date>`. If its folder is gone, it lands in the last one on the way that is still there. Files that were one file with several names are separate files afterwards.
 - **An app** stops, gets a snapshot, and starts with the old data. If it doesn't work with that, everything goes back to the state before. You can also undo a restore that worked. You choose whether it runs the version of now or the one that has written the data.
 - **A whole machine** gets the newest backup of each app that the config repo has for it. Apps that run already stay as they are, so you can start it again after an interruption. Apps without a backup are only named.
-- **A backup that misses something**, because files couldn't be read or a repair has taken them out, comes back only when you agree to what SnakeDen says about it.
+- For an **incomplete backup**, check the warning and the source in the confirmation. Choose **Restore incomplete backup** only if the missing files are acceptable. Restoring app data replaces the current files, including newer files that the backup lacks.
 
 Folders of pools aren't part of the last one. Restore them one by one.
 

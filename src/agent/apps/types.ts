@@ -1,4 +1,4 @@
-import type { Mistake } from "../protocol.ts";
+import type { Job, Mistake } from "../protocol.ts";
 import type { About } from "../../config/plan.ts";
 import { AgentProblem, type Step } from "../system.ts";
 
@@ -173,6 +173,8 @@ export type AppResult = {
   message?: string;
   /** What was being done when it failed, for example "Downloading images". */
   step?: string;
+  /** The last recovery report, so a restarted agent can finish the original request. */
+  recovery?: { title: string } & NonNullable<Job["recovery"]>;
   /** The version that was installed, or should have been. */
   commit?: string;
   /** The Compose service of an automation, or the id of a build. */

@@ -154,8 +154,13 @@ test("a version that doesn't work is taken back, on the machine and in Git", asy
   system.publish("wiki:3.0.0", "crashes");
   const failed = await system.change("/api/apps/action", await update("3.0.0"));
   expect(failed.status).toBe("failed");
-  expect(failed.problem).toContain("ends again and again");
+  expect(failed.appRecovered).toBe(true);
+  expect(failed.problem).toContain("exited repeatedly");
   expect(failed.problem).toEndWith("Git has the version before again too.");
+  expect(failed.steps.slice(-2)).toEqual([
+    { title: "Waiting until it works", status: "failed" },
+    { title: "Going back to the version before", status: "succeeded" },
+  ]);
   expect(versionOf(await appNow())).toBe("2.0.0");
   expect((await appNow())?.state).toBe("running");
   expect(dataOfWiki()).toBe("1\n2\n");

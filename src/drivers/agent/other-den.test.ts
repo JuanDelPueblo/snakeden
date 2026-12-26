@@ -80,6 +80,34 @@ test("what a machine has done by itself about a full disk is in the history once
   expect(den.list()[0]).not.toHaveProperty("from");
 });
 
+test("a den that was away learns whether a failed update was taken back", () => {
+  const { start, say } = setUp();
+  const den = start();
+  const failedAt = "Waiting until it works";
+  const step = "Going back to the version before";
+  const job = stop("job", {
+    kind: "deploy",
+    status: "failed",
+    step,
+    recovery: { failedAt, status: "succeeded" },
+  });
+  say(job);
+  const again = start();
+  say(job);
+  for (const history of [den.list(), again.list()]) {
+    expect(history).toMatchObject([
+      {
+        status: "failed",
+        appRecovered: true,
+        steps: [
+          { title: failedAt, status: "failed" },
+          { title: step, status: "succeeded" },
+        ],
+      },
+    ]);
+  }
+});
+
 test("dates from a clock that is ahead don't put a change before all others", async () => {
   const { start, say, setClock } = setUp({ clockMs: -5 * hour });
   const den = start();

@@ -26,6 +26,13 @@ const parts: Record<
     what: "the settings",
     at: "of",
   },
+  "install-update": {
+    plain: "install",
+    doing: "Installing",
+    done: "Installed",
+    what: "the update",
+    at: "on",
+  },
   "download-update": {
     plain: "download",
     doing: "Downloading",
@@ -150,7 +157,7 @@ const parts: Record<
     plain: "back up",
     doing: "Backing up",
     done: "Backed up",
-    what: "everything",
+    what: "selected data",
     at: "to",
   },
   "check-backups": {
@@ -205,8 +212,11 @@ const parts: Record<
 };
 
 /** What a running change does, for example "Restarting". */
-export const doing = ({ action }: Pick<Operation, "action">) =>
-  (words[action] ?? other).doing;
+export const doing = ({
+  action,
+  installsUpdate,
+}: Pick<Operation, "action" | "installsUpdate">) =>
+  installsUpdate ? "Updating and restarting" : (words[action] ?? other).doing;
 
 /**
  * One line on a change, for example "Restarting Jellyfin" or "Jellyfin restarted". It says the same in
@@ -225,7 +235,8 @@ export function describeChange(operation: Operation): string {
     case "succeeded":
       return `${upperFirst(from)}${target.name} ${doneWord(operation)}`;
     case "failed":
-      return isRun ? `${target.name} failed` : `Couldn't ${lowerFirst(title)}`;
+      if (isRun) return `${target.name} failed`;
+      return `Couldn't ${lowerFirst(title)}${recoveryNote(operation)}`;
     case "stopped":
       return `Stopped ${lowerFirst(doing(operation))} ${from}${target.name}`;
     case "interrupted":
@@ -246,13 +257,18 @@ export function describeChangeHere(operation: Operation): string {
     case "succeeded":
       return upperFirst(doneWord(operation));
     case "failed":
-      return `Couldn't ${operation.action}`;
+      return operation.installsUpdate
+        ? "Couldn't update and restart"
+        : `Couldn't ${operation.action}${recoveryNote(operation)}`;
     case "stopped":
       return `Stopped ${lowerFirst(doing(operation))}`;
     case "interrupted":
       return `${doing(operation)} didn't finish`;
   }
 }
+
+const recoveryNote = ({ appRecovered }: Operation) =>
+  appRecovered ? ". Previous app state restored" : "";
 
 function ofPart(
   status: Operation["status"],
@@ -268,7 +284,8 @@ function ofPart(
   }[status];
 }
 
-const doneWord = ({ action }: Operation) => (words[action] ?? other).done;
+const doneWord = ({ action, installsUpdate }: Operation) =>
+  installsUpdate ? "updated and restarted" : (words[action] ?? other).done;
 
 /** A name keeps its spelling, so this is only for sentences that start with a plain word. */
 export const lowerFirst = (text: string) =>

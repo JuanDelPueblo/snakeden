@@ -12,7 +12,7 @@ export type HealthTiming = {
   startingLimitMs: number;
   /** How long a service without a health check has to run before anybody believes it. */
   steadyMs: number;
-  /** After this time, a service that ends again and again won't recover. */
+  /** After this time, a service that exited repeatedly won't recover. */
   crashingMs: number;
   /** How long Traefik needs at the most to see a new file. */
   traefikMs: number;
@@ -89,7 +89,7 @@ export function judge(
 function judgeOne(
   name: string,
   role: "service" | "once",
-  { state, health, exitCode, restarts, comesBack, startedAt }: Container,
+  { state, health, exitCode, restarts, restart, startedAt }: Container,
   passed: number,
   timing: HealthTiming,
 ): Verdict {
@@ -105,10 +105,14 @@ function judgeOne(
       const age = startedAt ? Date.now() - Date.parse(startedAt) : 0;
       return health === "healthy" || age >= timing.steadyMs
         ? { is: "good" }
-        : waiting(`${name} ends again and again.`);
+        : waiting(
+            restarts > 1
+              ? `${name} exited repeatedly.`
+              : `${name} hasn't run long enough to confirm it started.`,
+          );
     }
     case "restarting": {
-      const why = `${name} ends again and again, the last time with exit code ${exitCode}.`;
+      const why = `${name} exited repeatedly, most recently with exit code ${exitCode}.`;
       const isHopeless = restarts >= 5 && passed > timing.crashingMs;
       return { is: isHopeless ? "bad" : "waiting", why };
     }
@@ -119,6 +123,7 @@ function judgeOne(
         role === "service" && exitCode === 0
           ? `${name} ended by itself. If it is meant to, give it restart: "no" in the Compose file.`
           : `${name} ended with exit code ${exitCode}.`;
+      const comesBack = restart === "always" || restart === "unless-stopped";
       return { is: comesBack ? "waiting" : "bad", why };
     }
     default:
@@ -236,14 +241,20 @@ function ask(
   });
 }
 
-/** Whether somebody has stopped it with other tools: Docker would have started it again otherwise. */
+/** A deploy should respect a stop made outside SnakeDen, but a failed service still needs repair. */
 export function isStoppedByHand(containers: Container[]): boolean {
   const lasting = containers.filter(
-    ({ comesBack, isOneOff }) => comesBack && !isOneOff,
+    ({ restart, isOneOff }) => restart !== "no" && !isOneOff,
   );
+  // Docker may send SIGTERM or SIGKILL if the service doesn't exit cleanly on stop.
   return (
     lasting.length > 0 &&
-    lasting.every(({ state, hasFailed }) => state === "exited" && !hasFailed)
+    lasting.every(
+      ({ state, hasFailed, restart, exitCode }) =>
+        state === "exited" &&
+        !hasFailed &&
+        (restart !== "on-failure" || [0, 137, 143].includes(exitCode)),
+    )
   );
 }
 

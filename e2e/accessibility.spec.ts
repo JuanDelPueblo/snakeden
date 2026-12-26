@@ -91,6 +91,11 @@ for (const theme of ["light", "dark"] as const) {
 
     test("everyone can read the login", async ({ page }) => {
       await page.goto("/");
+      await expect(
+        page
+          .getByRole("main")
+          .getByRole("heading", { level: 1, name: "Log in to SnakeDen" }),
+      ).toBeVisible();
       await check(page, "login");
     });
 

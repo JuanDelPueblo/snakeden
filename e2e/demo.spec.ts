@@ -133,9 +133,22 @@ test("an update fails and goes back, works the second time and is undone", async
   await expect(page.getByText("Downloading the new version")).toBeVisible();
   await expect(page.getByText("Going back to the version before")) //
     .toBeVisible(slow);
-  await expect(page.getByText(/^Jellyfin ends again and again/).first()) //
+  await expect(
+    page.getByText(/^The new version of Jellyfin exited repeatedly/).first(),
+  ) //
     .toBeVisible(slow);
+  await expect(
+    page
+      .getByText(/Couldn't update Jellyfin.*Previous app state restored/)
+      .first(),
+  ).toBeVisible();
   await expect(page.getByText("10.11.4").first()).toBeVisible();
+  await expect(
+    page.getByText("Waiting until it's healthy, failed").first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Going back to the version before, done").first(),
+  ).toBeVisible();
 
   await button(page, "Update app").click();
   await answer(page, "Update Jellyfin?", "Update app");
@@ -147,6 +160,18 @@ test("an update fails and goes back, works the second time and is undone", async
   await answer(page, /^Take Jellyfin back/, "Go back");
   await expect(page.getByText("Went back to an earlier state").first()) //
     .toBeVisible(slow);
+  // The two versions can have the same date and minute.
+  for (const version of ["10.11.5", "10.11.4"]) {
+    await page
+      .getByRole("button", { name: `Go back to version ${version} from` })
+      .first()
+      .click();
+    const question = page.getByRole("alertdialog", {
+      name: `Take Jellyfin back to version ${version} from`,
+    });
+    await expect(question).toBeVisible();
+    await question.getByRole("button", { name: "Cancel" }).click();
+  }
 });
 
 test("an app gets another setting and is open to others", async ({ page }) => {
@@ -208,7 +233,9 @@ test("backups run now, and one brings the data of an app back", async ({
   await page.getByRole("link", { name: "Backups" }).click();
   const drive = region(page, "Google Drive of Home server");
   await drive.getByRole("button", { name: /^Back up/ }).click();
-  await expect(drive.getByText(/^Backed up everything to/)).toBeVisible(slow);
+  await expect(drive.getByText(/^Backed up selected data to/)).toBeVisible(
+    slow,
+  );
   await expect(drive).toContainText("Backed up just now");
 
   await openApp(page, "Homebox");
@@ -277,9 +304,15 @@ test("a machine restarts into its new system", async ({ page }) => {
   await page.getByRole("link", { name: "Cloud server" }).click();
   await page.getByRole("link", { name: /^System/ }).click();
   const updates = region(page, "System updates");
-  await button(page, "Restart into new version").click();
-  await answer(page, /^Restart Cloud server into/, "Restart machine");
-  await expect(page.getByText("Cloud server restarted in")).toBeVisible(slow);
+  await button(page, "Install update and restart").click();
+  await answer(
+    page,
+    /^Install the .* update on Cloud server/,
+    "Install update and restart",
+  );
+  await expect(
+    page.getByText("Cloud server updated and restarted in"),
+  ).toBeVisible(slow);
   await expect(updates).toContainText("Up to date");
 });
 

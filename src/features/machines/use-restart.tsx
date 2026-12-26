@@ -18,7 +18,7 @@ export function useRestart({ id, name }: Machine, { bootId }: MachineSystem) {
   return (update?: { id: string; to: string }) =>
     confirm({
       title: update
-        ? `Restart ${name} into the version of ${describeVersion(update.to)}?`
+        ? `Install the ${describeVersion(update.to)} update on ${name}?`
         : `Restart ${name}?`,
       description: stops ? "These stop until it's back:" : undefined,
       details: stops && (
@@ -39,7 +39,7 @@ export function useRestart({ id, name }: Machine, { bootId }: MachineSystem) {
             ))}
         </ul>
       ),
-      action: "Restart machine",
+      action: update ? "Install update and restart" : "Restart machine",
       destructive: true,
       run: () =>
         send("/api/machines/restart", {

@@ -117,7 +117,7 @@ export function sampleInstalls(
       if (broken.test(appId)) {
         homelab.apps = homelab.apps.filter((one) => one !== app);
         report();
-        throw new Problem(`${app.name} ends again and again.`);
+        throw new Problem(`${app.name} exited repeatedly.`);
       }
       setAppState(app, "running");
       app.canRemove = true;

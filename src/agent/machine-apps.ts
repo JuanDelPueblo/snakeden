@@ -13,6 +13,7 @@ import type {
   AppRequest,
   AppsState,
   ConfigAccess,
+  Job,
   LogLine,
   Request,
 } from "./protocol.ts";
@@ -41,7 +42,12 @@ type Timing = typeof defaultTiming;
 /** How a change ended that this process didn't see through to its end. */
 export type Ending =
   | { status: "succeeded"; note?: string }
-  | { status: "failed"; problem: string };
+  | {
+      status: "failed";
+      problem: string;
+      step?: string;
+      recovery?: Job["recovery"];
+    };
 
 const actionOf = (request: AppRequest): AppAction => {
   switch (request.kind) {
@@ -367,8 +373,13 @@ export class MachineApps {
     if (result) {
       const { succeeded, message } = result;
       if (succeeded) return { status: "succeeded", note: message };
+      const recovered = result.recovery;
       return {
         status: "failed",
+        ...(recovered && {
+          step: recovered.title,
+          recovery: { status: recovered.status, failedAt: recovered.failedAt },
+        }),
         problem:
           message ??
           "Something unexpected went wrong. The log of the machine has the details.",

@@ -28,7 +28,7 @@ type Work = {
 };
 const works: Record<string, Work> = {
   "back-up": {
-    title: (name) => `Back up everything to ${name}`,
+    title: (name) => `Back up selected data to ${name}`,
     run: (driver, target, progress) => driver.backUp(target, progress),
   },
   "check-backups": {
@@ -205,6 +205,8 @@ export function backupsApi({ state, operations }: Den): Api {
           version:
             body.version === "then" ? ("then" as const) : ("now" as const),
         };
+        // The displayed date is a reminder. Only the backup ID selects what to restore.
+        const at = typeof body.at === "string" ? Date.parse(body.at) : NaN;
         const from = {
           ...restores,
           ...(typeof body.accepts === "string" && { accepts: body.accepts }),
@@ -215,7 +217,11 @@ export function backupsApi({ state, operations }: Den): Api {
           operations.start(
             {
               ...{ title: `Restore ${app.name}`, action: "restore" },
-              ...{ target: app, timeoutMs: 12 * hour, restores },
+              ...{ target: app, timeoutMs: 12 * hour },
+              restores: {
+                ...restores,
+                ...(Number.isFinite(at) && { at: new Date(at).toISOString() }),
+              },
             },
             (progress) =>
               driver.restoreApp(
@@ -348,7 +354,11 @@ function readTarget(
   const schedule = () => textField(body, "schedule");
   switch (body.kind) {
     case "cloud": {
-      if (!rclone) throw new Problem("Paste what rclone shows first.", 400);
+      if (!rclone)
+        throw new Problem(
+          "Paste the rclone section for this destination.",
+          400,
+        );
       const remote = readRemoteName(rclone);
       if ("mistake" in remote) throw new Problem(remote.mistake, 400);
       const folder = textField(body, "path").trim() || `backups/${machineId}`;

@@ -166,7 +166,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
           <OptionCard
             group="kind"
             {...{ icon: CloudIcon, title: "Google Drive", value: "cloud" }}
-            detail="Or another online storage"
+            detail="Use rclone in a terminal to sign in"
             chosen={kind}
             onChoose={choose}
           />
@@ -199,9 +199,9 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
                 hint={
                   <>
                     On a computer with a browser, run <Code>rclone config</Code>{" "}
-                    and sign in to Google Drive. Then paste what{" "}
-                    <Code>rclone config show</Code> prints. Only the machine can
-                    read it afterwards.
+                    and sign in to your storage provider. Paste only its section
+                    from <Code>rclone config show</Code>, including the name in
+                    brackets.
                   </>
                 }
               >
@@ -406,8 +406,10 @@ function Keep({
     repeated.trim() === "" || !missing
       ? undefined
       : missing === "password"
-        ? "That isn't the same password."
-        : "The sign-in from rclone isn't in it.";
+        ? "Password doesn't match. Paste the full saved text."
+        : what === "both"
+          ? "Sign-in missing. Paste the password and sign-in together."
+          : "Sign-in doesn't match. Paste the saved sign-in.";
   return (
     <SectionCard
       title={
@@ -421,10 +423,10 @@ function Keep({
           {
             {
               password:
-                "The password opens the backups when the machine is gone. You see it only now, and nobody can replace it. Put it into your password manager.",
-              both: "When the machine is gone, the sign-in leads to the backups, and the password opens them. You see them only now. Put both into your password manager.",
+                "Save the password in your password manager. SnakeDen shows it once. You'll need it to restore these backups.",
+              both: "Save both together in your password manager. You'll need the sign-in to reach the backups and the password to open them.",
               "sign-in":
-                "When the machine is gone, the sign-in leads to the backups, and the password that you have already opens them. You see it only now. Put it into your password manager.",
+                "You'll need this sign-in and your existing backup password for recovery. Store them together in your password manager.",
             }[what]
           }
         </p>
@@ -439,7 +441,16 @@ function Keep({
             Copy {what}
           </Button>
         </div>
-        <Field label="Paste it from your password manager" problem={problem}>
+        <Field
+          label={
+            {
+              password: "Paste the saved password",
+              both: "Paste the password and sign-in together",
+              "sign-in": "Paste the saved sign-in",
+            }[what]
+          }
+          problem={problem}
+        >
           {(props) =>
             signIn ? (
               // A single line would lose the line breaks of the sign-in.

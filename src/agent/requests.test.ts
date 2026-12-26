@@ -78,7 +78,12 @@ beforeEach(() => {
       endingOf: async ({ app }) =>
         app === "wiki"
           ? { status: "succeeded", note: "It went well." }
-          : { status: "failed", problem: "The version before runs again." },
+          : {
+              status: "failed",
+              problem: "The version before runs again.",
+              step: "Going back to the version before",
+              recovery: { failedAt: "Starting the app", status: "succeeded" },
+            },
     },
     tellJobLog: (id) => void done.push(`job log ${id}`),
     downloads: {
@@ -444,7 +449,11 @@ test("tells how a change of an app ended that a restart has interrupted", async 
     status: "succeeded",
     note: "It went well.",
   });
-  expect(last("two")?.problem).toBe("The version before runs again.");
+  expect(last("two")).toMatchObject({
+    problem: "The version before runs again.",
+    step: "Going back to the version before",
+    recovery: { failedAt: "Starting the app", status: "succeeded" },
+  });
   expect(done).toEqual([]);
   expect(requests.list().map(({ status }) => status)).toEqual([
     "succeeded",

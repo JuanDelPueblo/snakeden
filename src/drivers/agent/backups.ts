@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { AppsState, BackupsState, Request } from "../../agent/protocol.ts";
+import type {
+  AppsState,
+  BackupsState,
+  Job,
+  Request,
+} from "../../agent/protocol.ts";
 import { backupSecretsFile, rcloneFile } from "../../config/backup.ts";
 import {
   type BackupsDriver,
@@ -167,10 +172,10 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
     requireSingle(link);
     let last: string | undefined;
     const options = {
-      onStep(title: string) {
-        if (title === last) return;
+      onStep(title: string, recovery?: Job["recovery"]) {
+        if (title === last && !recovery) return;
         last = title;
-        progress.step(title);
+        progress.step(title, recovery && { recovery });
       },
       onNote: (note: string) => progress.step(note),
       limitMs: longestMs,

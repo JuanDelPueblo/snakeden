@@ -93,6 +93,7 @@ function CheckButton() {
   return (
     <Button
       variant="outline"
+      className="max-[24rem]:h-auto max-[24rem]:min-h-11 max-[24rem]:leading-tight max-[24rem]:whitespace-normal"
       disabled={pending || isOutdated}
       focusableWhenDisabled
       onClick={async () => {

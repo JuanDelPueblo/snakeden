@@ -11,6 +11,7 @@ import { secretsFile } from "../../config/app.ts";
 import type {
   AppRequest,
   AppsState,
+  Job,
   ReportedApp,
 } from "../../agent/protocol.ts";
 import { requireSingle } from "./alerts.ts";
@@ -95,10 +96,11 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     // Each step can be the one that ends this den.
     const restartsDen = app && place.hasDen && isDen(app);
     return {
-      onStep(title: string) {
-        if (title === last) return;
+      onStep(title: string, recovery?: Job["recovery"]) {
+        if (title === last && !recovery) return;
         last = title;
-        progress.step(title, restartsDen ? { restartsDen } : undefined);
+        const options = restartsDen ? { restartsDen } : undefined;
+        progress.step(title, recovery ? { recovery } : options);
       },
       onNote: (note: string) => progress.step(note),
       limitMs: pace.changeMs,

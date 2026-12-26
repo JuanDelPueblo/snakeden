@@ -21,7 +21,10 @@ test("an app goes back to an earlier state, and that can be undone too", async (
   const question = page.getByRole("alertdialog", {
     name: new RegExp(`^Take ${name} back to `),
   });
-  await expect(question).toContainText("its data from then");
+  await expect(question).toContainText("Newer data will be replaced.");
+  await expect(question).toContainText(
+    isMobile ? "Cloud server" : "Home server",
+  );
   await question.getByRole("button", { name: "Cancel" }).click();
   await expect(question).toBeHidden();
 
