@@ -344,14 +344,15 @@ test("a missing image that can't be built anymore isn't tried every ten minutes"
     const now = spyOn(Date, "now").mockReturnValue(start + minutes * 60_000);
     const before = asked.length;
     const stopping = new AbortController();
-    const watching = home.engine.watch(() => {}, stopping.signal);
-    await until(() => asked.length > before);
-    // A build would begin right after the look.
-    await Bun.sleep(100);
-    stopping.abort();
-    await watching;
-    now.mockRestore();
-    return calls("build").length;
+    try {
+      await home.engine.watch(([app]) => {
+        // The next retry would skip the app if Git were still busy.
+        if (asked.length > before && app && !app.busy) stopping.abort();
+      }, stopping.signal);
+      return calls("build").length;
+    } finally {
+      now.mockRestore();
+    }
   };
   expect(await buildsAfter(11)).toBe(2);
   expect(await buildsAfter(22)).toBe(2);
