@@ -15,7 +15,22 @@ export function formatMemory(bytes: number): string {
   return formatSize(bytes, 1024);
 }
 
-function formatSize(bytes: number, base: number): string {
+/** Add precision when ordinary rounding would make a nearly full drive look full. */
+export function formatCapacity(
+  { usedBytes, totalBytes }: Usage,
+  memory = false,
+) {
+  const base = memory ? 1024 : 1000;
+  const used = formatSize(usedBytes, base);
+  const total = formatSize(totalBytes, base);
+  if (used !== total || usedBytes === totalBytes) return { used, total };
+  return {
+    used: formatSize(usedBytes, base, true),
+    total: formatSize(totalBytes, base, true),
+  };
+}
+
+function formatSize(bytes: number, base: number, precise = false): string {
   let value = bytes;
   let step = 0;
   while (value >= base && step < byteUnits.length - 1) {
@@ -27,7 +42,7 @@ function formatSize(bytes: number, base: number): string {
     style: "unit",
     unit: byteUnits[step],
     unitDisplay: "short",
-    maximumFractionDigits: value < 10 ? 1 : 0,
+    maximumFractionDigits: precise ? 2 : value < 10 ? 1 : 0,
   }).format(value);
 }
 

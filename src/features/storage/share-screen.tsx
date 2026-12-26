@@ -22,7 +22,12 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
 import { useDen } from "@/web/live.ts";
 import { leaveTo } from "@/web/navigation.ts";
-import { changeSharePath } from "@/web/paths.ts";
+import {
+  changeSharePath,
+  machinePath,
+  storagePath,
+  shareAnchor,
+} from "@/web/paths.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { useChangeForm } from "@/web/use-change-form.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
@@ -30,7 +35,7 @@ import type { ShareOptions } from "./share-options.ts";
 import { MountCard } from "./mount-card.tsx";
 import { shareName } from "./words.ts";
 
-const back = { href: "/storage", label: "Storage" };
+const sharesPath = (id: string) => machinePath(id, "storage");
 
 /** Adds a share, or changes the one in the address. */
 export default function ShareScreen() {
@@ -47,7 +52,7 @@ export default function ShareScreen() {
     return (
       <NotFoundScreen
         title="Share not found"
-        back={{ href: back.href, label: "Go to Storage" }}
+        back={{ href: "/storage", label: "Go to Storage" }}
       />
     );
   }
@@ -55,7 +60,10 @@ export default function ShareScreen() {
     <>
       <PageHeader
         title={share ? `${shareName(share)} settings` : "Share a folder"}
-        back={back}
+        back={{
+          href: machine ? sharesPath(machine.id) : "/storage",
+          label: "Storage",
+        }}
       />
       <div className="max-w-2xl">
         {machine && isKnown ? (
@@ -131,11 +139,14 @@ function Form({
     })),
   );
   const [isTouched, setIsTouched] = useState(false);
-  const [next, setNext] = useState(back.href);
+  const back = sharesPath(machine.id);
+  const [next, setNext] = useState(
+    id ? storagePath(machine.id, shareAnchor(id)) : back,
+  );
   const trimmed = path.trim().replace(/\/+$/, "");
   const { submit, problem, operation, isBusy } = useChangeForm(
     isTouched,
-    back.href,
+    back,
     next,
   );
   const list = useId();
@@ -334,7 +345,7 @@ function Form({
                   async run() {
                     await send("/api/shares/remove", { id });
                     setIsTouched(false);
-                    setTimeout(() => leaveTo(back.href));
+                    setTimeout(() => leaveTo(back));
                   },
                 })
               }

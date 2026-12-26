@@ -242,7 +242,7 @@ test("backups run now, and one brings the data of an app back", async ({
 }) => {
   test.setTimeout(60_000);
   await open(page, "Storage");
-  await page.getByRole("link", { name: "Backups" }).click();
+  await page.getByRole("link", { name: "Backups", exact: true }).click();
   const drive = region(page, "Google Drive of Home server");
   await drive.getByRole("button", { name: /^Back up/ }).click();
   await expect(drive.getByText(/^Backed up selected data to/)).toBeVisible(
@@ -264,7 +264,7 @@ test("choosing folders and VM disks for backup saves only confirmed changes", as
 }) => {
   test.setTimeout(75_000);
   await open(page, "Storage");
-  await page.getByRole("link", { name: "Backups" }).click();
+  await page.getByRole("link", { name: "Backups", exact: true }).click();
   const choose = page.getByRole("link", {
     name: /Choose folders and VMs on Home server/,
   });
@@ -391,7 +391,7 @@ test("a VM restores an older copy to a new disk and can switch back from Backups
   await page.getByRole("link", { name: "Home Assistant", exact: true }).click();
   await expect(title(page, "Home Assistant")).toBeVisible();
   await goTo(page, "Storage");
-  await page.getByRole("link", { name: "Backups" }).click();
+  await page.getByRole("link", { name: "Backups", exact: true }).click();
   const home = region(page, "Apps and data of Home server");
   await expect(home).toBeVisible();
   const all = button(home, /^Show all .* entries$/);
@@ -442,8 +442,9 @@ test("a VM is made, stopped and started, and its console says what it is", async
 test("a folder is shared and changed", async ({ page }) => {
   test.setTimeout(60_000);
   await open(page, "Storage");
-  const shares = region(page, "Shares");
-  await shares.getByRole("link", { name: "Share a folder" }).click();
+  await page.getByRole("link", { name: "Home server", exact: true }).click();
+  const shares = region(page, "Shares on tank");
+  await page.getByRole("link", { name: "Share a folder" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Music");
   await page.getByLabel("Folder").fill("/mnt/tank/media/music");
   await page.getByRole("checkbox", { name: "sam" }).check();
@@ -453,7 +454,7 @@ test("a folder is shared and changed", async ({ page }) => {
   await music.getByRole("link", { name: "Music" }).click();
   await page.getByLabel("Rights of sam").selectOption("Can only read");
   await button(page, "Save share").click();
-  await expect(title(page, "Storage")).toBeVisible(slow);
+  await expect(title(page, "Home server")).toBeVisible(slow);
   await expect(music).toContainText("read only");
 });
 

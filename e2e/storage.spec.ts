@@ -1,13 +1,16 @@
 import type { Page } from "@playwright/test";
 import type { Pool } from "../src/core/types.ts";
-import { expect, logIn, speakForDen, test, title } from "./app.ts";
+import { expect, logIn, openTab, speakForDen, test, title } from "./app.ts";
 
-test("the shares and snapshots of a machine are below its pools", async ({
+test("the machine Storage tab includes share problems and snapshot schedules", async ({
   page,
 }) => {
-  await logIn(page, "/storage");
-  const shares = page.getByRole("region", { name: "Shares" });
+  await logIn(page, "/machines/home-server/storage");
+  const shares = page.getByRole("region", { name: "Shares on tank" });
   // The one that needs a hand comes first.
+  await expect(
+    shares.getByRole("heading", { name: "Shares on tank" }),
+  ).toBeVisible();
   const scans = shares.getByRole("listitem").first();
   await expect(scans).toContainText("Scans");
   await expect(scans).toContainText(
@@ -18,20 +21,34 @@ test("the shares and snapshots of a machine are below its pools", async ({
     shares.getByText("For sam and ada, read only for kids"),
   ).toBeVisible();
 
-  const states = page.getByRole("region", { name: "Snapshots" });
+  const states = page.getByRole("region", { name: "Snapshots on tank" });
   await expect(
-    states.getByText(/^Every day at 0?3:00.*The last 28 stay/),
+    states.getByText(/^Every day at 0?3:00.*Keep the last 28/),
+  ).toBeVisible();
+  await expect(
+    states.getByRole("heading", { name: "Snapshots on tank" }),
   ).toBeVisible();
   await expect(states.getByText(/^Saved/).first()).toBeVisible();
 });
 
-test("a share that is off leads from Home to the storage", async ({ page }) => {
+test("a share problem opens the Shares section on its machine", async ({
+  page,
+}) => {
   await logIn(page, "/machines/home-server");
   await page.getByRole("button", { name: /^Show all/ }).click();
   await page
     .getByRole("link", { name: "Share Scans on Home server is off" })
     .click();
-  await expect(page).toHaveURL(/\/storage$/);
+  await expect(page).toHaveURL(
+    /\/machines\/home-server\/storage#share%20home-server\/share%20Scans$/,
+  );
+  const shares = page.getByRole("region", { name: "Shares on tank" });
+  await expect(
+    shares.getByRole("listitem").filter({ hasText: "Scans" }),
+  ).toBeFocused();
+  await expect(shares).toContainText(
+    "The folder /mnt/tank/scans doesn't exist.",
+  );
 });
 
 test("the machine says how its UPS is", async ({ page }) => {
@@ -72,13 +89,15 @@ test("a pool that is missing and a change that failed say what to do", async ({
       },
     ],
   });
+  const usb = page.getByRole("link", { name: "Pool · usb" });
+  await expect(usb).toBeVisible();
+  await expect(page.getByText("0 B")).toHaveCount(0);
+  await usb.click();
   const pool = page.getByRole("region", { name: "usb" });
+  await expect(pool).toBeFocused();
   await expect(pool).toContainText("Check that its disks are connected.");
   await expect(pool).not.toContainText("0 disks");
-  await page
-    .getByRole("heading", { level: 2, name: "Attic" })
-    .getByRole("link")
-    .click();
+  await openTab(page, "Overview");
   await expect(
     page.getByText('"Change the network" didn\'t work'),
   ).toBeVisible();
@@ -92,7 +111,11 @@ async function saveWith(page: Page, name: string) {
     if (await button.isEnabled({ timeout: 500 }).catch(() => false)) {
       await button.click({ timeout: 1000 });
     }
-    await expect(title(page, "Storage")).toBeVisible({ timeout: 8000 });
+    await expect(
+      page.getByRole("region", { name: "Shares on tank" }),
+    ).toBeVisible({
+      timeout: 8000,
+    });
   }).toPass({ timeout: 40_000 });
 }
 
@@ -106,9 +129,9 @@ test("a folder is shared, changed and taken back", async ({
   const person = "kim";
   const patience = { timeout: 20_000 };
   test.setTimeout(60_000);
-  await logIn(page, "/storage");
-  const shares = page.getByRole("region", { name: "Shares" });
-  await shares.getByRole("link", { name: "Share a folder" }).click();
+  await logIn(page, "/machines/home-server/storage");
+  const shares = page.getByRole("region", { name: "Shares on tank" });
+  await page.getByRole("link", { name: "Share a folder" }).click();
   await expect(title(page, "Share a folder")).toBeFocused();
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Folder").fill("/mnt/tank/new");
@@ -156,7 +179,11 @@ test("a folder is shared, changed and taken back", async ({
   await expect(async () => {
     const button = question.getByRole("button", { name: "Remove share" });
     if (await button.isVisible()) await button.click({ timeout: 1000 });
-    await expect(title(page, "Storage")).toBeVisible({ timeout: 2000 });
+    await expect(
+      page.getByRole("region", { name: "Shares on tank" }),
+    ).toBeVisible({
+      timeout: 2000,
+    });
   }).toPass(patience);
   await expect(shares.getByRole("link", { name })).toBeHidden(patience);
 });
@@ -167,8 +194,8 @@ test("a folder over NFS says how Linux opens it", async ({
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await logIn(page, "/storage");
-  const shares = page.getByRole("region", { name: "Shares" });
+  await logIn(page, "/machines/home-server/storage");
+  const shares = page.getByRole("region", { name: "Shares on fast" });
   await expect(shares).toContainText("NFS. For 192.0.2.20");
   await shares.getByRole("link", { name: "projects" }).click();
   await expect(page.getByLabel("Addresses")).toHaveValue("192.0.2.20");
@@ -214,17 +241,29 @@ test("what takes space and each disk lead to their pages, and back", async ({
   page,
 }) => {
   await logIn(page, "/storage");
-  const fast = page.getByRole("region", { name: "fast" });
+  await page.getByRole("link", { name: "Pool · fast" }).click();
+  const fast = page.getByRole("region", { name: "fast", exact: true });
   await fast.getByRole("link", { name: "Windows 11" }).click();
   await expect(title(page, "Windows 11")).toBeFocused();
   await page.getByRole("link", { name: "fast/vms/windows-11" }).click();
-  await expect(title(page, "Storage")).toBeVisible();
-  await expect(fast).toBeInViewport();
+  await expect(title(page, "Home server")).toBeVisible();
+  await expect(fast).toBeFocused();
 
-  const tank = page.getByRole("region", { name: "tank" });
-  await tank.getByRole("link", { name: "Photos" }).click();
+  const tank = page.getByRole("region", { name: "tank", exact: true });
+  await tank.getByRole("link", { name: "Photos" }).first().click();
   await expect(title(page, "Photos settings")).toBeFocused();
-  await page.goto("/storage");
+  await page.goBack();
+  await expect(
+    tank.getByRole("link", { name: "Photos" }).first(),
+  ).toBeFocused();
+  // The same link appears in the share list and the usage breakdown.
+  const inShares = tank
+    .getByRole("region", { name: "Shares on tank" })
+    .getByRole("link", { name: "Photos" });
+  await inShares.click();
+  await expect(title(page, "Photos settings")).toBeFocused();
+  await page.goBack();
+  await expect(inShares).toBeFocused();
   // Nobody has a page about these.
   await expect(tank).toContainText("Computer backups");
   await expect(
@@ -243,9 +282,21 @@ test("what takes space and each disk lead to their pages, and back", async ({
   );
   await page
     .getByRole("region", { name: "Disks" })
-    .getByRole("link", { name: "tank" })
+    .getByRole("link", { name: "tank", exact: true })
     .click();
-  await expect(title(page, "Storage")).toBeVisible();
+  await expect(tank).toBeFocused();
+});
+
+test("old Storage bookmarks go straight to the right pool", async ({
+  page,
+}) => {
+  await logIn(page, "/storage#home-server/tank");
+  await expect(page).toHaveURL(
+    /\/machines\/home-server\/storage#home-server\/tank$/,
+  );
+  await expect(
+    page.getByRole("region", { name: "tank", exact: true }),
+  ).toBeFocused();
 });
 
 test("a broken address opens the page all the same, and two old disks with one name are both there", async ({
@@ -254,6 +305,7 @@ test("a broken address opens the page all the same, and two old disks with one n
   const say = await speakForDen(page);
   await logIn(page, "/storage#100%");
   await expect(title(page, "Storage")).toBeVisible();
+  await page.getByRole("link", { name: "Pool · fast" }).click();
   const contents = [5e9, 3e9].map((bytes) => ({
     ...{ label: "Disk of dev", bytes, kind: "vms" as const },
   }));
@@ -262,7 +314,7 @@ test("a broken address opens the page all the same, and two old disks with one n
     ...{ condition: "healthy", toleratesFailures: 1, disks: [], contents },
     usage: { usedBytes: 8e9, totalBytes: 9e9 },
   };
-  const fast = page.getByRole("region", { name: "fast" });
+  const fast = page.getByRole("region", { name: "fast", exact: true });
   for (const order of [contents, contents.toReversed(), contents]) {
     await say("/api/events", "state", {
       pools: [{ ...pool, contents: order }],
@@ -274,4 +326,24 @@ test("a broken address opens the page all the same, and two old disks with one n
   await expect(title(page, "Home server")).toBeVisible();
   await page.goto("/storage/backups#100%");
   await expect(title(page, "Backups")).toBeVisible();
+});
+
+test("a nearly full drive shows the same capacity in every view", async ({
+  page,
+}) => {
+  for (const path of [
+    "/",
+    "/machines",
+    "/storage",
+    "/machines/garage-server/storage",
+  ]) {
+    await logIn(page, path);
+    const capacity = "3.96 TB of 4 TB";
+    await expect(page.getByText(capacity, { exact: true })).toBeVisible();
+    if (path === "/" || path === "/machines") {
+      await expect(
+        page.getByRole("img", { name: "/srv/backups: 99% full, " + capacity }),
+      ).toBeVisible();
+    }
+  }
 });

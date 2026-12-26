@@ -3,6 +3,7 @@ import { registryTodo } from "../../agent/token-ends.ts";
 import { aboutTokenEnd } from "../../config/token-end.ts";
 import { upperFirst } from "../../core/change-words.ts";
 import type { Alert, Level, Pool } from "../../core/types.ts";
+import { exportId, snapshotId } from "./report.ts";
 import { vmIdOf } from "./own.ts";
 
 /** What is wrong now. The key stays the same for as long as the same thing is wrong. */
@@ -27,18 +28,20 @@ export function aboutMachine(
   return [
     ...aboutUps(name, own.ups),
     ...aboutComeback(name, own.comeback),
-    ...aboutShares(name, own),
-    ...own.snapshots.flatMap(({ dataset, schedule, problem }) =>
-      problem && !isOnMissing(dataset, own)
+    ...aboutShares(id, name, own),
+    ...own.snapshots.flatMap((snapshot) => {
+      const { dataset, schedule, problem } = snapshot;
+      return problem && !isOnMissing(dataset, own)
         ? {
             key: `snapshot/${dataset} ${schedule}`,
             level: "warning" as const,
             isAboutStorage: true,
+            snapshotId: `${id}/${snapshotId(snapshot)}`,
             title: `${name} couldn't take a snapshot of ${dataset}`,
             text: problem,
           }
-        : [],
-    ),
+        : [];
+    }),
     ...aboutDns(id, name, own.dns),
     ...(own.tokens ?? []).flatMap((one) => {
       const found = aboutTokenEnd(one, registryTodo(id), now, {
@@ -139,10 +142,24 @@ const isOnMissing = (dataset: string, { missingPools }: OwnState) =>
   missingPools.includes(dataset.split("/")[0]!);
 
 /** One reason, such as a locked folder, can turn many off. */
-function aboutShares(machine: string, own: OwnState): Found[] {
+function aboutShares(
+  machineId: string,
+  machine: string,
+  own: OwnState,
+): Found[] {
   const off = [
-    ...own.shares.map(({ name, path, problem }) => ({ name, path, problem })),
-    ...own.exports.map(({ path, problem }) => ({ name: path, path, problem })),
+    ...own.shares.map(({ name, path, problem }) => ({
+      id: `share ${name}`,
+      name,
+      path,
+      problem,
+    })),
+    ...own.exports.map((one) => ({
+      id: `export ${exportId(one)}`,
+      name: one.path,
+      path: one.path,
+      problem: one.problem,
+    })),
   ].filter(
     ({ path, problem }) =>
       problem && !isOnMissing(path.replace("/mnt/", ""), own),
@@ -152,6 +169,7 @@ function aboutShares(machine: string, own: OwnState): Found[] {
       key: `shares/${problem}`,
       level: "warning",
       isAboutStorage: true,
+      shareId: `${machineId}/${all[0]!.id}`,
       title:
         all.length === 1
           ? `Share ${all[0]!.name} on ${machine} is off`

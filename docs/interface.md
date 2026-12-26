@@ -98,7 +98,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 
 The app, installed app and demo use a dark background regardless of the device color scheme. Ignore saved theme preferences. Support the system high-contrast setting.
 
-Use a page heading and separate sections with space and dividers. `SectionCard` and `Card` have no border or background by default. Use `variant="panel"` for a distinct item, summary or action. Give nested headings the next level, especially for machines and their pools on Storage.
+Use a page heading and separate sections with space and dividers. `SectionCard` and `Card` have no border or background by default. Use `variant="panel"` for a distinct item, summary or action. Use the next heading level for each pool within a machine's **Pools** section.
 
 - The colours are in [`src/web/styles.css`](../src/web/styles.css) and have names for their purpose. Use `text-muted-foreground`, never `text-gray-500`.
 - Green marks the main action, the current section and a good result. Amber and red are only for what needs attention, so a healthy homelab looks quiet.
@@ -126,7 +126,11 @@ In **General**, the **Dens** section lists each den's role and host. **This den*
 
 Use **Notifications** to check the ntfy connection. Select **Details** for a connection test. The **Topics** section below the connection lists the subscriptions.
 
-Machines lists all machines with their status and resource usage. Select a machine to open its overview. Storage groups pools, shares and snapshots by machine. Machines that support storage appear even when they have no pools. Select the machine heading to open its page.
+Open **Machines** to check status and resource usage, then select a machine to see its overview.
+
+Open **Storage** to compare disk and pool usage across machines. Each machine shows the file systems it reports, including its system disk, even if it has no pools. Each pool or file system lists its SMB and NFS shares and the number of snapshot schedules. A share shows the space it uses only when the machine measured that folder. If a pool or drive is missing from the report, check **Unmatched folders**.
+
+Select a machine heading to open its **Storage** tab. Select a row to open the corresponding detail on that tab. Select **Share a folder** at the top of the machine page to add a share. To change an existing share, find its pool or drive and select the folder under **Shares**. Check **Snapshots** under the same pool or drive for the schedule and the last result. Open **Backups** from the top of the Storage overview.
 
 ## Inbox and Activity
 
@@ -203,14 +207,16 @@ Use `UsageBar` for details on other screens. [Resource categories](../src/web/us
 
 ## The page of a machine
 
-It has three tabs, each with an address of its own: how the machine is and what runs on it, its disks and pools (`/storage`), and its system (`/system`). A sign on a tab says that something in it needs a hand, and a dot that there is an update or a restart to do. `machinePartPath` and `diskPath` know the tab of a card. Put something new in the tab where a person would look for it, and into the first one only if it matters on each visit.
+Use **Overview** for machine status and running apps. Use **Storage** for file systems, disks, pools and shared folders, including snapshot schedules. Use **System** for updates and machine settings. A warning on a tab marks a problem. A dot marks a pending update or restart.
+
+Link directly to the relevant part of a machine with `machinePartPath`, `storagePath` or `diskPath`. Pool links use `poolPath`. Existing bookmarks such as `/storage#server/tank` open the pool on the machine's **Storage** tab. When you go back, focus returns to the row that opened the detail.
 
 `machine.system` is what the machine says about itself. It is missing until the machine has reported once, for example right after the den has started. Each card shows the change that belongs to it, so the steps of an update are next to its button. `useMachineChange(machine)` tells what runs and whether anything can be done.
 
 - Call the program on the machine "SnakeDen's program", never "agent".
 - Send back what the person saw: `updates.available.id`, `bootId`, `previous.id` and the apps from the question. The den decides whether it is still true.
 - `isUp(app)` decides which apps the question before a restart names. The den counts with the same function.
-- Alerts about an app, a VM or a pool lead to the page of that. Those about backups lead to their page, those about shares and snapshots to Storage, and all others about a machine lead to a card here, in the right tab.
+- Link alerts about apps and VMs to their detail pages. Link backup alerts to **Backups**. For problems with a pool, share or snapshot schedule, open the relevant section on the machine's **Storage** tab. For other machine problems, open the section where you can resolve the problem.
 
 The page that adds a machine keeps the name in its address. The command isn't kept anywhere, because it holds a secret. After a reload, one click makes a new one, and the one before stops working.
 

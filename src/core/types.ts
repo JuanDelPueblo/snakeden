@@ -645,6 +645,8 @@ export type Alert = {
   vmId?: string;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
+  shareId?: string;
+  snapshotId?: string;
   isAboutBackups?: true;
   /** Set when it's about many changes that wait in Git. */
   isAboutGit?: true;

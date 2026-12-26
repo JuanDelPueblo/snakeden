@@ -21,8 +21,6 @@ export const addAutomationPath = (app?: string) =>
   `${automationsPath}/add${app === undefined ? "" : `?${new URLSearchParams({ app })}`}`;
 export const changeAutomationPath = (automation: string) =>
   `${automationsPath}/change?${new URLSearchParams({ automation })}`;
-/** One pool on the storage page. */
-export const poolPath = (id: string) => `/storage#${encode(id)}`;
 export const backupsPath = "/storage/backups";
 export const backupSelectionPath = (machine: string) =>
   `${backupsPath}/select?${new URLSearchParams({ machine })}`;
@@ -53,6 +51,14 @@ export type MachineView = "storage" | "system";
 /** One card on the page of a machine, in the tab that it's in. */
 export const machinePartPath = (id: string, part: MachinePart) =>
   `${machinePath(id, part === "in-use" ? undefined : "system")}#${part}`;
+export const storagePath = (machine: string, place: string) =>
+  `${machinePath(machine, "storage")}#${encode(place)}`;
+/** Pool IDs already include their machine and are also the anchors of old links. */
+export const poolPath = (id: string) => storagePath(id.split("/")[0]!, id);
+export const shareAnchor = (id: string) => `share ${id}`;
+export const snapshotAnchor = (id: string) => `snapshot ${id}`;
+export const snapshotsAnchor = (parent: string) => `snapshots ${parent}`;
+export const fileSystemAnchor = (path: string) => `file system ${path}`;
 export const diskPath = (id: string, disk: string) =>
   `${machinePath(id, "storage")}#${encodeURIComponent(diskAnchor(disk))}`;
 export const diskAnchor = (disk: string) => `disk ${disk}`;

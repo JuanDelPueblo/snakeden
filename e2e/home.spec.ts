@@ -10,7 +10,6 @@ import {
   expect,
   finger,
   logIn,
-  openTab,
   speakForDen,
   test,
   tileOf,
@@ -477,9 +476,11 @@ test("a failed disk leads to its place in storage, with what it means", async ({
       name: "Home server · Disk nvme1n1 in pool fast has failed",
     })
     .click();
-  await expect(title(page, "Storage")).toBeVisible();
-  const pool = page.getByRole("region", { name: "fast" });
-  await expect(pool.getByRole("heading", { name: "fast" })).toBeInViewport();
+  await expect(title(page, "Home server")).toBeVisible();
+  const pool = page.getByRole("region", { name: "fast", exact: true });
+  await expect(
+    pool.getByRole("heading", { name: "fast", exact: true }),
+  ).toBeInViewport();
   await expect(pool).toBeFocused();
   await expect(
     pool.getByText("Home server · Disk nvme1n1 in pool fast has failed"),
@@ -593,20 +594,16 @@ test("a pool that never opened doesn't claim to be empty or unchecked", async ({
 
   await page.getByRole("link", { name: "Storage", exact: true }).click();
   await expect(title(page, "Storage")).toBeVisible();
-  await expect(page.getByText(pool.problem!)).toBeVisible();
+  const link = page.getByRole("link", { name: "Pool · fast" });
+  await expect(link).toBeVisible();
   await expect(page.getByText("0 B")).toHaveCount(0);
-  await expect(page.getByText("Nothing yet")).toHaveCount(0);
-  await expect(page.getByText(/checked for damage/i)).toHaveCount(0);
-
-  const host = page.getByRole("region", { name: "Home server", exact: true });
-  await expect(host.getByRole("region", { name: "fast" })).toBeVisible();
-  await host.getByRole("link", { name: "Home server" }).click();
-  await expect(title(page, "Home server")).toBeVisible();
-  await openTab(page, "Storage");
-  await expect(
-    page.getByRole("link", { name: "fast", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText("0 B")).toHaveCount(0);
+  await link.click();
+  const detail = page.getByRole("region", { name: "fast", exact: true });
+  await expect(detail).toBeFocused();
+  await expect(detail).toContainText(pool.problem!);
+  await expect(detail).not.toContainText("0 B");
+  await expect(detail).not.toContainText("Nothing yet");
+  await expect(detail).not.toContainText(/checked for damage/i);
 });
 
 test("an app that isn't running opens its details, not its dead address", async ({

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { OwnState, Report } from "../../agent/protocol.ts";
 import type { Pool } from "../../core/types.ts";
 import { alertsOf } from "./alerts.ts";
+import { describeOwn } from "./own.ts";
 import {
   agentOf,
   bootA,
@@ -133,6 +134,46 @@ test("one alert for each reason why shares are off", () => {
     "2 shares on Home server are off",
     "Share C on Home server is off",
   ]);
+});
+
+test("storage alerts identify the reported share or schedule, even with multiple NFS clients", () => {
+  const state = own({
+    shares: [
+      {
+        name: "Photos",
+        path: "/mnt/tank/photos",
+        users: ["sam"],
+        isWritable: true,
+        problem: "Missing folder",
+      },
+    ],
+    exports: [
+      {
+        path: "/mnt/fast/work",
+        client: "192.0.2.4",
+        clients: ["192.0.2.4", "192.0.2.5"],
+        user: "sam",
+        problem: "Export failed",
+      },
+    ],
+    snapshots: [
+      {
+        dataset: "tank/photos",
+        schedule: "daily",
+        keep: 7,
+        problem: "Snapshot failed",
+      },
+    ],
+  });
+  const { shares, snapshots } = describeOwn("home", state);
+  const alerts = alertsFor(state);
+  expect(
+    alerts
+      .map((a) => a.shareId)
+      .filter(Boolean)
+      .sort(),
+  ).toEqual(shares.map((s) => s.id).sort());
+  expect(alerts.find((a) => a.snapshotId)?.snapshotId).toBe(snapshots[0]!.id);
 });
 
 test("bad news counts for a day, unless it's over or known already", () => {

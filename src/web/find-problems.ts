@@ -21,6 +21,9 @@ import {
   machinePartPath,
   machinePath,
   poolPath,
+  shareAnchor,
+  snapshotAnchor,
+  storagePath,
   targetPath,
   vmPath,
 } from "@/web/paths.ts";
@@ -149,6 +152,11 @@ export function findProblems({
     const service = connections.find(
       (one) => one.id === alert.source && one.purpose !== undefined,
     );
+    const folder = alert.shareId
+      ? shareAnchor(alert.shareId)
+      : alert.snapshotId
+        ? snapshotAnchor(alert.snapshotId)
+        : undefined;
     const subject = app?.id ?? pool?.id;
     if (subject) {
       if (covered.has(subject)) continue;
@@ -175,7 +183,9 @@ export function findProblems({
                 : alert.isAboutGit
                   ? configPath
                   : alert.isAboutStorage && !alert.diskId
-                    ? "/storage"
+                    ? machine && folder
+                      ? storagePath(machine.id, folder)
+                      : "/storage"
                     : machine
                       ? alert.diskId
                         ? diskPath(machine.id, alert.diskId)

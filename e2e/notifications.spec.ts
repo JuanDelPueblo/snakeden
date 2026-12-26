@@ -374,7 +374,9 @@ test("a notification leads to the same place as the row of its problem", async (
     await logIn(page, "/notifications/1");
     await say("/api/events", "state", { alerts });
     await page.getByRole("link", { name }).click();
-    await expect(page.getByRole("region", { name: region })).toBeInViewport();
+    await expect(
+      page.getByRole("region", { name: region, exact: true }),
+    ).toBeInViewport();
   }
 });
 

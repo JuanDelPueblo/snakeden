@@ -8,7 +8,7 @@ test("backups are found from the storage, run now, and can be stopped", async ({
 }) => {
   test.skip(isMobile, "Both sizes share one pretend homelab.");
   await logIn(page, "/storage");
-  await page.getByRole("link", { name: "Backups" }).click();
+  await page.getByRole("link", { name: "Backups", exact: true }).click();
   await expect(title(page, "Backups")).toBeFocused();
 
   const usb = page.getByRole("region", { name: "USB disk of Home server" });
@@ -282,7 +282,7 @@ test("a mistake in the sign-in is explained, and nothing is lost", async ({
   await expect(start).toBeDisabled();
   await page.getByLabel("Paste the saved sign-in").fill(signIn);
   await expect(start).toBeEnabled();
-  await page.getByRole("link", { name: "Backups" }).click();
+  await page.getByRole("link", { name: "Backups", exact: true }).click();
   await expect(
     page.getByRole("alertdialog", { name: "Leave without setting this up?" }),
   ).toBeVisible();

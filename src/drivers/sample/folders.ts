@@ -91,6 +91,7 @@ export const folderAlerts = (machineId: string, source: string): Alert[] => [
   {
     ...{ id: `${source}/shares/scans`, machineId, source, level: "warning" },
     isAboutStorage: true,
+    shareId: `${machineId}/share Scans`,
     title: "Share Scans on Home server is off",
     since: ago(2 * hour),
   },

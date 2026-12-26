@@ -1,7 +1,9 @@
-import { HardDriveIcon, ServerCogIcon } from "lucide-react";
+import { ServerCogIcon } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { Redirect, useParams } from "wouter";
-import type { Pool } from "@/core/types.ts";
+import { PoolCard } from "@/features/storage/pool-card.tsx";
+import { AddShare, FolderDetails } from "@/features/storage/folders.tsx";
+import { groupStorage, hasFolders } from "@/features/storage/grouping.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { LastSeen } from "@/web/components/outdated-note.tsx";
@@ -12,19 +14,17 @@ import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Tab, Tabs } from "@/web/components/tabs.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
-import { UsageBar } from "@/web/components/usage-bar.tsx";
+import { StorageBar } from "@/web/components/machine-usage.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo, usePlace, useReturnToLink } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { machinePath, machineSetupPath, poolPath } from "@/web/paths.ts";
 import {
-  type FoundProblem,
-  poolLevel,
-  useOutdated,
-  useProblems,
-} from "@/web/problems.ts";
-import { poolParts } from "@/web/usage-parts.ts";
+  fileSystemAnchor,
+  machinePath,
+  machineSetupPath,
+} from "@/web/paths.ts";
+import { type FoundProblem, useOutdated, useProblems } from "@/web/problems.ts";
 import { ChangedFilesCard } from "./changed-files-card.tsx";
 import { thrownOut } from "./changes.ts";
 import { DisksCard } from "./disks-card.tsx";
@@ -44,14 +44,24 @@ export default function MachineScreen() {
     view?: string;
   }>();
   const machines = useDen("machines");
-  useReturnToLink(!!machines, view ?? "overview");
   const apps = useDen("apps");
   const vms = useDen("vms");
   const pools = useDen("pools");
+  const shares = useDen("shares");
+  const snapshots = useDen("snapshots");
   const alerts = useDen("alerts");
   const allProblems = useProblems();
   const outdated = useOutdated(id);
-  const place = usePlace(machines?.some((one) => one.id === id) === true);
+  const storageReady = !!(pools && shares && snapshots);
+  const ready =
+    machines?.some((one) => one.id === id) === true &&
+    (view !== "storage" || storageReady);
+  useReturnToLink(ready, view ?? "overview");
+  const place = usePlace(ready, {
+    focusOnEntry:
+      view === "storage" ||
+      (view === "system" && location.hash === "#home-den"),
+  });
   const running = useRunningOperation(id);
 
   const removal = useDen("operations")?.find(
@@ -85,19 +95,27 @@ export default function MachineScreen() {
   const problems = allProblems.filter(
     (one) => isHere(one) && one.id !== offlineProblem(id),
   );
-  const ownPools = pools?.filter(isHere) ?? [];
+  const groups =
+    machine && view === "storage" && storageReady
+      ? groupStorage(machine, pools, shares, snapshots)
+      : undefined;
   const news = alerts?.filter((one) => one.level === "info" && isHere(one));
   const isOffline = machine?.online === false;
   const system = machine?.system;
   // Whoever restarts it knows that it's away for a moment.
   const isRestarting = running?.action === "restart";
   const seen = outdated && !isRestarting && <LastSeen outdated={outdated} />;
-  const hasStorage = system !== undefined || ownPools.length > 0;
+  const hasStorage =
+    system !== undefined ||
+    pools?.some(isHere) ||
+    shares?.some(isHere) ||
+    snapshots?.some(isHere) ||
+    machine?.capabilities.includes("storage");
   // A page of the home den can neither remove a machine nor set it up again.
   const hasSystem = !!(system || machine?.ups || machine?.dns || !isHome);
   if (
     machine &&
-    pools &&
+    storageReady &&
     ((view === "storage" && !hasStorage) || (view === "system" && !hasSystem))
   ) {
     return <Redirect to={machinePath(id)} replace />;
@@ -107,6 +125,15 @@ export default function MachineScreen() {
     <>
       <PageHeader
         title={machine?.name ?? "Machine"}
+        actions={
+          machine &&
+          groups &&
+          !outdated &&
+          machine.canChange &&
+          (groups.pools.length > 0 || shares?.some(isHere)) && (
+            <AddShare machine={machine} />
+          )
+        }
         description={
           machine && <MachineSummary machine={machine} showConnectionLink />
         }
@@ -190,18 +217,91 @@ export default function MachineScreen() {
           </Columns>
         </div>
       )}
-      {machine && view === "storage" && (
-        <Columns>
-          {system && (
-            <DisksCard
-              machine={machine}
-              disks={system.disks}
-              seen={seen}
-              place={place}
-            />
+      {machine && view === "storage" && !groups && <CardSkeleton />}
+      {machine && groups && (
+        <div className="flex flex-col gap-6">
+          {!system && !groups.pools.length && !hasFolders(groups.unmatched) && (
+            <p className="text-muted-foreground">No storage reported yet.</p>
           )}
-          <Pools pools={ownPools} seen={seen} />
-        </Columns>
+          <Columns>
+            {groups.systems.length > 0 && (
+              <SectionCard title="File systems" description={seen}>
+                <div className="flex flex-col gap-6">
+                  {groups.systems.map((group) => {
+                    const parent = fileSystemAnchor(group.system.name);
+                    return (
+                      <section
+                        id={parent}
+                        key={parent}
+                        aria-label={group.system.name}
+                        className="flex flex-col gap-4"
+                      >
+                        <StorageBar storage={group.system} withAmounts />
+                        <FolderDetails
+                          machine={machine}
+                          folders={group}
+                          parent={parent}
+                          name={group.system.name}
+                          place={place}
+                        />
+                      </section>
+                    );
+                  })}
+                </div>
+              </SectionCard>
+            )}
+            {system && (
+              <DisksCard
+                machine={machine}
+                disks={system.disks}
+                seen={seen}
+                place={place}
+              />
+            )}
+          </Columns>
+          {groups.pools.length > 0 && (
+            <SectionCard title="Pools" description={seen}>
+              <div className="flex flex-col divide-y divide-border/70 gap-6 [&>*+*]:pt-5">
+                {groups.pools.map((group) => (
+                  <PoolCard
+                    key={group.pool.id}
+                    pool={group.pool}
+                    machine={machine}
+                  >
+                    <FolderDetails
+                      machine={machine}
+                      folders={group}
+                      parent={group.pool.id}
+                      name={group.pool.name}
+                      place={place}
+                      inPool
+                    />
+                  </PoolCard>
+                ))}
+              </div>
+            </SectionCard>
+          )}
+          {hasFolders(groups.unmatched) && (
+            <SectionCard
+              title="Unmatched folders"
+              description="The machine hasn't reported a matching pool or drive."
+            >
+              <FolderDetails
+                machine={machine}
+                folders={groups.unmatched}
+                parent="unmatched"
+                name="unmatched folders"
+                place={place}
+              />
+            </SectionCard>
+          )}
+          {snapshots?.some(isHere) && (
+            <p className="text-sm text-muted-foreground">
+              Snapshots share the original disks. Back up important files
+              separately.
+            </p>
+          )}
+        </div>
       )}
       {machine && view === "system" && (
         <Columns>
@@ -245,9 +345,8 @@ function Columns({
   );
 }
 
-/** A pool leads to its own page, but its disks and how full it is are here too. */
 const isAboutStorage = ({ href }: FoundProblem) =>
-  href.startsWith(poolPath("")) || /^\/machines\/.+\/storage#/.test(href);
+  /^\/machines\/.+\/storage#/.test(href);
 
 /** Says on a tab that something in it needs a hand, or is new. */
 function TabMark({
@@ -292,50 +391,5 @@ function SetUpAgain({ id }: { id: string }) {
         />
       </List>
     </Card>
-  );
-}
-
-function Pools({ pools, seen }: { pools: Pool[]; seen: ReactNode }) {
-  if (pools.length === 0) return null;
-  return (
-    <SectionCard title="Pools" description={seen} padded={false}>
-      <List>
-        {pools.map((pool) => {
-          const level = poolLevel(pool);
-          return (
-            <ListRow
-              key={pool.id}
-              href={poolPath(pool.id)}
-              icon={
-                level ? (
-                  <>
-                    <LevelIcon level={level} className="size-5" />
-                    <span className="sr-only">Needs attention</span>
-                  </>
-                ) : (
-                  <HardDriveIcon
-                    aria-hidden
-                    className="size-5 shrink-0 text-muted-foreground"
-                  />
-                )
-              }
-              title={
-                // A pool that could not be opened since the den started has no size.
-                pool.usage.totalBytes > 0 ? (
-                  <UsageBar
-                    label={pool.name}
-                    usage={pool.usage}
-                    parts={poolParts(pool)}
-                    withAmounts
-                  />
-                ) : (
-                  pool.name
-                )
-              }
-            />
-          );
-        })}
-      </List>
-    </SectionCard>
   );
 }
