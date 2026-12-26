@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { changeBackupSelection } from "../../config/change-backup.ts";
 import { buildSelection } from "./selection.ts";
 import { read } from "../../config/change-machine.ts";
+import { changeVmDisk } from "../../config/vm-recovery.ts";
 import { asker } from "../../core/asker.ts";
 import { contentId } from "../../core/content-id.ts";
 import { startDen } from "../../core/den.ts";
@@ -183,23 +184,31 @@ test("restoring a copy saves and applies the restored disk while keeping the ori
   expect(places.disks).toContain("fast/vms/home-assistant-restored");
 });
 
-test("reselecting a restored disk never writes to the original copies", async () => {
+test("reselecting a restored disk never writes to the original copies, even after switching back", async () => {
   expect((await post(restoreBody(await get()))).status).toBe("succeeded");
-  const text = await settings().read();
+  const first = await settings().read();
+  const second = changeVmDisk(first, "home-assistant", (await get()).next!);
+  if ("mistake" in second) throw new Error(second.mistake);
+  const back = changeVmDisk(second.text, "home-assistant", { rollback: true });
+  if ("mistake" in back) throw new Error(back.mistake);
   const places = await settings().driver.findPlaces(home);
-  const folders = machineOf(text).backup!.folders;
-  const off = changeBackupSelection(
-    text,
-    buildSelection(text, places, { folders, vms: [] }),
-  );
-  if ("mistake" in off) throw new Error(off.mistake);
-  const enabled = buildSelection(off.text, places, {
-    folders,
-    vms: [{ name: "home-assistant", pool: "tank" }],
-  });
-  expect(enabled.vms).toMatchObject([
-    { name: "home-assistant", to: "tank/vms-restored" },
-  ]);
+  for (const text of [first, second.text, back.text]) {
+    const expected = machineOf(text).backup!.vms[0]!.to;
+    expect(expected).not.toBe(originalBackup);
+    const folders = machineOf(text).backup!.folders;
+    const off = changeBackupSelection(
+      text,
+      buildSelection(text, places, { folders, vms: [] }),
+    );
+    if ("mistake" in off) throw new Error(off.mistake);
+    const enabled = buildSelection(off.text, places, {
+      folders,
+      vms: [{ name: "home-assistant", pool: "tank" }],
+    });
+    expect(enabled.vms).toMatchObject([
+      { name: "home-assistant", to: expected },
+    ]);
+  }
 });
 
 test("after a reload a restore can be rolled back to the original disk and backup dataset", async () => {

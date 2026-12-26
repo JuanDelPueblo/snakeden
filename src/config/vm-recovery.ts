@@ -15,6 +15,19 @@ const isVolume = (path: string) =>
 const parentOf = (volume: string) => volume.slice(0, volume.lastIndexOf("/"));
 const leafOf = (volume: string) => volume.slice(volume.lastIndexOf("/") + 1);
 
+/** After a second restore and rollback, only the disk name identifies the first restored copy. */
+export function vmCopyDestination(
+  pool: string,
+  name: string,
+  disk: string,
+): string {
+  const leaf = leafOf(disk);
+  const suffix = leaf.match(/-(restored(?:-\d+)?)$/)?.[1];
+  return suffix && leaf === `${name}-${suffix}`
+    ? `${pool}/vms-${suffix}`
+    : `${pool}/vms`;
+}
+
 /**
  * Switches a VM to a restored disk that is already there, keeping the old disk and its copy place for
  * one rollback. A rollback switches back and clears both, and only changes the backup place when the VM

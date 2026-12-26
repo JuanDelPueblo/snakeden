@@ -2,7 +2,19 @@ import { expect, test } from "bun:test";
 import { changeBackupSelection } from "./change-backup.ts";
 import type { Changed } from "./change-machine.ts";
 import { readMachine } from "./machine.ts";
-import { changeVmDisk } from "./vm-recovery.ts";
+import { changeVmDisk, vmCopyDestination } from "./vm-recovery.ts";
+
+test("only the restore names for this VM get separate backup datasets", () => {
+  expect(
+    vmCopyDestination("vault", "dev-restored", "tank/vms/dev-restored"),
+  ).toBe("vault/vms");
+  expect(vmCopyDestination("vault", "dev", "tank/vms/other-restored-2")).toBe(
+    "vault/vms",
+  );
+  expect(vmCopyDestination("vault", "dev", "tank/vms/dev-restored-2")).toBe(
+    "vault/vms-restored-2",
+  );
+});
 
 const base = `# My server
 pools = ["tank", "vault"] # both pools

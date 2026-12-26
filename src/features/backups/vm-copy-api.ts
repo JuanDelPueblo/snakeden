@@ -1,6 +1,6 @@
 import type { Machine } from "../../config/machine.ts";
 import { read } from "../../config/change-machine.ts";
-import { changeVmDisk } from "../../config/vm-recovery.ts";
+import { changeVmDisk, vmCopyDestination } from "../../config/vm-recovery.ts";
 import { contentId } from "../../core/content-id.ts";
 import type { Den } from "../../core/den.ts";
 import {
@@ -51,7 +51,7 @@ function nextDestination(
   for (let i = 1; ; i++) {
     const suffix = i === 1 ? "restored" : `restored-${i}`;
     const disk = `${parent}/${name}-${suffix}`;
-    const to = `${pool}/vms-${suffix}`;
+    const to = vmCopyDestination(pool, name, disk);
     if (!taken.has(disk) && !taken.has(`${to}/${name}`)) return { disk, to };
   }
 }

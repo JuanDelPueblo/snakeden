@@ -1,6 +1,7 @@
 import { parseFolder, listedDepth } from "./folder-path.ts";
 import type { BackupSelection } from "../../config/change-backup.ts";
 import { read } from "../../config/change-machine.ts";
+import { vmCopyDestination } from "../../config/vm-recovery.ts";
 import { contentId } from "../../core/content-id.ts";
 import { type Places, Problem } from "../../core/drivers.ts";
 
@@ -210,13 +211,12 @@ export function buildSelection(
         409,
       );
     }
-    // Selecting a restored VM again must not point its new disk at the original copies.
-    const restored =
-      vm.previousDisk && vm.disk.match(/-(restored(?:-\d+)?)$/)?.[1];
-    const dataset = restored ? `vms-${restored}` : "vms";
     vms.push({
       name,
-      to: samePool && existing ? existing.to : `${pool}/${dataset}`,
+      to:
+        samePool && existing
+          ? existing.to
+          : vmCopyDestination(pool, name, vm.disk),
       schedule: existing?.schedule ?? "0 4 * * *",
       keep: existing?.keep ?? 7,
     });
