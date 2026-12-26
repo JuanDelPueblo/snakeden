@@ -129,7 +129,7 @@ A backup of a target takes one thing after the other:
 
 Once a week, it also removes backups that are too old and reads a part of the data again. After about two months, it has read everything. The first good backup and then one each month is followed by a test: something chosen at random is restored to a place where nobody uses it, compared, and thrown away. When it's too large for the disk of the machine, only 20 files of it are.
 
-If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals for another reason, when a test or a check finds something wrong, and when a disk stays away for too long.
+If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals for another reason, when a test or a check finds something wrong, when a restore test is overdue or has not completed yet, and when a disk stays away for too long.
 
 An interruption is harmless at any moment. The next backup goes on with what has already arrived.
 

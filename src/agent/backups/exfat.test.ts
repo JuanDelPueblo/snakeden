@@ -105,6 +105,22 @@ test("whatever a program doesn't like is an error", async () => {
   }
 });
 
+test("a disk that is gone before the check starts is not missing programs", async () => {
+  rmSync(device);
+  let called = false;
+  const temporary = join(folder, "tmp");
+  const found = await checkExfat(device, {
+    folder: temporary,
+    async run() {
+      called = true;
+      return { code: 0, out: "", error: "" };
+    },
+  });
+  expect(found).toBe("gone");
+  expect(called).toBe(false);
+  expect(readdirSync(temporary)).toEqual([]);
+});
+
 test("without the programs or without room, nobody knows", async () => {
   const missing = () => {
     throw Object.assign(new Error("Not found"), { code: "ENOENT" });
