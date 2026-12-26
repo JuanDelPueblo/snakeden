@@ -27,13 +27,18 @@ export function realPathOf(path: string): string {
   }
 }
 
-/** The number of the group that may use the graphics card, when the machine has it. */
-export function renderGroupOf(file = "/etc/group"): string | undefined {
-  try {
-    return /^render:[^:]*:(\d+):/m.exec(readFileSync(file, "utf8"))?.[1];
-  } catch {
-    return undefined;
+/** The image uses nss-altfiles for system groups, after local overrides in /etc. */
+export function renderGroupOf(...files: string[]): string | undefined {
+  if (!files.length) files = ["/etc/group", "/usr/lib/group"];
+  for (const file of files) {
+    try {
+      const group = /^render:[^:]*:(\d+):/m.exec(readFileSync(file, "utf8"));
+      if (group) return group[1];
+    } catch {
+      // The local group file or the image's group file may be absent.
+    }
   }
+  return undefined;
 }
 
 /** For example "Europe/Vienna". */
