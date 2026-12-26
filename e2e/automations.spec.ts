@@ -107,9 +107,8 @@ test("an automation is added, tried, edited, turned off and removed", async ({
 }) => {
   test.setTimeout(90_000);
   // Each size has an app of its own, because both share one pretend homelab.
-  const app = isMobile
-    ? "Pi-hole on Home server"
-    : "Vaultwarden on Cloud server";
+  // Miniflux is not changed by any other test, so their operations can't hold it.
+  const app = isMobile ? "Pi-hole on Home server" : "Miniflux on Cloud server";
   const name = isMobile ? "Fetch prices" : "Tidy up";
   await logIn(page, "/automations");
   await page.getByRole("link", { name: "Add automation" }).click();
