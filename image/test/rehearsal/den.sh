@@ -152,13 +152,20 @@ PY
 # setup RESTORE [NAME]: the owner answers the questions of "snakeden setup", and signs in to Tailscale in the browser.
 setup() {
   say "snakeden setup"
-  local shown="$answers/setup-$way-$round-$2.txt" watcher command="snakeden setup --again"
+  local shown="$answers/setup-$way-$round-$2.txt" watcher command="snakeden setup --again" code=0
   if [[ $1 == no ]]; then command="SNAKEDEN_RESTORE=no $command"; fi
   rm -f "$shown"; touch "$shown"
   sign_in "$shown" & watcher=$!
   OUTPUT="$shown" REPO=someone/config READ_TOKEN="$read_token" KEY="$machine_key" RESTORE="$1" COMMAND="$command" \
     SSH="ssh -i $WORK/key -p $VM_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$VM_HOST" \
-    expect "$here/setup.exp" || { on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
+    expect "$here/setup.exp" || code=$?
   kill "$watcher" 2> /dev/null || true
   if grep -qF -e "$machine_key" -e "$read_token" "$shown"; then fail "Setup shows a secret"; fi
+  if [ "$2" = missing ]; then
+    [ "$code" != 0 ] || fail "Setup started a fresh den without its backup"
+    grep -qF "The main den couldn't be restored" "$shown" || fail "Setup did not explain the missing backup"
+    grep -qF 'SNAKEDEN_RESTORE=no snakeden setup --again' "$shown" || fail "Setup did not tell the owner how to deliberately start fresh"
+  elif [ "$code" != 0 ]; then
+    on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"
+  fi
 }

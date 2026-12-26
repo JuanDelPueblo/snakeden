@@ -248,6 +248,24 @@ back_up() {
   on snakeden backups | tee "$answers/backups.txt"
   sudo du -sh "$world/backups"
 }
+missing_backup() {
+  say "Recovery with the backup temporarily unavailable"
+  sudo mv "$world/backups/cloud" "$WORK/saved-cloud"
+  setup Away missing
+  on 'set -e; cd /var/lib/snakeden
+    for file in state.json apps/snakeden/{snakeden.sqlite,den-key.json,own-machine.json}; do
+      test ! -e "$file"
+    done
+    test -f setup.env
+    if grep -qE "^(SNAKEDEN_RESTORE|SNAKEDEN_START_EMPTY)=" setup.env; then exit 1; fi
+    running=$(docker ps -q --filter label=com.docker.compose.project=snakeden)
+    test -z "$running"' || fail "Setup kept a new identity, a start decision or a running den after a failed restore"
+  # The receiver can create an empty repository while setup looks for backups.
+  if sudo test -e "$world/backups/cloud"; then sudo mv "$world/backups/cloud" "$WORK/empty-cloud"; fi
+  sudo mv "$WORK/saved-cloud" "$world/backups/cloud"
+  result "Missing backup" "setup stopped without a new den or identity"
+}
+
 disk_is_lost() {
   say "The disk of the server is lost. A new one, and everything from the backup"
   vm_stop
@@ -255,6 +273,7 @@ disk_is_lost() {
   # Nothing runs on it, so the provider's rescue system is the only way in.
   timed "Install on an empty disk from the rescue system" install_from_rescue
   look_at_system; trust_world
+  if [ "$round" = 1 ]; then missing_backup; fi
   timed "Setup with a restore" setup Away again
   everything_works "$version"
   notes_are "${expected[@]}"
