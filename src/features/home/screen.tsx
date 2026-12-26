@@ -3,7 +3,7 @@ import { BoxesIcon, PencilIcon, PlusIcon } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "wouter";
 import { Greeting } from "./greeting.tsx";
-import { arrange } from "./layout.ts";
+import { arrange, visible } from "./layout.ts";
 import { MachineList } from "./machine-list.tsx";
 import { ProblemSummary } from "./problem-summary.tsx";
 import { TileGroups, TileSkeleton } from "./tile-groups.tsx";
@@ -28,7 +28,9 @@ export default function HomeScreen() {
     if (!apps) return;
     const defaults = groupTiles(apps, bookmarks ?? []);
     if (!saved) return defaults;
-    return arrange(defaults, saved).filter(({ tiles }) => tiles.length);
+    return arrange(defaults, saved)
+      .map((group) => ({ name: group.name, tiles: visible(group) }))
+      .filter(({ tiles }) => tiles.length);
   }, [apps, bookmarks, saved]);
   const hidden = apps?.filter((app) => tilesOf(app).length === 0) ?? [];
   const hasProblems = problems.length > 0;

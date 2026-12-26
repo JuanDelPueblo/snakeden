@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/web/components/ui/dialog.tsx";
 import { useCloseOnBack } from "@/web/navigation.ts";
-import { move, type Place, type Section } from "./layout.ts";
+import { move, type Place, type Section, visible } from "./layout.ts";
 
 /** A position can also be chosen without dragging, even when the destination is far off screen. */
 export function PositionDialog({
@@ -26,7 +26,7 @@ export function PositionDialog({
   close: () => void;
 }) {
   const group = sections[from.section];
-  const item = from.tile === undefined ? undefined : group!.tiles[from.tile];
+  const item = from.tile === undefined ? undefined : visible(group!)[from.tile];
   const [name, setName] = useState(group?.name ?? "");
   const [category, setCategory] = useState(from.section);
   const [index, setIndex] = useState(from.tile ?? from.section);
@@ -35,7 +35,7 @@ export function PositionDialog({
   useCloseOnBack(true, close);
   const other = from.section === 0 ? 1 : 0;
   const choices = item
-    ? sections[category]!.tiles.filter(({ id }) => id !== item.id)
+    ? visible(sections[category]!).filter(({ id }) => id !== item.id)
     : sections.filter((one) => one !== group);
   const title = removing
     ? `Remove ${group!.name}?`
@@ -59,8 +59,7 @@ export function PositionDialog({
       const target = next[other]!;
       next[other] = {
         ...target,
-        tiles: [...target.tiles, ...group.tiles],
-        missing: [...(target.missing ?? []), ...(group.missing ?? [])],
+        slots: [...target.slots, ...group.slots],
       };
       next.splice(from.section, 1);
       return change(next, { section: 0 });
@@ -76,7 +75,7 @@ export function PositionDialog({
         "Another section has that name. Choose a different name.",
       );
     const next = sections.filter((one) => one !== group);
-    next.splice(index, 0, { tiles: [], ...group, name: clean });
+    next.splice(index, 0, { slots: [], ...group, name: clean });
     change(next, { section: index });
   }
 
@@ -102,7 +101,7 @@ export function PositionDialog({
           </DialogHeader>
           {removing ? (
             <p className="col-span-full [overflow-wrap:anywhere]">
-              {group!.tiles.length || group!.missing?.length
+              {group!.slots.length
                 ? `Items will move to ${sections[other]!.name}.`
                 : "The section is empty."}
             </p>
@@ -119,7 +118,7 @@ export function PositionDialog({
                       setIndex(
                         number === from.section
                           ? from.tile!
-                          : sections[number]!.tiles.length,
+                          : visible(sections[number]!).length,
                       );
                     }}
                   >
@@ -135,7 +134,7 @@ export function PositionDialog({
                   <span className="font-medium">Section name</span>
                   <Input
                     required
-                    maxLength={60}
+                    maxLength={300}
                     value={name}
                     aria-invalid={!!problem}
                     onChange={(e) => {

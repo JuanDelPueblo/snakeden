@@ -7,7 +7,8 @@ import type { HomeLayout, HomeSection } from "../../core/types.ts";
 const nameKey = "name";
 const homeKey = "home";
 const longestName = 40;
-const longestSectionName = 60;
+// Accept the group names already allowed in an app link from the machine.
+const longestSectionName = 300;
 const mostSections = 100;
 const mostTiles = 1000;
 const tileId = /^[0-9a-f]{32}$/;

@@ -850,3 +850,32 @@ test("tile names are complete, and Home has no descriptions", async ({
     await expect(page.getByText("Films, series and music")).toHaveCount(0);
   }
 });
+
+test("a slow save does not reopen Home after leaving the editor", async ({
+  page,
+}) => {
+  const saved = Promise.withResolvers<void>();
+  await page.route("**/api/profile/home", async (route) => {
+    const { sections } = route.request().postDataJSON();
+    await saved.promise;
+    await route.fulfill({ json: { revision: 1, sections } });
+  });
+  await logIn(page, "/home/edit");
+  await page.getByRole("button", { name: "Edit Files section" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit section" });
+  await dialog.getByRole("textbox").fill("My files");
+  await dialog.getByRole("button", { name: "Apply changes" }).click();
+  const request = page.waitForRequest("**/api/profile/home");
+  await page.getByRole("button", { name: "Save layout" }).click();
+  await request;
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Apps", exact: true })
+    .click();
+  await expect(title(page, "Apps")).toBeVisible();
+  const response = page.waitForResponse("**/api/profile/home");
+  saved.resolve();
+  await response;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(title(page, "Apps")).toBeVisible();
+});

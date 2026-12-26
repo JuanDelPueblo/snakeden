@@ -19,7 +19,14 @@ import { toast } from "@/web/components/ui/toast.tsx";
 import { useDen } from "@/web/live.ts";
 import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { groupTiles } from "@/web/tiles.ts";
-import { arrange, move, type Place, type Section, toLayout } from "./layout.ts";
+import {
+  arrange,
+  move,
+  type Place,
+  type Section,
+  toLayout,
+  visible,
+} from "./layout.ts";
 import { PositionDialog } from "./position-dialog.tsx";
 import { useLayoutDrag } from "./use-layout-drag.ts";
 
@@ -73,7 +80,8 @@ function Editor({
     setEditing(undefined);
     setDraft(next);
     const group = next[focus.section]!;
-    const item = focus.tile === undefined ? undefined : group.tiles[focus.tile];
+    const item =
+      focus.tile === undefined ? undefined : visible(group)[focus.tile];
     setAnnouncement(
       item
         ? `${item.name}, position ${focus.tile! + 1} in ${group.name}`
@@ -94,14 +102,17 @@ function Editor({
     if (to.tile !== undefined && from.section === to.section) {
       to = {
         ...to,
-        tile: Math.min(to.tile, draft[to.section]!.tiles.length - 1),
+        tile: Math.min(to.tile, visible(draft[to.section]!).length - 1),
       };
     }
     change(move(draft, from, to), to);
   });
   const dragging = drag && draft[drag.from.section];
   const tile =
-    drag && drag.from.tile !== undefined && dragging?.tiles[drag.from.tile];
+    drag &&
+    drag.from.tile !== undefined &&
+    dragging &&
+    visible(dragging)[drag.from.tile];
   function reset() {
     confirm({
       title: "Reset Home on all devices?",
@@ -125,7 +136,7 @@ function Editor({
       revision: base.revision,
       sections: toLayout(draft),
     });
-    if (!reply) return;
+    if (!reply || !root.current) return;
     setBase({ revision: reply.revision, sections: draft });
     toast.add({ type: "success", title: "Home layout saved" });
     leaveTo("/");
@@ -204,6 +215,7 @@ function Editor({
         }}
       >
         {draft.map((group, i) => {
+          const tiles = visible(group);
           const selected = drag && drag.from.section === i;
           const over = drag?.to?.section === i;
           const sectionDrag = drag && drag.from.tile === undefined;
@@ -250,20 +262,19 @@ function Editor({
                     : "border-input",
                 )}
               >
-                {!group.tiles.length && (
+                {!tiles.length && (
                   <li className="col-span-full grid place-items-center text-center text-muted-foreground">
                     Move an app or bookmark here.
                   </li>
                 )}
-                {group.tiles.map((item, index) => {
+                {tiles.map((item, index) => {
                   const from = { section: i, tile: index };
                   const target = over && drag.to?.tile;
                   const before =
                     target === index && !(selected && drag.from.tile! < index);
                   const after =
                     (target === index && selected && drag.from.tile! < index) ||
-                    (target === group.tiles.length &&
-                      index === group.tiles.length - 1);
+                    (target === tiles.length && index === tiles.length - 1);
                   return (
                     <li
                       data-home-tile={index}

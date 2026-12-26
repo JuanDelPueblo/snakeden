@@ -129,7 +129,7 @@ test("invalid home layouts are refused without changing what was saved", async (
     "sections",
     [{ name: "  ", tiles: [] }],
     [{ name: 7, tiles: [] }],
-    [{ name: "x".repeat(61), tiles: [] }],
+    [{ name: "x".repeat(301), tiles: [] }],
     [
       { name: "Living room", tiles: [] },
       { name: " living room ", tiles: [] },

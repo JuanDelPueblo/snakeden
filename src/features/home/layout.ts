@@ -7,10 +7,13 @@ type Group = { name?: string; tiles: Tile[] };
 export type PlacedTile = Tile & { id: string };
 export type Section = {
   name: string;
-  tiles: PlacedTile[];
-  /** Preserve places for links that a disconnected machine hasn't reported yet. */
-  missing?: { id: string; index: number }[];
+  /** A missing link keeps its ID in sequence until the machine reports it again. */
+  slots: (PlacedTile | string)[];
 };
+
+export function visible({ slots }: Section): PlacedTile[] {
+  return slots.filter((slot) => typeof slot !== "string");
+}
 
 const encoder = new TextEncoder();
 // A bookmark key may contain a private address. Only share an opaque ID with the home den.
@@ -34,17 +37,12 @@ export function arrange(
     }),
   }));
   const sections = (saved ?? []).map(({ name, tiles: ids }): Section => {
-    const section: Section = { name, tiles: [] };
-    ids.forEach((id, index) => {
+    const slots = ids.map((id) => {
       const tile = tiles.get(id);
-      if (tile) {
-        section.tiles.push(tile);
-        tiles.delete(id);
-      } else {
-        (section.missing ??= []).push({ id, index });
-      }
+      tiles.delete(id);
+      return tile ?? id;
     });
-    return section;
+    return { name, slots };
   });
   for (const { name, ids } of defaults) {
     const added = ids.flatMap((id) => {
@@ -57,18 +55,17 @@ export function arrange(
     const match = sections.find(
       (one) => one.name.toLowerCase() === name.toLowerCase(),
     );
-    if (match) match.tiles.push(...added);
-    else sections.push({ name, tiles: added });
+    if (match) match.slots.push(...added);
+    else sections.push({ name, slots: added });
   }
   return sections;
 }
 
 export function toLayout(sections: Section[]): HomeSection[] {
-  return sections.map(({ name, tiles, missing }) => {
-    const ids = tiles.map(({ id }) => id);
-    for (const { id, index } of missing ?? []) ids.splice(index, 0, id);
-    return { name, tiles: ids };
-  });
+  return sections.map(({ name, slots }) => ({
+    name,
+    tiles: slots.map((slot) => (typeof slot === "string" ? slot : slot.id)),
+  }));
 }
 
 /** Both dragging and the position dialog name the final position, after removing the item. */
@@ -82,13 +79,20 @@ export function move(sections: Section[], from: Place, to: Place): Section[] {
     next.splice(to.section, 0, section!);
   } else {
     const before = next[from.section]!;
-    const tiles = before.tiles.slice();
-    const [tile] = tiles.splice(from.tile, 1);
-    next[from.section] = { ...before, tiles };
+    const tile = visible(before)[from.tile]!;
+    next[from.section] = {
+      ...before,
+      slots: before.slots.filter((slot) => slot !== tile),
+    };
     const after = next[to.section]!;
+    // The user chooses "First" or "After X". Leave unrelated and unavailable links in order.
+    const shown = visible(after);
+    const at = to.tile ?? shown.length;
+    const anchor = at > 0 ? shown[at - 1] : undefined;
+    const index = anchor ? after.slots.indexOf(anchor) + 1 : 0;
     next[to.section] = {
       ...after,
-      tiles: after.tiles.toSpliced(to.tile ?? after.tiles.length, 0, tile!),
+      slots: after.slots.toSpliced(index, 0, tile),
     };
   }
   return next;

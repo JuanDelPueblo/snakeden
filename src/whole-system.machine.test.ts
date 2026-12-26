@@ -210,7 +210,7 @@ test("a power failure and a missing pool are alerts, and go away again", async (
   // The share that is on the pool has the same cause.
   expect(titles(state).toSorted()).toEqual([
     "Home server is about to shut down on low battery",
-    "Pool tank is missing",
+    "Home server · Pool tank is missing",
     "The UPS of Home server needs a new battery",
   ]);
   expect(state.pools).toMatchObject([{ name: "tank", condition: "failed" }]);

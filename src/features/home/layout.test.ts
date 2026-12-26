@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { App, Bookmark } from "@/core/types.ts";
 import { groupTiles } from "@/web/tiles.ts";
-import { arrange, move, type Section, toLayout } from "./layout.ts";
+import { arrange, move, type Section, toLayout, visible } from "./layout.ts";
 
 const wiki: App = {
   id: "server/wiki",
@@ -22,7 +22,10 @@ const link = (name: string, group = "Tools"): Bookmark => ({
 const links = [link("Router"), link("Printer"), link("Disk")];
 const defaults = groupTiles([wiki], links);
 const labels = (groups: Section[]) =>
-  groups.map(({ name, tiles }) => [name, ...tiles.map((tile) => tile.name)]);
+  groups.map((group) => [
+    group.name,
+    ...visible(group).map((tile) => tile.name),
+  ]);
 
 test("saved positions use opaque keys and reset uses today's categories", () => {
   const original = arrange(defaults);
@@ -76,7 +79,7 @@ test("saving with a machine missing preserves its places without leaving empty s
   );
   const restored = arrange(defaults, toLayout(reordered));
   expect(labels(restored)).toEqual([
-    ["Tools", "Router", "Wiki", "Disk", "Printer"],
+    ["Tools", "Router", "Disk", "Wiki", "Printer"],
     ["Work"],
   ]);
   expect(move(restored, { section: 0, tile: 0 }, { section: 0, tile: 0 })).toBe(
@@ -95,4 +98,29 @@ test("new groups appear after custom sections and links without a group have a p
     ["Work", "Wiki"],
     ["Other", "Radio"],
   ]);
+});
+
+test("a named Other group and equivalent names accept new links without duplicating sections", () => {
+  const items = groupTiles(
+    [],
+    [
+      link("Keyboard", "Other"),
+      link("File", "Work"),
+      link("Mouse", "work"),
+      { name: "Radio", url: "https://radio.example.com" },
+    ],
+  );
+  expect(items).toHaveLength(2);
+  const groups = arrange(items);
+  expect(groups).toHaveLength(2);
+  const sections = new Map(
+    groups.map((group) => [
+      group.name.toLowerCase(),
+      visible(group)
+        .map((tile) => tile.name)
+        .sort(),
+    ]),
+  );
+  expect(sections.get("other")).toEqual(["Keyboard", "Radio"]);
+  expect(sections.get("work")).toEqual(["File", "Mouse"]);
 });

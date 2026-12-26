@@ -167,7 +167,7 @@ test("bad news counts for a day, unless it's over or known already", () => {
   ).toHaveLength(1);
   const degraded = pool({ condition: "degraded", problem: "Disk sdb is gone" });
   expect(titles({ news: [news("tank", 5)] }, { pools: [degraded] })).toEqual([
-    "Disk sdb is gone",
+    "Home server · Disk sdb is gone",
   ]);
   expect(titles({ news: [news("sda", 5, { about: "disk", text })] })).toEqual([
     "Disk sda in Home server failed its own test",
