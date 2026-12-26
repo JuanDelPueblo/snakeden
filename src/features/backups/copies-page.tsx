@@ -71,9 +71,10 @@ export function CopiesPage({ shown }: { shown: Shown }) {
                   const copy = value?.backups.find(
                     (one) => one.id === backup && one.target === target,
                   );
-                  const source = copy
-                    ? formatDate(copy.at)
-                    : `backup ${backup}`;
+                  const at = copy?.at ?? restores.at;
+                  const source = at
+                    ? formatDate(at)
+                    : `backup ${backup.slice(0, 12)}`;
                   const replaces =
                     version === "then" ? "app version and data" : "app data";
                   confirm({
@@ -181,7 +182,7 @@ function Row({
       ),
       action: "Restore app",
       destructive: true,
-      run: () => restore({ target, backup: id, version }),
+      run: () => restore({ target, backup: id, version, at }),
     });
   }
 

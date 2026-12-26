@@ -163,7 +163,12 @@ test("a version that doesn't work is taken back, with the data", async () => {
     deployed: { commit: first! },
     changes: { commit, failedBefore: { message: expect.any(String) } },
     history: [
-      { succeeded: false, step: "Waiting until it works", commit },
+      {
+        succeeded: false,
+        step: "Waiting until it works",
+        commit,
+        recovery: { title, failedAt, status: "succeeded" },
+      },
       { succeeded: true },
     ],
   });
@@ -963,7 +968,15 @@ test("when even going back fails, it's tried again until it works", async () => 
   expect(home.data("wiki")).toBeUndefined();
 
   const [result] = await home.start().recover();
-  expect(result).toMatchObject({ succeeded: false, action: "deploy" });
+  expect(result).toMatchObject({
+    succeeded: false,
+    action: "deploy",
+    recovery: {
+      title: "Going back to the version before",
+      failedAt: "Waiting until it works",
+      status: "succeeded",
+    },
+  });
   expectVersion("1");
   expect(home.data("wiki")).toBe("1\n");
   expect(await report()).not.toHaveProperty("problem");

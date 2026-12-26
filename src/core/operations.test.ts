@@ -241,6 +241,22 @@ test("a den that restarts itself has not failed", async () => {
   expect(latest?.problem).toBeUndefined();
 });
 
+test("a restart during recovery doesn't turn the failed update into a success", () => {
+  const first = setUp();
+  first.operations.start(restart(), (progress) => {
+    progress.step("Installing the update", { restartsDen: true });
+    progress.step("Going back", {
+      restartsDen: true,
+      recovery: { status: "succeeded" },
+    });
+    return new Promise(() => {});
+  });
+  expect(setUp(first.database).latest()).toMatchObject({
+    status: "interrupted",
+    steps: [{ status: "failed" }, { status: "succeeded" }],
+  });
+});
+
 test("the history comes in pages, newest first, for one target or all", async () => {
   const { operations } = setUp();
   const ids: string[] = [];

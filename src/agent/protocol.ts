@@ -365,13 +365,15 @@ export function parseRequest(value: unknown): Request {
 
 // What the agent says.
 
-/** One request that is being carried out. The agent keeps the last few on its disk. */
 /** An update can fail even when the machine restores the previous state successfully. */
-export const recoveryProgress = object({
+const recoveryFields = {
   failedAt: optional(text(100)),
   status: oneOf("running", "succeeded"),
-});
+};
+export const recoveryProgress = object(recoveryFields);
+export const recordedRecovery = object({ title: text(100), ...recoveryFields });
 
+/** One request that is being carried out. The agent keeps the last few on its disk. */
 const job = object({
   /** The den's id of the request. */
   id,
@@ -609,6 +611,7 @@ const appResult = object({
   succeeded: flag,
   message: optional(sentences),
   step: optional(text(300)),
+  recovery: optional(recordedRecovery),
   commit: optional(commit),
   job: optional(service),
   stopped: optional(oneOfTrue),

@@ -153,6 +153,18 @@ test("an update fails and goes back, works the second time and is undone", async
   await answer(page, /^Take Jellyfin back/, "Go back");
   await expect(page.getByText("Went back to an earlier state").first()) //
     .toBeVisible(slow);
+  // The two versions can have the same date and minute.
+  for (const version of ["10.11.5", "10.11.4"]) {
+    await page
+      .getByRole("button", { name: `Go back to version ${version} from` })
+      .first()
+      .click();
+    const question = page.getByRole("alertdialog", {
+      name: `Take Jellyfin back to version ${version} from`,
+    });
+    await expect(question).toBeVisible();
+    await question.getByRole("button", { name: "Cancel" }).click();
+  }
 });
 
 test("an app gets another setting and is open to others", async ({ page }) => {
@@ -289,7 +301,9 @@ test("a machine restarts into its new system", async ({ page }) => {
     /^Install the .* update on Cloud server/,
     "Install update and restart",
   );
-  await expect(page.getByText("Cloud server restarted in")).toBeVisible(slow);
+  await expect(
+    page.getByText("Cloud server updated and restarted in"),
+  ).toBeVisible(slow);
   await expect(updates).toContainText("Up to date");
 });
 

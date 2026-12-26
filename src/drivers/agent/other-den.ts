@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { upperFirst } from "../../core/change-words.ts";
 import type { Den } from "../../core/den.ts";
 import { Problem } from "../../core/drivers.ts";
+import type { OperationStep } from "../../core/types.ts";
 import type { NewOperation } from "../../core/operations.ts";
 import type { Job, RequestKind } from "../../agent/protocol.ts";
 import type { Link } from "./link.ts";
@@ -68,16 +69,28 @@ export function adoptJobs(
       if (job.status !== "running") {
         isTaken();
         const { title, action, target } = operation;
-        den.operations.record({
-          ...{ ...elsewhere, title, action, target, status: job.status },
-          ...(!isByItself && { from }),
-          ...(isByItself &&
-            job.note && {
-              outcome: `Removed ${job.note} on ${link.name}, because its disk was almost full`,
-            }),
-          finishedAt: link.moveDate(job.endedAt ?? job.startedAt),
-          ...(job.problem && { problem: job.problem }),
-        });
+        const steps: OperationStep[] = [];
+        if (job.status === "failed" && job.recovery && job.step) {
+          const { failedAt, status } = job.recovery;
+          if (failedAt) steps.push({ title: failedAt, status: "failed" });
+          steps.push({
+            title: job.step,
+            status: status === "succeeded" ? "succeeded" : "failed",
+          });
+        }
+        den.operations.record(
+          {
+            ...{ ...elsewhere, title, action, target, status: job.status },
+            ...(!isByItself && { from }),
+            ...(isByItself &&
+              job.note && {
+                outcome: `Removed ${job.note} on ${link.name}, because its disk was almost full`,
+              }),
+            finishedAt: link.moveDate(job.endedAt ?? job.startedAt),
+            ...(job.problem && { problem: job.problem }),
+          },
+          steps,
+        );
         continue;
       }
       try {

@@ -74,8 +74,10 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await question(page, `update on ${name}?`)
     .getByRole("button", { name: "Install update and restart" })
     .click();
-  await expect(page.getByText(`Restarting ${name}`).first()).toBeVisible();
-  await expect(page.getByText(`${name} restarted in`)).toBeVisible({
+  await expect(
+    page.getByText(`Updating and restarting ${name}`).first(),
+  ).toBeVisible();
+  await expect(page.getByText(`${name} updated and restarted in`)).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.getByText("No restart needed")).toBeVisible();

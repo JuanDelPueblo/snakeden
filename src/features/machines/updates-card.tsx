@@ -193,7 +193,7 @@ function Summary({ updates }: { updates: SystemUpdates }) {
         title={`New version of ${describeVersion(to)}`}
         detail={
           isDownloaded
-            ? "Downloaded, and starts when you restart into it"
+            ? 'Downloaded. Choose "Install update and restart" to use it.'
             : failedBefore
               ? "Won't be tried again by itself"
               : "Downloads by itself at night"

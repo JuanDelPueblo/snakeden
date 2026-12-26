@@ -63,6 +63,9 @@ test("an app gets its data back from a backup, after a question", async ({
   const question = page.getByRole("alertdialog", { name: `Restore ${name}` });
   await expect(question).toContainText("Also go back to its version from then");
   await expect(question).toContainText("Everything saved since then is gone");
+  const heading = await question.getByRole("heading").innerText();
+  const date = heading.slice(`Restore ${name} from `.length, -1);
+  expect(date).not.toBe("");
   await question.getByRole("button", { name: "Restore app" }).click();
   await expect(
     page.getByRole("button", { name: "Restore incomplete backup" }),
@@ -74,6 +77,7 @@ test("an app gets its data back from a backup, after a question", async ({
   const again = page.getByRole("alertdialog", {
     name: "from an incomplete backup",
   });
+  await expect(again).toContainText(date);
   await expect(again).toContainText("3 files couldn't be read");
   await expect(again).toContainText("Home server");
   await again

@@ -76,7 +76,7 @@ export class Changes {
       images: [...images, ...imagesOf(change.version)],
     });
     await atPoint("begun");
-    let doing: string | undefined;
+    let doing = "Preparing the app";
     const say: Step = (title) => {
       doing = title;
       step(title);
@@ -291,7 +291,7 @@ export class Changes {
     if (change?.phase === "removing") return await this.remove(app, step);
     if (change?.phase !== "proven") {
       const why = change?.why ?? "The change stopped before it was done.";
-      return await this.goBack(app, why, step);
+      return await this.goBack(app, why, step, change?.failedAt);
     }
     // The version has worked, so whatever is wrong now isn't about it.
     const version = change.version!;
@@ -411,7 +411,7 @@ export class Changes {
       if (keepDataIn) await volumes.remove(keepDataIn);
       // From here on it's all as before, so this is never done twice.
       states.update(app, {
-        change: { ...change!, phase: "untouched", why },
+        change: { ...change!, phase: "untouched", why, failedAt },
         // Other data says nothing about the version.
         ...(action !== "restore" && {
           failed: [

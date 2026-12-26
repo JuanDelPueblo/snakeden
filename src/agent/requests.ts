@@ -610,7 +610,7 @@ export class Requests {
         const ending = isOwn(request)
           ? await machine.own.endingOf(request)
           : await machine.apps.endingOf(request, startedAt);
-        end(id, { ...ending, step: undefined });
+        end(id, { step: undefined, recovery: undefined, ...ending });
       } catch (error) {
         end(id, { status: "failed", problem: problemOf(error) });
       }

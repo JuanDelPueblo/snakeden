@@ -245,7 +245,11 @@ test("a machine isn't asked for what it doesn't have", async () => {
 test("a restart can bring the update that the person saw", async () => {
   const { post, asked } = setUp();
   const body = { id: "garage", seen: "boot", apps: [], update: "new" };
-  await post("restart", body);
+  expect(await post("restart", body)).toMatchObject({
+    title: "Install the update and restart Garage",
+    action: "restart",
+    installsUpdate: true,
+  });
   expect(asked).toEqual([["restart", "garage", "boot", [], "new"]]);
 });
 

@@ -78,6 +78,7 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
       action: keyof typeof patience,
       title: string,
       run: (progress: Progress) => Promise<void>,
+      installsUpdate = false,
     ): Response {
       const operation = operations.start(
         {
@@ -85,6 +86,7 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           action,
           target: { kind: "machine", id, name },
           timeoutMs: patience[action],
+          ...(installsUpdate && { installsUpdate: true }),
         },
         run,
       );
@@ -264,9 +266,12 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           return start(
             machine,
             "restart",
-            `Restart ${machine.name}`,
+            update
+              ? `Install the update and restart ${machine.name}`
+              : `Restart ${machine.name}`,
             (progress) =>
               care.restart(machine.id, seen, apps, progress, update),
+            !!update,
           );
         },
       },

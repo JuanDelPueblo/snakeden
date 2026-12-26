@@ -13,7 +13,7 @@ import type { Operation, OperationStep, TargetKind } from "./types.ts";
 
 export type NewOperation = Pick<
   Operation,
-  "title" | "action" | "target" | "automatic" | "firstStep"
+  "title" | "action" | "target" | "automatic" | "firstStep" | "installsUpdate"
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
@@ -98,6 +98,7 @@ export class Operations {
       target,
       timeoutMs,
       automatic,
+      installsUpdate,
       firstStep,
       restores,
       context = {},
@@ -126,6 +127,7 @@ export class Operations {
       startedAt: elsewhere?.startedAt ?? new Date().toISOString(),
       ...(elsewhere && { isElsewhere: true }),
       ...(automatic && { automatic }),
+      ...(installsUpdate && { installsUpdate }),
       ...(firstStep && { firstStep }),
       ...(from && { from }),
       ...(restores && { restores }),
@@ -145,7 +147,7 @@ export class Operations {
   }
 
   /** Adds one that has ended elsewhere, unless the history knows its end already. */
-  record(ended: Omit<Operation, "steps">): void {
+  record(ended: Omit<Operation, "steps">, steps: OperationStep[] = []): void {
     const { id } = ended;
     if (this.running.values().some((one) => one.id === id)) return;
     const known = this.database
@@ -154,7 +156,7 @@ export class Operations {
       )
       .get(id);
     if (known && !["running", "interrupted"].includes(known.status)) return;
-    const operation: Operation = { ...ended, steps: [] };
+    const operation: Operation = { ...ended, steps };
     this.save(operation);
     this.recent = [operation, ...this.recent.filter((one) => one.id !== id)]
       .sort((a, b) => (a.id < b.id ? 1 : -1))
@@ -233,7 +235,9 @@ export class Operations {
           const failed = recovery?.failedAt;
           finishStep(
             operation,
-            failed && failed === last?.title ? "failed" : "succeeded",
+            recovery && (!failed || failed === last?.title)
+              ? "failed"
+              : "succeeded",
           );
           // A fast failure can happen between two reports from the machine.
           if (failed && failed !== last?.title)
@@ -241,7 +245,7 @@ export class Operations {
           append({
             title: stepTitle,
             status: recovery?.status ?? "running",
-            ...(restartsDen && { restartsDen }),
+            ...(!recovery && restartsDen && { restartsDen }),
           });
         }
         this.save(operation);

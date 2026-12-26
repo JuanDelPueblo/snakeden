@@ -1261,18 +1261,21 @@ class Engine implements AppEngine {
     work: (step: Step) => Promise<Outcome>,
   ): Promise<AppResult> {
     return await this.alone(app, action, begun.startedAt, async (now) => {
-      const step: Step = (title, recovery) => {
+      let recovery: AppResult["recovery"];
+      const step: Step = (title, progress) => {
         now.step = title;
-        outerStep?.(title, recovery);
+        recovery = progress && { title, ...progress };
+        outerStep?.(title, progress);
         this.reports.wake(app);
       };
       let outcome: Outcome;
       let failedAt: string | undefined;
       try {
         outcome = await work(step);
-        if (outcome.problem) failedAt = outcome.step || now.step;
+        if (outcome.problem)
+          failedAt = outcome.step || recovery?.failedAt || now.step;
       } catch (error) {
-        failedAt = now.step;
+        failedAt = recovery?.failedAt ?? now.step;
         outcome = {
           problem: this.runner.explain(app, error),
           ...(error instanceof StoppedBuild && { stopped: true }),
@@ -1285,6 +1288,7 @@ class Engine implements AppEngine {
         succeeded: problem === undefined,
         ...(message && { message: shorten(message, 1500) }),
         ...(failedAt && { step: failedAt }),
+        ...(problem && recovery && { recovery }),
         ...(snapshot && { snapshot }),
         ...(stopped && { stopped }),
       };
@@ -1296,7 +1300,13 @@ class Engine implements AppEngine {
       const { change, history } = this.states.read(app);
       const isStuck = problem !== undefined && !outcome.state && change;
       this.states.update(app, {
-        ...(isStuck && { change: { ...change, stuck: result.message } }),
+        ...(isStuck && {
+          change: {
+            ...change,
+            ...(recovery?.failedAt && { failedAt: recovery.failedAt }),
+            stuck: result.message,
+          },
+        }),
         ...outcome.state,
         history: [result, ...history.filter(({ id }) => id !== result.id)],
       });

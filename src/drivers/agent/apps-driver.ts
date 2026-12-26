@@ -100,7 +100,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         if (title === last && !recovery) return;
         last = title;
         const options = restartsDen ? { restartsDen } : undefined;
-        progress.step(title, recovery ? { ...options, recovery } : options);
+        progress.step(title, recovery ? { recovery } : options);
       },
       onNote: (note: string) => progress.step(note),
       limitMs: pace.changeMs,

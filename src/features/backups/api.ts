@@ -205,6 +205,8 @@ export function backupsApi({ state, operations }: Den): Api {
           version:
             body.version === "then" ? ("then" as const) : ("now" as const),
         };
+        // The displayed date is a reminder. Only the backup ID selects what to restore.
+        const at = typeof body.at === "string" ? Date.parse(body.at) : NaN;
         const from = {
           ...restores,
           ...(typeof body.accepts === "string" && { accepts: body.accepts }),
@@ -215,7 +217,11 @@ export function backupsApi({ state, operations }: Den): Api {
           operations.start(
             {
               ...{ title: `Restore ${app.name}`, action: "restore" },
-              ...{ target: app, timeoutMs: 12 * hour, restores },
+              ...{ target: app, timeoutMs: 12 * hour },
+              restores: {
+                ...restores,
+                ...(Number.isFinite(at) && { at: new Date(at).toISOString() }),
+              },
             },
             (progress) =>
               driver.restoreApp(
