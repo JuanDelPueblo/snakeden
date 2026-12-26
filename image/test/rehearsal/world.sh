@@ -162,6 +162,13 @@ push() {
   git -C "$pc" -c user.name=Owner -c user.email=owner@example.com commit -q -m "$1"
   git -C "$pc" push -q origin HEAD:main
 }
+# Setup imports X25519 identities. Newer versions of age default to a different format.
+make_machine_key() {
+  local options=()
+  if age-keygen --help 2>&1 | grep -q -- '-pq'; then options=(-pq=false); fi
+  age-keygen "${options[@]}" -o "$1" 2> /dev/null
+  grep -q '^AGE-SECRET-KEY-1' "$1" || fail "The machine key cannot be imported by setup"
+}
 write_repo() {
   say "Prepare the config repo and encrypted secrets"
   own_git
@@ -184,7 +191,7 @@ write_repo() {
   cp -r "$here/repo/." "$pc/"
   # Like "snakeden setup", with the digest of the den.
   sed -i "s|snakeden:0.1.1$|snakeden:0.1.1@$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$registry/snakeden:0.1.1")|" "$pc/cloud/snakeden/compose.yaml"
-  age-keygen -o "$WORK/cloud.key" 2> /dev/null
+  make_machine_key "$WORK/cloud.key"
   machine_key="$(grep AGE-SECRET-KEY "$WORK/cloud.key")"
   printf 'creation_rules:\n  - path_regex: ^cloud/(backup(\\.env|/[^/]+)|([^/]+/)?secrets(\\.env|/[^/]+))$\n    age: %s\n' "$(age-keygen -y "$WORK/cloud.key")" > "$pc/.sops.yaml"
   den_password="$(openssl rand -hex 12)"; server_secret="$(openssl rand -hex 32)"
@@ -251,7 +258,7 @@ publish_films() {
 add_home_to_repo() {
   say "The folder of the server at home in the config repo"
   cp -r "$here/repo-home/." "$pc/"
-  age-keygen -o "$WORK/home.key" 2> /dev/null
+  make_machine_key "$WORK/home.key"
   home_key="$(grep AGE-SECRET-KEY "$WORK/home.key")"
   printf '  - path_regex: ^home/([^/]+/)?secrets(\\.env|/[^/]+)$\n    age: %s\n' "$(age-keygen -y "$WORK/home.key")" >> "$pc/.sops.yaml"
   films_secret="$(openssl rand -hex 16)"

@@ -102,12 +102,16 @@ clock_in_config() { git --git-dir "$in_git" show main:cloud/clock/compose.yaml |
 clock_runs() { on docker inspect --format '{{.Config.Image}}' clock-clock-1 | grep -qx "$1"; }
 own_image() {
   say "An app whose image the machine builds from a folder in the config repo"
-  local first next body
+  local first next body finished
   # The config had no version of it. The den has written the one from the first build.
   first="$(clock_in_config)" || fail "Git has no version of the image"
   clock_runs "$first" || fail "Another image runs"
-  den_does /api/automations/run '{"id":"cloud/clock/build"}'
+  finished="$(den_ends /api/automations/run '{"id":"cloud/clock/build"}')"
+  [ "$(jq -r .status <<< "$finished")" = succeeded ] || fail "The clock build failed: $finished"
+  den '/api/automations/log?id=cloud%2Fclock%2Fbuild' | jq -e 'any(.lines[]; .text | contains("Nothing in the image is new"))' > /dev/null ||
+    fail "Rebuilding an unchanged program offered a new version: $finished"
   den_shows '.apps[] | select(.id == "cloud/clock") | (.updates // []) == []'
+  [ "$(clock_in_config)" = "$first" ] && clock_runs "$first" || fail "An unchanged program replaced the clock"
 
   say "The owner changes the program in it"
   own_git; git -C "$pc" pull --ff-only -q origin main
