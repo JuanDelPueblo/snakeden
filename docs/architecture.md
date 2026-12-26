@@ -164,9 +164,11 @@ Ids travel in the body or the query because they contain a slash.
 
 ## Shared Home layout
 
-The main den stores a separate Home layout in its SQLite preferences. Each section contains a name and an ordered list of tile IDs. The client derives the IDs from the existing app or bookmark keys. The layout contains no bookmark URLs. At display time the client matches these IDs to available links. New links appear in their default categories. A missing machine leaves its links out of view and preserves their positions for its return.
+The main den saves each Home section as a name and an ordered list of tile IDs in its SQLite preferences. For apps and configured bookmarks, the client derives the IDs from the tile keys. Each link added in **Edit Home** has a random ID that survives a rename or address change. The browser matches the IDs to available tiles. A missing machine leaves its tiles out of view until it returns.
 
-The main den accepts a write only if its revision matches the stored value. The first write uses revision zero. Save and reset both increase the revision. A stale editor receives HTTP 409 and must reload before saving. The home den receives the layout with the shared profile and caches it for outages. The Machines list or card preference belongs to each browser.
+The main den saves link names and addresses in a separate preference in the same transaction as the layout. Older clients can save positions without replacing saved links. An explicit empty link list removes all custom links. A layout reset preserves the links.
+
+The main den accepts a write only if the revision matches the stored value. The first write uses revision zero. Save and reset both increase the revision. A stale editor receives HTTP 409 and must reload before saving. The home den receives the layout and links with the shared profile and caches them for outages.
 
 ## Settings
 
@@ -463,7 +465,7 @@ Saved settings aren't ["other changes"](#other-changes-in-git). The den recognis
 
 ## Connections
 
-In Settings, open General to check the other den and shared services such as GitHub. For ntfy, open Notifications and use the connection next to the topics. Use "Check connection" on a machine or backup destination to see its diagnostics. The link remains available when the machine or drive is offline.
+In Settings, open General to check the other den and shared services such as GitHub. For ntfy, open Notifications and select "Details" on the connection line above Topics. Use "Check connection" on a machine or backup destination to see its diagnostics. The link remains available when the machine or drive is offline.
 
 Search by name to open any connection directly. Each detail page has a stable address under `/settings/connections/`. The browser and the den build the same list from live state with `listConnections` in `src/core/connection-list.ts`. A driver describes the service in `purpose` and supplies the state and actions in `details`.
 
@@ -559,7 +561,7 @@ The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT 
 
 ### Topics
 
-To add or remove topics, open Notifications in Settings and find "Messages from ntfy". The den reconnects automatically. A topic is only added when ntfy answers and lets the den read it. The list is in the table `followed_topics` of the database.
+To add or remove topics, open Notifications in Settings and find "Topics". The den reconnects automatically. A topic is only added when ntfy answers and lets the den read it. The list is in the table `followed_topics` of the database.
 
 `NTFY_TOPICS` is only the start. The den takes it over once, when it has no list of its own yet. From then on, or from the first topic that you add in the app, it doesn't look at the variable again: changing or removing it does nothing.
 
@@ -629,7 +631,7 @@ When a new version changes the tables, it first writes `backup/snakeden-before-u
 2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
 3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
 4. Give the copy to the user of the den: `chown 1000:1000 snakeden.sqlite`. Otherwise it belongs to root, and the den can't start.
-5. If the den uses ntfy, check that `NTFY_TOPICS` names the topics to follow. A version that has no "Messages from ntfy" in Settings doesn't start without it.
+5. If the den uses ntfy, check that `NTFY_TOPICS` names the topics to follow. Older versions without topic management in Settings require this variable at startup.
 6. Start the older version.
 
 The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.

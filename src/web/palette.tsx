@@ -298,11 +298,11 @@ function listEntries({
       }),
     },
     {
-      heading: "Bookmarks",
-      entries: bookmarks.map(({ name, url, icon, group }) => ({
-        key: `bookmark ${url} ${name}`,
+      heading: "Links",
+      entries: bookmarks.map(({ linkId, name, url, icon, group }) => ({
+        key: linkId ? `link ${linkId}` : `bookmark ${url} ${name}`,
         name,
-        words: [group ?? ""],
+        words: [group ?? "", "link", "bookmark"],
         icon: <AppIcon name={name} src={icon} size="sm" />,
         href: url,
       })),
@@ -388,7 +388,7 @@ function listEntries({
               : href === "/settings/notifications"
                 ? ["notifications", "alerts", "topics"]
                 : href === "/settings"
-                  ? ["theme", "general", "device"]
+                  ? ["general", "device"]
                   : []),
         ],
         icon: <Icon aria-hidden className="mx-1" />,

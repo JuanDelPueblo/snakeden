@@ -70,7 +70,7 @@ function Console({ vm: { id, name } }: { vm: Vm }) {
           </ProblemNote>
         </div>
       )}
-      <Card className="bg-black p-2 dark:bg-black">
+      <Card className="bg-black p-2">
         <div
           ref={place}
           role="group"

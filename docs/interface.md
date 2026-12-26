@@ -74,7 +74,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | A change in a list of changes                | `OperationRow`                                                     |
 | Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`, and with `parts`     |
 | The last hour of a machine                   | `UsageChart`                                                       |
-| Everything that is in use on a machine       | `MachineUsage`, with one `MachineUsageLegend` on the page          |
+| Everything that is in use on a machine       | `MachineRings`, with one `MachineUsageLegend` on the page          |
 | A moment                                     | `RelativeTime`                                                     |
 | The picture of an app or bookmark            | `AppIcon`, and with `framed` where pictures stand below each other |
 | The state of an app on its picture           | `StateMark`, with the word next to it at least for screen readers  |
@@ -95,6 +95,8 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 `src/web/components/ui` holds components from [shadcn/ui](https://ui.shadcn.com) in the `base-nova` style, which builds on Base UI. Add one with `bunx shadcn add <name>`. Some have local changes, such as larger buttons for fingers, so do not overwrite them.
 
 ## Look
+
+The app, installed app and demo use a dark background regardless of the device color scheme. Ignore saved theme preferences. Support the system high-contrast setting.
 
 Use a page heading and separate sections with space and dividers. `SectionCard` and `Card` have no border or background by default. Use `variant="panel"` for a distinct item, summary or action. Give nested headings the next level, especially for machines and their pools on Storage.
 
@@ -120,7 +122,11 @@ Use the bottom bar on narrow screens and in short landscape windows so that all 
 
 When a tab changes, preserve focus on the selected link. When you open a different page, focus its heading. For a direct link to the ntfy topics, focus the topics section after it loads. In a confirmation with a long list, scroll the contents between the question and its buttons.
 
-Machines opens in **List** view by default. Use **Cards** for a breakdown of resource use. Each browser remembers the view. Storage groups pools, shares and snapshots by machine. Machines that support storage appear even when they have no pools. Select the machine heading to open its page.
+In **General**, the **Dens** section lists each den's role and host. **This den** marks the one you opened. Select the other den to see its connection details. From the main den, select **Manage home den** to open its machine's **System** tab. If you haven't set up a home den, select **Add home den** and choose an online machine that can run apps. Confirm on its **System** tab.
+
+Use **Notifications** to check the ntfy connection. Select **Details** for a connection test. The **Topics** section below the connection lists the subscriptions.
+
+Machines lists all machines with their status and resource usage. Select a machine to open its overview. Storage groups pools, shares and snapshots by machine. Machines that support storage appear even when they have no pools. Select the machine heading to open its page.
 
 ## Inbox and Activity
 
@@ -134,7 +140,9 @@ Home shows one urgent problem and a link to the full list in Activity. A machine
 
 By default, Home uses the configured groups and sorts groups and tiles by name. In the main den, select **Edit Home** to add, rename, remove or reorder sections. Drag a section by its handle or an app or bookmark by its icon. You can also select the section or tile with the keyboard or by tapping it, then choose its position. Removing a section moves its items to the section named in the confirmation.
 
-Select **Save layout** to share the arrangement across devices. An editor with an older version must reload before saving. **Reset layout** restores the configured groups on every device after confirmation. Neither action edits the settings of the apps or bookmarks.
+Use **Add link** to add a website or a local service. Enter a name and an HTTP or HTTPS address without a username or password. Choose the section and position. To change or remove a saved link, select it in **Edit Home**.
+
+Select **Save layout** to share links and their positions across devices. If another device saved changes first, reload the editor. **Reset layout** restores the configured groups and moves saved links to **Links**. Reset discards unsaved edits.
 
 Render each section in order with three to five columns based on the available width. Use the same order for the keyboard. Wrap names and reserve the second line for state changes or problems. Use Apps to read descriptions.
 
@@ -147,17 +155,17 @@ Both show the same list. Both decide by the pointer and not by the device, so a 
 
 Nobody has to know about the menu to get to the page of an app. The list "Apps", the search and the page of the machine lead there, and so does a tap on the tile of an app that is stopped or offline.
 
-Bookmarks have neither a page nor actions here, so they have no button, and a long press on one opens the menu of the browser.
+A long press on a link opens the browser menu. Use **Edit Home** to rearrange links.
 
 ## Pictures
 
-Many app icons are black, so `AppIcon` puts them on a light plate in the dark theme. It can only look at the colours of a picture whose site allows that (CORS). The others get a thin light edge.
+The app icon component (`AppIcon`) puts dark icons on a light background. If the site blocks access to the image pixels, the component adds a thin light edge.
 
 The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `src/web/components/mark.tsx` and run `bun scripts/make-icons.ts`.
 
 ### Resource usage
 
-Home shows a labeled ring with a percentage for the processor, memory and each pool. A machine without pools reports file systems instead. Hide the rings for an offline machine. Use a dash while waiting for a reading.
+Home and Machines use the same rings for the processor, memory and each pool. Show the percentage in the center. Below each memory or storage ring, show the space used and total capacity. Label each pool with its name. A machine without pools reports file systems instead. Use a dash while waiting for a reading. Home hides rings for offline machines. Machines shows the last known storage readings with the offline status.
 
 Use `UsageBar` for details on other screens. [Resource categories](../src/web/usage-parts.ts) determine the order and colors of both rings and bars. With `withAmounts`, the amounts appear below the bar. In a compact display, put the legend above the charts and include each amount for screen readers and forced colors. Flag a nearly full disk with an icon and the word "full".
 
@@ -244,7 +252,7 @@ The build gets the pictures of the apps from their host. Without a connection, t
 
 Install Chromium once with `bunx playwright install chromium`. Run `bun run test:e2e` to build the app and test the sample system at desktop and phone sizes. Tests share a den, so avoid relying on changes made by other tests. Use `speakForDen` to control the replies a page receives.
 
-Add new screens to the list in `e2e/accessibility.spec.ts`. The tests use [axe](https://github.com/dequelabs/axe-core) to check both themes and measure the area you can tap on each control. The shared component gallery is available only on the development server. Use `e2e/development.spec.ts` to check the gallery, including text contrast when you hover over a button.
+Add new screens to the list in `e2e/accessibility.spec.ts`. The tests use [axe](https://github.com/dequelabs/axe-core) to check accessibility. Separate checks cover system high contrast and the area you can tap on each control. The shared component gallery is available only on the development server. Use `e2e/development.spec.ts` to check the gallery, including text contrast when you hover over a button.
 
 ## The logs of an app
 

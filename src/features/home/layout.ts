@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import type { HomeSection } from "@/core/types.ts";
+import { bookmarkOf, linkGroup } from "@/core/home-links.ts";
+import type { HomeLink, HomeSection } from "@/core/types.ts";
 import type { Tile } from "@/web/tiles.ts";
 
 type Group = { name?: string; tiles: Tile[] };
@@ -16,8 +17,9 @@ export function visible({ slots }: Section): PlacedTile[] {
 }
 
 const encoder = new TextEncoder();
-// A bookmark key may contain a private address. Only share an opaque ID with the home den.
+// Position data uses stable IDs even when a link's address changes.
 function idOf(tile: Tile): string {
+  if (tile.linkId) return tile.linkId;
   const key = (tile.app ? "app:" : "bookmark:") + tile.key;
   return bytesToHex(sha256(encoder.encode(key)).subarray(0, 16));
 }
@@ -66,6 +68,39 @@ export function toLayout(sections: Section[]): HomeSection[] {
     name,
     tiles: slots.map((slot) => (typeof slot === "string" ? slot : slot.id)),
   }));
+}
+
+/** A link edit can change its address without changing any of the positions. */
+export function linksOf(sections: Section[]): HomeLink[] {
+  return sections.flatMap((section) =>
+    visible(section).flatMap(({ linkId, name, url }) =>
+      linkId ? [{ id: linkId, name, url }] : [],
+    ),
+  );
+}
+
+export function removeLink(sections: Section[], id: string): Section[] {
+  return sections.map(({ name, slots }) => ({
+    name,
+    slots: slots.filter(
+      (slot) => typeof slot === "string" || slot.linkId !== id,
+    ),
+  }));
+}
+
+/** Offer Links even on a new den. Only create that section if it gets a link. */
+export function placeLink(
+  sections: Section[],
+  link: HomeLink,
+  to: Place,
+): Section[] {
+  const next = removeLink(sections, link.id);
+  if (to.section === next.length) next.push({ name: linkGroup, slots: [] });
+  const tile = { ...bookmarkOf(link), id: link.id, key: `link:${link.id}` };
+  const group = next[to.section]!;
+  const from = { section: to.section, tile: visible(group).length };
+  group.slots.push(tile);
+  return move(next, from, to);
 }
 
 /** Both dragging and the position dialog name the final position, after removing the item. */

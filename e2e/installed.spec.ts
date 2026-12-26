@@ -70,6 +70,50 @@ test("the login opens offline and works once there is a connection", async ({
   await expect(title(page, "Home")).toBeVisible();
 });
 
+test("the standalone app stays dark with a light device and an old light choice", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => {
+    localStorage.setItem("theme", "light");
+    const { matchMedia } = globalThis;
+    Object.defineProperty(globalThis, "matchMedia", {
+      value: (query: string) =>
+        matchMedia(query.replace("(display-mode: standalone)", "all")),
+      configurable: true,
+    });
+  });
+  await page.goto("/");
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  expect(
+    await page.evaluate(() => matchMedia("(display-mode: standalone)").matches),
+  ).toBe(true);
+  const root = page.locator("html");
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await expect(root).not.toHaveClass(/\b(?:dark|light)\b/);
+  await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute(
+    "content",
+    "dark",
+  );
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+    "content",
+    "#0d110f",
+  );
+
+  await logIn(page, "/settings");
+  await expect(
+    page.getByRole("region", { name: "Device", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Install SnakeDen" }),
+  ).toHaveCount(0);
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await page.reload();
+  await expect(title(page, "Settings")).toBeVisible();
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await expect(root).not.toHaveClass(/\b(?:dark|light)\b/);
+});
+
 test("nothing from the den ends up in the browser's cache", async ({
   page,
 }) => {

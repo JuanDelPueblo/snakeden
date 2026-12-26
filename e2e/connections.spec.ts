@@ -47,7 +47,7 @@ test("a connection is tested, and says what went wrong", async ({ page }) => {
   await button(page, "Test connection").click();
   await expect(page.getByText("ntfy answered")).toBeVisible();
   await page.getByRole("link", { name: "Change topics" }).click();
-  await expect(card(page, "Messages from ntfy")).toBeInViewport();
+  await expect(card(page, "Topics")).toBeInViewport();
   await page.goto("/settings/connections/machine/workshop-server");
   await expect(card(page, "State")).toContainText("Not connected");
   await expect(card(page, "State")).toContainText("Restart the machine.");
@@ -251,12 +251,11 @@ test("the page of a service also says what else is wrong there", async ({
       },
     ],
   });
-  const row = page
-    .getByRole("list", { name: "ntfy connection" })
-    .getByRole("listitem")
-    .filter({
-      hasText: "ntfy",
-    });
+  const row = page.getByRole("group", { name: "ntfy connection" });
+  await expect(
+    card(page, "Topics").getByRole("link", { name: /ntfy connection/ }),
+  ).toHaveCount(0);
+  await expect(row.getByRole("switch")).toHaveCount(0);
   await expect(row).toContainText("Needs attention");
   await row.getByRole("link").click();
   await expect(card(page, "State")).toContainText(
@@ -365,7 +364,7 @@ test("search finds a connection or a Settings tab directly", async ({
   for (const [term, result, region] of [
     ["Workshop connection", "Workshop server connection", "State"],
     ["passkey", "Access", "Login"],
-    ["topics", "Notification settings", "Messages from ntfy"],
+    ["topics", "Notification settings", "Topics"],
   ] as const) {
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await page.getByPlaceholder("Search apps").fill(term);

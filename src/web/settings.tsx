@@ -1,10 +1,4 @@
-import {
-  LogOutIcon,
-  MonitorSmartphoneIcon,
-  MoonIcon,
-  SunIcon,
-  TerminalIcon,
-} from "lucide-react";
+import { LogOutIcon, TerminalIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Redirect, useParams } from "wouter";
 import { forgetFarewells } from "@/features/machines/farewells.tsx";
@@ -30,7 +24,6 @@ import { usePlace, useReturnToLink } from "@/web/navigation.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
 import { LoginSettings } from "@/web/login-settings.tsx";
 import { commandLineSection } from "@/web/routes.tsx";
-import { setTheme, type Theme, useTheme } from "@/web/theme.ts";
 
 export default function SettingsScreen() {
   const { view } = useParams<{ view?: string }>();
@@ -139,9 +132,6 @@ function General({ isHome }: { isHome: boolean }) {
       {!isHome && <NameSetting />}
       <SectionCard id="device" title="Device">
         <div className="divide-y">
-          <Setting title="Theme">
-            <ThemePicker />
-          </Setting>
           <InstallSetting />
           <Setting
             title="Log out"
@@ -156,42 +146,6 @@ function General({ isHome }: { isHome: boolean }) {
       </SectionCard>
       <GeneralConnections />
     </>
-  );
-}
-
-const themes: { value: Theme; label: string; icon: ReactNode }[] = [
-  {
-    value: "device",
-    label: "Same as this device",
-    icon: <MonitorSmartphoneIcon />,
-  },
-  { value: "light", label: "Light", icon: <SunIcon /> },
-  { value: "dark", label: "Dark", icon: <MoonIcon /> },
-];
-
-function ThemePicker() {
-  const theme = useTheme();
-  return (
-    <fieldset className="grid basis-full gap-2 sm:grid-cols-3">
-      <legend className="sr-only">Theme</legend>
-      {themes.map(({ value, label, icon }) => (
-        <label
-          key={value}
-          className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 transition-colors hover:border-input has-checked:border-primary has-checked:bg-primary/8 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 [&_svg]:size-4 [&_svg]:shrink-0"
-        >
-          <input
-            type="radio"
-            name="theme"
-            value={value}
-            checked={theme === value}
-            onChange={() => setTheme(value)}
-            className="sr-only"
-          />
-          {icon}
-          <span className="font-medium">{label}</span>
-        </label>
-      ))}
-    </fieldset>
   );
 }
 

@@ -11,6 +11,14 @@ const dens = {
   },
 } satisfies Dens;
 const card = (page: Page) => page.getByRole("region", { name: "Home den" });
+const densCard = (page: Page) =>
+  page.getByRole("region", { name: "Dens", exact: true });
+const assigned: Dens = { ...dens, ownMachine: "cloud-server" };
+const alone: Dens = { role: "main", ownMachine: "cloud-server" };
+const homeRole: Dens = {
+  role: "home",
+  main: { url: "http://main.den.example", answers: true },
+};
 
 /** Stands for the home den, and counts how often anything asks for it. */
 async function homeDen(page: Page): Promise<string[]> {
@@ -73,6 +81,118 @@ test("the home den leaves some things to the main den, and leads back to it", as
   await expect(title(page, "Machines")).toBeVisible();
   await say("/api/events", "state", at(true));
   await expect(page.getByRole("link", { name: "Add machine" })).toBeHidden();
+});
+
+test("General lists both dens, marks this den and leads to the home den", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/settings");
+  await expect(title(page, "Settings")).toBeVisible();
+  await say("/api/events", "state", { dens: assigned, operations: [] });
+  const region = densCard(page);
+  await expect(region.getByText("Main den", { exact: true })).toBeVisible();
+  await expect(region.getByText("Home den", { exact: true })).toBeVisible();
+  await expect(region.getByText("This den", { exact: true })).toHaveCount(1);
+  await expect(region).toContainText(new URL(page.url()).host);
+  await expect(region).toContainText(new URL(dens.home.url).host);
+  await expect(
+    region.getByRole("listitem").filter({ hasText: "This den" }),
+  ).toContainText("Main den");
+  await expect(
+    region.locator('a[href="/settings/connections/home-den"]'),
+  ).toBeVisible();
+
+  const manage = region.getByRole("link", { name: "Manage home den" });
+  await expect(manage).toHaveAttribute(
+    "href",
+    "/machines/home-server/system#home-den",
+  );
+  await manage.focus();
+  await page.keyboard.press("Enter");
+  await expect(title(page, "Home server")).toBeVisible();
+  await expect(page).toHaveURL(/\/machines\/home-server\/system#home-den$/);
+  await say("/api/events", "state", { dens: assigned, operations: [] });
+  await expect(
+    card(page).getByRole("button", { name: "Remove home den" }),
+  ).toBeVisible();
+});
+
+test("without a home den, General opens a dialog of machines that can have one", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  let added = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/home-den/add") added += 1;
+  });
+  await logIn(page, "/settings");
+  await expect(title(page, "Settings")).toBeVisible();
+  await say("/api/events", "state", { dens: alone, operations: [] });
+  const region = densCard(page);
+  await expect(region.getByText("Main den", { exact: true })).toBeVisible();
+  await expect(region.getByText("Home den", { exact: true })).toHaveCount(0);
+  await expect(region.getByText("This den", { exact: true })).toHaveCount(1);
+  const add = region.getByRole("button", { name: "Add home den" });
+  await add.focus();
+  await page.keyboard.press("Enter");
+
+  const dialog = page.getByRole("dialog", { name: "Add home den" });
+  await expect(dialog).toBeVisible();
+  const home = dialog.getByRole("link", { name: "Home server" });
+  await expect(home).toHaveAttribute(
+    "href",
+    "/machines/home-server/system#home-den",
+  );
+  await expect(
+    dialog.getByRole("link", { name: "Garage server" }),
+  ).toHaveAttribute("href", "/machines/garage-server/system#home-den");
+  await expect(
+    dialog.getByRole("link", { name: "Workshop server" }),
+  ).toHaveCount(0);
+  // The machine with the main den can't have the home den.
+  await expect(dialog.getByRole("link", { name: "Cloud server" })).toHaveCount(
+    0,
+  );
+  expect(added).toBe(0);
+
+  await home.focus();
+  await page.keyboard.press("Enter");
+  await expect(title(page, "Home server")).toBeVisible();
+  await expect(page).toHaveURL(/\/machines\/home-server\/system#home-den$/);
+  await say("/api/events", "state", { dens: alone, operations: [] });
+  await expect(
+    card(page).getByRole("button", { name: "Add home den" }),
+  ).toBeVisible();
+  await expect(card(page)).not.toContainText("Connected to this den");
+  expect(added).toBe(0);
+});
+
+test("from the home den, General shows both roles and neither add nor manage", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/settings");
+  await expect(title(page, "Settings")).toBeVisible();
+  await say("/api/events", "state", { dens: homeRole, operations: [] });
+  const region = densCard(page);
+  await expect(region.getByText("Main den", { exact: true })).toBeVisible();
+  await expect(region.getByText("Home den", { exact: true })).toBeVisible();
+  await expect(region.getByText("This den", { exact: true })).toHaveCount(1);
+  await expect(region).toContainText(new URL(page.url()).host);
+  await expect(region).toContainText("main.den.example");
+  await expect(
+    region.getByRole("listitem").filter({ hasText: "This den" }),
+  ).toContainText("Home den");
+  await expect(
+    region.locator('a[href="/settings/connections/main-den"]'),
+  ).toBeVisible();
+  await expect(
+    region.getByRole("button", { name: "Add home den" }),
+  ).toHaveCount(0);
+  await expect(
+    region.getByRole("link", { name: "Manage home den" }),
+  ).toHaveCount(0);
 });
 
 test("a home den is removed and added again", async ({ page, isMobile }) => {

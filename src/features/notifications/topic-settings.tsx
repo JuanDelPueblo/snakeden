@@ -15,10 +15,9 @@ import { Fact, Facts } from "@/web/components/facts.tsx";
 import { Field, FormProblem } from "@/web/components/form.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
-import {
-  ConnectionRow,
-  useConnections,
-} from "@/features/connections/list-card.tsx";
+import { useConnections } from "@/features/connections/list-card.tsx";
+import { ConnectionState } from "@/features/connections/parts.tsx";
+import { connectionPath } from "@/web/paths.ts";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
@@ -39,7 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
-import { TextButton } from "@/web/components/text-link.tsx";
+import { TextButton, TextLink } from "@/web/components/text-link.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useCloseOnBack } from "@/web/navigation.ts";
@@ -73,62 +72,71 @@ export function TopicSettings({
   const ntfy = useConnections()?.find((connection) => connection.id === "ntfy");
 
   return (
-    <SectionCard
-      title="Messages from ntfy"
-      id="topics"
-      padded={false}
-      action={settings?.isSetUp && !isEmpty && add}
-    >
+    <>
       {ntfy && (
-        <div className="border-b border-border/70">
-          <List label="ntfy connection">
-            <ConnectionRow connection={ntfy} />
+        <div
+          id="ntfy"
+          role="group"
+          aria-label="ntfy connection"
+          className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t pt-3 text-sm"
+        >
+          <span className="font-medium">ntfy connection</span>
+          <ConnectionState connection={ntfy} />
+          <TextLink className="ml-auto" href={connectionPath(ntfy.id)}>
+            Details<span className="sr-only"> for the ntfy connection</span>
+          </TextLink>
+        </div>
+      )}
+      <SectionCard
+        title="Topics"
+        id="topics"
+        padded={false}
+        action={settings?.isSetUp && !isEmpty && add}
+      >
+        {!settings && <ListSkeleton rows={3} />}
+        {settings && !settings.isSetUp && (
+          <p className="px-4 pb-4 text-muted-foreground">
+            To get messages from other apps, set{" "}
+            <code className="font-mono text-[0.8125rem]">NTFY_URL</code> and{" "}
+            <code className="font-mono text-[0.8125rem]">NTFY_TOKEN</code> for
+            SnakeDen.
+          </p>
+        )}
+        {settings?.problem && (
+          <div className="px-4 pb-4">
+            <ProblemNote>{settings.problem}</ProblemNote>
+          </div>
+        )}
+        {settings?.isSetUp && isEmpty && (
+          <EmptyState title="No topics yet" action={add} />
+        )}
+        {settings && !isEmpty && (
+          <List>
+            {settings.topics.map((topic) => (
+              <TopicRow
+                key={topic.name}
+                topic={topic}
+                push={isOn(topic.name)}
+                setPush={(push) => setPush(topic.name, push)}
+                onChange={onChange}
+                onConnect={(isReadOnly) =>
+                  setShown({
+                    topic: topic.name,
+                    ...(isReadOnly && { isReadOnly }),
+                  })
+                }
+              />
+            ))}
           </List>
-        </div>
-      )}
-      {!settings && <ListSkeleton rows={3} />}
-      {settings && !settings.isSetUp && (
-        <p className="px-4 pb-4 text-muted-foreground">
-          To get messages from other apps, set{" "}
-          <code className="font-mono text-[0.8125rem]">NTFY_URL</code> and{" "}
-          <code className="font-mono text-[0.8125rem]">NTFY_TOKEN</code> for
-          SnakeDen.
-        </p>
-      )}
-      {settings?.problem && (
-        <div className="px-4 pb-4">
-          <ProblemNote>{settings.problem}</ProblemNote>
-        </div>
-      )}
-      {settings?.isSetUp && isEmpty && (
-        <EmptyState title="No topics yet" action={add} />
-      )}
-      {settings && !isEmpty && (
-        <List>
-          {settings.topics.map((topic) => (
-            <TopicRow
-              key={topic.name}
-              topic={topic}
-              push={isOn(topic.name)}
-              setPush={(push) => setPush(topic.name, push)}
-              onChange={onChange}
-              onConnect={(isReadOnly) =>
-                setShown({
-                  topic: topic.name,
-                  ...(isReadOnly && { isReadOnly }),
-                })
-              }
-            />
-          ))}
-        </List>
-      )}
-      <AddDialog open={adding} onOpenChange={setAdding} onChange={onChange} />
-      <ConnectDialog
-        shown={shown}
-        address={settings?.address ?? ""}
-        onClose={() => setShown(undefined)}
-      />
-    </SectionCard>
+        )}
+        <AddDialog open={adding} onOpenChange={setAdding} onChange={onChange} />
+        <ConnectDialog
+          shown={shown}
+          address={settings?.address ?? ""}
+          onClose={() => setShown(undefined)}
+        />
+      </SectionCard>
+    </>
   );
 }
 

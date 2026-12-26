@@ -8,7 +8,6 @@ import { startOver } from "./page.ts";
 import { createRoot } from "react-dom/client";
 import { App } from "@/web/app.tsx";
 import { endSession, readDen, startLive, subscribe } from "@/web/live.ts";
-import { applyTheme } from "@/web/theme.ts";
 import { DemoBar } from "./bar.tsx";
 import { startDemoDen } from "./den.ts";
 import { keepInside } from "./links.ts";
@@ -31,7 +30,6 @@ const untilReady = () =>
   });
 
 async function run() {
-  applyTheme();
   const leaveLinks = keepInside();
   const app = createRoot(document.getElementById("root")!);
   const bar = createRoot(document.getElementById("demo")!);

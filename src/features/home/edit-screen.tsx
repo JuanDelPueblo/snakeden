@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import {
   GripVerticalIcon,
+  LinkIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -8,6 +9,7 @@ import {
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Redirect } from "wouter";
+import { maxLinks } from "@/core/home-links.ts";
 import type { App, Bookmark, HomeLayout } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -21,12 +23,14 @@ import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { groupTiles } from "@/web/tiles.ts";
 import {
   arrange,
+  linksOf,
   move,
   type Place,
   type Section,
   toLayout,
   visible,
 } from "./layout.ts";
+import { LinkDialog } from "./link-dialog.tsx";
 import { PositionDialog } from "./position-dialog.tsx";
 import { useLayoutDrag } from "./use-layout-drag.ts";
 
@@ -56,13 +60,21 @@ function Editor({
   });
   const [base, setBase] = useState(start);
   const [draft, setDraft] = useState(base.sections);
-  const [editing, setEditing] = useState<Place>();
+  const [editing, setEditing] = useState<Place | "add-link">();
   const [announcement, setAnnouncement] = useState("");
   const save = useAction<HomeLayout>("/api/profile/home");
   const root = useRef<HTMLDivElement>(null);
   const focusAfterMove = useRef<Place | undefined>(undefined);
+  const links = linksOf(draft);
+  const linksChanged =
+    JSON.stringify(links) !== JSON.stringify(linksOf(base.sections));
   const dirty =
+    linksChanged ||
     JSON.stringify(toLayout(base.sections)) !== JSON.stringify(toLayout(draft));
+  const editingLink =
+    editing === "add-link" ||
+    (editing?.tile !== undefined &&
+      visible(draft[editing.section]!)[editing.tile]?.linkId);
   const changedElsewhere = (saved?.revision ?? 0) !== base.revision;
   const latest = () => {
     const next = start();
@@ -128,7 +140,7 @@ function Editor({
     confirm({
       title: "Reset Home on all devices?",
       description:
-        "Apps and bookmarks will return to their original sections in name order. Custom sections will be removed.",
+        "Apps return to their original sections. Saved links move to Links. Custom sections and unsaved changes will be removed.",
       destructive: true,
       action: "Reset layout",
       run: async () => {
@@ -146,6 +158,7 @@ function Editor({
     const reply = await save.run({
       revision: base.revision,
       sections: toLayout(draft),
+      ...(linksChanged && { links }),
     });
     if (!reply || !root.current) return;
     setBase({ revision: reply.revision, sections: draft });
@@ -156,19 +169,30 @@ function Editor({
     <div className="mx-auto max-w-3xl">
       <PageHeader
         title="Edit Home"
-        description="Drag sections, apps or bookmarks to move them. Select one to choose a position."
+        description="Drag items to move them or select one to make changes. Saving updates Home on all devices."
       />
-      <div className="sticky top-[calc(var(--demo-bar,0rem)+3.5rem+env(safe-area-inset-top))] z-20 mb-3 flex flex-wrap items-center justify-between gap-1 border-b bg-background py-2">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setEditing({ section: draft.length })}
-          disabled={save.pending || draft.length >= 100}
-        >
-          <PlusIcon />
-          Add section
-        </Button>
-        <div className="flex items-center gap-1.5">
+      <div className="sticky top-[calc(var(--demo-bar,0rem)+3.5rem+env(safe-area-inset-top))] z-20 mb-3 flex flex-wrap items-center justify-between gap-x-1 gap-y-3 border-b bg-background py-2">
+        <div className="flex items-center gap-1.5 max-[30rem]:w-full max-[30rem]:[&>button]:flex-1">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setEditing("add-link")}
+            disabled={save.pending || links.length >= maxLinks}
+          >
+            <LinkIcon />
+            Add link
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setEditing({ section: draft.length })}
+            disabled={save.pending || draft.length >= 100}
+          >
+            <PlusIcon />
+            Add section
+          </Button>
+        </div>
+        <div className="ml-auto flex items-center gap-1.5 max-[30rem]:w-full max-[30rem]:[&>button]:flex-1">
           <Button
             variant="ghost"
             size="sm"
@@ -216,7 +240,7 @@ function Editor({
       </span>
       <div
         ref={root}
-        className="@container"
+        className="@container max-[30rem]:[&_button]:scroll-mt-24"
         inert={save.pending}
         onFocusCapture={(event) => {
           // Tab can land behind a sticky bar even when the browser considers the button visible.
@@ -275,7 +299,7 @@ function Editor({
               >
                 {!tiles.length && (
                   <li className="col-span-full grid place-items-center text-center text-muted-foreground">
-                    Move an app or bookmark here.
+                    Move an app or link here.
                   </li>
                 )}
                 {tiles.map((item, index) => {
@@ -300,6 +324,11 @@ function Editor({
                     >
                       <button
                         type="button"
+                        aria-label={
+                          item.linkId
+                            ? `Edit ${item.name} link`
+                            : `Move ${item.name}`
+                        }
                         className={cn(
                           "flex w-full min-w-0 scroll-mt-9 flex-col items-center gap-2 rounded-xl p-1.5 text-center text-xs font-medium outline-none select-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring @min-[40rem]:text-sm",
                           selected && drag.from.tile === index && "opacity-35",
@@ -310,7 +339,6 @@ function Editor({
                           <AppIcon name={item.name} src={item.icon} framed />
                         </span>
                         <span className="max-w-full [overflow-wrap:anywhere]">
-                          <span className="sr-only">Move </span>
                           {item.name}
                         </span>
                       </button>
@@ -333,14 +361,22 @@ function Editor({
           </Button>
         )}
       </div>
-      {editing && (
-        <PositionDialog
-          sections={draft}
-          from={editing}
-          change={change}
-          close={() => setEditing(undefined)}
-        />
-      )}
+      {editing &&
+        (editingLink ? (
+          <LinkDialog
+            sections={draft}
+            from={editing === "add-link" ? undefined : editing}
+            change={change}
+            close={() => setEditing(undefined)}
+          />
+        ) : (
+          <PositionDialog
+            sections={draft}
+            from={editing}
+            change={change}
+            close={() => setEditing(undefined)}
+          />
+        ))}
       {drag &&
         dragging &&
         createPortal(

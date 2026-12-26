@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
 import type { App, Bookmark } from "@/core/types.ts";
 import { groupTiles } from "@/web/tiles.ts";
-import { arrange, move, type Section, toLayout, visible } from "./layout.ts";
+import {
+  arrange,
+  linksOf,
+  placeLink,
+  removeLink,
+  move,
+  type Section,
+  toLayout,
+  visible,
+} from "./layout.ts";
 
 const wiki: App = {
   id: "server/wiki",
@@ -123,4 +132,28 @@ test("a named Other group and equivalent names accept new links without duplicat
   );
   expect(sections.get("other")).toEqual(["Keyboard", "Radio"]);
   expect(sections.get("work")).toEqual(["File", "Mouse"]);
+});
+
+test("editing a link preserves its position and the places of unavailable apps", () => {
+  const app = "a".repeat(32);
+  const link = {
+    id: "b".repeat(32),
+    name: "Printer",
+    url: "http://printer.local/",
+  };
+  const before = arrange([], [{ name: "Tools", tiles: [app] }]);
+  const added = placeLink(before, link, { section: 0, tile: 0 });
+  const changed = {
+    ...link,
+    name: "Office printer",
+    url: "https://printer.example.com/",
+  };
+  const edited = placeLink(added, changed, { section: 0, tile: 0 });
+  expect(linksOf(edited)).toEqual([changed]);
+  expect(linksOf(added)).toEqual([link]);
+  expect(toLayout(edited)).toEqual(toLayout(added));
+  expect(removeLink(edited, link.id)).toEqual(before);
+  expect(labels(placeLink([], link, { section: 0, tile: 0 }))).toEqual([
+    ["Links", "Printer"],
+  ]);
 });
