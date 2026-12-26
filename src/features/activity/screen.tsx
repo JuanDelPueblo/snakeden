@@ -7,7 +7,8 @@ import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { AttentionList } from "./attention-list.tsx";
+import { useProblems } from "@/web/problems.ts";
+import { ProblemsList } from "./attention-list.tsx";
 import { Inbox } from "./inbox.tsx";
 import { OperationList } from "./operation-list.tsx";
 
@@ -15,7 +16,9 @@ export default function ActivityScreen() {
   const { view } = useParams<{ view?: string }>();
   const unread = useDen("notifications")?.unread ?? 0;
   const isHome = useIsHome();
-  if (view !== undefined && view !== "history") return <NotFoundScreen />;
+  const problems = useProblems();
+  if (view !== undefined && view !== "history" && view !== "problems")
+    return <NotFoundScreen />;
   return (
     <>
       <PageHeader
@@ -36,25 +39,35 @@ export default function ActivityScreen() {
           )
         }
       />
-      <div className="flex flex-col gap-4">
-        <AttentionList />
-        <Card>
-          <Tabs label="Activity" className="mb-3 px-4">
-            <Tab href="/activity" current={view === undefined}>
-              Notifications
-              {unread > 0 && (
-                <span className="text-sm font-normal text-muted-foreground">
-                  {unread} unread
-                </span>
-              )}
-            </Tab>
-            <Tab href="/activity/history" current={view === "history"}>
-              Changes
-            </Tab>
-          </Tabs>
-          {view === "history" ? <OperationList /> : <Inbox />}
-        </Card>
-      </div>
+      <Tabs
+        label="Activity"
+        className="mb-4 max-sm:justify-between max-sm:gap-2 max-sm:[&>a]:h-14 max-sm:[&>a]:flex-col max-sm:[&>a]:items-start max-sm:[&>a]:gap-0 max-sm:[&>a]:pt-1 max-sm:[&>a]:text-sm"
+      >
+        <Tab href="/activity/problems" current={view === "problems"}>
+          Problems
+          {problems.length > 0 && (
+            <span className="text-sm font-normal text-muted-foreground max-sm:text-xs">
+              {problems.length} active
+            </span>
+          )}
+        </Tab>
+        <Tab href="/activity" current={view === undefined}>
+          Notifications
+          {unread > 0 && (
+            <span className="text-sm font-normal text-muted-foreground max-sm:text-xs">
+              {unread} unread
+            </span>
+          )}
+        </Tab>
+        <Tab href="/activity/history" current={view === "history"}>
+          Changes
+        </Tab>
+      </Tabs>
+      {view === "problems" ? (
+        <ProblemsList problems={problems} />
+      ) : (
+        <Card>{view === "history" ? <OperationList /> : <Inbox />}</Card>
+      )}
     </>
   );
 }

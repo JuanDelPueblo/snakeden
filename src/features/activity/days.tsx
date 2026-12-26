@@ -22,9 +22,9 @@ export function Days<T>({
   );
   return days.map(([day, dayEntries = []]) => (
     <section key={day} aria-label={day}>
-      <h3 className="border-y border-border/70 bg-muted/50 px-4 py-1 text-xs font-medium text-muted-foreground">
+      <h2 className="border-y border-border/70 bg-muted/50 px-4 py-1 text-xs font-medium text-muted-foreground">
         {day}
-      </h3>
+      </h2>
       <ul className="divide-y divide-border/70">{dayEntries.map(row)}</ul>
     </section>
   ));

@@ -49,7 +49,7 @@ export function Inbox() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-3">
         <SourceFilter source={source} onChange={setSource} />
         <Button
           variant="ghost"

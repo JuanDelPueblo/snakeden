@@ -8,19 +8,38 @@ import { useDen } from "@/web/live.ts";
 
 /**
  * Asks before a restart, with everything that stops. With an update, the machine comes back with that
- * version.
+ * version. Without one, a downloaded update is left for later and the confirmation says so.
  */
 export function useRestart({ id, name }: Machine, { bootId }: MachineSystem) {
   const isHere = (one: { machineId: string }) => one.machineId === id;
   const apps = useDen("apps")?.filter((one) => isHere(one) && isUp(one)) ?? [];
   const vms = useDen("vms")?.filter((one) => isHere(one) && isUp(one)) ?? [];
   const stops = [...apps, ...vms].length > 0;
-  return (update?: { id: string; to: string }) =>
-    confirm({
+  return ({
+    update,
+    withoutUpdating = false,
+  }: {
+    update?: { id: string; to: string };
+    withoutUpdating?: boolean;
+  } = {}) => {
+    const action = update
+      ? "Install update and restart"
+      : withoutUpdating
+        ? "Restart without updating"
+        : "Restart machine";
+    const description = [
+      withoutUpdating && "The downloaded update won't be installed.",
+      stops && "Apps and VMs that will stop",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return confirm({
       title: update
         ? `Install the ${describeVersion(update.to)} update on ${name}?`
-        : `Restart ${name}?`,
-      description: stops ? "These stop until it's back:" : undefined,
+        : withoutUpdating
+          ? `Restart ${name} without updating?`
+          : `Restart ${name}?`,
+      description: description || undefined,
       details: stops && (
         <ul className="flex flex-col gap-2">
           {[...apps, ...vms]
@@ -39,7 +58,7 @@ export function useRestart({ id, name }: Machine, { bootId }: MachineSystem) {
             ))}
         </ul>
       ),
-      action: update ? "Install update and restart" : "Restart machine",
+      action,
       destructive: true,
       run: () =>
         send("/api/machines/restart", {
@@ -49,4 +68,5 @@ export function useRestart({ id, name }: Machine, { bootId }: MachineSystem) {
           ...(update && { update: update.id }),
         }),
     });
+  };
 }

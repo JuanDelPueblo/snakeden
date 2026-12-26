@@ -41,11 +41,7 @@ export function SectionCard({
 }) {
   const heading = useId();
   return (
-    <section
-      id={id}
-      aria-labelledby={heading}
-      className={cn(look, "scroll-mt-20", className)}
-    >
+    <section id={id} aria-labelledby={heading} className={cn(look, className)}>
       <div className="flex min-h-12 items-center justify-between gap-3 px-4 pt-3 pb-2">
         <div className="min-w-0">
           <h2

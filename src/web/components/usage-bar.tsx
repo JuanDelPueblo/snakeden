@@ -162,7 +162,7 @@ export function PartsBar({
             // Columns of a fixed width, or a longer number would move the page.
             withAmounts
               ? "mt-2 grid grid-cols-[repeat(auto-fill,10rem)] gap-x-4 gap-y-1 whitespace-nowrap"
-              : "sr-only"
+              : "sr-only forced-colors:not-sr-only forced-colors:mt-2 forced-colors:flex forced-colors:flex-wrap forced-colors:gap-x-4 forced-colors:gap-y-1"
           }
         >
           {parts.map(({ kind, amount }) => (

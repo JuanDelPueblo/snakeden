@@ -20,7 +20,7 @@ import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { backupsPath } from "@/web/paths.ts";
+import { backupsPath, backupTargetPath } from "@/web/paths.ts";
 import { type Kept, missingIn, newPassword, noteOf } from "./words.ts";
 
 /** No other format that is offered has such a short one. */
@@ -109,8 +109,8 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
       }),
   );
   useEffect(() => {
-    if (isDone) leaveTo(backupsPath);
-  }, [isDone]);
+    if (isDone && operation) leaveTo(backupTargetPath(operation.target.id));
+  }, [isDone, operation]);
 
   const ready =
     kind !== undefined &&

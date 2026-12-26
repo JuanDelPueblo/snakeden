@@ -138,8 +138,11 @@ test("a new version shows its number, its notes and what keeps it out", async ({
   ).toHaveAttribute("href", /\/miniflux\/releases\/tag\/2\.2\.16$/);
 
   // The app's own update still works, and says that it's the other one.
-  await page.getByRole("button", { name: "Update app" }).click();
+  await page.getByRole("button", { name: "Apply version from Git" }).click();
   const question = page.getByRole("alertdialog", { name: "Update Miniflux?" });
+  await expect(
+    question.getByRole("button", { name: "Apply version from Git" }),
+  ).toBeVisible();
   await expect(question).toContainText(
     "Installs the version that Git has now. 2.2.16 stays on hold.",
   );

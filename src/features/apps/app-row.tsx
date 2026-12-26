@@ -25,6 +25,7 @@ import { open } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
 import { useAreAppsOutdated } from "@/web/problems.ts";
 import {
+  actionLabel,
   actionsOf,
   actionWords,
   settingsWords,
@@ -62,6 +63,8 @@ export const AppRow = memo(function AppRow({
     : actionWords.update;
   const update = nextUpdate(app) ?? app.updates?.[0];
 
+  const hasUpdate = !!(app.updateAvailable || app.updates);
+  const canUpdate = (app.updateAvailable && actions.includes("update")) || busy;
   const isOld = useAreAppsOutdated();
   const isQuiet = app.state === "running" && !operation && !isOffline && !isOld;
   const state = operation ? (
@@ -106,6 +109,7 @@ export const AppRow = memo(function AppRow({
             <span className="min-w-0">{machineName}</span>
           </div>
           {update && <Versions update={update} />}
+          {hasUpdate && !canUpdate && <div>{updateLabel(app)}</div>}
           {explainsUpdate && update?.problem && <div>{update.problem}</div>}
         </>
       }
@@ -119,26 +123,23 @@ export const AppRow = memo(function AppRow({
       }
       actions={
         <div className="flex items-center justify-end gap-2 @3xl:w-34">
-          {(app.updateAvailable || app.updates) &&
-            ((app.updateAvailable && actions.includes("update")) || busy ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={disabled}
-                focusableWhenDisabled
-                aria-label={
-                  hasNewSettings
-                    ? `Use the new settings of ${app.name}`
-                    : `Update ${app.name}`
-                }
-                onClick={() => change("update")}
-              >
-                <UpdateIcon />
-                <span className="max-[25rem]:hidden">{updateVerb}</span>
-              </Button>
-            ) : (
-              <span className="text-muted-foreground">{updateLabel(app)}</span>
-            ))}
+          {hasUpdate && canUpdate && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              focusableWhenDisabled
+              aria-label={
+                hasNewSettings
+                  ? `Use the new settings of ${app.name}`
+                  : `Update ${app.name}`
+              }
+              onClick={() => change("update")}
+            >
+              <UpdateIcon />
+              <span className="max-[25rem]:hidden">{updateVerb}</span>
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -169,7 +170,7 @@ export const AppRow = memo(function AppRow({
               {actions.length > 0 && <DropdownMenuSeparator />}
               {actions.map((action) => {
                 const isSettings = action === "update" && hasNewSettings;
-                const { verb, icon: Icon } = actionWords[action];
+                const { icon: Icon } = actionWords[action];
                 return (
                   <DropdownMenuItem
                     key={action}
@@ -177,7 +178,7 @@ export const AppRow = memo(function AppRow({
                     onClick={() => change(action)}
                   >
                     {isSettings ? <UpdateIcon /> : <Icon />}
-                    {isSettings ? settingsWords.label : `${verb} app`}
+                    {actionLabel(app, action)}
                   </DropdownMenuItem>
                 );
               })}

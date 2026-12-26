@@ -53,7 +53,7 @@ async function readState(page: Page): Promise<DenState> {
   );
 }
 
-test("a mistake in Git is on Home, and its page leads to each line of it", async ({
+test("a mistake in Activity leads to the affected lines in Git", async ({
   page,
 }) => {
   const say = await speakForDen(page);
@@ -70,6 +70,9 @@ test("a mistake in Git is on Home, and its page leads to each line of it", async
         : machine,
     ),
   });
+  await page
+    .getByRole("link", { name: /problems need attention in Activity/ })
+    .click();
   await page.getByRole("link", { name: alerts[0]!.title }).first().click();
   await expect(title(page, "Immich")).toBeVisible();
   const main = page.getByRole("main");
@@ -102,6 +105,9 @@ test("mistakes in many apps lead to the page of the changes", async ({
   await say("/api/events", "state", {
     alerts: [alert("git/many", { title: words, isAboutGit: true })],
   });
+  await page
+    .getByRole("link", { name: /problems need attention in Activity/ })
+    .click();
   await page.getByRole("link", { name: words }).first().click();
   await expect(title(page, "Config changes")).toBeVisible();
 });

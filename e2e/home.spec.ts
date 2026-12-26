@@ -311,6 +311,7 @@ test("on a device with a mouse and a touch screen, a tap opens the app and not t
   const tile = tileOf(page, "Grafana");
   const button = tile.getByRole("button", { name: "Actions for Grafana" });
   await expect(tile).toBeVisible();
+  await tile.evaluate((one) => one.scrollIntoView({ block: "center" }));
   const { x, y, width } = (await tile.boundingBox())!;
   // Another tab would take the next touch.
   await page.evaluate(() =>
@@ -377,9 +378,7 @@ test("tiles stand below each other in all groups", async ({ page }) => {
           .closest("li")!
           .firstElementChild!.firstElementChild!.getBoundingClientRect(),
       );
-      const grid = document.querySelector(
-        "section:has([data-opens])",
-      )!.parentElement!;
+      const grid = document.querySelector("section:has([data-opens]) ul")!;
       return {
         icons: boxes.map(({ x, width, height }) =>
           [x, width, height].map((one) => Math.round(one * 2) / 2),
@@ -419,11 +418,25 @@ test("one key opens the search, and it finds parts of apps", async ({
   await expect(page.getByRole("option", { name: "Sonarr" })).toBeVisible();
 });
 
-test("an offline machine is one problem and says since when", async ({
+test("Home leads with the most urgent problem and links to all problems in Activity", async ({
   page,
 }) => {
   await logIn(page);
   await expect(page.getByText(/^\d+ problems need attention$/)).toBeVisible();
+  // The current battery alert comes before yesterday's outage.
+  await expect(
+    page.getByRole("link", {
+      name: "Home server has 25 minutes left on battery",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Workshop server is offline" }),
+  ).toHaveCount(0);
+
+  await page
+    .getByRole("link", { name: /problems need attention in Activity/ })
+    .click();
+  await expect(title(page, "Activity")).toBeVisible();
   const problems = page.getByRole("list", { name: "Problems" });
   await expect(problems.getByRole("link").first()).toHaveText(
     "Workshop server is offline",
@@ -439,10 +452,26 @@ test("an offline machine is one problem and says since when", async ({
   await expect(page.getByText("Before the machine went offline")).toBeVisible();
 });
 
+test("the most urgent problem leads to its remedy", async ({ page }) => {
+  await logIn(page);
+  await page
+    .getByRole("link", {
+      name: "Home server has 25 minutes left on battery",
+    })
+    .click();
+  await expect(page).toHaveURL(/\/machines\/home-server\/system#ups$/);
+  await expect(title(page, "Home server")).toBeVisible();
+  await expect(page.getByRole("region", { name: "UPS" })).toBeVisible();
+});
+
 test("a failed disk leads to its place in storage, with what it means", async ({
   page,
 }) => {
   await logIn(page);
+  await page
+    .getByRole("link", { name: /problems need attention in Activity/ })
+    .click();
+  await expect(title(page, "Activity")).toBeVisible();
   await page
     .getByRole("link", { name: "Disk nvme1n1 in pool fast has failed" })
     .click();
@@ -671,4 +700,113 @@ test("without any apps, Home offers to install one", async ({ page }) => {
   await expect(page.getByText("No apps yet")).toBeVisible();
   await page.getByRole("link", { name: "Install app" }).click();
   await expect(title(page, "Install app")).toBeVisible();
+});
+
+test("the first app group fits on a small phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await logIn(page);
+  const first = page.getByRole("link", {
+    name: "Forgejo (opens in a new tab)",
+  });
+  await expect(first).toBeVisible();
+  const fits = await page.evaluate(() => {
+    const bar = [...document.querySelectorAll('nav[aria-label="Main"]')].find(
+      (one) => one.getBoundingClientRect().height > 0,
+    )!;
+    const tile = document
+      .querySelector("li:has([data-opens])")!
+      .getBoundingClientRect();
+    return tile.bottom <= bar.getBoundingClientRect().top + 1;
+  });
+  expect(fits).toBe(true);
+});
+
+test("groups and tiles keep their visual order in the keyboard order", async ({
+  page,
+}) => {
+  await logIn(page);
+  const { tiles, groups, dense } = await page.evaluate(() => {
+    const links = [...document.querySelectorAll("main li [data-opens]")];
+    return {
+      tiles: links.map((link) => {
+        const { top, left } = link.closest("li")!.getBoundingClientRect();
+        return {
+          name: link.getAttribute("title"),
+          top: Math.round(top),
+          left: Math.round(left),
+        };
+      }),
+      groups: [
+        ...document.querySelectorAll("main section:has([data-opens]) h2"),
+      ].map((one) => ({
+        name: one.textContent,
+        top: Math.round(one.getBoundingClientRect().top),
+      })),
+      dense: [
+        ...document.querySelectorAll("main section:has([data-opens]) ul"),
+      ].some((one) => getComputedStyle(one).gridAutoFlow.includes("dense")),
+    };
+  });
+  const visualTiles = tiles.toSorted(
+    (a, b) => a.top - b.top || a.left - b.left,
+  );
+  expect(visualTiles.map(({ name }) => name)).toEqual(
+    tiles.map(({ name }) => name),
+  );
+  const tops = groups.map(({ top }) => top);
+  expect(tops).toEqual(tops.toSorted((a, b) => a - b));
+  expect(dense).toBe(false);
+});
+
+test("tiles keep their columns and place from 1343 to 1344 pixels", async ({
+  page,
+}) => {
+  await logIn(page);
+  const at = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 });
+    return page.evaluate(() => {
+      const grid = document.querySelector("section:has([data-opens]) ul")!;
+      const tile = [...document.querySelectorAll("li:has([data-opens])")].find(
+        (one) => one.querySelector('[title="Miniflux"]'),
+      )!;
+      const { top, left } = tile.getBoundingClientRect();
+      return {
+        columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+        top: Math.round(top),
+        left: Math.round(left),
+      };
+    });
+  };
+  const before = await at(1343);
+  const after = await at(1344);
+  expect(after.columns).toBe(before.columns);
+  expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
+  expect(Math.abs(after.left - before.left)).toBeLessThanOrEqual(2);
+});
+
+test("tile names are complete, and Home has no descriptions", async ({
+  page,
+}) => {
+  await logIn(page);
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const clipped = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll<HTMLElement>("main li [data-opens]"),
+      ].flatMap((link) => {
+        const style = getComputedStyle(link);
+        const clamp =
+          style.getPropertyValue("-webkit-line-clamp") ||
+          style.getPropertyValue("line-clamp");
+        const cut =
+          (clamp !== "" && clamp !== "none") ||
+          style.textOverflow === "ellipsis" ||
+          link.scrollWidth > link.clientWidth + 1 ||
+          link.scrollHeight > link.clientHeight + 1;
+        return cut ? [link.getAttribute("title")] : [];
+      }),
+    );
+    expect.soft(clipped, `${width} px`).toEqual([]);
+    await expect(page.getByText("Films, series and music")).toHaveCount(0);
+  }
 });

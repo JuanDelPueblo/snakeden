@@ -1,6 +1,5 @@
 import { cn } from "cn";
 import {
-  type CSSProperties,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -26,22 +25,15 @@ import { useAreAppsOutdated } from "@/web/problems.ts";
 import { isOff, type Tile } from "@/web/tiles.ts";
 
 /**
- * As many columns as fit. Small groups share a row, and `dense` fills the gaps, so a homelab with many
- * small groups still fits on one screen. The keyboard follows what is seen where the browser can.
- * Each group is a card, and the tiles in it have no border, so that only the groups have edges.
- *
- * A group takes whole columns, and its edge takes no room from them. All the space is in the tiles, so they
- * stand below each other in every group.
+ * Compact tiles in predictable columns. Every group takes the full width in the order of the page,
+ * and its tiles follow the same order as the keyboard. Pictures have the same plate in every tile,
+ * and names wrap instead of being cut off.
  */
-const gridLook =
-  "grid grid-cols-(--grid) grid-flow-row-dense gap-2 [--columns:2] [--grid:repeat(var(--columns),minmax(0,1fr))] [reading-flow:grid-rows] @xs:[--columns:3] @lg:[--columns:4] @xl:[--columns:5] @2xl:gap-3 @2xl:[--columns:3] @5xl:[--columns:4]";
+const tileGrid =
+  "grid grid-cols-3 gap-1.5 px-1 @md:grid-cols-4 @min-[40rem]:grid-cols-5 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
 
 const groupLook =
   "relative min-w-0 rounded-2xl bg-card py-2 after:pointer-events-none after:absolute after:inset-0 after:rounded-2xl after:border after:border-border";
-
-const span = (count: number): CSSProperties => ({
-  gridColumn: `span min(${count}, var(--columns))`,
-});
 
 export function TileGroups({
   groups,
@@ -53,32 +45,29 @@ export function TileGroups({
 }) {
   const machines = useDen("machines");
   return (
-    <div className="flex flex-col gap-2 @2xl:gap-3">
-      <div className={gridLook}>
-        {groups.map(({ name, tiles }) => (
-          <Group
-            key={name ?? ""}
-            name={name ?? (groups.length === 1 ? "Apps" : "Other")}
-            style={span(tiles.length)}
-          >
-            <ul className="grid grid-cols-subgrid gap-y-1 [grid-column:1/-1]">
-              {tiles.map((tile) => (
-                <TileItem
-                  key={tile.key}
-                  tile={tile}
-                  isOffline={isOffline(machines, tile.app)}
-                />
-              ))}
-            </ul>
-          </Group>
-        ))}
-      </div>
+    <div className="flex flex-col gap-2 @min-[40rem]:gap-3">
+      {groups.map(({ name, tiles }) => (
+        <Group
+          key={name ?? ""}
+          name={name ?? (groups.length === 1 ? "Apps" : "Other")}
+        >
+          <ul className={tileGrid}>
+            {tiles.map((tile) => (
+              <TileItem
+                key={tile.key}
+                tile={tile}
+                isOffline={isOffline(machines, tile.app)}
+              />
+            ))}
+          </ul>
+        </Group>
+      ))}
       {hidden.length > 0 && (
         <section aria-labelledby="hidden-apps" className={groupLook}>
           <GroupName id="hidden-apps">In the background</GroupName>
-          <ul className="flex flex-wrap gap-x-1 px-0.5 @2xl:px-1.5">
+          <ul className="flex flex-wrap gap-x-1 px-1 @min-[40rem]:px-1.5">
             {hidden.map((app) => (
-              <li key={app.id} className="max-w-full">
+              <li key={app.id} className="max-w-full min-w-0">
                 <Link
                   href={appPath(app.id)}
                   className="flex min-h-8 items-center gap-2 rounded-lg px-2 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground pointer-coarse:min-h-11"
@@ -89,7 +78,9 @@ export function TileGroups({
                     size="sm"
                     className="size-5"
                   />
-                  <span className="truncate">{app.name}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {app.name}
+                  </span>
                   <HiddenState app={app} isOffline={isOffline(machines, app)} />
                 </Link>
               </li>
@@ -106,22 +97,10 @@ function isOffline(machines: Machine[] | undefined, app: App | undefined) {
   return machine?.online === false;
 }
 
-function Group({
-  name,
-  style,
-  children,
-}: {
-  name: string;
-  style: CSSProperties;
-  children: ReactNode;
-}) {
+function Group({ name, children }: { name: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section
-      aria-labelledby={id}
-      style={style}
-      className={cn(groupLook, "grid grid-cols-subgrid content-start")}
-    >
+    <section aria-labelledby={id} className={groupLook}>
       <GroupName id={id}>{name}</GroupName>
       {children}
     </section>
@@ -132,7 +111,7 @@ function GroupName({ id, children }: { id: string; children: ReactNode }) {
   return (
     <h2
       id={id}
-      className="truncate px-2.5 pt-1 pb-1 text-sm font-semibold [grid-column:1/-1] @2xl:px-3.5"
+      className="px-3 pt-1 pb-1 text-sm font-semibold [overflow-wrap:anywhere] @min-[40rem]:px-3.5"
     >
       {children}
     </h2>
@@ -140,7 +119,7 @@ function GroupName({ id, children }: { id: string; children: ReactNode }) {
 }
 
 function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
-  const { name, url, description, icon, app, state } = tile;
+  const { name, url, icon, app, state } = tile;
   const isOld = useAreAppsOutdated();
   const operation = useRunningOperation(app?.id ?? "");
   /** Most tiles have nothing to say, because their app simply runs. */
@@ -152,13 +131,13 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
   // A bookmark has nothing but its address, so the browser's own menu says more.
   const longPress = useLongPress(app && (() => setPressed(true)));
   const linkLook =
-    "line-clamp-2 text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-x-1 after:inset-y-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @2xl:line-clamp-1 @2xl:text-sm @2xl:leading-5";
+    "block w-full text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-x-1 after:inset-y-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @min-[40rem]:text-sm @min-[40rem]:leading-5";
   return (
     <li
       ref={item}
       {...longPress}
       className={cn(
-        "group/tile relative isolate flex min-w-0 flex-col items-center gap-2 px-2 py-2 text-center @2xl:min-h-16 @2xl:flex-row @2xl:gap-3 @2xl:px-3.5 @2xl:text-left",
+        "group/tile relative isolate flex min-w-0 flex-col items-center gap-2 px-2 py-2 text-center @min-[40rem]:px-1.5 @min-[40rem]:py-2.5",
         "before:absolute before:inset-x-1 before:inset-y-0 before:-z-10 before:rounded-xl before:transition-colors has-[[data-opens]:hover]:before:bg-muted/60",
         app && "select-none [-webkit-touch-callout:none]",
       )}
@@ -180,7 +159,8 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           />
         )}
       </div>
-      <div className="max-w-full min-w-0 @2xl:grow @2xl:pr-6">
+      {/* Leave room for a live status so an app starting nearby cannot move a tap target. */}
+      <div className="min-h-8 w-full min-w-0 @min-[40rem]:min-h-9.5">
         {isDead && app ? (
           <Link
             href={appPath(app.id)}
@@ -204,19 +184,12 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
-        {isShown ? (
-          // Where there is no room for the word, the sign on the picture has to do.
-          <span className="sr-only text-[0.8125rem] leading-5 text-muted-foreground @2xl:not-sr-only @2xl:block @2xl:truncate">
+        {isShown && (
+          <span className="mt-0.5 block text-[0.6875rem] leading-tight text-muted-foreground [overflow-wrap:anywhere] @min-[40rem]:text-xs">
             {operation && !isOffline
               ? doing(operation)
               : stateWord(state, isOffline, isOld)}
           </span>
-        ) : (
-          description && (
-            <span className="hidden truncate text-[0.8125rem] leading-5 text-muted-foreground @2xl:block">
-              {description}
-            </span>
-          )
         )}
       </div>
       {app && (
@@ -231,7 +204,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           isPressed={isPressed}
           onClose={() => setPressed(false)}
           focusAfter={() => item.current?.querySelector("a")}
-          className="[--menu-at:max(0px,50%-3.875rem)] @2xl:[--menu-at:0.25rem] pointer-events-none absolute top-1/2 right-0 z-10 size-px overflow-hidden opacity-0 transition-[opacity,color] group-data-mouse/tile:pointer-events-auto group-data-mouse/tile:top-0 group-data-mouse/tile:right-(--menu-at) group-data-mouse/tile:size-11 group-data-mouse/tile:opacity-100 @2xl:group-data-mouse/tile:top-1/2 @2xl:group-data-mouse/tile:-translate-y-1/2 focus-visible:pointer-events-auto focus-visible:top-0 focus-visible:right-(--menu-at) focus-visible:size-11 focus-visible:opacity-100 @2xl:focus-visible:top-1/2 @2xl:focus-visible:-translate-y-1/2 data-popup-open:pointer-events-auto data-popup-open:top-0 data-popup-open:right-(--menu-at) data-popup-open:size-11 data-popup-open:opacity-100 @2xl:data-popup-open:top-1/2 @2xl:data-popup-open:-translate-y-1/2"
+          className="[--menu-at:max(0px,50%-3.875rem)] pointer-events-none absolute top-1/2 right-0 z-10 size-px overflow-hidden opacity-0 transition-[opacity,color] group-data-mouse/tile:pointer-events-auto group-data-mouse/tile:top-0 group-data-mouse/tile:right-(--menu-at) group-data-mouse/tile:size-11 group-data-mouse/tile:opacity-100 focus-visible:pointer-events-auto focus-visible:top-0 focus-visible:right-(--menu-at) focus-visible:size-11 focus-visible:opacity-100 data-popup-open:pointer-events-auto data-popup-open:top-0 data-popup-open:right-(--menu-at) data-popup-open:size-11 data-popup-open:opacity-100"
         />
       )}
     </li>
@@ -278,13 +251,17 @@ function HiddenState({ app, isOffline }: { app: App; isOffline: boolean }) {
 
 export function TileSkeleton() {
   return (
-    <div
-      role="status"
-      className={cn(gridLook, "animate-in fill-mode-both delay-300 fade-in-0")}
-    >
+    <div role="status" className="flex flex-col gap-2 @min-[40rem]:gap-3">
       <span className="sr-only">Loading</span>
-      {Array.from({ length: 12 }, (_, index) => (
-        <Skeleton key={index} className="h-[4.25rem] rounded-xl" />
+      {[0, 1].map((group) => (
+        <div key={group} className={groupLook}>
+          <Skeleton className="mx-3 mb-3 h-4 w-24" />
+          <div className={tileGrid}>
+            {Array.from({ length: 6 }, (_, index) => (
+              <Skeleton key={index} className="h-24 rounded-xl" />
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   );

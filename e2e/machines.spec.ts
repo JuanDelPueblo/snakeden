@@ -45,18 +45,20 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await expect(title(page, name)).toBeFocused();
 
   await openTab(page, "System");
+  const systemCard = card(page, "System").first();
   const updates = card(page, "System updates");
-  await expect(updates).toContainText(/New version of \w+ \d+, 20\d\d/);
-  await expect(updates).toContainText("Downloads by itself at night");
-  await updates.getByRole("button", { name: "Download update" }).click();
+  await expect(systemCard).toContainText("Update available");
+  await expect(systemCard).toContainText("downloads by itself at night");
+  await systemCard.getByRole("button", { name: "Download update" }).click();
   await expect(updates).toContainText("Downloading the new version");
   await expect(
-    page.getByRole("button", { name: "Restart machine" }),
+    systemCard.getByRole("button", { name: "Restart machine" }),
   ).toBeDisabled();
   await expect(updates).toContainText(`Downloaded the update for ${name}`, {
     timeout: 15_000,
   });
-  await expect(page.getByText("No restart needed")).toBeVisible();
+  await expect(systemCard).toContainText("Update ready to install");
+  await expect(page.getByText("No restart needed")).toHaveCount(0);
 
   await openTab(page, "Storage");
   const disks = card(page, "Disks");
@@ -68,7 +70,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await expect(disks).toContainText("Short test passed", { timeout: 25_000 });
   await openTab(page, "System");
 
-  await updates
+  await systemCard
     .getByRole("button", { name: "Install update and restart" })
     .click();
   await question(page, `update on ${name}?`)
@@ -159,8 +161,9 @@ test("going back and a restart after which an app stays away", async ({
     page.getByRole("button", { name: "Remove machine" }),
   ).toBeDisabled();
 
+  const systemCard = card(page, "System").first();
   const updates = card(page, "System updates");
-  await expect(updates).toContainText("New version");
+  await expect(systemCard).toContainText("Update available");
   await expect(updates).toContainText("Couldn't check for updates");
   await updates.getByRole("button", { name: "Check for updates" }).click();
   await expect(updates).toContainText("Checked just now");
@@ -176,9 +179,9 @@ test("going back and a restart after which an app stays away", async ({
     .getByRole("button", { name: "Go back" })
     .click();
   await expect(updates).toContainText("Went back to an older system");
-  await expect(updates).toContainText("Updates are paused");
+  await expect(systemCard).toContainText("Updates are paused");
 
-  await page.getByRole("button", { name: "Restart machine" }).click();
+  await systemCard.getByRole("button", { name: "Restart machine" }).click();
   const restart = question(page, "Restart Garage server?");
   await expect(restart.getByRole("listitem")).toHaveText([
     /Duplicati/,
@@ -189,7 +192,9 @@ test("going back and a restart after which an app stays away", async ({
     page.getByText("Garage server restarted, but Frigate didn't start").first(),
   ).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("Open the app to see why.")).toBeVisible();
-  await expect(updates).toContainText(/At the version of .* The newest is of/);
+  await expect(systemCard).toContainText(
+    /At the version of .* The newest is of/,
+  );
   await expect(page.getByText("Stop Duplicati first.")).toBeVisible();
   await openTab(page, "Overview");
   await page.getByRole("link", { name: /Frigate/ }).click();
@@ -376,6 +381,59 @@ test("requests carry what the person saw, and a refusal stays in the question", 
   ]);
 });
 
+test("an offline machine links to its connection test in Settings", async ({
+  page,
+}) => {
+  await openShed(page, {
+    machines: [{ ...shed, online: false, offlineSince: ago(2) }],
+  });
+  const link = page.getByRole("link", {
+    name: "Check connection in Settings",
+  });
+  await expect(link).toHaveAttribute(
+    "href",
+    "/settings/connections/machine/shed",
+  );
+  await expect(link).toBeVisible();
+});
+
+test("machine bars name their parts in forced colors", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const say = await speakForDen(page);
+  await logIn(page, "/machines");
+  await say("/api/events", "state", {
+    alerts: [],
+    apps: [],
+    operations: [],
+    pools: [],
+    vms: [],
+    loads: [],
+    pastLoads: [],
+    machines: [
+      {
+        ...shed,
+        system: {
+          ...system,
+          fileSystems: [
+            {
+              path: "/",
+              usage: { usedBytes: 40e9, totalBytes: 100e9 },
+              appBytes: 30e9,
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const cardOfShed = page.getByRole("region", { name: "Shed" });
+  await expect(
+    cardOfShed.getByRole("listitem").filter({ hasText: /^Apps\s+30\s+GB$/ }),
+  ).toBeVisible();
+  await expect(
+    cardOfShed.getByRole("listitem").filter({ hasText: /^System\s+10\s+GB$/ }),
+  ).toBeVisible();
+});
+
 test("while a machine is offline, its values stay and only removing works", async ({
   page,
 }) => {
@@ -390,7 +448,7 @@ test("while a machine is offline, its values stay and only removing works", asyn
     page.getByRole("button", { name: "Start short test of sda" }),
   ).toBeDisabled();
   await openTab(page, "System");
-  await expect(card(page, "System updates")).toContainText(
+  await expect(card(page, "System").first()).toContainText(
     "Last seen 2 days ago",
   );
   for (const name of [
@@ -630,15 +688,17 @@ test("an update that waits says what it's good for and what went wrong", async (
     withUpdates({ available: { ...available, isUrgent: true } }),
     "System",
   );
+  const systemCard = card(page, "System").first();
   const updates = card(page, "System updates");
-  await expect(updates).toContainText("New version of December 18, 2026");
-  await expect(updates).toContainText("closes a serious security hole");
+  await expect(systemCard).toContainText("Security update ready to install");
+  await expect(systemCard).toContainText("closes a serious security hole");
+  await expect(systemCard).not.toContainText("No restart needed");
   const sent: unknown[] = [];
   await page.route("**/api/machines/restart", (route) => {
     sent.push(route.request().postDataJSON());
     return route.fulfill({ status: 409, json: { problem: "Not now." } });
   });
-  await updates
+  await systemCard
     .getByRole("button", { name: "Install update and restart" })
     .click();
   const restart = question(
@@ -651,8 +711,21 @@ test("an update that waits says what it's good for and what went wrong", async (
     .click();
   await expect(restart.getByRole("alert")).toContainText("Not now.");
   await restart.getByRole("button", { name: "Cancel" }).click();
+
+  await systemCard
+    .getByRole("button", { name: "Restart without updating" })
+    .click();
+  const plain = question(page, "Restart Shed without updating?");
+  await expect(plain).toContainText(
+    "The downloaded update won't be installed.",
+  );
+  await expect(plain.getByRole("listitem")).toHaveText([/Sensors/]);
+  await plain.getByRole("button", { name: "Restart without updating" }).click();
+  await expect(plain.getByRole("alert")).toContainText("Not now.");
+  await plain.getByRole("button", { name: "Cancel" }).click();
   expect(sent).toEqual([
     { id: "shed", seen: "this-run", apps: ["shed/sensors"], update: "next" },
+    { id: "shed", seen: "this-run", apps: ["shed/sensors"] },
   ]);
 
   const problem = "This machine needs more space.";
@@ -661,7 +734,7 @@ test("an update that waits says what it's good for and what went wrong", async (
   );
   await expect(updates).toContainText(problem);
   await expect(
-    updates.getByRole("button", { name: "Download update" }),
+    systemCard.getByRole("button", { name: "Download update" }),
   ).toBeEnabled();
 
   await show(
@@ -670,10 +743,13 @@ test("an update that waits says what it's good for and what went wrong", async (
       runs: { name: "20261204" },
     }),
   );
-  await expect(updates).toContainText("At the version of December 4, 2026.");
-  await expect(updates.getByRole("button", { name: /^Restart/ })).toBeHidden();
+  await expect(systemCard).toContainText("At the version of December 4, 2026.");
+  await expect(systemCard).toContainText("Updates are paused");
   await expect(
-    updates.getByRole("button", { name: "Resume updates" }),
+    systemCard.getByRole("button", { name: /^Restart/ }),
+  ).toBeVisible();
+  await expect(
+    systemCard.getByRole("button", { name: "Resume updates" }),
   ).toBeEnabled();
   await updates.getByRole("button", { name: "Other versions" }).click();
   await expect(
@@ -825,7 +901,7 @@ test("a machine whose key Git doesn't know offers to save it there", async ({
 test("a problem leads to its place on the page of the machine", async ({
   page,
 }) => {
-  await logIn(page, "/activity");
+  await logIn(page, "/activity/problems");
   const failing = page.getByRole("link", {
     name: "Disk sda in Garage server is failing",
   });

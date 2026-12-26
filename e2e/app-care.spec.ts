@@ -13,31 +13,189 @@ test("an app goes back to an earlier state, and that can be undone too", async (
   isMobile,
 }) => {
   const { name, path } = own(isMobile);
+  const machineName = isMobile ? "Cloud server" : "Home server";
   await logIn(page, path);
   await expect(title(page, name)).toBeVisible();
   const goBack = page.getByRole("button", { name: /^Go back to / });
   await expect(goBack).toHaveCount(2);
+  const labels = await goBack.evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("aria-label")),
+  );
+  expect(labels[0]).not.toBe(labels[1]);
+  for (const label of labels) {
+    expect(label).toMatch(
+      new RegExp(`^Go back to version .+ on ${machineName}, before an update$`),
+    );
+  }
   await goBack.first().click();
   const question = page.getByRole("alertdialog", {
     name: new RegExp(`^Take ${name} back to `),
   });
-  await expect(question).toContainText("Newer data will be replaced.");
   await expect(question).toContainText(
-    isMobile ? "Cloud server" : "Home server",
+    new RegExp(`^Take ${name} back to version .+ from .+\\?`),
   );
+  await expect(question).toContainText("Restore version");
+  await expect(question).toContainText(
+    `on ${machineName}, saved before an update.`,
+  );
+  await expect(question).toContainText("Newer data will be replaced.");
+  await expect(question).toContainText("You can undo this in Earlier states.");
   await question.getByRole("button", { name: "Cancel" }).click();
   await expect(question).toBeHidden();
 
   await goBack.first().click();
   await question.getByRole("button", { name: "Go back" }).click();
   await expect(question).toBeHidden();
+  const earlier = page.getByRole("region", { name: "Earlier states" });
+  await expect(earlier.getByRole("status")).toContainText("Going back");
+  await expect(goBack.first()).toBeDisabled();
   await expect(
     page.getByText("Installing the version from that"),
   ).toBeVisible();
+  const result = page.getByRole("region", { name: "Earlier state result" });
+  await expect(result).toBeVisible({ timeout: 15_000 });
+  await expect(result).toContainText("Went back to an earlier state");
+  await expect(result).toContainText("Restored from the saved state.");
+  await expect(page.locator("[data-app-result]")).toBeFocused();
+  await expect(result).toBeInViewport();
   await expect(goBack).toHaveCount(3, { timeout: 15_000 });
   await expect(page.getByText("before going back")).toBeVisible();
+});
+
+function failedUpdateScenario(isMobile: boolean, recovered: boolean) {
+  const { name, path } = own(isMobile);
+  const id = path.slice("/apps/".length);
+  const machineId = id.split("/")[0]!;
+  const now = new Date().toISOString();
+  const app: App = {
+    id,
+    machineId,
+    name,
+    state: "running",
+    services: [{ name: "app", image: "example/app:10.11.4", state: "running" }],
+    links: [{ label: "Open app", url: "https://example.com" }],
+    updateAvailable: true,
+    actions: ["restart", "update"],
+    updates: [
+      {
+        id: "example/update",
+        commit: "abc",
+        url: "https://example.com/notes",
+        changes: [{ service: "app", from: "10.11.4", to: "10.11.5" }],
+        major: false,
+        hasNotes: false,
+        failedBefore: true,
+      },
+    ],
+    installed: "installed-1",
+  };
+  const running: Operation = {
+    id: `failed-update-${isMobile ? "phone" : "desktop"}`,
+    action: "update",
+    title: `Update ${name} to 10.11.5`,
+    target: { kind: "app", id, name },
+    status: "running",
+    steps: [{ title: "Downloading the new version", status: "running" }],
+    startedAt: now,
+  };
+  const failed: Operation = {
+    ...running,
+    status: "failed",
+    finishedAt: now,
+    steps: [
+      { title: "Downloading the new version", status: "succeeded" },
+      { title: "Waiting until it's healthy", status: "failed" },
+      {
+        title: "Going back to the version before",
+        status: recovered ? "succeeded" : "failed",
+      },
+    ],
+    problem: recovered
+      ? `The new version of ${name} exited repeatedly. The previous version is running again with its earlier data.`
+      : "The disk of this machine is full. Free up some space, and try again. The version before is back, but it doesn't work now either.",
+    ...(recovered && { appRecovered: true as const }),
+  };
+  return { name, path, app, running, failed };
+}
+
+test("a failed update leads with recovery before the retry, with steps under Show details", async ({
+  page,
+  isMobile,
+}) => {
+  const { name, path, app, running, failed } = failedUpdateScenario(
+    isMobile,
+    true,
+  );
+  const say = await speakForDen(page);
+  await logIn(page, path);
+  await say("/api/events", "state", { apps: [app], operations: [running] });
+  await expect(page.getByText("Downloading the new version")).toBeVisible();
+  await say("/api/events", "state", { operations: [failed] });
+
+  const result = page.getByRole("region", { name: "Update result" });
+  await expect(result).toBeVisible();
+  await expect(result.getByRole("status")).toHaveText(
+    `Update failed. ${name} 10.11.4 is running again.`,
+  );
+  await expect(result).toContainText("Confirmed");
+  await expect(result).toContainText(isMobile ? "Cloud server" : "Home server");
+  await expect(result).toContainText("10.11.4");
+  await expect(result).toContainText("Failed version");
+  await expect(result).toContainText("10.11.5");
+  await expect(result).toContainText("Restored from before the update.");
+  await expect(result).toContainText(
+    `The new version of ${name} exited repeatedly.`,
+  );
+
+  const retry = page.getByRole("button", { name: "Update app" });
+  await expect(retry).toBeVisible();
+  const resultBox = await result.boundingBox();
+  const retryBox = await retry.boundingBox();
+  expect(resultBox!.y).toBeLessThan(retryBox!.y);
+
+  const show = result.getByRole("button", { name: "Show details" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
   await expect(
-    page.getByText("Went back to an earlier state").first(),
+    result.getByText("Going back to the version before"),
+  ).toHaveCount(0);
+  await show.click();
+  await expect(
+    result.getByRole("button", { name: "Hide details" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    result.getByText("Going back to the version before"),
+  ).toBeVisible();
+  await expect(result.getByText("Waiting until it's healthy")).toBeVisible();
+});
+
+test("an update whose recovery isn't confirmed says so distinctly", async ({
+  page,
+  isMobile,
+}) => {
+  const { path, app, running, failed } = failedUpdateScenario(isMobile, false);
+  const say = await speakForDen(page);
+  await logIn(page, path);
+  await say("/api/events", "state", { apps: [app], operations: [running] });
+  await expect(page.getByText("Downloading the new version")).toBeVisible();
+  await say("/api/events", "state", { operations: [failed] });
+
+  const result = page.getByRole("region", { name: "Update result" });
+  await expect(result).toBeVisible();
+  await expect(result.getByRole("status")).toHaveText(
+    "Update failed. Recovery isn't confirmed.",
+  );
+  await expect(result).not.toContainText("is running again");
+  await expect(result).toContainText("Not confirmed");
+  await expect(result).toContainText("Unknown");
+  await expect(result).not.toContainText("10.11.4");
+  await expect(result).toContainText("10.11.5");
+  await expect(result).toContainText("The disk of this machine is full.");
+  await result.getByRole("button", { name: "Show details" }).click();
+  await expect(
+    result.getByText("Going back to the version before"),
+  ).toBeVisible();
+  await expect(
+    result.getByText("Going back to the version before, failed"),
   ).toBeVisible();
 });
 

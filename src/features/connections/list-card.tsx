@@ -38,7 +38,7 @@ export function ConnectionsCard() {
     (a, b) => Number(needsAttention(b, now)) - Number(needsAttention(a, now)),
   );
   return (
-    <SectionCard title="Connections" padded={false}>
+    <SectionCard id="connections" title="Connections" padded={false}>
       {!sorted && <ListSkeleton rows={3} />}
       {sorted?.length === 0 && (
         <EmptyState icon={<UnplugIcon />} title="No connections yet" />

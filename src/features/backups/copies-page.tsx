@@ -1,5 +1,9 @@
-import { ArchiveIcon, ArchiveRestoreIcon } from "lucide-react";
-import { useId, useState } from "react";
+import {
+  TriangleAlertIcon,
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Backup, Operation } from "@/core/types.ts";
 import { send } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
@@ -38,9 +42,24 @@ export function CopiesPage({ shown }: { shown: Shown }) {
   const result = useResult(kind === "app" ? appId : "");
   // A question of the machine stays until something else happens, also after a reload.
   const newest = useDen("operations")?.find(
-    ({ target }) => kind === "app" && target.id === appId,
+    ({ target }) =>
+      kind === "app" && target.kind === "app" && target.id === appId,
   );
-  const operation = running ?? result ?? (newest?.asks ? newest : undefined);
+  const operation =
+    running ??
+    result ??
+    (newest?.asks || newest?.restores?.difference ? newest : undefined);
+  const notice = useRef<HTMLDivElement>(null);
+  // The copy can be far below the result on a phone. A second question must be visible too.
+  const restoreId = operation?.action === "restore" ? operation.id : undefined;
+  const decision = operation?.asks;
+  useEffect(() => {
+    if (!restoreId) return;
+    const element = notice.current;
+    if (!element) return;
+    element.scrollIntoView({ block: "start" });
+    element.focus({ preventScroll: true });
+  }, [restoreId, decision]);
 
   async function restore(from: From, accepts?: string) {
     await send("/api/backups/restore-app", { item, ...from, accepts });
@@ -50,6 +69,7 @@ export function CopiesPage({ shown }: { shown: Shown }) {
     <>
       <PageHeader
         title={`Backups of ${name}`}
+        description={machine?.name ?? machineId}
         back={
           fromAppId
             ? { href: appPath(fromAppId), label: name }
@@ -58,39 +78,62 @@ export function CopiesPage({ shown }: { shown: Shown }) {
       />
       <div className="flex flex-col gap-4">
         {operation && (
-          <SectionCard title={kind === "app" ? "Restore" : "Files"}>
-            <OperationProgress operation={operation} />
-            {operation.asks && operation.restores && (
-              <Button
-                className="mt-3"
-                variant="outline"
-                onClick={() => {
-                  const { asks, restores } = operation;
-                  if (!asks || !restores) return;
-                  const { backup, target, version } = restores;
-                  const copy = value?.backups.find(
-                    (one) => one.id === backup && one.target === target,
-                  );
-                  const at = copy?.at ?? restores.at;
-                  const source = at
-                    ? formatDate(at)
-                    : `backup ${backup.slice(0, 12)}`;
-                  const replaces =
-                    version === "then" ? "app version and data" : "app data";
-                  confirm({
-                    title: `Restore ${name} from an incomplete backup?`,
-                    description: `${asks} The copy from ${source} on ${targetName(target)} will replace the ${replaces} on ${machine?.name ?? machineId}.`,
-                    action: "Restore incomplete backup",
-                    destructive: true,
-                    run: () => restore(restores, asks),
-                  });
-                }}
-              >
-                <ArchiveRestoreIcon />
-                Restore incomplete backup
-              </Button>
+          <div
+            ref={notice}
+            tabIndex={-1}
+            className="rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            {operation.asks && operation.restores ? (
+              <Card>
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 font-medium"
+                  >
+                    <TriangleAlertIcon
+                      aria-hidden
+                      className="mt-0.5 size-4 shrink-0 text-warning"
+                    />
+                    {operation.asks}
+                  </div>
+                  <Button
+                    className="min-h-11"
+                    variant="outline"
+                    onClick={() => {
+                      const { asks, restores } = operation;
+                      if (!asks || !restores) return;
+                      const { backup, target, version } = restores;
+                      const copy = value?.backups.find(
+                        (one) => one.id === backup && one.target === target,
+                      );
+                      const at = copy?.at ?? restores.at;
+                      const source = at
+                        ? formatDate(at)
+                        : `backup ${backup.slice(0, 12)}`;
+                      const replaces =
+                        version === "then"
+                          ? "app version and data"
+                          : "app data";
+                      confirm({
+                        title: `Restore ${name} from an incomplete backup?`,
+                        description: `${asks} The copy from ${source} on ${targetName(target)} will replace the ${replaces} on ${machine?.name ?? machineId}.`,
+                        action: "Restore incomplete backup",
+                        destructive: true,
+                        run: () => restore(restores, asks),
+                      });
+                    }}
+                  >
+                    <ArchiveRestoreIcon />
+                    Restore incomplete backup
+                  </Button>
+                </div>
+              </Card>
+            ) : (
+              <SectionCard title={kind === "app" ? "Restore" : "Files"}>
+                <OperationProgress operation={operation} />
+              </SectionCard>
             )}
-          </SectionCard>
+          </div>
         )}
         {problem && (
           <ProblemNote
@@ -135,6 +178,7 @@ export function CopiesPage({ shown }: { shown: Shown }) {
                       <Row
                         key={`${backup.target} ${backup.id}`}
                         backup={backup}
+                        machine={machine?.name ?? machineId}
                         shown={shown}
                         disabled={running !== undefined}
                         restore={restore}
@@ -154,11 +198,13 @@ export function CopiesPage({ shown }: { shown: Shown }) {
 function Row({
   backup: { id, target, at, bytes, files, isIncomplete, isFromFuture },
   shown,
+  machine,
   disabled,
   restore,
 }: {
   backup: Backup;
   shown: Shown;
+  machine: string;
   disabled: boolean;
   restore: (from: From) => Promise<void>;
 }) {
@@ -175,8 +221,7 @@ function Row({
     let version: From["version"] = "now";
     confirm({
       title: `Restore ${name} from ${formatDate(at)}?`,
-      description:
-        "Everything saved since then is gone from the app. You can come back to now under Earlier states.",
+      description: `${isIncomplete ? "Some files are missing. " : ""}Restoring from ${targetName(target)} replaces newer data on ${machine}. To undo the restore, open Earlier states.`,
       details: (
         <OldVersion onChange={(isOld) => (version = isOld ? "then" : "now")} />
       ),
@@ -189,13 +234,21 @@ function Row({
   return (
     <ListRow
       href={inside}
-      title={formatDate(at)}
+      title={
+        <>
+          {formatDate(at)}
+          <span className="block text-sm text-primary">
+            Browse files
+            <span className="sr-only"> in {targetName(target)}</span>
+          </span>
+        </>
+      }
       detail={
         <>
           <span className="block">{facts.filter(Boolean).join(", ")}</span>
           {isIncomplete && (
             <span className="block font-medium text-warning">
-              Some files are missing in it
+              Some files are missing
             </span>
           )}
           {isFromFuture && (
@@ -212,7 +265,7 @@ function Row({
             variant="outline"
             disabled={disabled}
             focusableWhenDisabled
-            aria-label={`Restore ${name} from ${formatDate(at)}`}
+            aria-label={`Restore ${name} from ${formatDate(at)} in ${targetName(target)} on ${machine}`}
             onClick={ask}
           >
             <ArchiveRestoreIcon />
@@ -232,10 +285,10 @@ function OldVersion({ onChange }: { onChange: (isOld: boolean) => void }) {
     <div className="flex items-start justify-between gap-4 py-1">
       <div className="min-w-0">
         <p id={label} className="font-medium">
-          Also go back to its version from then
+          Restore the saved app version
         </p>
         <p id={about} className="text-muted-foreground">
-          Only needed if its current version can't read the old data.
+          Use the saved version if the current one can't read the older data.
         </p>
       </div>
       <Switch

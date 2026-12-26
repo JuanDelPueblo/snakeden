@@ -36,7 +36,11 @@ export function PageHeader({
     document.title = title === "SnakeDen" ? title : `${title} · SnakeDen`;
   }, [title]);
   useEffect(() => {
-    if (takeNavigation()) heading.current?.focus({ preventScroll: true });
+    if (!takeNavigation()) return;
+    // A tab changes the list below it. Moving focus to the page title would lose the selection.
+    if (document.activeElement?.matches('[data-page-tab][aria-current="page"]'))
+      return;
+    heading.current?.focus({ preventScroll: true });
   }, [path]);
 
   return (

@@ -4,7 +4,7 @@ SnakeDen installs an app from its catalog, or from a Compose file that you paste
 
 ## Prerequisites
 
-- A repository on GitHub for the config, connected as in [New versions of apps](architecture.md#new-versions-of-apps). Its token needs Contents (read and write).
+- A private [configuration repository on GitHub](setup.md#1-create-the-config-repo) with a token that has read and write access to Contents. Connect the repository to the main den before installing apps. If you see **Connect GitHub before installing apps**, open the setup instructions in a separate tab so you can return to your selection.
 - A machine that has [joined](machines.md) and is online. The repository needs a folder for it with a `machine.toml`, which may be empty.
 - The key of the machine in Git, if the app has a password. The page of the machine shows "Save key in Git" while it's missing. That also adds the folder with `machine.toml`.
 - Traefik on the machine, if people open the app with a browser. An address leads nowhere without it.
@@ -21,7 +21,7 @@ SnakeDen installs an app from its catalog, or from a Compose file that you paste
    - For a folder with your own files, write its full path on a pool, such as `/mnt/tank/films`. If you leave it empty, the files go to the data of the app.
    - For a password, type one or choose "Generate password". Save it in your password manager now, because nobody can read it here later.
 7. Turn on "Automatic updates" if new versions shouldn't wait for you.
-8. Choose "Review install". The next page shows what will be there. "Files in Git" has every file.
+8. Choose "Review install". Check the app name and destination in the summary. Open "Files in Git" to review each file.
 9. Choose "Install".
 
 You see each step. At the end, the page says that the app is installed, and often what to do first. "Open app" leads to it. You can leave the page meanwhile, because the install goes on without it.

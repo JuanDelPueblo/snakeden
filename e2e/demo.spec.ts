@@ -110,6 +110,9 @@ test("an app stops, starts and restarts", async ({ page }) => {
 
 test("a problem goes away with its cause", async ({ page }) => {
   await open(page);
+  await page
+    .getByRole("link", { name: /problems need attention in Activity/ })
+    .click();
   await page.getByRole("link", { name: "Paperless-ngx isn't healthy" }).click();
   await button(page, "Stop app").click();
   await answer(page, "Stop Paperless-ngx?", "Stop app");
@@ -137,12 +140,12 @@ test("an update fails and goes back, works the second time and is undone", async
     page.getByText(/^The new version of Jellyfin exited repeatedly/).first(),
   ) //
     .toBeVisible(slow);
-  await expect(
-    page
-      .getByText(/Couldn't update Jellyfin.*Previous app state restored/)
-      .first(),
-  ).toBeVisible();
-  await expect(page.getByText("10.11.4").first()).toBeVisible();
+  const result = page.getByRole("region", { name: "Update result" });
+  await expect(result).toContainText(
+    "Update failed. Jellyfin 10.11.4 is running again.",
+  );
+  await expect(result).toContainText("Restored from before the update.");
+  await result.getByRole("button", { name: "Show details" }).click();
   await expect(
     page.getByText("Waiting until it's healthy, failed").first(),
   ).toBeVisible();
@@ -150,7 +153,16 @@ test("an update fails and goes back, works the second time and is undone", async
     page.getByText("Going back to the version before, done").first(),
   ).toBeVisible();
 
+  // The result card belongs to the change we watched. The warning must also survive a return visit.
+  await goTo(page, "Activity");
+  await openApp(page, "Jellyfin");
+  await expect(
+    page.getByText("Version 10.11.5 failed last time", { exact: true }),
+  ).toBeVisible();
   await button(page, "Update app").click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    "Version 10.11.5 failed last time.",
+  );
   await answer(page, "Update Jellyfin?", "Update app");
   await expect(page.getByText("Jellyfin updated").first()).toBeVisible(slow);
   await expect(button(page, "Update app")).toBeHidden();
@@ -319,6 +331,9 @@ test("a machine restarts into its new system", async ({ page }) => {
 test("a machine goes offline and comes back", async ({ page }) => {
   await open(page);
   await tryMore(page, "Take Garage server offline");
+  await page
+    .getByRole("link", { name: /problems need attention in Activity/ })
+    .click();
   await page.getByRole("link", { name: /^Garage server is offline/ }).click();
   await expect(title(page, "Garage server")).toBeVisible();
   await tryMore(page, "Bring Garage server back");

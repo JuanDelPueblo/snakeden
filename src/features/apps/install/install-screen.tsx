@@ -43,6 +43,7 @@ import {
   type Subject,
   type Typed,
 } from "./form.ts";
+import { SetupNote } from "./setup-note.tsx";
 import { canInstall, useCatalog, useSite } from "./load.ts";
 import { OwnFile, type Pasted } from "./own-file.tsx";
 import { Review } from "./review.tsx";
@@ -379,7 +380,11 @@ function InstallPage({
               {siteProblem && (
                 <LoadProblem problem={siteProblem} onTryAgain={reload} />
               )}
-              {site?.problem && <ProblemNote>{site.problem}</ProblemNote>}
+              {site?.needsGitHub ? (
+                <SetupNote />
+              ) : (
+                site?.problem && <ProblemNote>{site.problem}</ProblemNote>
+              )}
               {!site && !siteProblem && <CardSkeleton cards={1} />}
               {site && !site.problem && isPasting && (
                 <OwnFile

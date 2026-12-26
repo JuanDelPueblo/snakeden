@@ -37,13 +37,16 @@ function announceFinished() {
     }
     if (isOnScreen(operation)) continue;
     const succeeded = operation.status === "succeeded";
+    const difference = succeeded && operation.restores?.difference;
     const isGood = succeeded || operation.status === "stopped";
     toast.add({
-      type: isGood ? "success" : "error",
+      type: difference ? "warning" : isGood ? "success" : "error",
       title: describeChange(operation),
-      description: succeeded ? `Took ${took(operation)}.` : operation.problem,
-      // A failure stays until someone has read it.
-      timeout: isGood ? 5000 : 0,
+      description:
+        difference ||
+        (succeeded ? `Took ${took(operation)}.` : operation.problem),
+      // An incomplete restore needs attention even when all available files came back.
+      timeout: isGood && !difference ? 5000 : 0,
     });
   }
 }

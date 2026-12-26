@@ -64,12 +64,15 @@ test("a phone finds machines and app details by touch", async ({
   await logIn(page);
   await page.getByRole("button", { name: "Search" }).tap();
   await page.getByPlaceholder("Search apps").fill("jelly");
-  await page.getByRole("dialog").getByTitle("Details of Jellyfin").tap();
+  const match = page.getByRole("option", { name: /Jellyfin/ });
+  await expect(match.getByText("Home server")).toBeVisible();
+  await expect(match.getByText("Details", { exact: true })).toBeVisible();
+  await match.getByTitle("Details of Jellyfin").tap();
   await expect(title(page, "Jellyfin")).toBeVisible();
 
   await page.getByRole("button", { name: "Search" }).tap();
   await page.getByPlaceholder("Search apps").fill("cloud server");
-  await page.getByRole("option", { name: "Cloud server" }).last().tap();
+  await page.getByRole("option", { name: "Cloud server", exact: true }).tap();
   await expect(title(page, "Cloud server")).toBeVisible();
 });
 

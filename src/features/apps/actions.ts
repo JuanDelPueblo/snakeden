@@ -42,6 +42,16 @@ export const settingsWords = {
   icon: SlidersHorizontalIcon,
 };
 
+/** With every proposal on hold, the update action applies the version already in Git. */
+export function actionLabel(app: App, action: AppAction) {
+  if (action === "update") {
+    if (usesSettings(app)) return settingsWords.label;
+    if (app.updates?.length && !nextUpdate(app))
+      return "Apply version from Git";
+  }
+  return `${actionWords[action].verb} app`;
+}
+
 /** The actions that an app offers now, always in the same order. */
 export const actionsOf = (app: App): AppAction[] =>
   (Object.keys(actionWords) as AppAction[]).filter((action) =>
@@ -77,7 +87,7 @@ export function useAppChange(app: App) {
         ? aboutUpdate(app, update)
         : otherChanges && "Git has changes for this app. They'll be installed.";
     const isPlain = update
-      ? !update.major && !update.unsure && !otherChanges
+      ? !update.failedBefore && !update.major && !update.unsure && !otherChanges
       : about === undefined;
     if (!interrupts(app, action) && isPlain) {
       void plain.run(body);
@@ -92,7 +102,7 @@ export function useAppChange(app: App) {
       description:
         [about, alsoAffected(app, action)].filter(Boolean).join(" ") ||
         undefined,
-      action: `${update?.settings ? restart : verb} app`,
+      action: update?.settings ? `${restart} app` : actionLabel(app, action),
       destructive: action === "stop",
       run: () => send(path, body),
       focusAfter,

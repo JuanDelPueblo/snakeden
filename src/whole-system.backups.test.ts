@@ -149,7 +149,10 @@ testWithSops(
     const done = await system.change("/api/backups/restore-app", {
       ...{ ...request, accepts: asked.asks },
     });
-    expect(done).toMatchObject({ status: "succeeded" });
+    expect(done).toMatchObject({
+      status: "succeeded",
+      restores: { difference: asked.asks, backup: request.backup },
+    });
   },
   30_000,
 );

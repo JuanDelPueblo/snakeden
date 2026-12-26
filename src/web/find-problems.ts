@@ -30,6 +30,7 @@ export type FoundProblem = {
   level: Level;
   /** Enough to know what is wrong, because lists show nothing else. */
   title: string;
+  onBattery?: true;
   /** What the title leaves out. The page behind the link shows it too. Only the command line uses this one. */
   text?: string;
   /** ISO date */
@@ -154,6 +155,8 @@ export function findProblems({
     }
     others.push({
       id: `alert ${id}`,
+      ...(alert.part === "ups" &&
+        machine?.ups?.power === "battery" && { onBattery: true }),
       level,
       title,
       text,

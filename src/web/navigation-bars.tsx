@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { EllipsisIcon, MenuIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "wouter";
 import { Mark } from "@/web/components/mark.tsx";
 import {
@@ -11,7 +11,7 @@ import {
 } from "@/web/components/ui/sheet.tsx";
 import { useDen } from "@/web/live.ts";
 import { useCloseOnBack } from "@/web/navigation.ts";
-import { useProblems } from "@/web/problems.ts";
+import { type FoundProblem, useProblems } from "@/web/problems.ts";
 import { recall, remember } from "@/web/storage.ts";
 import {
   isCurrent,
@@ -21,21 +21,34 @@ import {
   visibleSections,
 } from "@/web/routes.tsx";
 
-const storageKey = "sidebar";
+const compact = matchMedia("(width < 64rem)");
+
+function watchWidth(notify: () => void) {
+  compact.addEventListener("change", notify);
+  return () => compact.removeEventListener("change", notify);
+}
 
 export function Sidebar() {
   const sections = visibleSections(useDen("machines"));
-  const [narrow, setNarrow] = useState(() => recall(storageKey) === "narrow");
+  const problems = useProblems();
+  const small = useSyncExternalStore(watchWidth, () => compact.matches);
+  // Expanding the menu on a tablet shouldn't collapse it on a desktop or vice versa.
+  const [desktop, setDesktop] = useState(() => recall("sidebar") === "narrow");
+  const [tablet, setTablet] = useState(
+    () => recall("sidebar-tablet") !== "wide",
+  );
+  const narrow = small ? tablet : desktop;
 
   function toggle() {
-    remember(storageKey, narrow ? "wide" : "narrow");
-    setNarrow(!narrow);
+    remember(small ? "sidebar-tablet" : "sidebar", narrow ? "wide" : "narrow");
+    if (small) setTablet(!narrow);
+    else setDesktop(!narrow);
   }
 
   return (
     <aside
       className={cn(
-        "sticky top-0 z-40 hidden h-dvh shrink-0 flex-col gap-1 border-r p-3 transition-[width] duration-200 md:flex",
+        "sticky top-0 z-40 hidden h-dvh shrink-0 flex-col gap-1 border-r p-3 transition-[width] duration-200 sidebar:flex",
         narrow ? "w-[3.75rem]" : "w-56",
       )}
     >
@@ -62,7 +75,12 @@ export function Sidebar() {
       </div>
       <nav aria-label="Main" className="flex grow flex-col gap-1">
         {sections.map((section) => (
-          <SidebarLink key={section.href} section={section} narrow={narrow} />
+          <SidebarLink
+            key={section.href}
+            section={section}
+            narrow={narrow}
+            problems={problems}
+          />
         ))}
         <div className="grow" />
         <SidebarLink section={settingsSection} narrow={narrow} />
@@ -74,8 +92,10 @@ export function Sidebar() {
 function SidebarLink({
   section,
   narrow,
+  problems,
 }: {
   section: Section;
+  problems?: FoundProblem[];
   narrow: boolean;
 }) {
   const [path] = useLocation();
@@ -83,7 +103,9 @@ function SidebarLink({
   const { href, label, icon: Icon } = section;
   return (
     <Link
-      href={href}
+      href={
+        href === "/activity" && problems?.length ? "/activity/problems" : href
+      }
       aria-current={current ? "page" : undefined}
       className={cn(
         "group relative flex h-9 items-center gap-3 rounded-lg px-2.5 font-medium transition-colors pointer-coarse:h-11",
@@ -94,8 +116,9 @@ function SidebarLink({
     >
       <Icon aria-hidden className="size-4 shrink-0" />
       <Label narrow={narrow}>{label}</Label>
-      {href === "/activity" && (
+      {href === "/activity" && problems && (
         <AttentionCount
+          found={problems}
           className={
             narrow
               ? "absolute -top-0.5 -right-0.5 ring-2 ring-background"
@@ -118,8 +141,13 @@ function Label({ narrow, children }: { narrow: boolean; children: ReactNode }) {
 }
 
 /** Counts what is wrong, in the same way as Home and Activity. Unread messages only get a dot. */
-function AttentionCount({ className }: { className?: string }) {
-  const found = useProblems();
+function AttentionCount({
+  className,
+  found,
+}: {
+  className?: string;
+  found: FoundProblem[];
+}) {
   const unread = useDen("notifications")?.unread ?? 0;
   if (found.length === 0) {
     if (unread === 0) return null;
@@ -151,6 +179,7 @@ export function BottomBar() {
   const [path] = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   useCloseOnBack(moreOpen, () => setMoreOpen(false));
+  const problems = useProblems();
   const visible = visibleSections(useDen("machines"));
   const sections = visible.filter(({ href }) => phoneSections.includes(href));
   const more = [
@@ -164,14 +193,18 @@ export function BottomBar() {
     <>
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 flex h-(--bottom-bar) border-t bg-card px-1 pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 flex h-(--bottom-bar) border-t bg-card px-1 pb-[env(safe-area-inset-bottom)] sidebar:hidden"
       >
         {sections.map((section) => {
           const current = isCurrent(section, path);
           return (
             <Link
               key={section.href}
-              href={section.href}
+              href={
+                section.href === "/activity" && problems.length
+                  ? "/activity/problems"
+                  : section.href
+              }
               aria-current={current ? "page" : undefined}
               className={cn(
                 itemLook,
@@ -181,7 +214,10 @@ export function BottomBar() {
               <section.icon aria-hidden className="size-5" />
               {section.label}
               {section.href === "/activity" && (
-                <AttentionCount className="absolute top-1 left-1/2 ml-1.5" />
+                <AttentionCount
+                  found={problems}
+                  className="absolute top-1 left-1/2 ml-1.5"
+                />
               )}
             </Link>
           );
@@ -204,12 +240,12 @@ export function BottomBar() {
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
         <SheetContent
           side="bottom"
-          className="gap-0 rounded-t-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden"
+          className="max-h-dvh gap-0 overflow-y-auto overscroll-contain rounded-t-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] sidebar:hidden"
         >
           <SheetHeader className="pb-2">
             <SheetTitle className="text-lg font-semibold">More</SheetTitle>
           </SheetHeader>
-          <nav aria-label="More" className="flex flex-col px-2">
+          <nav aria-label="More" className="flex shrink-0 flex-col px-2">
             {more.map((section) => (
               <Link
                 key={section.href}

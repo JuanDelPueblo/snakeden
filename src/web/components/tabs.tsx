@@ -32,6 +32,13 @@ export function Tab({
   return (
     <Link
       href={href}
+      data-page-tab=""
+      onClick={(event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+          return;
+        // Some touch browsers don't focus links. Give keyboard users the same starting point.
+        event.currentTarget.focus({ preventScroll: true });
+      }}
       aria-current={current ? "page" : undefined}
       className={cn(
         "-mb-px flex h-12 items-center gap-1.5 border-b-2 text-base font-semibold transition-colors",

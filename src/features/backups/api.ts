@@ -213,6 +213,18 @@ export function backupsApi({ state, operations }: Den): Api {
         };
         const id = item?.appId ?? `${machine.machineId}/${name}`;
         const app = { kind: "app" as const, id, name: item?.name ?? name };
+        // Only repeat a warning the machine actually gave for this copy in the history.
+        const difference =
+          from.accepts &&
+          operations
+            .page({ targetId: id, targetKind: "app" })
+            .operations.find(
+              (one) =>
+                one.asks === from.accepts &&
+                one.restores?.target === restores.target &&
+                one.restores.backup === restores.backup &&
+                one.restores.version === restores.version,
+            )?.asks;
         return Response.json(
           operations.start(
             {
@@ -220,6 +232,7 @@ export function backupsApi({ state, operations }: Den): Api {
               ...{ target: app, timeoutMs: 12 * hour },
               restores: {
                 ...restores,
+                ...(difference && { difference }),
                 ...(Number.isFinite(at) && { at: new Date(at).toISOString() }),
               },
             },

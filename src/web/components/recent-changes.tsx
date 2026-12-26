@@ -5,6 +5,7 @@ import { List } from "@/web/components/list.tsx";
 import { OperationRow } from "@/web/components/operation-row.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
+import { ShowMore } from "@/web/components/show-more.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { useIsLost } from "@/web/connection-note.tsx";
 import { useDen, useLive, useRunningOperation } from "@/web/live.ts";
@@ -26,16 +27,24 @@ export function RecentChanges({ kind, id }: { kind: TargetKind; id: string }) {
         <p className="px-4 pt-1 pb-4 text-muted-foreground">No changes yet</p>
       )}
       {operations && operations.length > 0 && (
-        <List>
-          {operations.map((operation) => (
-            <OperationRow
-              key={operation.id}
-              operation={operation}
-              time={<RelativeTime at={operation.startedAt} />}
-              isHere
-            />
-          ))}
-        </List>
+        <ShowMore
+          items={operations}
+          what="changes"
+          limit={kind === "app" ? 2 : shownCount}
+        >
+          {(shown) => (
+            <List>
+              {shown.map((operation) => (
+                <OperationRow
+                  key={operation.id}
+                  operation={operation}
+                  time={<RelativeTime at={operation.startedAt} />}
+                  isHere
+                />
+              ))}
+            </List>
+          )}
+        </ShowMore>
       )}
     </SectionCard>
   );

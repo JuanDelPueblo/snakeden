@@ -33,7 +33,7 @@ export function ExpandableRow({
   const [open, setOpen] = useState(startsOpen);
   const id = useId();
   return (
-    <li id={anchor} className={cn(anchor && "scroll-mt-20", className)}>
+    <li id={anchor} className={className}>
       <button
         type="button"
         aria-expanded={open}
