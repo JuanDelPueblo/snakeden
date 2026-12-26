@@ -3,8 +3,21 @@
 system="$(disk "$WORK/system.raw" system)"
 data="$(disk "$WORK/one.raw" one) $(disk "$WORK/two.raw" two)"
 
-app_rows() { on docker exec notes-db-1 psql -U postgres -tAc '"select count(*) from notes"' 2>/dev/null || true; }
-# Waits for the app and checks that it holds the expected number of notes.
+# PostgreSQL's temporary setup server accepts socket connections, then stops.
+# Only the final server listens on the container's loopback address.
+postgres_query() { on docker exec "$1" psql -h 127.0.0.1 -U postgres -tAqc "'$2'"; }
+wait_for_postgres() {
+  local attempt
+  for attempt in $(seq 60); do
+    if postgres_query "$1" 'select 1' >/dev/null 2>&1; then return; fi
+    sleep 1
+  done
+  on docker logs --tail 20 "$1" || true
+  fail "PostgreSQL in $1 did not start"
+}
+
+app_rows() { postgres_query notes-db-1 'select count(*) from notes' 2>/dev/null || true; }
+# Waits for the app and checks the number of notes.
 app_is_back() {
   local start=$SECONDS rows
   until rows="$(app_rows)"; [ -n "$rows" ]; do
@@ -13,7 +26,7 @@ app_is_back() {
   done
   [ "$rows" = "$1" ] || fail "The app has $rows notes instead of $1"
 }
-write_note() { on docker exec notes-db-1 psql -U postgres -qc '"insert into notes values (now())"'; }
+write_note() { postgres_query notes-db-1 'insert into notes values (now())'; }
 healthy() {
   [ "$(on zpool list -H -o health tank)" = ONLINE ] || fail "The pool is not there"
   on systemctl is-active --quiet zfs-zed.service || fail "Nothing reports broken disks"
@@ -48,7 +61,8 @@ services:
     volumes: ["/mnt/tank/notes/data:/var/lib/postgresql"]
 YAML
   on 'docker compose --progress quiet -f /mnt/tank/notes/compose.yaml up -d --wait 2>&1 | tail -3; docker ps'
-  for _ in $(seq 60); do on docker exec notes-db-1 psql -U postgres -qc '"create table notes (at timestamptz)"' && break; sleep 1; done
+  wait_for_postgres notes-db-1
+  postgres_query notes-db-1 'create table notes (at timestamptz)'
   write_note
   app_is_back 1
 }
