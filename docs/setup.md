@@ -213,6 +213,8 @@ Everybody on the internet can then try to log in to the public app. Use only app
 
 You can stop setup at any time with `Ctrl+C`, and run `snakeden setup` again. It continues where it stopped, and doesn't change what is right already. Your answers wait in `/var/lib/snakeden/setup.env`, which only `root` can read. To answer everything anew, delete that file, and run setup again. If the files of the machine are in the config repo already, setup replaces the tokens in there, and keeps the address. Setup deletes the file at the end.
 
+If setup cannot restore the main den, it stops before starting a new one. Correct the reported problem and run `snakeden setup --again`. Setup removes the failed choice from `/var/lib/snakeden/setup.env` so you can select a different backup. If another app with existing data failed to start, correct that problem first. Restoring over the app could replace newer data.
+
 | Setup says                                       | What to do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | This machine can't reach …                       | A firewall or a filter for ads can be in the way. Allow the address, and run setup again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -261,7 +263,7 @@ It then does this:
 
 1. It finds the machine that the key belongs to.
 2. If SnakeDen itself ran on this machine, it starts it again. If the machine has a new address in Tailscale, setup asks before it changes the DNS record. If one of the tokens from before has ended, it asks for a new one and saves it in the config repo.
-3. If SnakeDen itself has no data anymore but there is a backup of it, setup restores that first. Your phones then still get notifications, and your other machines still know SnakeDen.
+3. If SnakeDen itself has no data anymore but there is a backup of it, setup restores that first. Your phones then still get notifications, and your other machines still know SnakeDen. If that restore fails, or setup skips it because another app has data that doesn't start, setup stops before starting SnakeDen. Fix the problem that setup names, then run `snakeden setup --again`.
 4. If SnakeDen runs on another machine, setup asks for a command. Open SnakeDen, go to the machine, open "System", choose "Set up again", and paste the command.
 5. It starts the other apps whose data is on the disk, with the versions from the config repo.
 6. If an app has kept data before and there is none now, it offers to restore the newest backup of each such app. Data that is on the disk is never replaced.
@@ -272,7 +274,11 @@ Without backups, setup asks whether to start these apps anyway. Say no if you st
 snakeden update photos
 ```
 
-If the data of SnakeDen itself is gone and there is no backup of it, it starts with an empty history. Your other machines then don't know it anymore. Add each of them again.
+If the main den has no local database and no usable backup, setup stops. A new den loses the old history. You will need to add your other machines again and set up notifications on your devices. Only if you want a new den, run this command as root.
+
+```bash
+SNAKEDEN_RESTORE=no snakeden setup --again
+```
 
 ### A machine whose folder you have written yourself
 
@@ -281,9 +287,11 @@ If the data of SnakeDen itself is gone and there is no backup of it, it starts w
 1. Make the key of the machine with `age-keygen`, save it in your password manager, and write its public half into `.sops.yaml`.
 2. Write the files of the machine, and encrypt its secrets. [The config repo](config-repo.md) explains both. Run its checks until they find nothing.
 3. Install the system, and copy the data of the apps to it, as above.
-4. Run `snakeden setup --again` with that key.
+4. To create the first den from this folder, run the command below as root and enter the machine key when asked. Use it only for a new den. To recover an existing den, follow the restore steps above.
 
-If machine.toml names a place for backups that has none yet, answer "no" when setup offers to restore from it.
+   ```bash
+   SNAKEDEN_RESTORE=no snakeden setup --again
+   ```
 
 ## Change the password
 
@@ -322,7 +330,7 @@ The file has one `NAME=value` on each line, without quotes. Setup never changes 
 | `SNAKEDEN_REPO`             | The config repo, as `owner/name`                                                                                                       |
 | `SNAKEDEN_REPO_TOKEN`       | The token that can write                                                                                                               |
 | `SNAKEDEN_READ_TOKEN`       | The token that can only read                                                                                                           |
-| `SNAKEDEN_IMAGES_TOKEN`     | A classic token with `read:packages`. Optional.                                                                                        |
+| `SNAKEDEN_IMAGES_TOKEN`     | An optional classic token with only `read:packages`. Setup rejects extra permissions.                                                  |
 | `SNAKEDEN_MACHINE`          | The name of the machine                                                                                                                |
 | `SNAKEDEN_TIME_ZONE`        | The time zone. Without it, the one of the machine stays.                                                                               |
 | `SNAKEDEN_DOMAIN`           | The domain                                                                                                                             |

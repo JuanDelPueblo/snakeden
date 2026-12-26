@@ -112,6 +112,12 @@ export async function readImagesToken(
         "This token can't read packages. Only a classic token can: create one at https://github.com/settings/tokens/new?scopes=read:packages",
     };
   }
+  if (all.some((one) => one !== "read:packages")) {
+    return {
+      problem:
+        "The token has extra permissions. Create a classic token with only read:packages at https://github.com/settings/tokens/new?scopes=read:packages",
+    };
+  }
   return { user: body.login };
 }
 

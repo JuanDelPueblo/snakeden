@@ -585,7 +585,18 @@ test.skipIf(!hasSops)(
       SNAKEDEN_READ_TOKEN: tokens.read,
       SNAKEDEN_KEY: key,
     };
-    expect(await second.setUp({ environment, again: true })).toBe(0);
+    await expect(second.setUp({ environment, again: true })).rejects.toThrow(
+      "SNAKEDEN_RESTORE=no snakeden setup --again",
+    );
+    expect(
+      existsSync(joinPath(second.root, "apps/snakeden/den-key.json")),
+    ).toBe(false);
+    expect(
+      await second.setUp({
+        environment: { ...environment, SNAKEDEN_RESTORE: "no" },
+        again: true,
+      }),
+    ).toBe(0);
     expect(second.said.join("\n")).toContain("wait for their data: notes");
     const { apps } = await second.apps();
     expect(apps.apps.find(({ id }) => id === "notes")?.state).toBe("missing");
@@ -663,6 +674,129 @@ schedule = "0 3 * * *"
     expect(state.machines).toHaveLength(1);
     // Nobody has ever made a backup of this one.
     expect(second.said.join("\n")).toContain("wait for their data: newer");
+  },
+  60_000,
+);
+
+test.skipIf(!hasSops)(
+  "setup stops when the main SnakeDen cannot be restored, and starts fresh only on purpose",
+  async () => {
+    const world = await newWorld();
+    const first = newMachine(world);
+    const key = await newKey();
+    await first.setUp({ environment: { ...answers, SNAKEDEN_KEY: key } });
+    const { publicKey } = ageKeyOf(key)!;
+    const values = { BACKUP_PASSWORD: "only for tests, and very long" };
+    const memory = joinPath(world.folder, "memory");
+    const secrets = await encryptValues(realRun, memory, publicKey, values);
+    await push(world, {
+      "home-server/machine.toml": `[[backup.target]]
+name = "Vault"
+kind = "folder"
+path = "/mnt/tank/backups"
+schedule = "0 3 * * *"
+`,
+      "home-server/backup.env": secrets,
+    });
+    const client = new Client(joinPath(first.root, "run"));
+    await first.den.until(hasApps("snakeden", "traefik"));
+    // Makes the service read the new backup settings before the backup runs.
+    await installApp(client, "snakeden", () => {});
+    const { status } = await client.request({
+      ...{ kind: "back-up", target: "Vault" },
+    });
+    expect(status).toBe("succeeded");
+    const denKey = readFileSync(
+      joinPath(first.root, "apps/snakeden/den-key.json"),
+      "utf8",
+    );
+    await first.service.stop();
+    await first.den.stop();
+
+    // The target has backups of the other apps, but none of SnakeDen itself.
+    const index = joinPath(first.root, "copies/index.json");
+    const kept = JSON.parse(readFileSync(index, "utf8")) as {
+      item: { kind: string; app?: string };
+    }[];
+    expect(
+      kept.some(({ item }) => item.kind === "app" && item.app === "snakeden"),
+    ).toBe(true);
+    writeFileSync(
+      index,
+      JSON.stringify(
+        kept.filter(
+          ({ item }) => !(item.kind === "app" && item.app === "snakeden"),
+        ),
+      ),
+    );
+
+    const second = newMachine(world);
+    renameSync(joinPath(first.root, "copies"), joinPath(second.root, "copies"));
+    const environment = {
+      SNAKEDEN_REPO: repo,
+      SNAKEDEN_READ_TOKEN: tokens.read,
+      SNAKEDEN_KEY: key,
+      SNAKEDEN_RESTORE: "Vault",
+    };
+    const refusal = await second
+      .setUp({ environment, again: true })
+      .catch((error: Error) => error);
+    expect(refusal).toBeInstanceOf(AgentProblem);
+    expect((refusal as Error).message).toContain(
+      'The main den couldn\'t be restored from "Vault"',
+    );
+    expect((refusal as Error).message).toContain(
+      "SNAKEDEN_RESTORE=no snakeden setup --again",
+    );
+
+    // No new SnakeDen was started, and no new identity was left behind.
+    expect(
+      existsSync(joinPath(second.root, "apps/snakeden/snakeden.sqlite")),
+    ).toBe(false);
+    expect(
+      existsSync(joinPath(second.root, "apps/snakeden/den-key.json")),
+    ).toBe(false);
+    expect(
+      existsSync(joinPath(second.root, "apps/snakeden/own-machine.json")),
+    ).toBe(false);
+    expect(existsSync(joinPath(second.root, "state.json"))).toBe(false);
+    const dockerFile = joinPath(second.root, "docker.json");
+    const running = existsSync(dockerFile)
+      ? (
+          JSON.parse(readFileSync(dockerFile, "utf8")) as {
+            running: [string, unknown][];
+          }
+        ).running
+      : [];
+    expect(running.map(([name]) => name)).not.toContain("snakeden");
+    const saved = readFileSync(joinPath(second.root, "setup.env"), "utf8");
+    expect(saved).not.toContain("SNAKEDEN_RESTORE=");
+    expect(saved).not.toContain("SNAKEDEN_START_EMPTY=");
+
+    // A plain rerun still tries the restore, and doesn't start a new SnakeDen.
+    const retry = await second
+      .setUp({ again: true })
+      .catch((error: Error) => error);
+    expect(retry).toBeInstanceOf(AgentProblem);
+    expect((retry as Error).message).toContain(
+      "SNAKEDEN_RESTORE=no snakeden setup --again",
+    );
+    expect(existsSync(joinPath(second.root, "state.json"))).toBe(false);
+
+    // Only a deliberate rerun without restore starts a new SnakeDen.
+    expect(
+      await second.setUp({
+        environment: { ...environment, SNAKEDEN_RESTORE: "no" },
+        again: true,
+      }),
+    ).toBe(0);
+    await second.den.until(hasApps("snakeden", "traefik"));
+    const freshKey = readFileSync(
+      joinPath(second.root, "apps/snakeden/den-key.json"),
+      "utf8",
+    );
+    expect(freshKey).not.toBe(denKey);
+    expect(existsSync(joinPath(second.root, "setup.env"))).toBe(false);
   },
   60_000,
 );
@@ -910,6 +1044,7 @@ test.skipIf(!hasSops)(
       SNAKEDEN_REPO: repo,
       SNAKEDEN_READ_TOKEN: "new-r",
       SNAKEDEN_KEY: key,
+      SNAKEDEN_RESTORE: "no",
     };
     for (const [name, value] of [
       ["SNAKEDEN_CLOUDFLARE_TOKEN", "new-cf"],

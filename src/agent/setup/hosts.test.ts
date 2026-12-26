@@ -34,7 +34,9 @@ const world = serveHosts(
     tokens: {
       write: allRights,
       reader: { contents: "read" },
-      classic: { login: "Someone", scopes: "repo, read:packages" },
+      classic: { login: "Someone", scopes: "read:packages" },
+      tooMuch: { login: "Someone", scopes: "repo, read:packages" },
+      uploads: { login: "Someone", scopes: "write:packages" },
       other: { login: "Someone" },
     },
   }),
@@ -89,6 +91,11 @@ test("a token for the machines may only read", async () => {
 test("only a classic token with the right scope reads private images", async () => {
   const read = (token: string) => readImagesToken({ token, hosts });
   expect(await read("classic")).toEqual({ user: "Someone" });
+  for (const token of ["tooMuch", "uploads"]) {
+    expect(await read(token)).toMatchObject({
+      problem: expect.stringContaining("only read:packages"),
+    });
+  }
   expect(await read("other")).toMatchObject({
     problem: expect.stringContaining("can't read packages"),
   });
