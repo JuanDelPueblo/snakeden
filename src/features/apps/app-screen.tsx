@@ -135,7 +135,10 @@ function AppPage({ app }: { app: App }) {
           description={
             <div className="flex flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
               {machine ? (
-                <TextLink href={machinePath(machine.id)}>
+                <TextLink
+                  href={machinePath(machine.id)}
+                  className="pointer-coarse:after:-inset-y-3"
+                >
                   {machine.name}
                 </TextLink>
               ) : (

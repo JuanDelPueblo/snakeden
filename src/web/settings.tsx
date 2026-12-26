@@ -62,7 +62,7 @@ export default function SettingsScreen() {
                     key={label}
                     href={`/settings#${label.toLowerCase()}`}
                     replace
-                    className="inline-flex min-h-11 items-center rounded-md font-medium text-primary underline-offset-4 hover:underline"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md font-medium text-primary underline-offset-4 hover:underline"
                   >
                     {label}
                   </Link>
