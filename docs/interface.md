@@ -242,7 +242,9 @@ The build gets the pictures of the apps from their host. Without a connection, t
 
 ## Tests in a browser
 
-`bun run test:e2e` builds the app, starts it with the sample system and runs `e2e` on a desktop and a phone size. Only `development.spec.ts` uses the development server. All tests share one den, so a test must not depend on what another one changes. `speakForDen` lets a test decide what the den says. `accessibility.spec.ts` checks every page in both themes with [axe](https://github.com/dequelabs/axe-core) and measures what a finger can hit. Add the address of a new screen to its list. Install the browser once with `bunx playwright install chromium`.
+Install Chromium once with `bunx playwright install chromium`. Run `bun run test:e2e` to build the app and test the sample system at desktop and phone sizes. Tests share a den, so avoid relying on changes made by other tests. Use `speakForDen` to control the replies a page receives.
+
+Add new screens to the list in `e2e/accessibility.spec.ts`. The tests use [axe](https://github.com/dequelabs/axe-core) to check both themes and measure the area you can tap on each control. The shared component gallery is available only on the development server. Use `e2e/development.spec.ts` to check the gallery, including text contrast when you hover over a button.
 
 ## The logs of an app
 
