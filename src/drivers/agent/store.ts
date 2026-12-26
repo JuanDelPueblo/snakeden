@@ -172,6 +172,16 @@ export class MachineStore {
       .run(restarting && JSON.stringify(restarting), id);
   }
 
+  /** Clears only the note of that restart, not one that another change wrote meanwhile. */
+  clearRestarting(id: string, job: string): void {
+    this.database
+      .query(
+        `UPDATE machines SET restarting = NULL
+        WHERE id = ? AND json_extract(restarting, '$.job') = ?`,
+      )
+      .run(id, job);
+  }
+
   /** From now on, neither its key nor a command for it works. */
   remove(id: string): void {
     this.database.transaction(() => {

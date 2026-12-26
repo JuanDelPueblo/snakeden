@@ -5,6 +5,11 @@ name: System image
 # Another branch than main publishes nothing.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified system image from main if publishing is enabled
+        type: boolean
+        default: false
   schedule:
     - cron: "23 4 * * *"
 
@@ -86,8 +91,8 @@ jobs:
           DEN_VERSION: ${{ needs.base.outputs.den }}
           NUMBER: ${{ github.ref == 'refs/heads/main' && needs.base.outputs.number || 'dev' }}
           # Only main gets the lasting key for the ZFS module.
-          MODULE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.IMAGE_MODULE_KEY || '' }}
-          MODULE_CERT: ${{ github.ref == 'refs/heads/main' && secrets.IMAGE_MODULE_CERT || '' }}
+          MODULE_KEY: ${{ github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true' && (github.event_name == 'schedule' || inputs.publish) && secrets.IMAGE_MODULE_KEY || '' }}
+          MODULE_CERT: ${{ github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true' && (github.event_name == 'schedule' || inputs.publish) && secrets.IMAGE_MODULE_CERT || '' }}
           VERSION: ${{ matrix.version }}
         run: image/test/build.sh "$VERSION" "$BASE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -138,7 +143,7 @@ jobs:
         run: bun install --frozen-lockfile
       - env:
           PROOF: ${{ matrix.proof }}
-        run: image/test/prove-$PROOF.sh
+        run: image/test/prove-"$PROOF".sh
       - if: failure()
         run: sudo tail -n 300 /home/runner/snakeden-os/*.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -153,7 +158,7 @@ jobs:
     name: Publish
     needs: [base, prove]
     # The owner switches this on once the keys are there.
-    if: github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true'
+    if: github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -502,6 +502,104 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     );
   }, 60_000);
 
+  test("the home den updates an app from Git while the main den is away", async () => {
+    const { main, home, github } = world;
+    const file = "home/wiki/compose.yaml";
+    expect(await github.file(file)).toBe(compose("wiki:1.0.0"));
+    // The machine has seen the changed version in Git before the main den goes away.
+    await github.push("main", { [file]: compose("wiki:1.1.0") });
+    expect(
+      (await main.post("/api/config/check", { id: "agent:home" })).status,
+    ).toBe(204);
+    const pending = await home.until(({ apps }) => {
+      const app = apps.find(({ id }) => id === "home/wiki");
+      return app?.updateAvailable && app.actions.includes("update") && app;
+    }, "the changed version in Git at home");
+    expect(pending.services).toMatchObject([{ image: "wiki:1.0.0" }]);
+
+    await world.stopMain();
+    await home.until(
+      ({ dens }) => dens.role === "home" && !dens.main.answers,
+      "the main den that is gone",
+    );
+    const commits = await github.log();
+
+    // New apps are only installed by the main den.
+    const wanted = {
+      machine: "home",
+      name: "Notes",
+      address: "notes.example.com",
+      compose: compose("notes:1.0.0"),
+      answers: {},
+      updatesItself: false,
+      access: "everyone",
+    };
+    const refusedPlan = await home.post("/api/install/plan", wanted);
+    const refusedStart = await home.post("/api/install/start", {
+      ...wanted,
+      plan: "made up",
+    });
+    for (const refused of [refusedPlan, refusedStart]) {
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({
+        problem: `The home den can't do that. Use the main den at ${world.mainUrl}.`,
+      });
+    }
+    expect(
+      (await home.read())!.apps.find(({ id }) => id === "home/notes"),
+    ).toBeUndefined();
+    expect(await github.log()).toEqual(commits);
+
+    const done = await home.change("/api/apps/action", {
+      id: "home/wiki",
+      action: "update",
+    });
+    expect(done).toMatchObject({
+      ...{ title: "Update Wiki", action: "update", status: "succeeded" },
+      target: { kind: "app", id: "home/wiki", name: "Wiki" },
+    });
+    await home.until(
+      ({ apps }) =>
+        apps.some(
+          ({ id, services }) =>
+            id === "home/wiki" &&
+            services.some(({ image }) => image === "wiki:1.1.0"),
+        ),
+      "the new version of Wiki at home",
+    );
+    // It used what the machine had seen, and wrote nothing to Git.
+    expect(await github.file(file)).toBe(compose("wiki:1.1.0"));
+    expect(await github.log()).toEqual(commits);
+
+    world.startMain();
+    await main.until(
+      ({ dens }) => dens.role === "main" && dens.home?.connected,
+      "the home den",
+    );
+    const seen = await main.until(
+      ({ operations }) =>
+        operations.find(
+          ({ title, action, from, status }) =>
+            title === "Update Wiki" &&
+            action === "update" &&
+            from === "the home den" &&
+            status !== "running",
+        ),
+      "the update of the home den in the history",
+    );
+    expect(seen).toMatchObject({ status: "succeeded" });
+    const app = await main.until(({ apps }) => {
+      const found = apps.find(({ id }) => id === "home/wiki");
+      return (
+        found?.services.some(({ image }) => image === "wiki:1.1.0") && found
+      );
+    }, "the new version of Wiki in the main den");
+    expect(app).toMatchObject({
+      ...{ state: "running", updateAvailable: false },
+      services: [{ name: "web", image: "wiki:1.1.0" }],
+    });
+  }, 60_000);
+
   test("a machine can be left out, and isn't trusted then", async () => {
     const { main, home } = world;
     const trusts = () => world.trustsHome("garage");

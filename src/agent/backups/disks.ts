@@ -271,6 +271,12 @@ export class Disks {
       if (signal?.aborted) throw stoppedProblem();
       throw error;
     }
+    if (found === "gone") {
+      throw new TargetProblem(
+        "other",
+        `The disk "${name}" is gone. Plug it in again, then start the backup again.`,
+      );
+    }
     if (found === "no room") {
       throw new TargetProblem(
         "other",

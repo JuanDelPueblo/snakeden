@@ -335,6 +335,18 @@ test("requests carry what the person saw, and a refusal stays in the question", 
   const previous = { id: "older", name: "20261120" };
   await openShed(page, {
     machines: [{ ...shed, system: { ...system, previous } }],
+    // An app that failed to start is a reason to go back while the check is still running.
+    operations: [
+      {
+        id: "checking",
+        action: "check",
+        title: "Check the apps on Shed",
+        target: { kind: "machine", id: "shed", name: "Shed" },
+        status: "running",
+        steps: [],
+        startedAt: ago(0),
+      },
+    ],
   });
   await expect(card(page, "In use")).toContainText("/usr (read-only)");
   await expect(card(page, "In use")).not.toContainText("full");

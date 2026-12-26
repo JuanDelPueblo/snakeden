@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import type { BackupTarget } from "../../config/backup.ts";
-import { alertsFor, isDue, isOld, nextRun, partsFor } from "./schedule.ts";
+import {
+  alertsFor,
+  isDue,
+  isOld,
+  isTestDue,
+  nextRun,
+  partsFor,
+} from "./schedule.ts";
 import type { TargetState } from "./state.ts";
 
 const keep = { daily: 7, weekly: 5, monthly: 12 };
@@ -132,4 +139,113 @@ test("alerts say what is wrong, and only then", () => {
   expect(kinds(daily, { ...good, damage: "A pack." }, at(3, 5))).toEqual([
     "damaged",
   ]);
+});
+
+test("a restore test that is overdue or never completed raises an alert", () => {
+  const testAt = (
+    day: number,
+    succeeded = true,
+    message = "It's fine.",
+  ): NonNullable<TargetState["test"]> => ({
+    at: iso(day, 4),
+    succeeded,
+    item: { kind: "machine" },
+    backup: "abc",
+    message,
+  });
+  const tested = (day: number, more: Partial<TargetState> = {}) =>
+    stateOf({
+      ...ended(day, 4),
+      goodAt: iso(day, 3),
+      test: testAt(2),
+      ...more,
+    });
+  const kinds = (state: TargetState, now: Date) =>
+    alertsFor(daily, state, now).map(({ kind }) => kind);
+
+  expect(isTestDue(tested(32), at(32, 3))).toBe(false);
+  expect(isTestDue(tested(32), at(32, 4))).toBe(true);
+  expect(isTestDue(stateOf(), at(1, 13))).toBe(true);
+  expect(kinds(tested(33), at(33, 5))).toEqual([]);
+  expect(kinds(tested(70), at(70, 5))).toEqual(["test"]);
+  expect(alertsFor(daily, tested(70), at(70, 5))[0]!.text).toBe(
+    'The last test of "Drive" is 68 days old.',
+  );
+
+  // A target that was added recently gets time for its first test.
+  const newWithoutTest = stateOf({
+    since: iso(50, 12),
+    ...ended(79, 4),
+    goodAt: iso(79, 3),
+  });
+  expect(kinds(newWithoutTest, at(80, 5))).toEqual([]);
+  const oldWithoutTest = stateOf({
+    since: iso(50, 12),
+    ...ended(111, 4),
+    goodAt: iso(111, 3),
+  });
+  expect(kinds(oldWithoutTest, at(112, 5))).toEqual(["test"]);
+  expect(alertsFor(daily, oldWithoutTest, at(112, 5))[0]!.text).toBe(
+    '"Drive" has no completed test yet.',
+  );
+
+  expect(
+    kinds(tested(70, { test: testAt(2, false, "It's full.") }), at(70, 5)),
+  ).toEqual(["test"]);
+  expect(
+    alertsFor(
+      daily,
+      tested(70, { test: testAt(2, false, "It's full.") }),
+      at(70, 5),
+    )[0]!.text,
+  ).toBe('A test of the backups in "Drive" went wrong. It\'s full.');
+
+  // A known backup failure already says why no test could run.
+  expect(
+    kinds(
+      tested(70, {
+        results: [
+          {
+            id: "1",
+            target: "Drive",
+            startedAt: iso(70, 3),
+            endedAt: iso(70, 4),
+            succeeded: false,
+            message: "It's full.",
+            items: [],
+          },
+        ],
+        failures: 2,
+      }),
+      at(71, 5),
+    ),
+  ).toEqual(["failed"]);
+  expect(kinds(stateOf(), at(112, 5))).toEqual(["late", "test"]);
+});
+
+test("a removable disk gets time to come back before its test is overdue", () => {
+  const kinds = (target: BackupTarget, state: TargetState, now: Date) =>
+    alertsFor(target, state, now).map(({ kind }) => kind);
+  const disk90 = { ...disk, everyDays: 90 };
+  const testAt = {
+    at: iso(2, 4),
+    succeeded: true as const,
+    item: { kind: "machine" as const },
+    backup: "abc",
+    message: "It's fine.",
+  };
+  const once = stateOf({ ...ended(2, 4), goodAt: iso(2, 3), test: testAt });
+  expect(kinds(disk90, once, at(70, 5))).toEqual([]);
+  const recentlyUsed = stateOf({
+    ...ended(189, 4),
+    goodAt: iso(189, 3),
+    test: testAt,
+  });
+  expect(kinds(disk90, recentlyUsed, at(190, 5))).toEqual(["test"]);
+  const away = stateOf({
+    ...ended(2, 4),
+    goodAt: iso(2, 3),
+    test: testAt,
+  });
+  expect(kinds(disk, away, at(190, 5))).toEqual(["away", "test"]);
 });
