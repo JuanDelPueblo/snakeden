@@ -6,12 +6,7 @@ import {
   usageLevel,
   usageValue,
 } from "@/web/components/usage-bar.tsx";
-import {
-  formatBytes,
-  formatMemory,
-  formatPercent,
-  share,
-} from "@/web/format.ts";
+import { formatBytes, formatMemory, formatPercent } from "@/web/format.ts";
 import {
   type Part,
   type PartKind,
@@ -128,6 +123,7 @@ export function UsageRing({
     : amount.memory
       ? formatMemory
       : formatPercent;
+  const bytes = amount.usage ?? amount.memory;
   const display = isPending ? "–" : formatPercent(value);
   const pathBreak = label.lastIndexOf("/") + 1;
   const description = ringDescription({
@@ -142,7 +138,7 @@ export function UsageRing({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col items-center gap-1.5 text-center",
+        "@container/ring flex min-w-0 flex-col items-center gap-1.5 text-center",
         className,
       )}
     >
@@ -204,10 +200,10 @@ export function UsageRing({
       <span
         aria-hidden
         className={cn(
-          "flex max-w-full flex-col items-center justify-center gap-y-0.5 text-xs leading-tight",
+          "flex max-w-full flex-col items-center justify-center gap-y-0.5 text-xs leading-4",
           level === "warning" && "text-warning",
           level === "critical" && "text-destructive",
-          !level && "text-muted-foreground",
+          !level && "text-foreground",
         )}
       >
         <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">
@@ -221,6 +217,14 @@ export function UsageRing({
             label
           )}
         </span>
+        {bytes && !isPending && (
+          <span className="max-w-full text-muted-foreground tabular-nums">
+            <span className="whitespace-nowrap">{format(bytes.usedBytes)}</span>{" "}
+            <span className="block whitespace-nowrap @[7.5rem]/ring:inline">
+              of {format(bytes.totalBytes)}
+            </span>
+          </span>
+        )}
         {level && (
           <span className="inline-flex items-center gap-1 font-medium">
             <LevelIcon level={level} className="size-3.5" />
@@ -243,7 +247,7 @@ export function UsageRing({
 
 /** A pool or a file system. */
 export function StorageRing({
-  storage: { name, usage, level, parts },
+  storage: { name, usage, level, parts, isPool },
   className,
 }: {
   storage: Storage;
@@ -251,7 +255,7 @@ export function StorageRing({
 }) {
   return parts ? (
     <UsageRing
-      label={name}
+      label={isPool ? `Pool · ${name}` : name}
       usage={usage}
       level={level}
       parts={parts}
@@ -260,7 +264,8 @@ export function StorageRing({
   ) : (
     <UsageRing
       label={`${name} (read-only)`}
-      value={share(usage)}
+      usage={usage}
+      level={null}
       className={className}
     />
   );

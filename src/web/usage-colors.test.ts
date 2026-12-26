@@ -6,12 +6,8 @@ type Colour = [red: number, green: number, blue: number];
 
 const css = readFileSync(join(import.meta.dir, "styles.css"), "utf8");
 const names = ["apps", "vms", "files", "snapshots", "system"];
-const themes = {
-  light: css.slice(0, css.indexOf(".dark {")),
-  dark: css.slice(css.indexOf(".dark {")),
-};
 /** The empty bar on a card, which is a tenth of the colour of the text. */
-const tracks = { light: "#e8e8e8", dark: "#2a2e2c" };
+const track = "#2a2e2c";
 
 const linear = (value: number) =>
   value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -74,34 +70,29 @@ function oklab(colour: number[]): number[] {
   );
 }
 
-test.each(["light", "dark"] as const)(
-  "the parts of a bar can be told apart in the %s theme",
-  (theme) => {
-    const colours = names.map((name) => {
-      const hex = new RegExp(`--part-${name}: (#[0-9a-f]{6});`).exec(
-        themes[theme],
-      )![1]!;
-      return { name, colour: read(hex) };
-    });
-    for (const { name, colour } of colours) {
-      expect(
-        contrast(colour, read(tracks[theme])),
-        `${name} on the empty bar`,
-      ).toBeGreaterThan(3);
-    }
-    // Any two can be next to each other, because the ones between them can be missing.
-    for (const [kind, rows] of Object.entries(kinds)) {
-      for (const [i, one] of colours.entries()) {
-        for (const other of colours.slice(i + 1)) {
-          const [a, b] = [one, other].map(({ colour }) =>
-            oklab(times(rows, colour)),
-          );
-          expect(
-            100 * Math.hypot(...a!.map((value, at) => value - b![at]!)),
-            `${one.name} and ${other.name} with ${kind}`,
-          ).toBeGreaterThan(kind === "tritanopia" ? 8 : 11);
-        }
+test("the parts of a bar can be told apart on a dark card", () => {
+  const colours = names.map((name) => {
+    const hex = new RegExp(`--part-${name}: (#[0-9a-f]{6});`).exec(css)![1]!;
+    return { name, colour: read(hex) };
+  });
+  for (const { name, colour } of colours) {
+    expect(
+      contrast(colour, read(track)),
+      `${name} on the empty bar`,
+    ).toBeGreaterThan(3);
+  }
+  // Any two can be next to each other, because the ones between them can be missing.
+  for (const [kind, rows] of Object.entries(kinds)) {
+    for (const [i, one] of colours.entries()) {
+      for (const other of colours.slice(i + 1)) {
+        const [a, b] = [one, other].map(({ colour }) =>
+          oklab(times(rows, colour)),
+        );
+        expect(
+          100 * Math.hypot(...a!.map((value, at) => value - b![at]!)),
+          `${one.name} and ${other.name} with ${kind}`,
+        ).toBeGreaterThan(kind === "tritanopia" ? 8 : 11);
       }
     }
-  },
-);
+  }
+});

@@ -13,6 +13,34 @@ import {
 import { useCloseOnBack } from "@/web/navigation.ts";
 import { move, type Place, type Section, visible } from "./layout.ts";
 
+export function PositionSelect({
+  choices,
+  index,
+  setIndex,
+}: {
+  choices: { name: string }[];
+  index: number;
+  setIndex: (value: number) => void;
+}) {
+  if (!choices.length) return null;
+  return (
+    <label className="grid min-w-0 grid-cols-1 content-start gap-1.5">
+      <span className="font-medium">Position</span>
+      <Select
+        value={String(index)}
+        onChange={(value) => setIndex(Number(value))}
+      >
+        <option value={0}>First</option>
+        {choices.map(({ name }, i) => (
+          <option key={i} value={i + 1}>
+            After {name}
+          </option>
+        ))}
+      </Select>
+    </label>
+  );
+}
+
 /** A position can also be chosen without dragging, even when the destination is far off screen. */
 export function PositionDialog({
   sections,
@@ -149,22 +177,11 @@ export function PositionDialog({
                   )}
                 </label>
               )}
-              {choices.length > 0 && (
-                <label className="grid min-w-0 grid-cols-1 content-start gap-1.5">
-                  <span className="font-medium">Position</span>
-                  <Select
-                    value={String(index)}
-                    onChange={(value) => setIndex(Number(value))}
-                  >
-                    <option value={0}>First</option>
-                    {choices.map(({ name }, i) => (
-                      <option key={i} value={i + 1}>
-                        After {name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              )}
+              <PositionSelect
+                choices={choices}
+                index={index}
+                setIndex={setIndex}
+              />
               {group && !item && sections.length > 1 && (
                 <Button
                   variant="ghost"

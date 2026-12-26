@@ -150,19 +150,22 @@ test("everything works in a browser that is out of space", async ({
   page,
   isMobile,
 }) => {
-  await logIn(page, "/settings");
+  await logIn(page, "/machines");
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {
       throw new DOMException("Full", "QuotaExceededError");
     };
   });
-  await page.getByText("Dark", { exact: true }).click();
-  await expect(page.locator("html")).toHaveClass("dark");
-  await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
   if (!isMobile) {
     await page.getByRole("button", { name: "Hide menu" }).click();
     await expect(page.getByRole("button", { name: "Show menu" })).toBeVisible();
   }
+  const main = page.getByRole("navigation", { name: "Main" });
+  if (isMobile) await main.getByRole("button", { name: "More" }).click();
+  await (isMobile ? page.getByRole("navigation", { name: "More" }) : main)
+    .getByRole("link", { name: "Settings", exact: true })
+    .click();
+  await expect(title(page, "Settings")).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
 });

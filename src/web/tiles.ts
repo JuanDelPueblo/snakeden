@@ -9,6 +9,7 @@ export type Tile = {
   description?: string;
   icon?: string;
   group?: string;
+  linkId?: string;
   /** Bookmarks have neither a state nor an app. */
   state?: RunState;
   app?: App;
@@ -55,7 +56,7 @@ export function groupTiles(
   const tiles = [
     ...apps.flatMap(tilesOf),
     ...bookmarks.map((one): Tile => ({
-      key: `${one.name} ${one.url}`,
+      key: one.linkId ? `link:${one.linkId}` : `${one.name} ${one.url}`,
       ...one,
     })),
   ].sort((a, b) => compare(a.name, b.name) || compare(a.key, b.key));

@@ -244,3 +244,111 @@ test("concurrent home saves have one winner and stale revisions are refused", as
   expect(first.profile().home).toEqual({ revision: 2, sections: null });
   expect(start().profile().home).toEqual({ revision: 2, sections: null });
 });
+
+const router = {
+  id: tile(11),
+  name: "Router",
+  url: "http://router.example.com:8080/admin",
+};
+
+test("links and positions share a revision, including after a restart or an older client saves", async () => {
+  const { database, start } = setUp();
+  const first = start();
+  const sections = [section("Desk", 11)];
+  const before = { revision: 1, sections, links: [router] };
+  const saved = await first.postHome({
+    revision: 0,
+    sections,
+    links: [{ ...router, name: " Router ", url: " " + router.url + " " }],
+  });
+  expect(await saved.json()).toEqual(before);
+  expect(start().profile().home).toEqual(before);
+  expect(first.state.read().bookmarks).toEqual([
+    { linkId: router.id, name: "Router", url: router.url, group: "Links" },
+  ]);
+  // The previous den must still be able to read its layout if the app is rolled back.
+  const row = database
+    .query<{ value: string }, []>(
+      "SELECT value FROM preferences WHERE key = 'home'",
+    )
+    .get()!;
+  expect(JSON.parse(row.value)).toEqual({ revision: 1, sections });
+
+  const other = start();
+  const moved = await first.saveHome(1, [section("Kitchen", 11)]);
+  expect(await moved.json()).toMatchObject({ revision: 2, links: [router] });
+  const stale = () => other.postHome({ revision: 1, sections, links: [] });
+  expect((await refusal(stale)).status).toBe(409);
+  const reset = await first.saveHome(2, null);
+  expect(await reset.json()).toEqual({
+    revision: 3,
+    sections: null,
+    links: [router],
+  });
+  expect(start().profile().home?.links).toEqual([router]);
+  await first.postHome({ revision: 3, sections: [], links: [] });
+  expect(first.state.read().bookmarks).toEqual([]);
+  expect(start().profile().home).toEqual({ revision: 4, sections: [] });
+  expect((await refusal(() => other.saveHome(3, sections))).status).toBe(409);
+});
+
+test("invalid links cannot replace the saved links or layout", async () => {
+  const { start } = setUp();
+  const { profile, postHome, state } = start();
+  await postHome({
+    revision: 0,
+    sections: [section("Desk", 11)],
+    links: [router],
+  });
+  const before = profile().home;
+  const invalid = [
+    "javascript:alert(1)",
+    "ftp://files.example.com",
+    "/relative",
+    "//example.com",
+    "https:example.com",
+    "https://",
+    "https://user:pass@router.example.com",
+    "http://user@router.example.com",
+    "https://host.example.com/" + "a".repeat(2048),
+  ];
+  for (const links of [
+    {},
+    null,
+    [null],
+    [router, router],
+    [{ ...router, name: " " }],
+    [{ ...router, name: "a".repeat(81) }],
+    [{ ...router, id: tile(11).toUpperCase() }],
+    [{ ...router, id: "short" }],
+    [{ ...router, extra: true }],
+    [{ ...router, url: 7 }],
+    [{ ...router, name: 7 }],
+    Array.from({ length: 101 }, (_, i) => ({ ...router, id: tile(i) })),
+    ...invalid.map((url) => [{ ...router, url }]),
+  ]) {
+    const result = await refusal(() =>
+      postHome({ revision: 1, sections: [], links }),
+    );
+    expect(result.status).toBe(400);
+  }
+  state.setDens({
+    role: "main",
+    home: {
+      url: "https://home.den.example.com",
+      appId: "server/den",
+      machineId: "server",
+      connected: true,
+      machines: ["server"],
+    },
+  });
+  const unsafe = () =>
+    postHome({
+      revision: 1,
+      sections: [],
+      links: [{ ...router, url: "https://router.den.example.com" }],
+    });
+  expect((await refusal(unsafe)).problem).toContain("share");
+  expect(profile().home).toEqual(before);
+  expect(start().profile().home).toEqual(before);
+});

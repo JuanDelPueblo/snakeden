@@ -588,7 +588,7 @@ test("a pool that never opened doesn't claim to be empty or unchecked", async ({
     contents: [],
   };
   await say("/api/events", "state", { pools: [pool] });
-  await expect(page.getByText("fast", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Pool · fast", { exact: true })).toHaveCount(0);
   await expect(page.getByText("0 B")).toHaveCount(0);
 
   await page.getByRole("link", { name: "Storage", exact: true }).click();
@@ -707,6 +707,7 @@ test("without any apps, Home offers to install one", async ({ page }) => {
   await logIn(page);
   await say("/api/events", "state", { apps: [], bookmarks: [] });
   await expect(page.getByText("No apps yet")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Edit Home" })).toBeVisible();
   await page.getByRole("link", { name: "Install app" }).click();
   await expect(title(page, "Install app")).toBeVisible();
 });

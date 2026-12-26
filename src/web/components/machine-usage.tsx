@@ -12,11 +12,10 @@ import {
   storageOf,
 } from "@/web/usage-parts.ts";
 
-/**
- * How busy a machine is and how full its storage is, as many next to each other as fit. Its pools say more
- * than its file systems. Nothing when nobody knows any of it. The page needs a `MachineUsageLegend`.
- */
-export function MachineUsage({
+import { StorageRing, UsageRing } from "./usage-ring.tsx";
+
+/** Home and Machines use the same scale, labels and capacity units. */
+export function MachineRings({
   machine,
   className,
 }: {
@@ -26,32 +25,37 @@ export function MachineUsage({
   const busy = useBusy(machine);
   const storage = storageOf(machine, useDen("pools") ?? [], true);
   if (storage.length === 0 && !busy) return null;
+  const count = storage.length + (busy ? 2 : 0);
   return (
-    <div
-      className={cn(
-        "grid text-foreground grid-cols-[repeat(auto-fit,minmax(min(14rem,100%),1fr))] gap-x-6 gap-y-3",
-        className,
-      )}
-    >
-      {busy && (
-        <>
-          <UsageBar
-            label="Processor"
-            value={busy.cores / busy.threads}
-            parts={processorParts(busy)}
-            isPending={busy.isPending}
-          />
-          <UsageBar
-            label="Memory"
-            memory={busy.memory}
-            parts={memoryParts(busy)}
-            isPending={busy.isPending}
-          />
-        </>
-      )}
-      {storage.map((one) => (
-        <StorageBar key={one.name} storage={one} />
-      ))}
+    <div className={cn("@container min-w-0 pointer-events-none", className)}>
+      <div
+        className={cn(
+          "grid grid-cols-2 items-start gap-x-1 gap-y-4",
+          count === 5 ? "@[35rem]:grid-cols-5" : "@[20rem]:grid-cols-4",
+          // On narrow screens, put four readings in two balanced rows.
+          count !== 4 && "@[15rem]:grid-cols-3",
+        )}
+      >
+        {busy && (
+          <>
+            <UsageRing
+              label="Processor"
+              value={busy.cores / busy.threads}
+              parts={processorParts(busy)}
+              isPending={busy.isPending}
+            />
+            <UsageRing
+              label="Memory"
+              memory={busy.memory}
+              parts={memoryParts(busy)}
+              isPending={busy.isPending}
+            />
+          </>
+        )}
+        {storage.map((one) => (
+          <StorageRing key={one.name} storage={one} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -71,7 +75,7 @@ export function StorageBar({
   );
 }
 
-/** What the colours in the `MachineUsage` of all these machines mean. Name only those that are shown. */
+/** Show only the colors used by these machines. */
 export function MachineUsageLegend({
   machines,
   className,

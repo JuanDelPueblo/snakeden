@@ -13,22 +13,23 @@ test("the page of all shared components fits a phone", async ({ page }) => {
   expect(extra).toBeLessThanOrEqual(0);
 });
 
-for (const theme of ["light", "dark"] as const) {
-  test.describe(`in the ${theme} theme`, () => {
-    test.use({ colorScheme: theme, reducedMotion: "reduce" });
+test.describe("with a light device and an old light choice", () => {
+  test.use({ colorScheme: "light", reducedMotion: "reduce" });
+  test.beforeEach(({ page }) =>
+    page.addInitScript(() => localStorage.setItem("theme", "light")),
+  );
 
-    test("shared components and hovered buttons are readable", async ({
-      page,
-    }) => {
-      await logIn(page, "/dev/components");
-      await expect(
-        page.getByRole("heading", { level: 1, name: "Components" }),
-      ).toBeVisible();
-      await check(page, "all components");
-      for (const name of ["Default", "Destructive"]) {
-        await page.getByRole("button", { name, exact: true }).hover();
-        await check(page, `${name} button on hover`);
-      }
-    });
+  test("shared components and hovered buttons are readable", async ({
+    page,
+  }) => {
+    await logIn(page, "/dev/components");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Components" }),
+    ).toBeVisible();
+    await check(page, "all components");
+    for (const name of ["Default", "Destructive"]) {
+      await page.getByRole("button", { name, exact: true }).hover();
+      await check(page, `${name} button on hover`);
+    }
   });
-}
+});
