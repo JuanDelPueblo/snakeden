@@ -233,6 +233,7 @@ say "Restart: the encrypted dataset has to come back"
 vm_reboot 600
 on 'zfs get -H -o value keystatus tank/private; incus list; systemctl --failed --no-pager' | tee "$answers/after-restart-before-agent.txt"
 agent recover > "$answers/recover.json"; cat "$answers/recover.json"
+jq -e '.failed == []' "$answers/recover.json" > /dev/null || fail "After the restart: the agent reported a recovery failure"
 nothing_differs "After the restart"
 shares_work "After the restart"
 guest_answers "After the restart"
