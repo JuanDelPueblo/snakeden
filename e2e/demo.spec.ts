@@ -265,9 +265,10 @@ test("a folder is shared and changed", async ({ page }) => {
 
 test("an automation runs by hand", async ({ page }) => {
   await open(page, "Automations");
-  const name = "Run now: Copy the database in Vaultwarden";
-  const row = page.getByRole("listitem").filter({ has: button(page, name) });
-  await button(page, name).click();
+  const row = page.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "Copy the database" }),
+  });
+  await button(page, "Run now: Copy the database in Vaultwarden").click();
   await expect(row).toContainText("Finished just now", slow);
 });
 

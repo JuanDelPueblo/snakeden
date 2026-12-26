@@ -8,7 +8,9 @@ test("an automation says why it failed", async ({ page, isMobile }) => {
   const run = page.getByRole("button", {
     name: "Run now: Export the documents in Paperless-ngx",
   });
-  const row = page.getByRole("listitem").filter({ has: run });
+  const row = page.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "Export the documents" }),
+  });
   await run.click();
   await expect(row).toContainText("Getting ready");
   await expect(row).toContainText("Failed just now", { timeout: 10_000 });
@@ -26,7 +28,9 @@ test("an automation without a schedule runs by hand", async ({
   const run = page.getByRole("button", {
     name: "Run now: Copy the database in Vaultwarden",
   });
-  const row = page.getByRole("listitem").filter({ has: run });
+  const row = page.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "Copy the database" }),
+  });
   await expect(row).toContainText("Only when you run it");
   await run.click();
   await expect(row).toContainText("Getting ready");

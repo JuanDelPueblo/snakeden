@@ -474,9 +474,10 @@ function appsDriver(
     },
 
     async runAutomation(automationId, progress) {
-      const automation = homelab.automations.find(
-        (one) => one.id === automationId,
-      );
+      // The list is another one after the files of an app have changed, also in the middle of a run.
+      const find = () =>
+        homelab.automations.find((one) => one.id === automationId);
+      const automation = find();
       if (!automation) {
         throw new Problem("This automation doesn't exist anymore.", 404);
       }
@@ -493,13 +494,15 @@ function appsDriver(
       progress.step(automation.shortName ?? automation.name);
       const isStopped = await Promise.race([wait(4000), stopping.promise]);
       stops.delete(automationId);
-      automation.running = false;
-      automation.lastRun = {
-        ...{ at: new Date().toISOString(), startedAt },
-        succeeded: !fails && !isStopped,
-        ...(isStopped && { stopped: true }),
-        ...{ problem },
-      };
+      Object.assign(find() ?? {}, {
+        running: false,
+        lastRun: {
+          ...{ at: new Date().toISOString(), startedAt },
+          succeeded: !fails && !isStopped,
+          ...(isStopped && { stopped: true }),
+          ...{ problem },
+        },
+      });
       reportAutomations();
       if (fails) throw new Problem(problem);
       if (isStopped) {
