@@ -8,6 +8,29 @@ import type {
 } from "../src/core/types.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
+test("the update label fits inside its button on a narrow screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await logIn(page, "/apps");
+  const check = page.getByRole("button", { name: "Check for updates" });
+  await expect(check).toBeVisible();
+  const fits = await check.evaluate(async (button) => {
+    await document.fonts.ready;
+    const box = button.getBoundingClientRect();
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    const content = label.getBoundingClientRect();
+    return (
+      content.left >= box.left &&
+      content.right <= box.right &&
+      content.top >= box.top &&
+      content.bottom <= box.bottom
+    );
+  });
+  expect(fits).toBe(true);
+});
+
 test("a part is found by its own name and leads to its app", async ({
   page,
 }) => {

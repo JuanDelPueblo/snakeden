@@ -18,14 +18,21 @@ test("backups are found from the storage, run now, and can be stopped", async ({
   const drive = page.getByRole("region", {
     name: "Google Drive of Home server",
   });
+  const photos = page
+    .getByRole("listitem")
+    .filter({ hasText: "/mnt/tank/photos" });
+  await expect(photos.getByText("Google Drive: Not included")).toBeVisible();
+  await expect(
+    photos.getByText(/^USB disk: /).filter({ visible: true }),
+  ).toBeVisible();
   await expect(drive).toContainText(/Backed up \d+ hr ago/);
   await drive.getByRole("button", { name: /^Back up/ }).click();
-  await expect(drive.getByText(/^Backing up everything to/)).toBeVisible();
+  await expect(drive.getByText(/^Backing up selected data to/)).toBeVisible();
   await drive.getByRole("button", { name: /^Stop backup/ }).click();
   await expect(drive.getByText(/^Stopped backing up/)).toBeVisible();
 
   await drive.getByRole("button", { name: /^Back up/ }).click();
-  await expect(drive.getByText(/^Backed up everything to/)).toBeVisible(
+  await expect(drive.getByText(/^Backed up selected data to/)).toBeVisible(
     patience,
   );
   await drive.getByRole("button", { name: /^More for/ }).click();
@@ -42,6 +49,51 @@ test("backups are found from the storage, run now, and can be stopped", async ({
   await expect(drive.getByText(/^Restoring missing apps/)).toBeVisible();
   await expect(drive.getByRole("button", { name: /^Stop/ })).toBeHidden();
   await expect(drive.getByText(/^Restored missing apps/)).toBeVisible(patience);
+});
+
+test("a copy on one disk does not hide a missing copy elsewhere", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/storage/backups");
+  const targets = ["Disk", "Cloud"].map((name) => ({
+    id: `home/${name}`,
+    name,
+    kind: "folder",
+    problems: [],
+  }));
+  const photos = {
+    id: "folder:/photos",
+    kind: "folder",
+    name: "/photos",
+    copies: [
+      { target: "Disk", at: new Date().toISOString() },
+      { target: "Cloud" },
+    ],
+  };
+  await say("/api/events", "state", {
+    machines: [
+      { id: "home", name: "Home", online: true, capabilities: ["storage"] },
+    ],
+    backups: [
+      {
+        id: "home",
+        machineId: "home",
+        hasPassword: true,
+        targets,
+        items: [photos],
+        pools: [],
+        disks: [],
+      },
+    ],
+  });
+  const row = page.getByRole("listitem").filter({ hasText: "/photos" });
+  await expect(
+    row.getByText("Cloud: No backup yet").filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    row.getByText("Disk: just now").filter({ visible: true }),
+  ).toBeVisible();
 });
 
 test("an app gets its data back from a backup, after a question", async ({
@@ -135,6 +187,7 @@ test("the first place for backups needs a password and a sign-in that are saved"
   // A disk that somebody plugs in needs only the password.
   await page.getByText("USB disk", { exact: true }).click();
   await expect(page.getByText("Save this password")).toBeVisible();
+  await expect(page.getByLabel("Paste the saved password")).toBeVisible();
   await expect(
     page.getByText("Keep a copy of your own files somewhere else"),
   ).toBeVisible();
@@ -147,13 +200,15 @@ test("the first place for backups needs a password and a sign-in that are saved"
   await expect(page.getByText("Save the password and the sign-in")) //
     .toBeVisible();
   await page.getByRole("button", { name: "Copy both" }).click();
-  const repeat = page.getByLabel("Paste it from your password manager");
+  const repeat = page.getByLabel("Paste the password and sign-in together");
   await repeat.fill("something else");
-  await expect(page.getByText("That isn't the same password.")).toBeVisible();
+  await expect(
+    page.getByText("Password doesn't match. Paste the full saved text."),
+  ).toBeVisible();
   await expect(start).toBeDisabled();
   await repeat.fill(await page.locator("code.select-all").innerText());
   await expect(
-    page.getByText("The sign-in from rclone isn't in it."),
+    page.getByText("Sign-in missing. Paste the password and sign-in together."),
   ).toBeVisible();
   await expect(start).toBeDisabled();
   await repeat.fill("");
@@ -180,7 +235,7 @@ test("a mistake in the sign-in is explained, and nothing is lost", async ({
   await expect(page.getByText("Save this password")).toBeHidden();
   await page.getByRole("button", { name: "Start backups" }).click();
   await expect(page.getByRole("alert")).toContainText(
-    "Paste all that rclone shows.",
+    "Paste the full rclone section for this destination",
   );
   // It says nothing about another kind.
   await page.getByText("Another pool", { exact: true }).click();
@@ -192,10 +247,12 @@ test("a mistake in the sign-in is explained, and nothing is lost", async ({
   // The password is saved already, and the sign-in isn't.
   const signIn = "[drive]\ntype = drive\ntoken = {}\n";
   await page.getByLabel("Sign-in from rclone").fill(signIn);
-  await expect(page.getByText("Save this sign-in")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Save this sign-in" }),
+  ).toBeVisible();
   const start = page.getByRole("button", { name: "Start backups" });
   await expect(start).toBeDisabled();
-  await page.getByLabel("Paste it from your password manager").fill(signIn);
+  await page.getByLabel("Paste the saved sign-in").fill(signIn);
   await expect(start).toBeEnabled();
   await page.getByRole("link", { name: "Backups" }).click();
   await expect(

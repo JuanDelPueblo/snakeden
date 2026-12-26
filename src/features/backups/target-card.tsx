@@ -300,7 +300,7 @@ const askToRepair = ({ id, name }: BackupTarget) =>
   confirm({
     title: `Repair the backups in ${name}?`,
     description:
-      "Old backups lose the files that are damaged. Then everything is backed up again.",
+      "Repair removes damaged files from older backups, then backs up the selected data again.",
     action: "Repair backups",
     destructive: true,
     run: () => send("/api/backups/run", { id, action: "repair-backups" }),
