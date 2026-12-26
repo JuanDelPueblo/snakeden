@@ -34,20 +34,20 @@ den_starts() {
   if [ "$((SECONDS - start))" -gt 2 ]; then result "The den was busy before $1" "$((SECONDS - start)) seconds"  >&2; fi
   echo "$answer"
 }
-# den_does PATH BODY: starts a change in the den, and waits for its end.
-den_does() {
-  local id status limit=$((SECONDS + 1500))
-  id="$(den_starts "$1" "$2" | jq -r .id)"
+# den_ends PATH BODY: starts a change in the den, waits for its end and prints that.
+den_ends() {
+  local id found limit=$((SECONDS + 1500))
+  id="$(den_starts "$1" "$2" | jq -r .id)" || exit 1
   while :; do
-    status="$(den_state | jq -r --arg id "$id" '.operations[] | select(.id == $id) | .status' 2> /dev/null || true)"
-    case "$status" in
-      succeeded) return ;;
-      '' | running) ;;
-      *) den_state | jq --arg id "$id" '.operations[] | select(.id == $id)'; fail "The den: $1 $status" ;;
-    esac
+    found="$(den_state | jq -c --arg id "$id" '.operations[] | select(.id == $id and .status != "running")' 2> /dev/null || true)"
+    if [ -n "$found" ]; then echo "$found"; return; fi
     [ "$SECONDS" -lt "$limit" ] || fail "The den does not finish $1"
     sleep 3
   done
+}
+den_does() {
+  local end; end="$(den_ends "$1" "$2")"
+  [ "$(jq -r .status <<< "$end")" = succeeded ] || fail "The den: $1 $end"
 }
 # trust_world: a Linux takes the pretended internet for the real one.
 trust_world() {
@@ -80,9 +80,9 @@ setup() {
   local shown="$answers/setup-$way-$round-$2.txt" watcher
   rm -f "$shown"; touch "$shown"
   sign_in "$shown" & watcher=$!
-  OUTPUT="$shown" REPO=someone/config READ_TOKEN=pretend-read-token KEY="$machine_key" RESTORE="$1" COMMAND="snakeden setup --again" \
+  OUTPUT="$shown" REPO=someone/config READ_TOKEN="$read_token" KEY="$machine_key" RESTORE="$1" COMMAND="snakeden setup --again" \
     SSH="ssh -i $WORK/key -p $VM_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$VM_HOST" \
     expect "$here/setup.exp" || { on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
   kill "$watcher" 2> /dev/null || true
-  if grep -qF -e "$machine_key" -e pretend-read-token "$shown"; then fail "Setup shows a secret"; fi
+  if grep -qF -e "$machine_key" -e "$read_token" "$shown"; then fail "Setup shows a secret"; fi
 }

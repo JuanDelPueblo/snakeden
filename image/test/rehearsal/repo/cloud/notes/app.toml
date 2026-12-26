@@ -1,6 +1,15 @@
 updates = "ask" # A version can change the database, and there is no way back without its copy.
 owner = "1000:1000"
 
+# The machine builds the image, because the project is private and has no finished ones.
+[[build]]
+name = "Build Notes"
+image = "local/notes"
+repo = "https://github.com/someone/notes"
+ref = "newest tag"
+token = "NOTES_CODE"
+memory = "3GiB"
+
 [secret_files]
 # The app runs as user 1000 and can't read a file that belongs to root.
 "push.json" = "1000:1000"

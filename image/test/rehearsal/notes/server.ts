@@ -1,12 +1,16 @@
 // Stands in for a real app of notes: SQLite in /data, a secret as a file, two ports, and a database that
-// only newer versions can read. Version 3 changes the database and then doesn't work.
+// only newer versions can read. A broken version changes the database and then doesn't work.
 import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 
-const version = Number(process.env.VERSION);
-const { SERVER_SECRET, SECRET_FILE = "", PUBLIC_ORIGIN } = process.env;
+const { version, broken } = JSON.parse(
+  readFileSync(`${import.meta.dir}/release.json`, "utf8"),
+) as { version: number; broken: boolean };
+const { SERVER_SECRET, SECRET_FILE, PUBLIC_ORIGIN } = process.env;
 if (!SERVER_SECRET) throw new Error("SERVER_SECRET is missing");
-const { project } = JSON.parse(readFileSync(SECRET_FILE, "utf8"));
+const { project } = SECRET_FILE
+  ? JSON.parse(readFileSync(SECRET_FILE, "utf8"))
+  : {};
 
 const database = new Database("/data/notes.sqlite", { create: true });
 database.run("PRAGMA journal_mode = WAL");
@@ -24,7 +28,7 @@ database.run(
 );
 database.run("INSERT INTO about VALUES (?)", [version]);
 mkdirSync("/data/uploads", { recursive: true });
-if (version === 3) {
+if (broken) {
   database.run("ALTER TABLE notes RENAME COLUMN text TO body");
   throw new Error("This version is broken");
 }
@@ -35,7 +39,10 @@ Bun.serve({
     const { pathname } = new URL(request.url);
     if (pathname === "/api/health") return Response.json({ ok: true });
     if (pathname === "/api/about") {
+      // Each start adds one. A version that was taken back has left none.
+      const starts = database.query("SELECT version FROM about").values();
       return Response.json({
+        starts: starts.flat(),
         ...{ version, project, origin: PUBLIC_ORIGIN, user: process.getuid!() },
         client: request.headers.get("x-forwarded-for"),
       });

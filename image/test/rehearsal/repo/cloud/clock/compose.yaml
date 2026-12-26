@@ -1,0 +1,9 @@
+# An app that the owner has made from an image of somebody else and a small program.
+services:
+  clock:
+    # 0 stands for the first build. SnakeDen then writes the date of the build here.
+    image: local/clock:0
+    restart: unless-stopped
+    labels:
+      - homepage.group=System
+      - homepage.name=Clock

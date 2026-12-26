@@ -1,0 +1,12 @@
+# An app that nobody has to open. It has a public image, and updates itself.
+services:
+  films:
+    image: ghcr.io/juandelpueblo/pretend-films:v1.0.0
+    restart: unless-stopped
+    environment:
+      SERVER_SECRET: nobody asks for it
+    volumes:
+      - ${APP_DATA}:/data
+    labels:
+      - homepage.group=Media
+      - homepage.name=Films

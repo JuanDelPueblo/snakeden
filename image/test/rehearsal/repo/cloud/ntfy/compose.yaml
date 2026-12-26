@@ -1,8 +1,8 @@
-# Takes the messages of apps, and SnakeDen passes them on. All users and tokens are declared here, so ntfy
-# makes them on every start and may start empty.
+# Takes the messages of apps, and SnakeDen passes them on. The users and the token of SnakeDen are declared
+# here, so ntfy makes them on every start and may start empty. The tokens of apps are only in its database.
 services:
   ntfy:
-    image: binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
+    image: binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
     restart: unless-stopped
     command: serve
     environment:
@@ -16,7 +16,7 @@ services:
       NTFY_ENABLE_LOGIN: "true"
       NTFY_AUTH_USERS: "sam:${NTFY_PASSWORD_HASH}:admin,den:${NTFY_PASSWORD_HASH}:user,apps:${NTFY_PASSWORD_HASH}:user"
       NTFY_AUTH_ACCESS: "den:*:read-only,apps:*:write-only"
-      NTFY_AUTH_TOKENS: "den:${NTFY_DEN_TOKEN}:SnakeDen,apps:${NTFY_RADARR_TOKEN}:Radarr"
+      NTFY_AUTH_TOKENS: "den:${NTFY_DEN_TOKEN}:SnakeDen"
     volumes:
       - ${APP_DATA}:/var/lib/ntfy
       - ${APP_CACHE}:/var/cache/ntfy
