@@ -8,7 +8,17 @@
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 top="$(cd "$here/../../.." && pwd)"
 world="$WORK/world"
-backup_password="$(openssl rand -hex 12)"
+registry=localhost:5000/juandelpueblo
+read_token=pretend-read-token
+# Combined runs share a throwaway den image, config commit and matching credentials.
+fixture="$top/artifacts/fixture"
+if [ -f "$fixture/config.bundle" ]; then
+  backup_password="$(cat "$fixture/backup")"
+  sam_password="$(cat "$fixture/sam")"
+else
+  backup_password="$(openssl rand -hex 12)"
+  sam_password="$(openssl rand -hex 10)"
+fi
 in_world() { sudo ip netns exec world "$@"; }
 in_phone() { sudo ip netns exec phone "$@"; }
 
@@ -153,11 +163,24 @@ push() {
   git -C "$pc" push -q origin HEAD:main
 }
 write_repo() {
-  say "The owner writes the config repo and encrypts the secrets, as the guide says"
+  say "Prepare the config repo and encrypted secrets"
   own_git
   git clone -q "$world/git/someone/notes.git" "$code" 2> /dev/null
   cp "$here"/notes/* "$code/"
   git clone -q "$in_git" "$pc" 2> /dev/null
+  if [ -f "$fixture/config.bundle" ]; then
+    git -C "$pc" fetch -q "$fixture/config.bundle" refs/heads/main
+    git -C "$pc" checkout -q -B main FETCH_HEAD
+    git -C "$pc" push -qu origin main
+    machine_key="$(grep AGE-SECRET-KEY "$fixture/cloud.key")"
+    home_key="$(grep AGE-SECRET-KEY "$fixture/home.key")"
+    den_password="$(cat "$fixture/password")"
+    server_secret="$(cat "$fixture/notes")"
+    films_secret="$(cat "$fixture/films")"
+    first_commit="$(git -C "$pc" rev-parse HEAD)"
+    bun "$top/src/config/check.ts" "$pc" || fail "The shared config repo has mistakes"
+    return
+  fi
   cp -r "$here/repo/." "$pc/"
   # Like "snakeden setup", with the digest of the den.
   sed -i "s|snakeden:0.1.1$|snakeden:0.1.1@$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$registry/snakeden:0.1.1")|" "$pc/cloud/snakeden/compose.yaml"
@@ -203,4 +226,52 @@ only_first_release() {
   own_git
   for tag in $(git -C "$code" tag); do git -C "$code" push -q origin ":refs/tags/$tag"; git -C "$code" tag -d "$tag" > /dev/null; done
   release_notes v1.0.0 1
+}
+
+make_den() {
+  if [ -d "$fixture/den" ]; then
+    skopeo copy --quiet --preserve-digests --dest-tls-verify=false "dir:$fixture/den" "docker://$registry/snakeden:0.1.1"
+    return
+  fi
+  say "Build the den"
+  sudo docker build --quiet --build-arg SNAKEDEN_VERSION=0.1.1 --tag "$registry/snakeden:0.1.1" "$top" > /dev/null
+  sudo docker push --quiet "$registry/snakeden:0.1.1"
+}
+# publish_films TAG VERSION [BROKEN]: a new image of the other app, which is what everybody should use from then on.
+publish_films() {
+  local folder; folder="$(mktemp -d)"
+  cp "$here"/notes/* "$folder/"; write_release "$2" "${3:-}" > "$folder/release.json"
+  sudo docker build --quiet --tag "$registry/pretend-films:$1" --tag "$registry/pretend-films:latest" "$folder" > /dev/null
+  sudo docker push --quiet "$registry/pretend-films:$1"; sudo docker push --quiet "$registry/pretend-films:latest"
+  rm -r "$folder"
+}
+
+# add_home_to_repo: the folder of the server, with secrets that only its own key opens. The owner makes that
+# key days before, as the guide for the secrets says.
+add_home_to_repo() {
+  say "The folder of the server at home in the config repo"
+  cp -r "$here/repo-home/." "$pc/"
+  age-keygen -o "$WORK/home.key" 2> /dev/null
+  home_key="$(grep AGE-SECRET-KEY "$WORK/home.key")"
+  printf '  - path_regex: ^home/([^/]+/)?secrets(\\.env|/[^/]+)$\n    age: %s\n' "$(age-keygen -y "$WORK/home.key")" >> "$pc/.sops.yaml"
+  films_secret="$(openssl rand -hex 16)"
+  (
+    cd "$pc"
+    printf 'REGISTRY_PASSWORD_GHCR_IO=pretend-images-token\nSHARE_PASSWORD_SAM=%s\n' "$sam_password" > home/secrets.env
+    printf 'ACME_EMAIL=owner@example.com\nCF_DNS_API_TOKEN=pretend-cloudflare-token\n' > home/traefik/secrets.env
+    printf 'SERVER_SECRET=%s\n' "$films_secret" > home/films/secrets.env
+    for file in home/secrets.env home/*/secrets.env; do sops encrypt --in-place "$file"; done
+  )
+  bun "$top/src/config/check.ts" "$pc" || fail "The config repo has mistakes"
+  push "Add the server at home"
+}
+
+rehearsal_versions() {
+  local image den
+  image="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$REGISTRY/$NAME:first")"
+  den="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$registry/snakeden:0.1.1")"
+  grep -Fq "snakeden:0.1.1@$den" "$pc/cloud/snakeden/compose.yaml" || fail "The den image differs from the one in Git"
+  result "System image" "$image"
+  result "Den image" "$den"
+  result "Starting config commit" "$(git -C "$pc" rev-parse HEAD)"
 }

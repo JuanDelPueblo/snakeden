@@ -110,7 +110,7 @@ own_image() {
   den_shows '.apps[] | select(.id == "cloud/clock") | (.updates // []) == []'
 
   say "The owner changes the program in it"
-  own_git; git -C "$pc" pull -q
+  own_git; git -C "$pc" pull --ff-only -q origin main
   sed -i 's/first clock/second clock/' "$pc/cloud/clock/image/clock"; push "Change the clock"
   den_shows '.apps[] | select(.id == "cloud/clock") | .updates[]?.changes[]?.to' 300
   next="$(den_state | jq -r '.apps[] | select(.id == "cloud/clock") | .updates[0].changes[0].to')"
@@ -173,7 +173,7 @@ both_tokens_end() {
 usage() {
   say "What the machine needs now"
   den_shows '.loads[] | select(.machineId == "cloud") | .threads == 2 and .cores > 0 and .cores <= 2 and .memory.usedBytes > 300000000 and .memory.usedBytes < .memory.totalBytes' 120
-  den_shows '.loads[] | select(.machineId == "cloud") | [.apps[] | select(.memoryBytes > 0)] | length == 5' 120
+  den_shows '.loads[] | select(.machineId == "cloud") | [.apps[] | select(.memoryBytes > 0) | .id] as $active | (["cloud/traefik", "cloud/snakeden", "cloud/ntfy", "cloud/notes", "cloud/films"] - $active | length) == 0' 120
   result "The machine needs" "$(den_state | jq -c '.loads[] | select(.machineId == "cloud")')"
 }
 only_what_the_token_may() {

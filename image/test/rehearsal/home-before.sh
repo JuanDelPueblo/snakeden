@@ -6,7 +6,6 @@
 #   10.0.2.2    this computer, which is the router and also a PC in the same network
 home=10.0.2.30 home_mac=52:54:00:12:34:30
 vm=10.0.2.31 vm_mac=52:54:00:12:34:31
-sam_password="$(openssl rand -hex 10)"
 # at_home: what comes next is about this server, and not about another machine.
 at_home() {
   export VM_HOST="$home" VM_SLOT=-home VM_MEMORY=6144 VM_VARS=home STOP_SECONDS=300 TRUENAS="$home"
@@ -196,37 +195,73 @@ inventory='
 # leave_truenas: what the owner does in TrueNAS on the day, before the installation, in this order.
 leave_truenas() {
   truenas_works "On the day, before anything"
-  say "Before the wipe: the VM stops, the file with the settings, snapshots, and plain permissions"
-  in_vm poweroff || true
-  tnw '
-    for _ in $(seq 60); do api vm.query | show status | grep -q RUNNING || break; sleep 2; done
-    api vm.query | show name status' | tee "$answers/truenas-last.txt"
-  grep -q RUNNING "$answers/truenas-last.txt" && fail "The virtual machine does not stop"
-  save_settings "$WORK/truenas-settings.tar"
+  say "Before the wipe: snapshots, plain permissions, the shares, the guest, the settings and the inventory"
+  # Save the old permissions before changing them. Take the VM snapshot only after shutdown.
+  tn 'zfs snapshot -r terra@move; zfs list -H -t snapshot -o name' | tee "$answers/truenas-snapshots.txt"
+  grep -qx terra@move "$answers/truenas-snapshots.txt" || fail "The shared files have no snapshot to go back to"
   tn '
-    zfs snapshot -r ignis@move; zfs snapshot -r terra@move; zfs list -t snapshot -o name,used
     for name in media projects home; do
       job filesystem.setperm "{\"path\": \"/mnt/terra/$name\", \"mode\": \"775\", \"uid\": 1000, \"gid\": 100, \"options\": {\"stripacl\": true, \"recursive\": true, \"traverse\": true}}" > /dev/null
     done
     nfs4xdr_getfacl /mnt/terra/media/films/film.mkv; stat -c "%A %u:%g %n" /mnt/terra/* /mnt/terra/media/films/film.mkv /mnt/terra/projects/den/*
   ' 2>&1 | tee "$answers/truenas-plain.txt"
-  local limit=$((SECONDS + 180))
+  local limit=$((SECONDS + 180)) plain="plain permissions on the day"
   until pc Media 'ls films/*' > "$WORK/pc/list" 2>&1 && grep -q film.mkv "$WORK/pc/list"; do
     [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/list"; fail "The shares do not work with plain permissions"; }
     echo "RETRIED: the share Media in TrueNAS: $(tail -1 "$WORK/pc/list")"; sleep 3
   done
+  until pc Home 'get letter.txt -' > "$WORK/pc/letter" 2>&1 && grep -q 'a letter' "$WORK/pc/letter"; do
+    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/letter"; tn 'tail -20 /var/log/samba4/log.smbd; ls -la /mnt/terra/home/sam'; fail "The share Home does not read with plain permissions"; }
+    echo "RETRIED: the share Home with plain permissions: $(tail -1 "$WORK/pc/letter")"; sleep 3
+  done
+  echo "$plain" > "$WORK/pc/plain.txt"
+  until pc Projects "cd den; put $WORK/pc/plain.txt plain-pc.txt" > "$WORK/pc/put" 2>&1; do
+    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/put"; tn 'tail -20 /var/log/samba4/log.smbd; ls -la /mnt/terra/projects/den'; fail "Nobody can write into Projects with plain permissions"; }
+    echo "RETRIED: writing into Projects with plain permissions: $(tail -1 "$WORK/pc/put")"; sleep 3
+  done
+  [ "$(tn 'cat /mnt/terra/projects/den/plain-pc.txt')" = "$plain" ] || fail "The PC did not write what the pool has"
+  until [ "$(in_vm cat /home/sam/Projects/den/plain-pc.txt 2> /dev/null)" = "$plain" ]; do
+    [ "$SECONDS" -lt "$limit" ] || { in_vm 'mount; ls -lan /home/sam/Projects/den; journalctl -b --no-pager | grep -iE "nfs|mount" | tail' || true; fail "The virtual machine does not see what the PC wrote with plain permissions"; }
+    echo "RETRIED: the virtual machine reads Projects with plain permissions"; sleep 2
+  done
+  until in_vm "su sam -s /bin/sh -c 'echo \"$plain\" > /home/sam/Projects/den/plain-vm.txt'"; do
+    [ "$SECONDS" -lt "$limit" ] || { in_vm 'mount; ls -lan /home/sam/Projects/den; journalctl -b --no-pager | grep -iE "nfs|mount" | tail' || true; fail "The virtual machine cannot write into Projects with plain permissions"; }
+    echo "RETRIED: the virtual machine writes Projects with plain permissions"; sleep 2
+  done
+  until pc Projects 'cd den; get plain-vm.txt -' > "$WORK/pc/plain-vm" 2>&1 && grep -qF "$plain" "$WORK/pc/plain-vm"; do
+    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/plain-vm"; fail "A PC does not see what the virtual machine wrote with plain permissions"; }
+    echo "RETRIED: the PC reads Projects with plain permissions: $(tail -1 "$WORK/pc/plain-vm")"; sleep 3
+  done
+  [ "$(tn 'stat -c "%u:%g" /mnt/terra/projects/den/plain-vm.txt')" = 1000:100 ] || fail "The file written by the virtual machine has another owner"
+  result "With plain permissions in TrueNAS, the PC and the virtual machine read and write the shares" yes
+
+  say "The virtual machine stops cleanly before the cutover"
+  in_vm 'sync; poweroff' || true
+  tnw '
+    for _ in $(seq 90); do api vm.query | show status | grep -q RUNNING || break; sleep 2; done
+    api vm.query | show name status' | tee "$answers/truenas-last.txt"
+  grep -q RUNNING "$answers/truenas-last.txt" && fail "The virtual machine does not stop"
+  tn 'zfs snapshot -r ignis@move; zfs list -H -t snapshot -o name' | tee -a "$answers/truenas-snapshots.txt"
+  grep -qx ignis/devbox-abc123@move "$answers/truenas-snapshots.txt" || fail "The stopped VM has no snapshot"
+  save_settings "$WORK/truenas-settings.tar"
   tn '
     zpool get -H compatibility,feature@block_cloning_endian ignis terra 2>&1 | head
     zpool scrub -w ignis; zpool scrub -w terra; zpool status ignis terra' 2>&1 | tee -a "$answers/truenas-last.txt"
   [ "$(grep -c 'errors: No known data errors' "$answers/truenas-last.txt")" = 2 ] || fail "A pool has errors before the move"
   tn "$inventory" > "$answers/inventory-before.txt"
+  [ -s "$answers/inventory-before.txt" ] || fail "The inventory before the move is empty"
+  grep -q 'terra/media/films/film.mkv' "$answers/inventory-before.txt" || fail "The inventory before the move misses the films"
+  grep -q '@move' "$answers/inventory-before.txt" || fail "The inventory before the move misses the snapshots"
   tn_stop
 }
 # save_settings FILE: "Manage Configuration", "Download File", with "Export Password Secret Seed".
 save_settings() {
-  local url
+  local url listing
   url="$(tn 'api core.download config.save "[{\"secretseed\": true, \"root_authorized_keys\": true}]" settings.tar' | python3 -c 'import json, sys; print(json.load(sys.stdin)[1])')"
   curl -fsS --retry 3 -o "$1" "http://$home$url"
+  [ -s "$1" ] || fail "The file with the settings is empty"
+  listing="$(tar -tf "$1")" || fail "The file with the settings cannot be read"
+  [ -n "$listing" ] || fail "The file with the settings has no files"
   tar -tvf "$1"
 }
 

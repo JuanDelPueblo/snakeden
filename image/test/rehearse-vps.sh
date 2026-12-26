@@ -11,20 +11,13 @@
 # web app in the weeks after that day (rehearsal/weeks.sh).
 cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./rehearsal/world.sh; . ./rehearsal/den.sh; . ./rehearsal/weeks.sh
 way="$1"
-# Whoever waits for this sees in the statuses of the commit how far it is.
-say() {
-  printf '\n=== [%s s] %s\n' "$SECONDS" "$*"
-  if [ -n "${GH_TOKEN:-}" ]; then
-    gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f "context=rehearsal/$way" -f "description=$(printf "%s s: %.110s" "$SECONDS" "$*")" || true
-  fi
-}
+say() { printf '\n=== [%s s] %s\n' "$SECONDS" "$*"; }
 answers="$WORK/answers"; mkdir -p "$answers"
 # As small as the real one.
 export VM_MEMORY=4096
 debian=https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
 debian_sum=95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
 os=ghcr.io/juandelpueblo/snakeden-os:stable
-registry=localhost:5000/juandelpueblo
 
 # timed NAME COMMAND...: does it, and writes down how long it took.
 timed() { local name="$1" start=$SECONDS; shift; "$@"; result "$name" "$((SECONDS - start)) seconds"; }
@@ -35,18 +28,6 @@ apps_run() {
   for app in traefik snakeden ntfy notes films clock; do grep -qE "^$app +Running" "$answers/apps.txt" || fail "$app does not run"; done
 }
 
-make_images() {
-  say "Build the den"
-  sudo docker build --quiet --build-arg SNAKEDEN_VERSION=0.1.1 --tag "$registry/snakeden:0.1.1" "$top" > /dev/null
-  sudo docker push --quiet "$registry/snakeden:0.1.1"
-}
-# publish_films TAG VERSION [BROKEN]: a new image of the other app, which is what everybody should use from then on.
-publish_films() {
-  local folder; folder="$(mktemp -d)"
-  cp "$here"/notes/* "$folder/"; write_release "$2" "${3:-}" > "$folder/release.json"
-  sudo docker build --quiet --tag "$registry/pretend-films:$1" --tag "$registry/pretend-films:latest" "$folder" > /dev/null
-  sudo docker push --quiet "$registry/pretend-films:$1"; sudo docker push --quiet "$registry/pretend-films:latest"
-}
 # has_weeks ROUND: whether this round has them. They do the same after each way to install.
 has_weeks() { [ "$way" = rescue ] && [ "$1" = 1 ]; }
 # published VERSION: what the server gets as the newest system.
@@ -81,6 +62,7 @@ old_server() {
 # choose_release: the owner writes the version into the config that has written the data.
 choose_release() {
   local release; release="$(on docker inspect --format '{{.Config.Image}}' notes | cut -d: -f2)"
+  if grep -qF "image: local/notes:$release" "$pc/cloud/notes/compose.yaml"; then return; fi
   sed -i "s|image: local/notes:.*|image: local/notes:$release|" "$pc/cloud/notes/compose.yaml"
   push "Take Notes $release"
 }
@@ -186,7 +168,8 @@ everything_works() {
 notes_are() {
   notes > "$answers/notes.json"
   [ "$(jq -c . "$answers/notes.json")" = "$(jq -nc '$ARGS.positional' --args "$@")" ] || { cat "$answers/notes.json"; fail "The notes are other ones"; }
-  on 'cd /var/lib/snakeden/apps/notes/uploads; ls | wc -l'
+  # The app adds files as the rehearsal goes on. All original attachments must still match.
+  grep -F '  ./uploads/' "$WORK/saved/sums" | on 'cd /var/lib/snakeden/apps/notes && sha256sum --check --quiet' || fail "An attachment is missing or damaged"
 }
 # connect_radarr: the owner makes a token for an app, and gives it to that app.
 connect_radarr() {
@@ -225,6 +208,7 @@ outside() {
 
 updates() {
   say "An update of an app that works"
+  own_git; git -C "$pc" pull --ff-only -q origin main
   release_notes v1.1.0 2
   sed -i 's|local/notes:v1.0.0|local/notes:v1.1.0|' "$pc/cloud/notes/compose.yaml"; push "Update notes"
   timed "Update of an app" on snakeden update notes
@@ -239,7 +223,10 @@ updates() {
   result "Broken update taken back" "$((SECONDS - start)) seconds"
   visit notes.example.org/api/about | jq -e '.version == 2' > /dev/null || fail "The version before is not back"
   notes_are "${expected[@]}" 'after the update'
-  sed -i 's|local/notes:v1.2.0|local/notes:v1.1.0|' "$pc/cloud/notes/compose.yaml"; push "Take the update back"
+  own_git; git -C "$pc" pull --ff-only -q origin main
+  if ! in_config notes/compose.yaml local/notes:v1.1.0; then
+    sed -i 's|local/notes:v1.2.0|local/notes:v1.1.0|' "$pc/cloud/notes/compose.yaml"; push "Take the update back"
+  fi
   expected+=('after the update'); version=2
 }
 # booted: which version of the system runs.
@@ -277,7 +264,11 @@ restart_from_den() {
   result "$1, until all apps run" "$((SECONDS - start)) seconds"
 }
 
+attachments() {
+  on 'set -e -o pipefail; cd /var/lib/snakeden/apps/notes/uploads; find . -type f -print0 | sort -z | xargs -0 sha256sum'
+}
 back_up() {
+  attachments > "$answers/attachments-$round.sha256"
   say "A backup to another place"
   timed "First backup" on snakeden backup Away
   on snakeden backups | tee "$answers/backups.txt"
@@ -293,6 +284,9 @@ disk_is_lost() {
   timed "Setup with a restore" setup Away again
   everything_works "$version"
   notes_are "${expected[@]}"
+  attachments > "$WORK/restored.sha256"
+  diff "$answers/attachments-$round.sha256" "$WORK/restored.sha256" || fail "The restored attachments differ from the backup"
+  result "Attachments verified after recovery" "$(wc -l < "$WORK/restored.sha256")"
   message_is_there "The film of round $round"
   message "A film after the restore of round $round"
   if has_weeks "$round"; then weeks_are_back; fi
@@ -302,10 +296,11 @@ disk_is_lost() {
 fetch_programs
 curl -fsSL --retry 5 -o "$WORK/debian.qcow2" "$debian"
 echo "$debian_sum  $WORK/debian.qcow2" | sha512sum --check
-make_images
+make_den
 say "Start the networks"; network
 say "Start the pretended internet and the phone"; start_world
 write_repo
+rehearsal_versions
 published first
 make_rescue
 

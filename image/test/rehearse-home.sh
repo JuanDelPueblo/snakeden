@@ -15,15 +15,9 @@ answers="$WORK/answers"; mkdir -p "$answers"
 # How long this computer lets its programs wait, for whoever wonders why something was slow.
 (while sleep 10; do echo "$(date +%T) $SECONDS s $(awk '{ printf "%s", FILENAME " " $1 " " $2 " " $3 " " }' /proc/pressure/{cpu,io,memory}) load $(cat /proc/loadavg)"; done | sed 's|/proc/pressure/||g' > "$WORK/answers/pressure.txt") &
 trap 'kill %1 2> /dev/null || true' EXIT
-# Whoever waits for this sees in the statuses of the commit how far it is.
-say() {
-  printf '\n=== [%s s] %s\n' "$SECONDS" "$*"
-  if [ -n "${GH_TOKEN:-}" ]; then
-    gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f "context=rehearsal-home/$part${NUMBER:-}" -f "description=$(printf "%s s: %.110s" "$SECONDS" "$*")" || true
-  fi
-}
+say() { printf '\n=== [%s s] %s\n' "$SECONDS" "$*"; }
 timed() { local name="$1" start=$SECONDS; shift; "$@"; result "$name" "$((SECONDS - start)) seconds"; }
-sudo apt-get install -q -y --no-install-recommends smbclient python3-websocket bind9-dnsutils mtools dosfstools aria2 > /dev/null
+sudo apt-get install -q -y --no-install-recommends smbclient python3-websocket bind9-dnsutils mtools dosfstools aria2 socat > /dev/null
 more_hosts=("$home_mac,$home")
 
 if [ "$part" = back ]; then
@@ -46,7 +40,10 @@ make_guest prepare_vm
 at_cloud
 say "Start the networks"; network
 say "Start the pretended internet and the phone"; start_world
-write_repo; add_home_to_repo
+write_repo
+if [ ! -f "$fixture/config.bundle" ]; then add_home_to_repo; fi
+only_first_release
+rehearsal_versions
 # Both at once saves ten minutes.
 (at_home; make_home; tn_stop) > "$WORK/make-home.txt" 2>&1 & preparing=$!
 make_cloud

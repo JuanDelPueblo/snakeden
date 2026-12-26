@@ -58,6 +58,11 @@ vm_start() {
 }
 # disk FILE [SERIAL]: options for a disk that a machine sees as /dev/disk/by-id/virtio-SERIAL.
 disk() { printf -- '-drive if=none,id=%s,format=raw,cache=writeback,file=%s -device virtio-blk-pci,drive=%s,serial=%s' "$2" "$1" "$2" "$2"; }
+# vm_monitor COMMAND [SECONDS]: sends one command to the monitor of the running machine.
+vm_monitor() {
+  printf '%s\n' "$1" | sudo socat - "unix-connect:$WORK/monitor${VM_SLOT:-}"
+  sleep "${2:-0.3}"
+}
 
 on() { ssh -i "$WORK/key" -p "${VM_PORT:-2222}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -o ServerAliveInterval=5 "${VM_USER:-root}@${VM_HOST:-127.0.0.1}" "$@"; }
 # denials: what SELinux has refused since the start. It goes into the answers.

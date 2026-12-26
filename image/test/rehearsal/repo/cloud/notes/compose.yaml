@@ -2,7 +2,7 @@
 services:
   notes:
     # Before the move, the owner writes the version here that runs then.
-    image: local/notes:v0.0.0
+    image: local/notes:v1.0.0
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

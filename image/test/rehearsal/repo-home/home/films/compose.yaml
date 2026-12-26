@@ -2,7 +2,7 @@
 # belong to the user 568, as in TrueNAS, and to the group of the owner.
 services:
   films:
-    image: ghcr.io/juandelpueblo/pretend-notes:v1.0.0
+    image: ghcr.io/juandelpueblo/pretend-films:v1.0.0
     restart: unless-stopped
     user: "568:100"
     environment:
