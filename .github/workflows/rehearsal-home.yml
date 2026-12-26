@@ -81,7 +81,7 @@ jobs:
           SHARED: ${{ inputs.shared }}
         run: |
           if [ "$SHARED" = true ]; then sudo podman start registry; else podman start registry; fi
-          curl -fsS --retry 10 --retry-connrefused http://localhost:5000/v2/snakeden-os/tags/list
+          image/test/wait-for-registry.sh
           mkdir -p iso
           sudo podman pull --quiet --tls-verify=false localhost:5000/snakeden-os:first
           sudo apparmor_parser --remove "$(grep -l unpriv_bwrap /etc/apparmor.d/* 2>/dev/null | head -1)"

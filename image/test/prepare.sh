@@ -14,5 +14,5 @@ for part in artifacts/registry-*/registry.tar; do
 done
 sudo podman run --detach --name registry --network host --volume "$PWD/registry:/var/lib/registry" \
   mirror.gcr.io/library/registry@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
-curl -fsS --retry 10 --retry-connrefused http://localhost:5000/v2/snakeden-os/tags/list
+image/test/wait-for-registry.sh
 df -h /
