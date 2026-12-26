@@ -4,6 +4,8 @@ import type { BackupAlert } from "./types.ts";
 
 const minutes = 60_000;
 const days = 24 * 60 * minutes;
+/** How often a target with good backups gets a test restore in a row. */
+const month = 30 * days;
 /** How long to wait after a run that went wrong. The last one stays for all others. */
 const retries = [10 * minutes, 60 * minutes, 6 * 60 * minutes];
 
@@ -92,6 +94,11 @@ export function isOld(at: string | undefined, now: Date, age: number): boolean {
   return time === undefined || now.getTime() - time >= age;
 }
 
+/** Whether the next good backup should be followed by a test restore. */
+export function isTestDue(state: TargetState, now: Date): boolean {
+  return isOld(state.test?.at, now, month);
+}
+
 /** Into how many parts the data is cut, so that all of it is read again in about two months. */
 export function partsFor(target: BackupTarget, now: Date): number {
   const between = Math.max(intervalOf(target, now), 7 * days);
@@ -121,6 +128,7 @@ export function alertsFor(
   const lateText = good
     ? `The last good backup in "${name}" is ${ago} old.`
     : `"${name}" has no good backup yet.`;
+  let hasFailedBackup = false;
   if ((state.failures ?? 0) >= 2 && last) {
     const parts = [
       `The backup to "${name}" went wrong ${state.failures} times in a row.`,
@@ -129,6 +137,7 @@ export function alertsFor(
       isLate && lateText,
     ];
     alerts.push({ kind: "failed", text: parts.filter(Boolean).join(" ") });
+    hasFailedBackup = true;
   } else if (isLate) alerts.push({ kind: "late", text: lateText });
   if (target.kind === "disk") {
     if (age > target.everyDays * days) {
@@ -145,6 +154,29 @@ export function alertsFor(
       kind: "test",
       text: `A test of the backups in "${name}" went wrong. ${state.test.message}`,
     });
+  } else if (!hasFailedBackup) {
+    const testedAt = timeOf(state.test?.at, now);
+    const waitingSince = testedAt ?? timeOf(state.since, now);
+    // A disk only gets a backup, and then a test, when somebody plugs it in.
+    const every = Math.max(
+      month,
+      target.kind === "disk"
+        ? target.everyDays * days
+        : intervalOf(target, now),
+    );
+    if (
+      waitingSince !== undefined &&
+      now.getTime() - waitingSince > 2 * every
+    ) {
+      const testDays = Math.floor((now.getTime() - waitingSince) / days);
+      const testAgo = `${testDays} ${testDays === 1 ? "day" : "days"}`;
+      alerts.push({
+        kind: "test",
+        text: testedAt
+          ? `The last test of "${name}" is ${testAgo} old.`
+          : `"${name}" has no completed test yet.`,
+      });
+    }
   }
   const { future: backups = [] } = state;
   if (backups.length > 0) {

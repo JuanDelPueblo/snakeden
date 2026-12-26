@@ -58,6 +58,59 @@ test("one target has one running operation, and other targets go on", async () =
   expect(latest()?.status).toBe("running");
 });
 
+test("a check runs next to a change, and actual changes stay in line", async () => {
+  const { operations, state } = setUp();
+  const target = { kind: "machine" as const, id: "home", name: "Home" };
+  const check = () => ({
+    title: "Check the apps on Home",
+    action: "check",
+    target,
+    timeoutMs: 1000,
+  });
+  const change = (title: string) => ({
+    title,
+    action: "go-back",
+    target,
+    timeoutMs: 1000,
+  });
+  const checkDone = Promise.withResolvers<void>();
+  const firstDone = Promise.withResolvers<void>();
+  const firstCheck = operations.start(check(), () => checkDone.promise);
+  const firstChange = operations.start(
+    change("Go back on Home"),
+    () => firstDone.promise,
+  );
+  expect(() =>
+    operations.start(change("Restart Home"), async () => {}),
+  ).toThrow('"Go back on Home" is still running');
+  expect(() => operations.start(check(), async () => {})).toThrow(
+    '"Check the apps on Home" is still running',
+  );
+  expect(
+    state.read().operations.filter(({ status }) => status === "running"),
+  ).toHaveLength(2);
+
+  // The end of a check must not release the change that still runs.
+  checkDone.resolve();
+  await Bun.sleep(5);
+  expect(
+    state.read().operations.find(({ id }) => id === firstCheck.id)?.status,
+  ).toBe("succeeded");
+  expect(() =>
+    operations.start(change("Restart Home"), async () => {}),
+  ).toThrow('"Go back on Home" is still running');
+  expect(
+    state.read().operations.find(({ id }) => id === firstChange.id)?.status,
+  ).toBe("running");
+
+  firstDone.resolve();
+  await Bun.sleep(5);
+  expect(
+    state.read().operations.find(({ id }) => id === firstChange.id)?.status,
+  ).toBe("succeeded");
+  operations.start(change("Restart Home"), async () => {});
+});
+
 test("a failure frees the target and hides unexpected errors from people", async () => {
   const { operations, latest } = setUp();
   const log = spyOn(console, "error").mockImplementation(() => {});

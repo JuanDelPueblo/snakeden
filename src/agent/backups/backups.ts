@@ -16,7 +16,14 @@ import { type OpenRepository, Repositories } from "./repositories.ts";
 import { isFromFuture, TargetProblem } from "./restic.ts";
 import { Restores } from "./restores.ts";
 import { errorText, findDamage, runBackup, type Stopped } from "./runs.ts";
-import { alertsFor, isDue, isOld, nextOf, nextRun } from "./schedule.ts";
+import {
+  alertsFor,
+  isDue,
+  isOld,
+  isTestDue,
+  nextOf,
+  nextRun,
+} from "./schedule.ts";
 import { readSecrets } from "./secrets.ts";
 import {
   appsOf,
@@ -78,7 +85,6 @@ type Busy = {
   done: Promise<unknown>;
 };
 
-const month = 30 * 24 * 3_600_000;
 const hour = 3_600_000;
 
 class Service implements Backups {
@@ -508,8 +514,8 @@ class Service implements Backups {
     const { name } = target;
     try {
       const { succeeded } = await this.tryBackUp(name);
-      const { test } = this.state.target(name);
-      if (succeeded && isOld(test?.at, new Date(), month)) {
+      const state = this.state.target(name);
+      if (succeeded && isTestDue(state, new Date())) {
         await this.testRestore(name);
       }
     } catch (error) {

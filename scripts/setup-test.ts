@@ -450,7 +450,15 @@ const snapshot = async () =>
     await inRepo("rev-parse", "main"),
     await onMachine("docker ps --all --quiet --no-trunc | sort"),
     await onMachine(
-      "cd /var/lib/snakeden; cat state.json access.json repo-token age.key; ls -la . apps/snakeden | grep -v sqlite; cat /etc/snakeden/firewall.d/* 2>/dev/null; readlink /etc/localtime",
+      [
+        "cd /var/lib/snakeden",
+        "cat state.json state.copy.json access.json repo-token age.key apps/snakeden/den-key.json",
+        // The agent writes some files and folders in the background, so names,
+        // owners and modes are what a second run may not change, not times.
+        "find . apps/snakeden -mindepth 1 -maxdepth 1 ! -name '*.sqlite*' -printf '%p %M %u %g\\n' | sort",
+        "cat /etc/snakeden/firewall.d/* 2>/dev/null",
+        "readlink /etc/localtime",
+      ].join("\n"),
     ),
   ].join("\n");
 
@@ -651,6 +659,13 @@ async function testAll() {
   say("Nothing is left but the key");
   rmSync(place("kept-apps"), { recursive: true });
   await reinstall("");
+  const refused = await setup(again);
+  expect(
+    "a new den needs an explicit choice",
+    refused.code !== 0 && refused.out.includes("SNAKEDEN_RESTORE=no"),
+    refused.out,
+  );
+  writeFileSync(answers, "SNAKEDEN_RESTORE=no\n", { flag: "a" });
   let empty: Awaited<ReturnType<typeof setup>> | undefined;
   for (const ms of [1500, 2200, 3000, 4000, 6000]) {
     const { code, out } = await setup(again, undefined, ms);

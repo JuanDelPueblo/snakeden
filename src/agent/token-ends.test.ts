@@ -3,10 +3,12 @@ import { TokenEnds, type TokenEndsOptions } from "./token-ends.ts";
 
 const toml = (host: string) =>
   `[[registry]]\nhost = "${host}"\nuser = "example"\n`;
-const at = (days: number) =>
-  new Date(Math.floor(Date.now() / 1000) * 1000 + days * 86_400_000);
 const header = (date: Date) =>
   `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+
+let base = 0;
+/** GitHub's header has whole seconds, so compare against one fixed second. */
+const at = (days: number) => new Date(base + days * 86_400_000);
 
 let server: Bun.Server<undefined>;
 let asked: string[];
@@ -18,6 +20,7 @@ let make: (more?: Partial<TokenEndsOptions>) => TokenEnds;
 let ends: TokenEnds;
 
 beforeEach(() => {
+  base = Math.floor(Date.now() / 1000) * 1000;
   asked = [];
   changes = 0;
   known = new Map([["first", at(10)]]);

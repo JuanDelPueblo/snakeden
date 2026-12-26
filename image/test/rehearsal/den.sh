@@ -77,10 +77,11 @@ PY
 # setup RESTORE [NAME]: the owner answers the questions of "snakeden setup", and signs in to Tailscale in the browser.
 setup() {
   say "snakeden setup"
-  local shown="$answers/setup-$way-$round-$2.txt" watcher
+  local shown="$answers/setup-$way-$round-$2.txt" watcher command="snakeden setup --again"
+  if [[ $1 == no ]]; then command="SNAKEDEN_RESTORE=no $command"; fi
   rm -f "$shown"; touch "$shown"
   sign_in "$shown" & watcher=$!
-  OUTPUT="$shown" REPO=someone/config READ_TOKEN="$read_token" KEY="$machine_key" RESTORE="$1" COMMAND="snakeden setup --again" \
+  OUTPUT="$shown" REPO=someone/config READ_TOKEN="$read_token" KEY="$machine_key" RESTORE="$1" COMMAND="$command" \
     SSH="ssh -i $WORK/key -p $VM_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$VM_HOST" \
     expect "$here/setup.exp" || { on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
   kill "$watcher" 2> /dev/null || true

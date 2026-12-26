@@ -1,7 +1,7 @@
 // What setup asks GitHub, Cloudflare and Tailscale, and what it says when they refuse.
 import { $ } from "bun";
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "../../drivers/github/api.ts";
@@ -37,7 +37,9 @@ const world = serveHosts(
     tokens: {
       write: allRights,
       reader: { contents: "read" },
-      classic: { login: "Someone", scopes: "repo, read:packages" },
+      classic: { login: "Someone", scopes: "read:packages" },
+      tooMuch: { login: "Someone", scopes: "repo, read:packages" },
+      uploads: { login: "Someone", scopes: "write:packages" },
       other: { login: "Someone" },
     },
   }),
@@ -92,6 +94,11 @@ test("a token for the machines may only read", async () => {
 test("only a classic token with the right scope reads private images", async () => {
   const read = (token: string) => readImagesToken({ token, hosts });
   expect(await read("classic")).toEqual({ user: "Someone" });
+  for (const token of ["tooMuch", "uploads"]) {
+    expect(await read(token)).toMatchObject({
+      problem: expect.stringContaining("only read:packages"),
+    });
+  }
   expect(await read("other")).toMatchObject({
     problem: expect.stringContaining("can't read packages"),
   });
@@ -112,9 +119,14 @@ test("files arrive in one commit, also in a repository that is empty", async () 
 test("a push by somebody else at the same moment isn't lost, and the token is in no command", async () => {
   await changeRepo(repoWith("write"), add, "Start");
   const commands: string[] = [];
+  const clones = new Set<string>();
   let pushes = 0;
   const run: Run = async (command, options) => {
     commands.push(command.join(" "));
+    // Other setup runs may have temporary clones in the same directory.
+    if (command[1] === "-C" && command[2] && command[3] === "clone") {
+      clones.add(command[2]);
+    }
     if (command.includes("push") && ++pushes < 3) {
       const other = async () => ({ [`other-${pushes}`]: "theirs" });
       await changeRepo(repoWith("write"), other, "Theirs");
@@ -132,10 +144,8 @@ test("a push by somebody else at the same moment isn't lost, and the token is in
   const login = Buffer.from("x-access-token:write").toString("base64");
   expect(commands.join("\n")).not.toContain(login);
   expect(commands.join("\n")).not.toContain("x-access-token");
-  const left = readdirSync(tmpdir()).filter((name) =>
-    name.startsWith("snakeden-repo-"),
-  );
-  expect(left).toEqual([]);
+  expect(clones.size).toBe(seen.length);
+  for (const folder of clones) expect(existsSync(folder)).toBe(false);
 });
 
 /** The owner does that without a token of SnakeDen. */

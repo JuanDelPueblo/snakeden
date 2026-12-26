@@ -47,6 +47,29 @@ const hasErrors =
   'The disk "Films" has errors. Copy your own files from it, then repair it on a Windows PC or Mac.';
 const minutes = 60_000;
 
+/** The UUID appears once the kernel and udev have looked at a disk that was just plugged in. */
+async function uuidOf(part: string, mustBeLinked = false): Promise<string> {
+  let looked = "";
+  for (let tries = 0; tries < 100; tries++) {
+    const answer = Bun.spawnSync([
+      "blkid",
+      "-p",
+      "-o",
+      "value",
+      "-s",
+      "UUID",
+      part,
+    ]);
+    const uuid = answer.stdout.toString().trim();
+    looked = `exit ${answer.exitCode}: ${answer.stderr.toString()}`;
+    if (answer.exitCode === 0 && uuid && (!mustBeLinked || isLinked(uuid))) {
+      return uuid;
+    }
+    await Bun.sleep(100);
+  }
+  throw new Error(`No UUID on ${part} (${looked}).`);
+}
+
 describe.skipIf(!monitor)("a disk with exFAT", () => {
   const usb = new UsbDisk(monitor ?? "", "films");
   let system: WholeSystem;
@@ -57,7 +80,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
   beforeAll(async () => {
     const part = partition(await usb.plugIn({ isBlank: true }));
     sh(["mkfs.exfat", "-L", "My Films", part]);
-    uuid = sh(["blkid", "-p", "-o", "value", "-s", "UUID", part]).trim();
+    uuid = await uuidOf(part);
     await lookInto(part, fillWithFilms, "rw");
     foreign = await lookInto(part, everythingIn);
     await usb.pullOut();
@@ -368,12 +391,12 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
     async () => {
       const windows = new UsbDisk(monitor!, "windows");
       const part = `${await windows.plugIn()}1`;
-      const other = sh(["blkid", "-p", "-o", "value", "-s", "UUID", part]);
-      expect(isLinked(other.trim())).toBe(true);
+      const other = await uuidOf(part, true);
+      expect(isLinked(other)).toBe(true);
       const before = sh(["sha256sum", part]);
       const toml = await system.github.file(`${machineId}/machine.toml`);
       await system.github.push("main", {
-        [`${machineId}/machine.toml`]: `${toml.trimEnd()}\n\n[[backup.target]]\nname = "Windows"\nkind = "disk"\nuuid = "${other.trim()}"\n`,
+        [`${machineId}/machine.toml`]: `${toml.trimEnd()}\n\n[[backup.target]]\nname = "Windows"\nkind = "disk"\nuuid = "${other}"\n`,
       });
       await system.post("/api/config/check", { id: `agent:${machineId}` });
       const last = await system.until(
