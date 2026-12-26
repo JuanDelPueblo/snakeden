@@ -362,6 +362,8 @@ export type Bookmark = {
   url: string;
   icon?: string;
   group?: string;
+  /** Only links created in Edit Home can be edited or removed there. */
+  linkId?: string;
 };
 
 export type Vm = {
@@ -848,10 +850,15 @@ export type HomeDenState = {
 /** One group of tiles in the Home screen, in the order that they appear. */
 export type HomeSection = { name: string; tiles: string[] };
 
+/** The ID keeps the link in place when its name or address changes. */
+export type HomeLink = { id: string; name: string; url: string };
+
 /** The shared Home layout. Missing means revision 0, and `sections: null` resets it. */
 export type HomeLayout = {
   revision: number;
   sections: HomeSection[] | null;
+  /** Omit on a position-only save or a reset to preserve existing links. */
+  links?: HomeLink[];
 };
 
 /** Who the den belongs to. It has one password, so there is one person. */

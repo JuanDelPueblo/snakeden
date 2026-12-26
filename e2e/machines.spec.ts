@@ -397,7 +397,7 @@ test("an offline machine links to its connection test in Settings", async ({
   await expect(link).toBeVisible();
 });
 
-test("machine bars name their parts in forced colors", async ({ page }) => {
+test("machine rings name their parts in forced colors", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   const say = await speakForDen(page);
   await logIn(page, "/machines");
@@ -425,7 +425,6 @@ test("machine bars name their parts in forced colors", async ({ page }) => {
       },
     ],
   });
-  await page.getByRole("button", { name: "Cards" }).click();
   const cardOfShed = page.getByRole("region", { name: "Shed" });
   await expect(
     cardOfShed.getByRole("listitem").filter({ hasText: /^Apps\s+30\s+GB$/ }),

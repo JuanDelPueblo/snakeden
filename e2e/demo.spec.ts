@@ -497,12 +497,13 @@ test("a machine goes offline and comes back", async ({ page }) => {
   await expect(button(page, "Restart app")).toBeEnabled(slow);
 });
 
-test("settings are kept, and what the demo can't do says so", async ({
+test("the demo opens dark and explains unavailable settings", async ({
   page,
 }) => {
+  await page.emulateMedia({ colorScheme: "light" });
   await open(page, "Settings");
-  await page.getByText("Dark", { exact: true }).click();
-  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(page.getByRole("group", { name: "Theme" })).toHaveCount(0);
   const settings = page.getByRole("navigation", { name: "Settings sections" });
   await settings.getByRole("link", { name: "Notifications" }).click();
   await button(page, "Turn on notifications").click();
@@ -523,6 +524,7 @@ test("settings are kept, and what the demo can't do says so", async ({
   await page.getByLabel("Password", { exact: true }).fill("snakeden");
   await button(page, "Log in").click();
   await expect(title(page, "Settings")).toBeVisible();
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
 });
 
 test("starting over brings everything back", async ({ page }) => {
@@ -646,6 +648,112 @@ test("edit Home with the keyboard, cancel a rename and restore the original grou
   await expect(favorites).toHaveCount(0);
   await expect(region(page, "Files")).toContainText("Nextcloud");
   await expect(region(page, "Network")).toContainText("Router");
+});
+
+test("Home links are added, edited, reset and removed without losing app links", async ({
+  page,
+}) => {
+  await open(page);
+  const edit = page.getByRole("link", { name: "Edit Home" });
+  await expect(edit).toBeVisible();
+  await edit.press("Enter");
+  await expect(title(page, "Edit Home")).toBeVisible();
+
+  const add = button(page, "Add link");
+  await add.focus();
+  await page.keyboard.press("Enter");
+  const addDialog = page.getByRole("dialog", { name: "Add link" });
+  await expect(addDialog).toBeVisible();
+  await addDialog
+    .getByRole("textbox", { name: "Name", exact: true })
+    .fill("Coffee");
+  await addDialog
+    .getByRole("textbox", { name: "Address", exact: true })
+    .fill("https://coffee.example.com");
+  await addDialog
+    .getByRole("combobox", { name: "Section", exact: true })
+    .selectOption({ label: "Files" });
+  await addDialog
+    .getByRole("combobox", { name: "Position", exact: true })
+    .selectOption({ label: "First" });
+  await button(addDialog, "Add link").press("Enter");
+  await expect(addDialog).toHaveCount(0);
+  await expect(button(page, "Edit Coffee link")).toBeVisible();
+  await button(page, "Save layout").click();
+  await expect(title(page, "Home")).toBeVisible();
+
+  const files = region(page, "Files");
+  const nextcloud = files.getByRole("link", { name: /^Nextcloud\b/ });
+  const router = region(page, "Network").getByRole("link", {
+    name: /^Router\b/,
+  });
+  const coffee = files.getByRole("link", { name: /^Coffee\b/ });
+  await expect(coffee).toBeVisible();
+  await expect(coffee).toHaveAttribute("title", "Coffee");
+  await expect(coffee).toHaveAttribute("href", "https://coffee.example.com");
+  await expect(files.getByRole("listitem").first()).toContainText("Coffee");
+
+  await edit.click();
+  await expect(title(page, "Edit Home")).toBeVisible();
+  await button(page, "Edit Coffee link").click();
+  const editLink = page.getByRole("dialog", { name: "Edit link" });
+  await expect(editLink).toBeVisible();
+  const name = editLink.getByRole("textbox", { name: "Name", exact: true });
+  const address = editLink.getByRole("textbox", {
+    name: "Address",
+    exact: true,
+  });
+  await expect(name).toHaveValue("Coffee");
+  await expect(address).toHaveValue("https://coffee.example.com");
+  await name.fill("Tea");
+  await address.fill("https://tea.example.com");
+  await button(editLink, "Apply changes").click();
+  await expect(editLink).toHaveCount(0);
+  await expect(button(page, "Edit Tea link")).toBeVisible();
+  await button(page, "Save layout").click();
+  await expect(title(page, "Home")).toBeVisible();
+
+  const tea = files.getByRole("link", { name: /^Tea\b/ });
+  await expect(tea).toBeVisible();
+  await expect(tea).toHaveAttribute("title", "Tea");
+  await expect(tea).toHaveAttribute("href", "https://tea.example.com");
+  await expect(files.getByRole("listitem").first()).toContainText("Tea");
+  await expect(page.getByRole("link", { name: /^Coffee\b/ })).toHaveCount(0);
+
+  await edit.click();
+  await button(page, "Reset layout").click();
+  await answer(page, "Reset Home on all devices?", "Reset layout");
+  await expect(title(page, "Home")).toBeVisible();
+  const resetTea = region(page, "Links").getByRole("link", {
+    name: /^Tea\b/,
+  });
+  await expect(resetTea).toBeVisible();
+  await expect(resetTea).toHaveAttribute("title", "Tea");
+  await expect(resetTea).toHaveAttribute("href", "https://tea.example.com");
+  await expect(region(page, "Files")).not.toContainText("Tea");
+  await expect(nextcloud).toHaveAttribute(
+    "href",
+    "https://nextcloud.example.com",
+  );
+  await expect(router).toHaveAttribute("href", "https://router.example.com");
+
+  await edit.click();
+  await button(page, "Edit Tea link").click();
+  const editAgain = page.getByRole("dialog", { name: "Edit link" });
+  await expect(editAgain).toBeVisible();
+  await button(editAgain, "Remove link").click();
+  const confirmation = page.getByRole("alertdialog");
+  await expect(confirmation).toBeVisible();
+  await button(confirmation, "Remove link").click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(editAgain).toHaveCount(0);
+  await expect(button(page, "Edit Tea link")).toHaveCount(0);
+  await button(page, "Save layout").click();
+  await expect(title(page, "Home")).toBeVisible();
+
+  await expect(page.getByRole("link", { name: /^Tea\b/ })).toHaveCount(0);
+  await expect(nextcloud).toBeVisible();
+  await expect(router).toBeVisible();
 });
 
 test("drag apps and whole sections with a mouse or a finger", async ({

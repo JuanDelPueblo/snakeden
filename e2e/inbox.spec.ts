@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Notification } from "../src/features/notifications/shared.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
@@ -172,6 +172,75 @@ test("reading a message expands it and leaves it in the Inbox", async ({
       name: "Dismiss The laptop hasn't been backed up for 14 days",
     }),
   ).toBeVisible();
+});
+
+test("notification controls stay centered and the row highlight covers the whole message", async ({
+  page,
+  isMobile,
+}) => {
+  const title = "The washing machine finished its cycle";
+  const text =
+    "The wash finished 10 minutes ago. Open the laundry room camera to check whether the door is still locked.";
+  const say = await speakForDen(page);
+  const mock = await mockInbox(page, [
+    notification(3, title, {
+      source: "topic:laundry",
+      text,
+      at: "2026-01-03T10:00:00.000Z",
+    }),
+  ]);
+  await logIn(page, "/inbox");
+  await say("/api/events", "state", { notifications: mock.state() });
+  const main = page.getByRole("main");
+  const item = main.getByRole("listitem").filter({ hasText: title });
+  const toggle = item.locator("button[aria-expanded]");
+  const dismiss = item.getByRole("button", { name: `Dismiss ${title}` });
+  const chevron = toggle.locator("svg.lucide-chevron-down");
+  const close = dismiss.locator("svg.lucide-x");
+  const centerY = async (locator: Locator) => {
+    const box = await locator.boundingBox();
+    expect(box).not.toBeNull();
+    return box!.y + box!.height / 2;
+  };
+  const expectCentered = async () => {
+    const chevronY = await centerY(chevron);
+    const closeY = await centerY(close);
+    expect(Math.abs(chevronY - closeY)).toBeLessThanOrEqual(1);
+  };
+
+  await expect(item).toBeVisible();
+  await expectCentered();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const body = item.getByText(text, { exact: true });
+  await expect(body).toBeVisible();
+  await expectCentered();
+
+  if (isMobile) return;
+  const background = (locator: Locator) =>
+    locator.evaluate((one) => getComputedStyle(one).backgroundColor);
+  const settle = (locator: Locator) =>
+    locator.evaluate(async (one) => {
+      await Promise.allSettled(
+        one.getAnimations({ subtree: true }).map((one) => one.finished),
+      );
+    });
+  await page.mouse.move(0, 0);
+  await settle(item);
+  const resting = await background(item);
+  const toggleResting = await background(toggle);
+
+  let highlighted: string | undefined;
+  for (const target of [toggle, body, dismiss]) {
+    await target.hover();
+    await settle(item);
+    const rowColor = await background(item);
+    expect(rowColor).not.toBe(resting);
+    if (highlighted === undefined) highlighted = rowColor;
+    else expect(rowColor).toBe(highlighted);
+    expect(await background(toggle)).toBe(toggleResting);
+  }
 });
 
 test("dismissing removes one message, drops the badge, and keeps it in Activity", async ({

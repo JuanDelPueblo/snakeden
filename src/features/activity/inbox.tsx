@@ -121,7 +121,10 @@ export function NotificationRow({
   // A message without a title already has the topic there.
   const origin = resolvedAt ? "Resolved" : topic === title ? undefined : topic;
   return (
-    <li data-notification-id={id} className="min-w-0">
+    <li
+      data-notification-id={id}
+      className="min-w-0 transition-colors hover:bg-muted/60 has-focus-visible:bg-muted/60 has-[[data-row-toggle]:active]:bg-muted"
+    >
       <div className="flex items-center">
         <button
           type="button"
@@ -136,11 +139,12 @@ export function NotificationRow({
             setOpen(!open);
           }}
           className={cn(
-            "flex min-h-16 min-w-0 grow items-start gap-3 py-3.5 pl-1 sm:pl-4 text-left transition-colors outline-none hover:bg-muted/60 active:bg-muted focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            "flex min-w-0 grow items-center gap-3 pl-1 text-left outline-none focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:pl-4",
+            open ? "min-h-12 py-3" : "min-h-16 py-3.5",
             onDismiss ? "pr-1" : "pr-4",
           )}
         >
-          <span className="mt-0.5 shrink-0">
+          <span className="shrink-0">
             <NotificationIcon notification={notification} />
           </span>
           <span className="flex min-w-0 grow flex-wrap items-center gap-x-4 gap-y-0.5">
@@ -180,7 +184,7 @@ export function NotificationRow({
           <ChevronDownIcon
             aria-hidden
             className={cn(
-              "mt-1 size-4 shrink-0 text-muted-foreground transition-transform",
+              "size-4 shrink-0 text-muted-foreground transition-transform",
               open && "rotate-180",
             )}
           />

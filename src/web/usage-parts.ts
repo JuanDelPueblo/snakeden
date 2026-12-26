@@ -119,6 +119,7 @@ export function fileSystemParts({
 
 export type Storage = {
   name: string;
+  isPool?: boolean;
   usage: Usage;
   level?: FileSystem["level"] | null;
   /** Missing for one that nothing can write to. */
@@ -138,6 +139,7 @@ export function storageOf(
         // A pool that could not be opened since the den started has no size.
         .filter(({ usage }) => usage.totalBytes > 0)
         .map((pool) => ({
+          isPool: true,
           ...{ name: pool.name, usage: pool.usage, parts: poolParts(pool) },
         }))
     );

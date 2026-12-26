@@ -8,9 +8,9 @@ const sizes = {
   lg: "size-12 rounded-xl text-lg",
 };
 const plates = {
-  sm: "dark:bg-foreground/85 dark:p-0.5",
-  md: "dark:bg-foreground/85 dark:p-1",
-  lg: "dark:bg-foreground/85 dark:p-1.5",
+  sm: "bg-foreground/85 p-0.5",
+  md: "bg-foreground/85 p-1",
+  lg: "bg-foreground/85 p-1.5",
 };
 
 /** The same plate for each, so that wide, small and round pictures all stand in one line. */
@@ -22,7 +22,7 @@ const looks = new Map<string, "dark" | "fine" | "closed">();
 
 /**
  * The picture of an app or bookmark. Without one, or when it doesn't load, its first letter. Many
- * pictures are black, so in the dark theme those get a light plate.
+ * pictures are black, so those on a dark card get a light plate.
  */
 export function AppIcon({
   name,
@@ -77,7 +77,7 @@ export function AppIcon({
           "object-contain",
           look === "dark" && !framed && plates[size],
           // A thin light edge has to do where nobody can tell.
-          isClosed && "dark:[filter:drop-shadow(0_0_1px_rgb(255_255_255/0.7))]",
+          isClosed && "[filter:drop-shadow(0_0_1px_rgb(255_255_255/0.7))]",
           box,
         )}
       />
@@ -85,11 +85,7 @@ export function AppIcon({
     if (!framed) return picture;
     return (
       <span
-        className={cn(
-          frame,
-          look === "dark" && "dark:bg-foreground/85",
-          className,
-        )}
+        className={cn(frame, look === "dark" && "bg-foreground/85", className)}
       >
         {picture}
       </span>
@@ -98,13 +94,12 @@ export function AppIcon({
   return (
     <span
       aria-hidden
+      data-initial={[...name.trim()][0]?.toUpperCase() ?? "?"}
       className={cn(
         framed ? cn(frame, "text-base", className) : box,
-        "grid place-items-center bg-accent font-semibold text-accent-foreground",
+        "grid place-items-center bg-accent font-semibold text-accent-foreground before:content-[attr(data-initial)]",
       )}
-    >
-      {[...name.trim()][0]?.toUpperCase() ?? "?"}
-    </span>
+    />
   );
 }
 

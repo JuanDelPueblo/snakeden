@@ -3,6 +3,7 @@ import {
   type ListedConnection,
   listConnections,
 } from "@/core/connection-list.ts";
+import { DensSettings } from "@/features/home-den/dens-settings.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { useNow } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
@@ -41,18 +42,10 @@ export function GeneralConnections() {
     .sort(
       (a, b) => Number(needsAttention(b, now)) - Number(needsAttention(a, now)),
     );
-  const dens = all.filter((one) => one.kind === "den");
+  const other = all.find((one) => one.kind === "den");
   return (
     <div id="connections" className="flex flex-col gap-4 empty:hidden">
-      {dens.length > 0 && (
-        <SectionCard title="Dens" padded={false}>
-          <List>
-            {dens.map((one) => (
-              <ConnectionRow key={one.id} connection={one} />
-            ))}
-          </List>
-        </SectionCard>
-      )}
+      <DensSettings other={other} />
       {services.length > 0 && (
         <SectionCard title="Shared services" padded={false}>
           <List>

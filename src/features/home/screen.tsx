@@ -42,7 +42,7 @@ export default function HomeScreen() {
         headline={<Greeting />}
         corner={
           !isHome &&
-          !!groups?.length && (
+          groups && (
             <Link
               href="/home/edit"
               className={buttonVariants({

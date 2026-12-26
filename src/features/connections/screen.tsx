@@ -64,7 +64,7 @@ function parentOf({ kind, id, machineId }: ListedConnection) {
       label: "Backups",
     };
   if (id === "ntfy")
-    return { href: "/settings/notifications#topics", label: "Notifications" };
+    return { href: "/settings/notifications#ntfy", label: "Notifications" };
   return settings;
 }
 

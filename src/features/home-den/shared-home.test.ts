@@ -23,6 +23,23 @@ const layout: HomeLayout = {
   revision: 3,
   sections: [{ name: "Living room", tiles: [tile(1)] }],
 };
+const links = [
+  {
+    id: tile(9),
+    name: "Router",
+    url: "https://router.example.com/admin",
+  },
+  {
+    id: tile(10),
+    name: "Media",
+    url: "https://media.example.com/library",
+  },
+];
+const linkedLayout: HomeLayout = {
+  revision: 5,
+  sections: [{ name: "Living room", tiles: [tile(1)] }],
+  links,
+};
 const baseShared = (extra: Partial<SharedWithHome> = {}): SharedWithHome => ({
   login,
   push: {
@@ -40,7 +57,7 @@ test("the home den applies the cached layout while the main den is away, and fol
   try {
     writeFileSync(
       join(folder, "shared.json"),
-      JSON.stringify(baseShared({ name: "Sam", home: layout })),
+      JSON.stringify(baseShared({ name: "Sam", home: linkedLayout })),
     );
     const state = new LiveState([], []);
     const side = new HomeSide({
@@ -64,9 +81,12 @@ test("the home den applies the cached layout while the main den is away, and fol
     );
     expect(state.read().profile).toMatchObject({
       name: "Sam",
-      home: layout,
+      home: linkedLayout,
     });
 
+    expect(state.read().bookmarks.map(({ linkId }) => linkId)).toEqual(
+      links.map(({ id }) => id),
+    );
     const receive = (json: string) =>
       (
         side as unknown as {
@@ -74,6 +94,15 @@ test("the home den applies the cached layout while the main den is away, and fol
         }
       ).receive(json);
 
+    const renamed = [{ ...links[0]!, name: "New name" }];
+    receive(
+      JSON.stringify(
+        baseShared({ home: { ...linkedLayout, revision: 6, links: renamed } }),
+      ),
+    );
+    expect(state.read().bookmarks.map(({ name }) => name)).toEqual([
+      "New name",
+    ]);
     receive(
       JSON.stringify(
         baseShared({
@@ -88,6 +117,7 @@ test("the home den applies the cached layout while the main den is away, and fol
       readFileSync(join(folder, "shared.json"), "utf8"),
     ) as SharedWithHome;
     expect(saved.home).toEqual({ revision: 4, sections: null });
+    expect(state.read().bookmarks).toEqual([]);
 
     receive(JSON.stringify(baseShared({ name: "Sam B" })));
     expect(state.read().profile.name).toBe("Sam B");
@@ -199,10 +229,17 @@ test("the main den shares the layout and its reset, and leaves out a missing one
     };
     expect(await nextShared()).toMatchObject({ name: "Sam", home: layout });
 
-    state.setProfile({ name: "Sam", home: { revision: 4, sections: null } });
+    state.setProfile({ name: "Sam", home: linkedLayout });
     expect(await nextShared()).toMatchObject({
       name: "Sam",
-      home: { revision: 4, sections: null },
+      home: linkedLayout,
+    });
+
+    const reset = { revision: 6, sections: null, links };
+    state.setProfile({ name: "Sam", home: reset });
+    expect(await nextShared()).toMatchObject({
+      name: "Sam",
+      home: reset,
     });
 
     state.setProfile({ name: "Sam" });
