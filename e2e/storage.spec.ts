@@ -37,8 +37,8 @@ test("a share that is off leads from Home to the storage", async ({ page }) => {
 test("the machine says how its UPS is", async ({ page }) => {
   await logIn(page, "/machines/home-server/system");
   const ups = page.getByRole("region", { name: "UPS" });
-  await expect(ups).toContainText("Runs on battery, power went off");
-  await expect(ups).toContainText("25 min");
+  await expect(ups).toContainText("Runs on battery, 25 min left");
+  await expect(ups).toContainText("power went off");
 });
 
 test("a pool that is missing and a change that failed say what to do", async ({
