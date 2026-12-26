@@ -11,7 +11,7 @@ import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
-import { usePlace } from "@/web/navigation.ts";
+import { usePlace, useReturnToLink } from "@/web/navigation.ts";
 import { addBackupPath } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
 import { ItemsCard } from "./items-card.tsx";
@@ -31,6 +31,7 @@ export default function BackupsScreen() {
 
   // The browser looks for the place in the address before it is on the page.
   usePlace(known);
+  useReturnToLink(known, "/storage/backups");
 
   return (
     <>

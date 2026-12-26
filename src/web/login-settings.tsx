@@ -43,7 +43,10 @@ import {
 import { Input } from "@/web/components/ui/input.tsx";
 import { Label } from "@/web/components/ui/label.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
-import { useLive } from "@/web/live.ts";
+import { denImageOf } from "@/core/den-image.ts";
+import { TextLink } from "@/web/components/text-link.tsx";
+import { appSettingsPath } from "@/web/paths.ts";
+import { useDen, useLive } from "@/web/live.ts";
 import { useCloseOnBack } from "@/web/navigation.ts";
 import { addPasskey, hasPasskeys } from "@/web/passkeys.ts";
 
@@ -52,6 +55,13 @@ const longestName = 40;
 /** What opens SnakeDen: the passkeys, and always the password. */
 export function LoginSettings() {
   const connected = useLive("connected");
+  const dens = useDen("dens");
+  const app = useDen("apps")?.find(
+    (one) =>
+      dens?.role === "main" &&
+      one.machineId === dens.ownMachine &&
+      denImageOf(one),
+  );
   const [passkeys, setPasskeys] = useState<Passkey[]>();
   const [problem, setProblem] = useState<string>();
   const [adding, setAdding] = useState(false);
@@ -127,9 +137,16 @@ export function LoginSettings() {
       <div className="border-t border-border/70 px-4 py-3">
         <h3 className="font-medium">Password</h3>
         <p className="text-muted-foreground">
-          The password always works, also without a passkey. To change it, open
-          the settings of the app SnakeDen, and replace DEN_PASSWORD under
-          "Secrets".
+          To change your password, replace <code>DEN_PASSWORD</code> under
+          Secrets in{" "}
+          {app?.settingsInGit ? (
+            <TextLink href={appSettingsPath(app.id)}>
+              SnakeDen app settings
+            </TextLink>
+          ) : (
+            "the SnakeDen app configuration"
+          )}
+          .
         </p>
       </div>
       <AddDialog open={adding} onOpenChange={setAdding} onAdd={reload} />
@@ -156,7 +173,7 @@ function AddDialog({
   useEffect(() => () => waiting.current?.abort(), []);
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent showCloseButton={false} className="flex flex-col">
         {/* A form of its own, so that nobody finds the password in it the next time. */}
         <AddForm
           begin={() => (waiting.current = new AbortController()).signal}
@@ -185,6 +202,10 @@ function AddForm({
   }>();
   const password = useRef<HTMLInputElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
+  const errorText = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (problem) errorText.current?.scrollIntoView({ block: "nearest" });
+  }, [problem]);
 
   async function add(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -219,55 +240,62 @@ function AddForm({
   }
 
   const what = problem && (
-    <p id={`${id}-problem`} role="alert" className="text-destructive">
+    <p
+      ref={errorText}
+      id={`${id}-problem`}
+      role="alert"
+      className="text-destructive"
+    >
       {problem.text}
     </p>
   );
   return (
-    <form onSubmit={add} className="grid gap-4">
+    <form onSubmit={add} className="flex min-h-0 flex-col gap-4">
       <DialogHeader>
         <DialogTitle>Add passkey</DialogTitle>
+      </DialogHeader>
+      <div className="-mx-4 grid min-h-16 gap-4 overflow-y-auto overscroll-contain px-4 py-1">
         <DialogDescription>
           Enter your password first. Your device then asks you to confirm.
         </DialogDescription>
-      </DialogHeader>
-      {/* Password managers look up the password by this name. */}
-      <input
-        hidden
-        readOnly
-        autoComplete="username"
-        name="username"
-        value="snakeden"
-      />
-      <div className="grid gap-1.5">
-        <Label htmlFor={`${id}-password`}>Password</Label>
-        <Input
-          ref={password}
-          id={`${id}-password`}
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          required
-          aria-invalid={problem?.of === "password"}
-          aria-describedby={problem && `${id}-problem`}
+        {/* Password managers look up the password by this name. */}
+        <input
+          hidden
+          readOnly
+          autoComplete="username"
+          name="username"
+          value="snakeden"
         />
-        {problem?.of === "password" && what}
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${id}-password`}>Password</Label>
+          <Input
+            ref={password}
+            id={`${id}-password`}
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+            aria-invalid={problem?.of === "password"}
+            aria-describedby={problem && `${id}-problem`}
+          />
+          {problem?.of === "password" && what}
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${id}-name`}>Name of the passkey</Label>
+          <Input
+            ref={nameField}
+            id={`${id}-name`}
+            name="name"
+            defaultValue={browserName(navigator.userAgent)}
+            maxLength={longestName}
+            required
+            aria-invalid={problem?.of === "name"}
+            aria-describedby={problem && `${id}-problem`}
+          />
+        </div>
+        {problem?.of !== "password" && what}
       </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor={`${id}-name`}>Name of the passkey</Label>
-        <Input
-          ref={nameField}
-          id={`${id}-name`}
-          name="name"
-          defaultValue={browserName(navigator.userAgent)}
-          maxLength={longestName}
-          required
-          aria-invalid={problem?.of === "name"}
-          aria-describedby={problem && `${id}-problem`}
-        />
-      </div>
-      {problem?.of !== "password" && what}
-      <DialogFooter>
+      <DialogFooter className="shrink-0 flex-row justify-end">
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
         <Button type="submit" disabled={pending} focusableWhenDisabled>
           {pending && <Spinner />}

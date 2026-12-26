@@ -159,16 +159,58 @@ test("Activity and Settings remain reachable in landscape", async ({
   await expect(title(page, "Settings")).toBeVisible();
 });
 
-test("the keyboard jumps to each section in Settings", async ({ page }) => {
+test("Settings uses the machine tabs and preserves keyboard focus and history", async ({
+  page,
+}) => {
   await logIn(page, "/settings");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  for (const label of ["Device", "Connections", "Login", "Notifications"]) {
-    await nav.getByRole("link", { name: label }).focus();
+  for (const [label, section] of [
+    ["Access", "Login"],
+    ["Notifications", "Notify about"],
+    ["General", "Device"],
+  ] as const) {
+    const tab = nav.getByRole("link", { name: label, exact: true });
+    await tab.focus();
     await page.keyboard.press("Enter");
-    const section = page.locator(`#${label.toLowerCase()}`);
-    await expect(section).toBeFocused();
-    await expect(section).toBeInViewport();
+    await expect(tab).toHaveAttribute("aria-current", "page");
+    await expect(tab).toBeFocused();
+    await expect(tab).toBeInViewport();
+    await expect(
+      page.getByRole("region", { name: section, exact: true }),
+    ).toBeVisible();
   }
+  await page.goBack();
+  await expect(
+    nav.getByRole("link", { name: "Notifications" }),
+  ).toHaveAttribute("aria-current", "page");
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "Notify about" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Device", exact: true }),
+  ).toBeHidden();
+});
+
+test("older links open the matching Settings tab", async ({ page }) => {
+  await logIn(page, "/settings#login");
+  await expect(page).toHaveURL(/\/settings\/access$/);
+  const link = page.getByRole("link", { name: "SnakeDen app settings" });
+  await expect(link).toHaveAttribute(
+    "href",
+    "/apps/cloud-server/snakeden/settings",
+  );
+  await link.click();
+  await expect(title(page, "SnakeDen settings")).toBeVisible();
+  await page.goto("/settings#notifications");
+  await expect(page).toHaveURL(/\/settings\/notifications$/);
+  await expect(
+    page.getByRole("region", { name: "Notify about" }),
+  ).toBeVisible();
+  await page.goto("/settings#topics");
+  await expect(page.locator("#topics")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#topics :focus")).toBeInViewport();
 });
 
 test("short screens keep the restart question and both actions visible while the list scrolls", async ({
@@ -335,4 +377,24 @@ test("a first visit without the app says so and doesn't reload forever", async (
   await page.unrouteAll();
   await page.getByRole("button", { name: "Reload page" }).click();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+});
+
+test("Back returns to the control that opened a detail page in Settings", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 590 });
+  await logIn(page, "/settings");
+  const service = page.getByRole("link", { name: "GitHub", exact: true });
+  await service.click();
+  await expect(title(page, "GitHub")).toBeVisible();
+  await page.goBack();
+  await expect(service).toBeFocused();
+  await expect(service).toBeInViewport();
+  await page.getByRole("link", { name: "Access", exact: true }).click();
+  const command = page.getByRole("link", { name: "Command line", exact: true });
+  await command.click();
+  await expect(title(page, "Command line")).toBeVisible();
+  await page.getByRole("link", { name: "Access", exact: true }).click();
+  await expect(command).toBeFocused();
+  await expect(command).toBeInViewport();
 });

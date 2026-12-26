@@ -26,7 +26,7 @@ export default function ActivityScreen() {
         corner={
           !isHome && (
             <Link
-              href="/settings#notifications"
+              href="/settings/notifications"
               className={buttonVariants({
                 variant: "outline",
                 size: "sm",

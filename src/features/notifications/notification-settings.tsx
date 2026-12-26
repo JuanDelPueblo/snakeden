@@ -28,6 +28,7 @@ import {
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
+import { formatDate } from "@/web/format.ts";
 import { useDen, useLive } from "@/web/live.ts";
 import { usePlace } from "@/web/navigation.ts";
 import type {
@@ -96,7 +97,7 @@ export function NotificationSettings() {
   }, [connected, news]);
 
   // The browser looks for the place in the address before it is on the page.
-  usePlace(topics !== undefined);
+  usePlace(topics !== undefined, { focusOnEntry: true });
 
   async function setPush(id: string, push: boolean) {
     setSources(await send<NotificationSource[]>(sourcesPath, { id, push }));
@@ -136,6 +137,17 @@ export function NotificationSettings() {
                   key={device.id}
                   device={device}
                   isOwn={device === own}
+                  lastEnabled={
+                    device.push &&
+                    !device.ended &&
+                    sorted.every(
+                      (other) => other === device || !other.push || other.ended,
+                    )
+                  }
+                  sameName={sorted.some(
+                    (other) =>
+                      other.id !== device.id && other.name === device.name,
+                  )}
                   canTurnOn={device === own && canTurnOnInRow}
                   onChange={reload}
                 />
@@ -146,10 +158,20 @@ export function NotificationSettings() {
       </SectionCard>
       <SectionCard
         title="Notify about"
-        description="The rest only shows up in Activity."
+        description="Applies to all enabled devices. Other messages only appear in Activity."
         padded={false}
       >
-        {!sources && <ListSkeleton rows={4} />}
+        {sorted && !sorted.some(({ push, ended }) => push && !ended) && (
+          <div className="px-4 py-2" role="status">
+            <ProblemNote
+              level="warning"
+              title="No devices are receiving notifications"
+            >
+              Enable notifications on a device to receive alerts.
+            </ProblemNote>
+          </div>
+        )}
+        {!sources && !problem && <ListSkeleton rows={4} />}
         <List>
           {sources
             ?.filter(({ id }) => !id.startsWith(topicPrefix))
@@ -262,11 +284,15 @@ async function removeDevice({ id }: PushDevice, isOwn: boolean) {
 function DeviceRow({
   device,
   isOwn,
+  sameName,
+  lastEnabled,
   canTurnOn = false,
   onChange,
 }: {
   device: PushDevice;
   isOwn: boolean;
+  sameName: boolean;
+  lastEnabled: boolean;
   /** Set for this browser when its notifications have ended and only need a tap. */
   canTurnOn?: boolean;
   onChange: () => Promise<void>;
@@ -293,9 +319,22 @@ function DeviceRow({
     setPending(false);
   }
 
+  const which = isOwn ? "This device" : `Added ${formatDate(addedAt)}`;
+  const status = ended ? "Ended" : push ? "On" : "Off";
+  const label = sameName ? `${name}, ${which}, ${status}` : name;
   const remove = () =>
     confirm({
       title: `Remove ${name}?`,
+      description: [
+        isOwn ? "Current device." : `Added ${formatDate(addedAt)}.`,
+        lastEnabled
+          ? "No devices will receive notifications until you enable another one."
+          : ended
+            ? "Notifications have ended."
+            : push
+              ? "Notifications will stop on this device."
+              : "Notifications are off.",
+      ].join(" "),
       action: "Remove device",
       destructive: true,
       async run() {
@@ -313,10 +352,14 @@ function DeviceRow({
         title={name}
         detail={
           <>
-            {!ended && (
+            {(!ended || (sameName && !isOwn)) && (
               <>
                 {isOwn ? "This device, added " : "Added "}
-                <RelativeTime at={addedAt} />
+                {sameName && !isOwn ? (
+                  formatDate(addedAt)
+                ) : (
+                  <RelativeTime at={addedAt} />
+                )}
               </>
             )}
             {problem && (
@@ -335,7 +378,7 @@ function DeviceRow({
               aria-label={
                 canTurnOn
                   ? "Turn on notifications on this device"
-                  : `Remove ${name}`
+                  : `Remove ${label}`
               }
               onClick={canTurnOn ? () => change(turnOnHere) : remove}
             >
@@ -344,7 +387,7 @@ function DeviceRow({
           ) : (
             <>
               <Switch
-                aria-label={`Notifications on ${name}`}
+                aria-label={`Notifications on ${label}`}
                 checked={push}
                 disabled={pending}
                 onCheckedChange={(push) =>
@@ -359,7 +402,7 @@ function DeviceRow({
                       variant="ghost"
                       size="icon"
                       disabled={pending}
-                      aria-label={`More for ${name}`}
+                      aria-label={`More for ${label}`}
                       className="-mr-2 text-muted-foreground"
                     />
                   }

@@ -332,7 +332,7 @@ export class Push {
       at: Date.now(),
       tag: "new key",
       quiet: false,
-      open: "/settings",
+      open: "/settings/notifications",
       unread: this.options.inbox().unread(),
       hasNewKey: true,
     };

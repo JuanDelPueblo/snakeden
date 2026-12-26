@@ -67,7 +67,7 @@ export default function CommandLineScreen() {
       <PageHeader
         title="Command line"
         description="Use SnakeDen from a terminal on another computer."
-        back={{ href: "/settings", label: "Settings" }}
+        back={{ href: "/settings/access", label: "Access" }}
       />
       <div className="flex max-w-2xl flex-col gap-4">
         {problem && (
@@ -109,9 +109,11 @@ function SetUpCard({
   return (
     <SectionCard title="Set up a computer" description="For Linux">
       <div className="flex flex-col gap-5">
-        <Command command={install}>Install the program:</Command>
-        <Command command={logIn}>
-          Then log in, which shows a code for this page:
+        <Command command={install} name="Install command">
+          Install the program on Linux.
+        </Command>
+        <Command command={logIn} name="Login command">
+          Log in to get a code for this page.
         </Command>
       </div>
     </SectionCard>

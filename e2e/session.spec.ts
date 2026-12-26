@@ -49,13 +49,14 @@ test.describe("with notifications on screen", () => {
         );
       Object.assign(globalThis, { shown });
     });
-    await logIn(page, "/settings");
+    await logIn(page, "/settings/notifications");
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.route("**/sources", (route) => route.abort());
     await page.getByRole("switch", { name: "Critical alerts" }).click();
     const message = page.getByText("Couldn't reach the server");
     await expect(message).toBeVisible();
 
+    await page.getByRole("link", { name: "General", exact: true }).click();
     await page.getByRole("button", { name: "Log out" }).click();
     await expect(title(page, "Log in to SnakeDen")).toBeVisible();
     await expect(message).toBeHidden({ timeout: 1000 });

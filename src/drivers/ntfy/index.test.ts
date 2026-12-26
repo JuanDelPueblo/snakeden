@@ -448,7 +448,7 @@ test("somebody hears two weeks before the token ends", async () => {
     {
       ...{ id: "ntfy/token/NTFY_TOKEN", source: "ntfy", level: "warning" },
       title: expect.stringMatching(/^NTFY_TOKEN ends on /),
-      text: "Create a new token in ntfy. Then replace it under Connections in Settings.",
+      text: "Create a new token in ntfy. Then open ntfy under Notifications in Settings to replace it.",
     },
   ]);
 });

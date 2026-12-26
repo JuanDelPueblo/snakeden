@@ -119,7 +119,7 @@ export async function logOut(
     terminal.out(
       isEnded
         ? `Logged out of ${address}.`
-        : `This computer has forgotten its key, but ${address} doesn't answer. Remove the key there too, under Settings, Command line.`,
+        : `This computer has forgotten its key, but ${address} doesn't answer. Remove the key there too, in Settings under Access, then Command line.`,
     );
   }
   return isEnded ? 0 : exits.failed;

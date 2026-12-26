@@ -649,7 +649,7 @@ test("Home greets the person by the name from the settings", async ({
 }) => {
   test.skip(isMobile, "Both sizes share one den.");
   await logIn(page, "/settings");
-  const name = page.getByRole("textbox", { name: "Your name" });
+  const name = page.getByRole("textbox", { name: "Name on Home" });
   await expect(name).toHaveValue("Alex");
   await name.fill(" Robin ");
   await page.getByRole("button", { name: "Save name" }).click();
@@ -761,7 +761,14 @@ test("groups and tiles keep their visual order in the keyboard order", async ({
 test("tiles keep their columns and place from 1343 to 1344 pixels", async ({
   page,
 }) => {
+  // Start at the first width so the tablet sidebar isn't expanding while the phone test measures.
+  await page.setViewportSize({ width: 1343, height: 900 });
   await logIn(page);
+  await expect(page.getByRole("button", { name: "Hide menu" })).toBeVisible();
+  await expect(
+    page.locator("main li [data-opens][title=Miniflux]").first(),
+  ).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
   const at = async (width: number) => {
     await page.setViewportSize({ width, height: 900 });
     return page.evaluate(() => {

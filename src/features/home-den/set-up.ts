@@ -1,3 +1,4 @@
+import { denImageOf } from "../../core/den-image.ts";
 import { composeFile } from "../../config/app.ts";
 import { denNetworkHelp } from "../../config/check-app.ts";
 import {
@@ -54,12 +55,6 @@ export type SetUpOptions = {
   repo?: string;
   timing: SetUpTiming;
 };
-
-/** An image of SnakeDen, wherever it comes from. */
-const isOurs = (image: string) =>
-  /(^|\/)snakeden[:@]/.test(image) && !image.includes("$");
-export const denImageOf = (app: App | undefined): string | undefined =>
-  app?.services.find(({ image }) => isOurs(image))?.image;
 
 /** The main den itself, as an app that it shows. */
 export function ownApp({ den, care }: Pick<SetUpOptions, "den" | "care">) {

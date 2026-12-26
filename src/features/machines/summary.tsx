@@ -12,45 +12,51 @@ export function MachineSummary({
   showConnectionLink = false,
 }: {
   machine: Machine;
-  /** Adds a direct link to the connection test and advice in Settings, where it isn't already in a link. */
+  /** Adds a direct link to the connection test when the summary is outside a link. */
   showConnectionLink?: boolean;
 }) {
   const operation = useRunningOperation(id);
-  if (operation?.target.kind === "machine" && operation.action === "restart") {
-    return "Restarting";
-  }
-  if (online === null) return "Not known yet";
-  if (!online) {
-    return (
-      <span className="inline-flex flex-wrap items-start gap-x-2 gap-y-1 text-destructive">
-        <CloudOffIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+  const restarting =
+    operation?.target.kind === "machine" && operation.action === "restart";
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+      {restarting ? (
+        <span>Restarting</span>
+      ) : online === null ? (
+        <span>Not known yet</span>
+      ) : online ? (
         <span>
-          {offlineSince ? (
+          Online
+          {startedAt && (
             <>
-              Offline since {formatDate(offlineSince)} (
-              <RelativeTime at={offlineSince} />)
+              , started <RelativeTime at={startedAt} />
             </>
-          ) : (
-            "Offline"
           )}
         </span>
-        {showConnectionLink && (
-          <TextLink
-            href={connectionPath(`machine/${id}`)}
-            className="text-foreground"
-          >
-            Check connection in Settings
-          </TextLink>
-        )}
-      </span>
-    );
-  }
-  return startedAt ? (
-    <>
-      Online, started <RelativeTime at={startedAt} />
-    </>
-  ) : (
-    "Online"
+      ) : (
+        <span className="inline-flex items-start gap-2 text-destructive">
+          <CloudOffIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>
+            {offlineSince ? (
+              <>
+                Offline since {formatDate(offlineSince)} (
+                <RelativeTime at={offlineSince} />)
+              </>
+            ) : (
+              "Offline"
+            )}
+          </span>
+        </span>
+      )}
+      {showConnectionLink && (
+        <TextLink
+          href={connectionPath(`machine/${id}`)}
+          className="text-foreground"
+        >
+          Check connection
+        </TextLink>
+      )}
+    </span>
   );
 }
 

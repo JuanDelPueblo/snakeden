@@ -114,9 +114,9 @@ A panel that stays open next to the page, like the logs of an app, sets the CSS 
 
 ## Navigation
 
-Use the bottom bar on narrow screens and in short landscape windows so that all sections remain reachable. The sidebar starts collapsed on tablets. Save the width that you choose on tablets separately from the desktop setting. The section links in Settings move focus as well as scrolling to the selected section.
+Use the bottom bar on narrow screens and in short landscape windows so that all sections remain reachable. The sidebar starts collapsed on tablets. Save the width that you choose on tablets separately from the desktop setting. Use the same linked tabs for Settings and machine pages. In Settings, use General for the profile, device, dens and shared services. Use Access for login and command-line access. Group the notification devices, categories and ntfy topics under Notifications. The home den only shows the general settings available there.
 
-When a tab changes, preserve focus on the selected link. When you open a different page, focus its heading. In a confirmation with a long list, scroll the contents between the question and its buttons.
+When a tab changes, preserve focus on the selected link. When you open a different page, focus its heading. For a direct link to the ntfy topics, focus the topics section after it loads. In a confirmation with a long list, scroll the contents between the question and its buttons.
 
 ## The tiles on Home
 

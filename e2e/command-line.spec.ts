@@ -31,6 +31,10 @@ test("a computer gets a key for the command line, and loses it again", async ({
   const name = isMobile ? "Phone laptop" : "Desktop laptop";
   const computer = await askForKey(request, baseURL!, name);
   await logIn(page, "/settings");
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("link", { name: "Access", exact: true })
+    .click();
   await page.getByRole("link", { name: "Command line" }).click();
   await expect(title(page, "Command line")).toBeFocused();
   await expect(page.getByText("/command/install.sh | sh")).toBeVisible();

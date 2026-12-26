@@ -5,6 +5,11 @@ import { expect, logIn, speakForDen, test, title } from "./app.ts";
 // They need the service worker.
 test.use({ serviceWorkers: "allow" });
 
+const settingsTab = (page: Page, name: "General") =>
+  page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("link", { name, exact: true });
+
 /** Browsers for tests can't reach a push service, so these parts of the browser are made up. */
 async function pretendPush(page: Page) {
   await page.addInitScript(() => {
@@ -80,7 +85,7 @@ test("notifications are asked for after a tap, and a device can be renamed and t
   isMobile,
 }) => {
   await pretendPush(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   const start = page.getByRole("button", { name: "Turn on notifications" });
   await expect(start).toBeEnabled();
   expect(await page.evaluate(() => sessionStorage.getItem("asked"))).toBeNull();
@@ -141,7 +146,7 @@ test("a device whose notifications ended says so and offers what helps", async (
   page,
 }) => {
   await pretendPush(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   await page.getByRole("button", { name: "Turn on notifications" }).click();
   const list = page.getByRole("list", { name: "Devices with notifications" });
   await expect(list).toContainText("This device, added");
@@ -185,12 +190,13 @@ test("a device whose notifications ended says so and offers what helps", async (
 
 test("logging out turns notifications off on this device", async ({ page }) => {
   await pretendPush(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   await page.getByRole("button", { name: "Turn on notifications" }).click();
   await expect(page.getByText("This device, added just now")).toBeVisible();
   // On a phone it covers the button below, and it stays for as long as the mouse is on it.
   await page.getByLabel("Close message").click();
   await expect(page.getByText("Notifications are on")).toBeHidden();
+  await settingsTab(page, "General").click();
   const removed = page.waitForResponse("/api/notifications/devices/remove");
   await page.getByRole("button", { name: "Log out" }).click();
   expect((await removed).status()).toBe(204);
@@ -207,7 +213,7 @@ test("logging out clears the screen although the browser can't turn notification
         { close: () => sessionStorage.setItem("closed", "yes") },
       ] as unknown as Notification[];
   });
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   await page.getByRole("button", { name: "Turn on notifications" }).click();
   await expect(page.getByText("This device, added just now")).toBeVisible();
   await page.getByLabel("Close message").click();
@@ -217,6 +223,7 @@ test("logging out clears the screen although the browser can't turn notification
       unsubscribe: () => Promise.reject(new DOMException("No", "AbortError")),
     });
   });
+  await settingsTab(page, "General").click();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem("closed"))).toBe(
@@ -232,7 +239,7 @@ test("a browser that blocks notifications is explained until it is allowed", asy
       get: () => sessionStorage.getItem("permission") ?? "denied",
     });
   });
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   await expect(page.getByText("This browser blocks")).toBeVisible();
   await expect(page.getByText("allow notifications.")).toBeVisible();
 
@@ -375,7 +382,7 @@ test("the switch of a source stays where it was put", async ({
   page,
   isMobile,
 }) => {
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   const name = isMobile ? "Changes" : "Other alerts";
   const source = page.getByRole("switch", { name });
   await expect(source).toBeChecked();
@@ -437,10 +444,11 @@ test("a log-out that can't reach the den leaves notifications on", async ({
   context,
 }) => {
   await pretendPush(page);
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   await page.getByRole("button", { name: "Turn on notifications" }).click();
   await expect(page.getByText("This device, added just now")).toBeVisible();
   await page.getByLabel("Close message").click();
+  await settingsTab(page, "General").click();
   const isOn = () =>
     page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
@@ -469,7 +477,10 @@ test("a topic is added, tested, muted and removed", async ({ page }, {
   const topic = `radarr-${project.name}`;
   await logIn(page, "/activity");
   await page.getByRole("link", { name: "Notification settings" }).click();
-  await expect(title(page, "Settings")).toBeVisible();
+  await expect(title(page, "Settings")).toBeFocused();
+  await expect(
+    page.getByRole("region", { name: "Notifications", exact: true }),
+  ).toBeInViewport();
   const card = page.getByRole("region", { name: "Messages from ntfy" });
   await card.getByRole("button", { name: "Add topic" }).click();
 
@@ -485,7 +496,10 @@ test("a topic is added, tested, muted and removed", async ({ page }, {
   const row = card.getByRole("listitem").filter({ hasText: topic });
   await expect(row).toContainText("No messages yet");
 
-  await row.getByRole("button", { name: "Connect an app" }).click();
+  const connectButton = row.getByRole("button", { name: "Connect an app" });
+  await expect(connectButton).toBeFocused();
+  await expect(connectButton).toBeInViewport();
+  await connectButton.click();
   const connect = page.getByRole("dialog", {
     name: `Send messages to ${topic}`,
   });
@@ -506,7 +520,7 @@ test("a topic is added, tested, muted and removed", async ({ page }, {
   await more.click();
   await page.getByRole("menuitem", { name: "Remove topic" }).click();
   await page
-    .getByRole("alertdialog", { name: `Remove the topic "${topic}"?` })
+    .getByRole("alertdialog", { name: `Remove "${topic}" from SnakeDen?` })
     .getByRole("button", { name: "Remove topic" })
     .click();
   await expect(row).toBeHidden();
@@ -563,8 +577,89 @@ test("without ntfy, the settings say what to do", async ({ page }) => {
   await page.route("**/api/notifications/topics", (route) =>
     route.fulfill({ json: { isSetUp: false, topics: [] } }),
   );
-  await logIn(page, "/settings");
+  await logIn(page, "/settings/notifications");
   const card = page.getByRole("region", { name: "Messages from ntfy" });
   await expect(card).toContainText("NTFY_URL");
   await expect(card.getByRole("button")).toHaveCount(0);
+});
+
+test("the notification switches say which devices they reach", async ({
+  page,
+}) => {
+  const addedAt = new Date().toISOString();
+  let devices = [
+    { id: "one", name: "Kitchen tablet", push: true, addedAt },
+    { id: "two", name: "Office laptop", push: false, addedAt },
+  ];
+  await page.route("**/api/notifications/devices", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: devices })
+      : route.fallback(),
+  );
+  await page.route("**/api/notifications/devices/change", async (route) => {
+    const { id, push } = route.request().postDataJSON() as {
+      id: string;
+      push: boolean;
+    };
+    devices = devices.map((one) => (one.id === id ? { ...one, push } : one));
+    await route.fulfill({ json: devices.find((one) => one.id === id) });
+  });
+  await logIn(page, "/settings/notifications");
+  const kitchen = page.getByRole("switch", {
+    name: "Notifications on Kitchen tablet",
+  });
+  await expect(kitchen).toBeChecked();
+  await expect(page.getByText("Applies to all enabled devices")).toBeVisible();
+  await kitchen.click();
+  await expect(kitchen).not.toBeChecked();
+  await expect(
+    page.getByText("No devices are receiving notifications"),
+  ).toBeVisible();
+});
+
+test("devices with the same name are identified before removal", async ({
+  page,
+}) => {
+  await page.route("**/api/notifications/devices", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "a",
+          name: "Tablet",
+          push: true,
+          addedAt: "2026-04-02T13:41:00Z",
+        },
+        {
+          id: "b",
+          name: "Tablet",
+          push: false,
+          addedAt: "2026-03-04T10:00:00Z",
+        },
+      ],
+    }),
+  );
+  await logIn(page, "/settings/notifications");
+  const devices = page.getByRole("list", {
+    name: "Devices with notifications",
+  });
+  const menus = devices.getByRole("button", { name: /More for Tablet/ });
+  await expect(menus).toHaveCount(2);
+  const first = await menus.first().getAttribute("aria-label");
+  expect(first).not.toEqual(await menus.last().getAttribute("aria-label"));
+  for (const [index, reason] of [
+    [0, "No devices will receive notifications"],
+    [1, "Notifications are off"],
+  ] as const) {
+    const row = devices.getByRole("listitem").nth(index);
+    const added = await row
+      .getByText(/^Added/)
+      .first()
+      .innerText();
+    await menus.nth(index).click();
+    await page.getByRole("menuitem", { name: "Remove device" }).click();
+    const dialog = page.getByRole("alertdialog", { name: "Remove Tablet?" });
+    await expect(dialog).toContainText(added);
+    await expect(dialog).toContainText(reason);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
 });

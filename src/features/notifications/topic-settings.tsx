@@ -6,7 +6,7 @@ import {
   SendIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type SubmitEvent, useState } from "react";
+import { type SubmitEvent, useRef, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
 import { send } from "@/web/api.ts";
 import { Command } from "@/web/components/command.tsx";
@@ -15,6 +15,10 @@ import { Fact, Facts } from "@/web/components/facts.tsx";
 import { Field, FormProblem } from "@/web/components/form.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
+import {
+  ConnectionRow,
+  useConnections,
+} from "@/features/connections/list-card.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
@@ -66,6 +70,7 @@ export function TopicSettings({
     </Button>
   );
   const isEmpty = settings?.topics.length === 0;
+  const ntfy = useConnections()?.find((connection) => connection.id === "ntfy");
 
   return (
     <SectionCard
@@ -74,6 +79,13 @@ export function TopicSettings({
       padded={false}
       action={settings?.isSetUp && !isEmpty && add}
     >
+      {ntfy && (
+        <div className="border-b border-border/70">
+          <List label="ntfy connection">
+            <ConnectionRow connection={ntfy} />
+          </List>
+        </div>
+      )}
       {!settings && <ListSkeleton rows={3} />}
       {settings && !settings.isSetUp && (
         <p className="px-4 pb-4 text-muted-foreground">
@@ -163,7 +175,7 @@ function TopicRow({
 
   const remove = () =>
     confirm({
-      title: `Remove the topic "${name}"?`,
+      title: `Remove "${name}" from SnakeDen?`,
       action: "Remove topic",
       destructive: true,
       run: async () =>
@@ -192,7 +204,11 @@ function TopicRow({
         ) : (
           <>
             No messages yet.{" "}
-            <TextButton onClick={() => onConnect()}>Connect an app</TextButton>
+            <span id={`connect-${name}`}>
+              <TextButton onClick={() => onConnect()}>
+                Connect an app
+              </TextButton>
+            </span>
           </>
         )
       }
@@ -256,6 +272,7 @@ function AddDialog({
   useCloseOnBack(open, () => onOpenChange(false));
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const added = useRef<string>(undefined);
 
   function change(open: boolean) {
     setProblem(undefined);
@@ -269,6 +286,7 @@ function AddDialog({
     setProblem(undefined);
     try {
       onChange(await send<Settings>(topicsPath, { name }));
+      added.current = name;
       change(false);
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
@@ -280,7 +298,19 @@ function AddDialog({
 
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent
+        showCloseButton={false}
+        finalFocus={() => {
+          const name = added.current;
+          added.current = undefined;
+          if (!name) return true;
+          const target = document
+            .getElementById(`connect-${name}`)
+            ?.querySelector("button");
+          target?.scrollIntoView({ block: "center" });
+          return target ?? true;
+        }}
+      >
         <form onSubmit={submit} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>Add topic</DialogTitle>
