@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readMachine } from "./machine.ts";
+import { machineFormat, readMachine } from "./machine.ts";
 import { type Problem, reportTo } from "./problem.ts";
 
 function read(text: string) {
@@ -297,4 +297,132 @@ writable = false
     );
   expect(read(many(100)).problems).toEqual([]);
   expect(read(many(101)).problems.join()).toContain("more than 100 addresses");
+});
+
+const restored = `pools = ["tank", "vault"]
+
+[network]
+address = "192.0.2.10/24"
+gateway = "192.0.2.1"
+dns = []
+bridge = "br0"
+
+[[vm]]
+name = "dev"
+cpus = 2
+memory = "2GiB"
+disk = "tank/vms/dev-restored"
+previous_disk = "tank/vms/dev"
+previous_backup = "vault/vms"
+mac = "02:00:00:12:34:56"
+`;
+
+test("a restored VM keeps its previous disk and backup, also without a selected backup", () => {
+  expect(machineFormat).toBe(4);
+  const { machine, problems } = read(restored);
+  expect(problems).toEqual([]);
+  expect(machine.vms[0]).toMatchObject({
+    disk: "tank/vms/dev-restored",
+    previousDisk: "tank/vms/dev",
+    previousBackup: "vault/vms",
+  });
+});
+
+test("a previous disk and backup are paired and point to safe, separate places", () => {
+  const problemsOf = (text: string) => read(text).problems.join("\n");
+  expect(
+    problemsOf(restored.replace('previous_backup = "vault/vms"\n', "")),
+  ).toContain('"previous_disk" and "previous_backup" go together');
+  expect(
+    problemsOf(restored.replace('previous_disk = "tank/vms/dev"\n', "")),
+  ).toContain('"previous_disk" and "previous_backup" go together');
+  for (const [from, to] of [
+    ['previous_disk = "tank/vms/dev"', 'previous_disk = "/mnt/tank/vms/dev"'],
+    ['previous_disk = "tank/vms/dev"', 'previous_disk = "tank/vms/../dev"'],
+    ['previous_backup = "vault/vms"', 'previous_backup = "vault"'],
+    ['previous_backup = "vault/vms"', 'previous_backup = "/mnt/vault/vms"'],
+    ['previous_backup = "vault/vms"', 'previous_backup = "vault/../vms"'],
+  ] as const) {
+    expect(restored).toContain(from);
+    expect(problemsOf(restored.replace(from, to))).toContain("isn't right");
+  }
+  expect(
+    problemsOf(
+      restored.replace(
+        'previous_disk = "tank/vms/dev"',
+        'previous_disk = "tank/vms/dev-restored"',
+      ),
+    ),
+  ).toContain("same as its disk");
+  expect(
+    problemsOf(
+      restored.replace(
+        'previous_disk = "tank/vms/dev"',
+        'previous_disk = "tank/other/dev"',
+      ),
+    ),
+  ).toContain("has to be next to tank/vms/dev-restored");
+  expect(
+    problemsOf(
+      restored.replace(
+        'previous_backup = "vault/vms"',
+        'previous_backup = "tank/vms"',
+      ),
+    ),
+  ).toContain("same pool as its disk");
+  expect(
+    problemsOf(
+      restored.replace(
+        'previous_backup = "vault/vms"',
+        'previous_backup = "missing/vms"',
+      ),
+    ),
+  ).toContain('Add "missing" to pools');
+});
+
+test("a previous disk cannot be another VM's disk or a copy volume", () => {
+  const otherVm = `${restored}
+[[vm]]
+name = "other"
+cpus = 1
+memory = "1GiB"
+disk = "tank/vms/dev"
+mac = "02:00:00:12:34:57"
+`;
+  expect(read(otherVm).problems.join("\n")).toContain(
+    "is used by the VM other",
+  );
+  const copy = `pools = ["tank", "vault", "other"]
+
+[network]
+address = "192.0.2.10/24"
+gateway = "192.0.2.1"
+dns = []
+bridge = "br0"
+
+[[vm]]
+name = "dev"
+cpus = 2
+memory = "2GiB"
+disk = "tank/vms/dev-restored"
+previous_disk = "tank/vms/other"
+previous_backup = "vault/vms"
+mac = "02:00:00:12:34:56"
+
+[[vm]]
+name = "other"
+cpus = 1
+memory = "1GiB"
+disk = "other/vms/other"
+mac = "02:00:00:12:34:57"
+
+[[backup.vm]]
+name = "other"
+to = "tank/vms"
+schedule = "0 1 * * *"
+keep = 7
+`;
+  expect(read(copy).problems.join("\n")).toContain(
+    "is the copy of the VM other",
+  );
 });

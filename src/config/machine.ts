@@ -14,8 +14,9 @@ import { findRepeated, readToml, type Table } from "./toml.ts";
 /**
  * Goes up when a file can have something that an older agent refuses. The den then doesn't write one for it.
  * 2: sizes of disks in GB, and a list in "writable". 3: a list in "client".
+ * 4: the previous disk and backup of a restored VM.
  */
-export const machineFormat = 3;
+export const machineFormat = 4;
 
 /** What machine.toml says. Whatever is missing stays as the system has it. */
 export type Machine = {
@@ -82,6 +83,10 @@ export type Machine = {
     memory: number;
     /** A ZFS volume such as "tank/vms/dev", or the full path of a file. */
     disk: string;
+    /** The disk that this VM had before a restore. Both previous fields go together. */
+    previousDisk?: string;
+    /** The dataset that held copies of the previous disk, in another pool. */
+    previousBackup?: string;
     /**
      * The snapshot of a ZFS volume, such as "tank/vms/dev@move". When the disk isn't there yet, it's made
      * as a clone of it, so the old disk stays as it is.
@@ -145,6 +150,15 @@ const disks = {
       ? isPlain(text)
       : /^[^/]+\/./.test(text) && datasets.is(text),
   hint: "Write a ZFS volume with its pool, such as tank/vms/dev, or the full path of a file.",
+};
+const volumes = {
+  is: (text: string) => text.includes("/") && datasets.is(text),
+  hint: "Write a ZFS volume with its pool, such as tank/vms/dev.",
+};
+const backupDatasets = {
+  is: (text: string) =>
+    /^[a-z][\w.-]*(\/[\w.-]+)+$/i.test(text) && isPlain(text),
+  hint: "Write a dataset with its pool, such as vault/vms.",
 };
 const snapshots = {
   is: (text: string) => {
@@ -393,6 +407,13 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   const cpus = table.need("cpus", table.number("cpus", amounts));
   const memory = table.need("memory", table.text("memory", memorySizes));
   const disk = table.need("disk", table.text("disk", disks));
+  const previousDisk = table.text("previous_disk", volumes);
+  const previousBackup = table.text("previous_backup", backupDatasets);
+  if (table.has("previous_disk") !== table.has("previous_backup")) {
+    table.report(
+      '"previous_disk" and "previous_backup" go together. Add or remove both.',
+    );
+  }
   const from = table.text("from", snapshots);
   const sizeText = table.text("size", diskSizes);
   const size = sizeText && readDiskSize(sizeText);
@@ -439,6 +460,7 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     cpus,
     memory: readMemory(memory),
     disk,
+    ...(previousDisk && previousBackup && { previousDisk, previousBackup }),
     ...(from && { from }),
     ...(size && { size }),
     ...(image && { image }),
@@ -557,13 +579,23 @@ function checkTogether(machine: Machine, report: Report) {
     report(`${what} is in the pool ${pool}. Add "${pool}" to pools.`);
   };
   const poolOf = (path: string) => /^\/mnt\/([^/]+)/.exec(path)?.[1];
+  const diskParent = (disk: string) => disk.slice(0, disk.lastIndexOf("/"));
+  const copies = [
+    ...(machine.backup?.vms ?? []).map(({ name, to }) => ({
+      path: `${to}/${name}`,
+      name,
+    })),
+    ...vms.flatMap(({ name, previousBackup }) =>
+      previousBackup ? [{ path: `${previousBackup}/${name}`, name }] : [],
+    ),
+  ];
   for (const { dataset } of snapshots) {
     needPool(`The dataset ${dataset}`, dataset.split("/")[0]);
   }
   for (const { path } of [...shares, ...exports]) {
     needPool(`The folder ${path}`, poolOf(path));
   }
-  for (const { name, disk, from, iso } of vms) {
+  for (const { name, disk, previousDisk, previousBackup, from, iso } of vms) {
     if (from) {
       const [volume = ""] = from.split("@");
       if (disk.startsWith("/") || disk.split("/")[0] !== from.split("/")[0]) {
@@ -581,6 +613,53 @@ function checkTogether(machine: Machine, report: Report) {
       `The disk of the VM ${name}`,
       disk.startsWith("/") ? poolOf(disk) : disk.split("/")[0],
     );
+    if (previousDisk) {
+      const parent = diskParent(disk);
+      if (disk.startsWith("/")) {
+        report(
+          `The VM ${name} has a previous disk, so its disk has to be a ZFS volume.`,
+        );
+      } else if (previousDisk === disk) {
+        report(
+          `The previous disk of the VM ${name} is the same as its disk. Give "previous_disk" another name.`,
+        );
+      } else if (diskParent(previousDisk) !== parent) {
+        report(
+          `The previous disk of the VM ${name} has to be next to ${disk}, in ${parent}.`,
+        );
+      }
+      const other = vms.find(
+        (one) =>
+          one.name !== name &&
+          (one.disk === previousDisk ||
+            (one.previousDisk === previousDisk && one.name > name)),
+      );
+      if (other) {
+        report(
+          `The previous disk of the VM ${name}, ${previousDisk}, is used by the VM ${other.name}. Change or remove one.`,
+        );
+      }
+      const copy = copies.find((one) => one.path === previousDisk);
+      if (copy) {
+        report(
+          `The previous disk of the VM ${name}, ${previousDisk}, is the copy of the VM ${copy.name}. Change or remove one.`,
+        );
+      }
+    }
+    if (previousBackup) {
+      needPool(
+        `The previous backup of the VM ${name}`,
+        previousBackup.split("/")[0],
+      );
+      if (
+        !disk.startsWith("/") &&
+        previousBackup.split("/")[0] === disk.split("/")[0]
+      ) {
+        report(
+          `The previous backup of the VM ${name} is in the same pool as its disk. Use another pool.`,
+        );
+      }
+    }
   }
 
   const needUser = (what: string, name: string) => {

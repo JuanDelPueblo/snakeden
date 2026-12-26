@@ -26,9 +26,9 @@ export function addTable(
   const lines = [`[[${key}]]`, ...linesOf(values)];
   const last = file.tables.findLast((one) => one.key === key);
   const wanted = (data: Data) => {
-    const before = data[key] ?? [];
-    if (!Array.isArray(before)) return undefined;
-    return { ...data, [key]: [...before, without(values)] };
+    const before = valueAt(data, key);
+    if (before !== undefined && !Array.isArray(before)) return undefined;
+    return insertAt(data, key, [...(before ?? []), without(values)]);
   };
   // Next to its like, else at the end. A table at the end can't become a part of another one.
   const at = last ? endOf(file, last) : lastLine(file.lines) + 1;
@@ -57,7 +57,7 @@ export function changeTable(
   for (const { to } of table.keys) end = Math.max(end, to);
   const added: string[] = [];
   const changes: { from: number; to: number; lines: string[] }[] = [];
-  const now = tablesIn(parse(text)!, place.key)[table.index]!;
+  const now = tablesAt(parse(text)!, place.key)[table.index]!;
   for (const [key, value] of Object.entries(values)) {
     if (Bun.deepEquals(now[key], value)) continue;
     const known = table.keys.find((one) => one.key === key);
@@ -170,8 +170,14 @@ export function removeTable(text: string, place: Place): string | undefined {
   const isLast = to === lines.length;
   while (isLast && from > 0 && !lines[from - 1]!.trim()) from--;
   const next = [...lines.slice(0, from), ...lines.slice(to)];
-  return checked(text, file.join(next), (data) =>
-    replaced(data, place.key, table.index, () => []),
+  const after = file.join(next);
+  const afterFile = scan(after);
+  const keepEmpty = (path: string) =>
+    afterFile?.tables.some(
+      (one) => one.key === path || one.key.startsWith(`${path}.`),
+    ) ?? false;
+  return checked(text, after, (data) =>
+    replaced(data, place.key, table.index, () => [], keepEmpty),
   );
 }
 
@@ -244,22 +250,71 @@ const without = (values: Values) =>
   Object.fromEntries(
     Object.entries(values).filter(([, value]) => value !== undefined),
   );
-const tablesIn = (data: Data, key: string): Data[] => {
-  const list = data[key];
+/** A key with dots names a table inside others, such as `backup.folder`. */
+const pathOf = (key: string) => key.split(".");
+const valueAt = (data: Data, key: string): unknown => {
+  let value: unknown = data;
+  for (const part of pathOf(key)) {
+    if (!isData(value)) return undefined;
+    value = value[part];
+  }
+  return value;
+};
+const tablesAt = (data: Data, key: string): Data[] => {
+  const list = valueAt(data, key);
   return Array.isArray(list) && list.every(isData) ? list : [];
+};
+const insertAt = (
+  data: Data,
+  key: string,
+  value: unknown,
+): Data | undefined => {
+  const [part, ...rest] = pathOf(key);
+  if (part === undefined) return undefined;
+  if (rest.length === 0) return { ...data, [part]: value };
+  const child = data[part];
+  if (child !== undefined && !isData(child)) return undefined;
+  const next = insertAt(isData(child) ? child : {}, rest.join("."), value);
+  return next && { ...data, [part]: next };
 };
 function replaced(
   data: Data,
   key: string,
   index: number,
   change: (table: Data) => Data[],
+  keepEmpty: (path: string) => boolean = () => false,
 ): Data {
-  const tables = tablesIn(data, key).flatMap((one, i) =>
-    i === index ? change(one) : [one],
-  );
-  if (tables.length > 0) return { ...data, [key]: tables };
-  const { [key]: _, ...rest } = data;
-  return rest;
+  const path = pathOf(key);
+  const update = (data: Data, depth: number): Data | undefined => {
+    const part = path[depth]!;
+    const rest = { ...data };
+    if (depth === path.length - 1) {
+      const before = tablesAt(data, part);
+      const tables = before.flatMap((one, i) =>
+        i === index ? change(one) : [one],
+      );
+      if (tables.length > 0) {
+        rest[part] = tables;
+        return rest;
+      }
+      delete rest[part];
+    } else {
+      const child = data[part];
+      if (!isData(child)) return rest;
+      const next = update(child, depth + 1);
+      if (next === undefined) delete rest[part];
+      else rest[part] = next;
+    }
+    if (
+      depth > 0 &&
+      Object.keys(rest).length === 0 &&
+      !keepEmpty(path.slice(0, depth).join("."))
+    ) {
+      return undefined;
+    }
+    return rest;
+  };
+  return update(data, 0) ?? {};
 }
 
 // A text of JSON is one of TOML too, except for one character.
@@ -447,7 +502,7 @@ function find(
 ): Header | undefined {
   const data = parse(text);
   if (!data) return undefined;
-  const all = tablesIn(data, key);
+  const all = tablesAt(data, key);
   const matches = all.flatMap((one, index) =>
     Object.entries(by).every(([name, value]) =>
       Bun.deepEquals(one[name], value),
