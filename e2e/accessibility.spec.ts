@@ -1,7 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import type { NotificationSource } from "../src/features/notifications/shared.ts";
 import { expect, finger, logIn, test, tileOf } from "./app.ts";
+import { check } from "./axe.ts";
 
 /** A test for each group, so that they run next to each other and one that fails says where. */
 const pages: Record<string, string[]> = {
@@ -75,25 +75,7 @@ const pages: Record<string, string[]> = {
     "/settings/connections/machine/workshop-server",
     "/settings/connections/backups/home-server/Google%20Drive",
   ],
-  "all components": ["/dev/components"],
 };
-
-async function check(page: Page, what: string, without: string[] = []) {
-  // A colour in the middle of a transition has a contrast that nobody will ever see.
-  await page.evaluate(() =>
-    // One that is cancelled is over too.
-    Promise.allSettled(
-      document.getAnimations().map(({ finished }) => finished),
-    ),
-  );
-  const { violations } = await new AxeBuilder({ page })
-    .disableRules(without)
-    .analyze();
-  const found = violations.flatMap(({ id, nodes }) =>
-    nodes.map(({ target, failureSummary }) => ({ id, target, failureSummary })),
-  );
-  expect.soft(found, what).toEqual([]);
-}
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`in the ${theme} theme`, () => {
@@ -119,20 +101,20 @@ for (const theme of ["light", "dark"] as const) {
             await expect(
               page.getByRole("heading", { level: 1 }),
             ).toBeAttached();
-            // The page of all components has some that load for ever.
-            if (!path.startsWith("/dev")) {
-              await expect(page.getByText("Loading")).toHaveCount(0);
-              await expect(page.getByText("Looking for backups")).toHaveCount(
-                0,
-              );
-              // A button that becomes free while the check runs has half of its colour.
+            if (path !== "/no/such/page") {
               await expect(
-                page.getByRole("button", {
-                  name: "Show older",
-                  disabled: true,
-                }),
-              ).toHaveCount(0);
+                page.getByRole("heading", { level: 1 }),
+              ).not.toHaveText("Page not found");
             }
+            await expect(page.getByText("Loading")).toHaveCount(0);
+            await expect(page.getByText("Looking for backups")).toHaveCount(0);
+            // A button that becomes free while the check runs has half of its colour.
+            await expect(
+              page.getByRole("button", {
+                name: "Show older",
+                disabled: true,
+              }),
+            ).toHaveCount(0);
             await check(page, path);
           });
         }
@@ -266,8 +248,6 @@ for (const theme of ["light", "dark"] as const) {
 }
 
 for (const [name, paths] of Object.entries(pages)) {
-  // Nobody uses that page on a phone.
-  if (name === "all components") continue;
   test(`a finger hits everything that can be tapped: ${name}`, async ({
     page,
     isMobile,
