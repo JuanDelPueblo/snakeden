@@ -351,7 +351,6 @@ export class FakeDocker implements Docker {
             ? "-crashes"
             : (this.behaviours.get(image) ?? behaviour),
         ),
-        hasFailed: false,
         restart: restartPolicy(restart),
         startedAt: new Date(0).toISOString(),
         networks: [],

@@ -89,10 +89,17 @@ export function judge(
 function judgeOne(
   name: string,
   role: "service" | "once",
-  { state, health, exitCode, restarts, restart, startedAt }: Container,
+  container: Container,
   passed: number,
   timing: HealthTiming,
 ): Verdict {
+  if (failedToStart(container)) {
+    return {
+      is: "bad",
+      why: `Docker couldn't start ${name}. Check the service settings.`,
+    };
+  }
+  const { state, health, exitCode, restarts, restart, startedAt } = container;
   const waiting = (why: string): Verdict => ({ is: "waiting", why });
   switch (state) {
     case "running": {
@@ -250,12 +257,48 @@ export function isStoppedByHand(containers: Container[]): boolean {
   return (
     lasting.length > 0 &&
     lasting.every(
-      ({ state, hasFailed, restart, exitCode }) =>
+      ({ state, failure, restart, exitCode }) =>
         state === "exited" &&
-        !hasFailed &&
+        !failure &&
         (restart !== "on-failure" || [0, 137, 143].includes(exitCode)),
     )
   );
+}
+
+function failedToStart({ state, failure }: Container): boolean {
+  return (
+    failure === "start" &&
+    (state === "created" || state === "exited" || state === "dead")
+  );
+}
+
+/** Check every replica after Docker starts or reconnects. */
+export function needsStart(
+  services: Version["services"],
+  containers: Container[],
+): boolean {
+  return services.some(({ name, role }) => {
+    if (role === "job") return false;
+    const own = containersOf(name, containers);
+    return (
+      own.length === 0 ||
+      own.some((container) => {
+        // A port can fail to bind before the host gets its address. Docker won't
+        // retry that start, even with "always". Respect a normal docker stop.
+        if (failedToStart(container)) return true;
+        const { restart, state } = container;
+        if (
+          role === "once" ||
+          restart === "always" ||
+          restart === "unless-stopped"
+        )
+          return false;
+        return (
+          state !== "running" && state !== "restarting" && state !== "paused"
+        );
+      })
+    );
+  });
 }
 
 /** Whether all that should run does, healthy or not. */
@@ -303,8 +346,10 @@ export function stateOf(
 
 function stateOfContainer(
   role: "service" | "once",
-  { state, health, exitCode }: Container,
+  container: Container,
 ): ServiceReport["state"] {
+  if (failedToStart(container)) return "failed";
+  const { state, health, exitCode } = container;
   switch (state) {
     case "running":
       if (health === "unhealthy") return "unhealthy";

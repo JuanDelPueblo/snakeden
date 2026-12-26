@@ -82,7 +82,6 @@ test("reads the containers of an app", async () => {
       ...{ isOneOff: false, image: "films:1", version: "1.2.3" },
       ...{ state: "running", health: "healthy", exitCode: 0, restarts: 2 },
       ...{
-        hasFailed: false,
         restart: "unless-stopped",
         startedAt: "2026-12-22T10:00:00.123Z",
       },
@@ -92,6 +91,23 @@ test("reads the containers of an app", async () => {
   expect(asked[0]).toBe(
     'GET /containers/json?all=true&filters={"label":["com.docker.compose.project=films"]}',
   );
+});
+
+test("Docker reports an unavailable host address as a start failure", async () => {
+  serve({
+    "GET /containers/json": () => [{ Id: "a1" }],
+    "GET /containers/a1/json": () =>
+      inspected({
+        State: {
+          Status: "exited",
+          ExitCode: 128,
+          Error: "failed to bind host port: cannot assign requested address",
+        },
+      }),
+  });
+  expect(await docker.containers("films")).toMatchObject([
+    { restart: "unless-stopped", state: "exited", failure: "start" },
+  ]);
 });
 
 test("a service that ran out of memory was not stopped on request", async () => {
@@ -104,7 +120,7 @@ test("a service that ran out of memory was not stopped on request", async () => 
       }),
   });
   expect(await docker.containers("films")).toMatchObject([
-    { restart: "on-failure", hasFailed: true, exitCode: 137 },
+    { restart: "on-failure", failure: "memory", exitCode: 137 },
   ]);
 });
 

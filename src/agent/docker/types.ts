@@ -196,8 +196,8 @@ export type Container = {
   /** Missing without a health check. */
   health?: "starting" | "healthy" | "unhealthy";
   exitCode: number;
-  /** Docker couldn't start it, or the kernel killed it for using too much memory. */
-  hasFailed: boolean;
+  /** Docker won't retry a failed start. Its policy can retry a process killed for lack of memory. */
+  failure?: "start" | "memory";
   restarts: number;
   /** Docker starts only "always" and "unless-stopped" services when the daemon starts. */
   restart: "always" | "unless-stopped" | "on-failure" | "no";

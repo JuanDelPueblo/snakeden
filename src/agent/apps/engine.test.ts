@@ -1369,6 +1369,63 @@ test("a second Docker restart retries an interrupted service without the normal 
   expectVersion("1");
 }, 10000);
 
+test.each(["always", "unless-stopped"] as const)(
+  "at boot a failed Docker start gets another try with restart: %s",
+  async (policy) => {
+    await deploy("1", {
+      "compose.yaml": wiki("1")["compose.yaml"]!.replace(
+        "unless-stopped",
+        policy,
+      ),
+    });
+    home.docker.change("wiki", {
+      state: "exited",
+      exitCode: 128,
+      failure: "start",
+    });
+    await home.start().recover();
+    expectVersion("1");
+    expect(home.state("wiki").down).toBeUndefined();
+  },
+);
+
+test("one running replica cannot hide another that Docker failed to start", async () => {
+  await deploy("1");
+  const replicas = home.docker.running.get("wiki")!;
+  replicas.push({
+    ...replicas[0]!,
+    id: "second",
+    state: "exited",
+    failure: "start",
+    exitCode: 128,
+  });
+  expect(await home.start().recover()).toMatchObject([
+    { app: "wiki", action: "start", succeeded: true },
+  ]);
+  expectVersion("1");
+});
+
+test("on reconnect a failed start gets a retry while a normal stop is respected", async () => {
+  await deploy("1");
+  await home.engine.deploy("films", home.repo.save("films", films()));
+  home.docker.change("films", { state: "exited", exitCode: 143 });
+  home.docker.change("wiki", {
+    state: "exited",
+    exitCode: 128,
+    failure: "start",
+  });
+  const image = imageOf("1");
+  home.docker.crashing.add(image);
+  await afterDockerRestart(() => !!home.state("wiki").down);
+  home.docker.crashing.delete(image);
+  await afterDockerRestart(
+    () =>
+      !home.state("wiki").down &&
+      home.docker.running.get("wiki")?.[0]?.state === "running",
+  );
+  expect(home.docker.running.get("films")).toMatchObject([{ state: "exited" }]);
+});
+
 test("a Docker restart brings back services after the agent has checked their disks", async () => {
   home.mounts.add("/mnt/films");
   const app = {
