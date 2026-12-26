@@ -47,68 +47,84 @@ const load: MachineLoad = {
   vms: [],
 };
 
-test("Home shows a labelled ring for processor, memory and each pool", async ({
-  page,
-}) => {
-  const say = await speakForDen(page);
-  await logIn(page);
-  await say("/api/events", "state", {
-    machines: [machine()],
-    pools: [
-      pool("tank", {
-        usage: { usedBytes: 300 * GB, totalBytes: 1000 * GB },
-        contents: [
-          { label: "Jellyfin", bytes: 200 * GB, appId: "ring-shed/jellyfin" },
-          { label: "Files", bytes: 100 * GB },
-        ],
-      }),
-      pool("fast", {
-        usage: { usedBytes: 500 * GB, totalBytes: 2000 * GB },
-        contents: [{ label: "VMs", bytes: 500 * GB, kind: "vms" }],
-      }),
-    ],
-    loads: [load],
-    apps: [],
-    vms: [],
-  });
-  const card = page.getByRole("region", { name: "Machines" });
-  for (const [label, percent] of [
-    ["Processor", "50%"],
-    ["Memory", "38%"],
-    ["tank", "30%"],
-    ["fast", "25%"],
-  ] as const) {
-    const ring = card.getByRole("img", { name: new RegExp(`^${label}:`) });
-    await expect(ring).toBeVisible();
-    await expect(ring).toHaveAttribute("aria-label", new RegExp(percent));
-    await expect(ring.getByText(percent)).toBeVisible();
-    await expect(ring.locator("svg circle").last()).toHaveAttribute(
-      "stroke-linecap",
-      "butt",
-    );
-    await expect(card.getByText(label, { exact: true })).toBeVisible();
-  }
-  await expect(card.getByRole("img")).toHaveCount(4);
-  await expect(
-    card.getByRole("img", { name: "Memory: 38%, 6 GB of 16 GB" }),
-  ).toBeVisible();
-  await expect(
-    card.getByRole("listitem").filter({ hasText: /^Apps 200 GB$/ }),
-  ).toBeAttached();
-  await expect(
-    card.getByRole("listitem").filter({ hasText: /^Files 100 GB$/ }),
-  ).toBeAttached();
-  const legend = card.locator("ul[aria-hidden]").first();
-  await expect(legend.locator("li")).toHaveText([
-    "Apps",
-    "VMs",
-    "Files",
-    "System",
-  ]);
+for (const path of ["/", "/machines"]) {
+  test(`Home and Machines show identical percentages and capacities on ${path}`, async ({
+    page,
+  }) => {
+    const say = await speakForDen(page);
+    await logIn(page, path);
+    await say("/api/events", "state", {
+      machines: [machine()],
+      pools: [
+        pool("tank", {
+          usage: { usedBytes: 550 * GB, totalBytes: 1000 * GB },
+          contents: [
+            { label: "Jellyfin", bytes: 200 * GB, appId: "ring-shed/jellyfin" },
+            { label: "Files", bytes: 350 * GB },
+          ],
+        }),
+        pool("fast", {
+          usage: { usedBytes: 500 * GB, totalBytes: 2000 * GB },
+          contents: [{ label: "VMs", bytes: 500 * GB, kind: "vms" }],
+        }),
+      ],
+      loads: [load],
+      apps: [],
+      vms: [],
+    });
+    const card = page.getByRole("region", {
+      name: path === "/" ? "Machines" : "Ring shed",
+    });
+    for (const [label, percent] of [
+      ["Processor", "50%"],
+      ["Memory", "38%"],
+      ["Pool · tank", "55%"],
+      ["Pool · fast", "25%"],
+    ] as const) {
+      const ring = card.getByRole("img", { name: new RegExp(`^${label}:`) });
+      await expect(ring).toBeVisible();
+      await expect(ring).toHaveAttribute("aria-label", new RegExp(percent));
+      await expect(ring.getByText(percent)).toBeVisible();
+      await expect(ring.locator("svg circle").last()).toHaveAttribute(
+        "stroke-linecap",
+        "butt",
+      );
+      await expect(card.getByText(label, { exact: true })).toBeVisible();
+    }
+    await expect(card.getByRole("img")).toHaveCount(4);
+    await expect(
+      card.getByRole("img", { name: "Memory: 38%, 6 GB of 16 GB" }),
+    ).toBeVisible();
+    await expect(
+      card.getByRole("listitem").filter({ hasText: /^Apps 200 GB$/ }),
+    ).toBeAttached();
+    await expect(
+      card.getByRole("listitem").filter({ hasText: /^Files 350 GB$/ }),
+    ).toBeAttached();
+    for (const capacity of [
+      "6 GB of 16 GB",
+      "550 GB of 1 TB",
+      "500 GB of 2 TB",
+    ]) {
+      await expect(card.getByText(capacity, { exact: true })).toBeVisible();
+      await expect(
+        card.getByRole("img", { name: new RegExp(capacity) }),
+      ).toHaveCount(1);
+    }
+    const legend = (path === "/" ? card : page.getByRole("main"))
+      .locator("ul[aria-hidden]")
+      .first();
+    await expect(legend.locator("li")).toHaveText([
+      "Apps",
+      "VMs",
+      "Files",
+      "System",
+    ]);
 
-  await card.getByRole("link", { name: "Ring shed" }).click();
-  await expect(title(page, "Ring shed")).toBeVisible();
-});
+    await card.getByRole("link", { name: "Ring shed" }).click();
+    await expect(title(page, "Ring shed")).toBeVisible();
+  });
+}
 
 test("rings keep 100% and long labels inside a 320 px phone", async ({
   page,
@@ -145,7 +161,7 @@ test("rings keep 100% and long labels inside a 320 px phone", async ({
   await expect(card.getByRole("img", { name: /^Memory: 100%/ })).toBeVisible();
   await expect(
     card.getByRole("img", {
-      name: new RegExp(`^${poolName}: 100% full`),
+      name: new RegExp(`^Pool · ${poolName}: 100% full`),
     }),
   ).toBeVisible();
   await expect(card.getByText("100%", { exact: true })).toHaveCount(3);
@@ -219,6 +235,7 @@ test("a pending or offline machine doesn't pretend to be busy", async ({
   await expect(card.getByRole("img")).toHaveCount(2);
   await expect(card.getByText("Processor", { exact: true })).toBeVisible();
   await expect(card.getByText("not known yet").first()).toBeAttached();
+  await expect(card.getByText(/ of [0-9]+ [KMGT]?B/)).toHaveCount(0);
   await expect(processor.locator("svg circle")).toHaveCount(1);
   await expect(card.getByText("%", { exact: false })).toHaveCount(0);
 
@@ -230,7 +247,7 @@ test("a pending or offline machine doesn't pretend to be busy", async ({
   await expect(card.getByText("Offline")).toBeVisible();
   await expect(card.getByRole("img")).toHaveCount(0);
   await expect(card.getByText("Processor")).toHaveCount(0);
-  await expect(card.getByText("tank", { exact: true })).toHaveCount(0);
+  await expect(card.getByText("Pool · tank", { exact: true })).toHaveCount(0);
   await expect(card.locator("ul[aria-hidden]")).toHaveCount(0);
 });
 

@@ -10,9 +10,11 @@ You need these things:
 
 ## Add it
 
-1. In the app, open the page of the machine at home, and its tab "System".
-2. Under "Home den", select "Add home den".
-3. [Add its name](#its-name) to your DNS.
+1. In the main den, open Settings and select "General".
+2. Under "Dens", select "Add home den".
+3. Choose an online machine at home to open its System tab.
+4. Under "Home den", select "Add home den" and confirm.
+5. [Add its name](#its-name) to your DNS.
 
 SnakeDen does the rest: it writes the app `home-den` into the config repo, encrypts its key for that machine, installs it, and tells the machines about it. If something fails or the home den never answers, select "Add home den" again.
 
@@ -73,7 +75,7 @@ The main den sends these to the home den at each change:
 - The names and public keys of the [passkeys](architecture.md#passkeys). You add, rename and remove them in the main den.
 - The keys and the list of devices for notifications.
 - The machine names and public keys, your name and the name of the config repo.
-- The [Home layout](interface.md#the-tiles-on-home) saved in the main den. The home den displays the last layout it received, including during an outage. Only apps and bookmarks available there appear in it.
+- The [Home layout](interface.md#the-tiles-on-home) saved in the main den. The home den displays the last layout it received, including during an outage. Links added through Edit Home appear on both dens. Apps appear only when available on the home den.
 
 If the home den was off, it gets them when it's back. A new password or session key is the exception: it closes the home den, because you may have changed it to lock somebody out. SnakeDen tells you, and "Add home den" on the page of its machine opens it again. Each den tracks read and dismissed messages separately. Clearing the Inbox in one den leaves the other den's messages unchanged.
 
@@ -101,7 +103,7 @@ With a home den, the login cookie is good for the name of the main den and for a
 
 ## Remove it
 
-Select "Remove home den" on the page of its machine. The machines stop listening to it first. Then its app goes away, and its folder in Git. Machines that are offline stop listening as soon as they reach the main den.
+In the main den, open Settings and select "General". Under "Dens", select "Manage home den". On the System tab, select "Remove home den" and confirm. The machines stop listening to it first. Then its app goes away, and its folder in Git. Machines that are offline stop listening as soon as they reach the main den.
 
 If the machine is offline, its app stays there. The home den closes as soon as it hears from the main den that it was removed. Remove the app on its page when the machine is back.
 

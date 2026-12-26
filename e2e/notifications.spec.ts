@@ -481,7 +481,7 @@ test("a topic is added, tested, muted and removed", async ({ page }, {
   await expect(
     page.getByRole("region", { name: "Notifications", exact: true }),
   ).toBeInViewport();
-  const card = page.getByRole("region", { name: "Messages from ntfy" });
+  const card = page.getByRole("region", { name: "Topics" });
   await card.getByRole("button", { name: "Add topic" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Add topic" });
@@ -550,7 +550,7 @@ test("a topic that is left out says why, and offers no test", async ({
     }),
   );
   await logIn(page, "/settings#topics");
-  const card = page.getByRole("region", { name: "Messages from ntfy" });
+  const card = page.getByRole("region", { name: "Topics" });
   await expect(card).toContainText(problem);
   await card.getByRole("button", { name: "More for app" }).click();
   await expect(
@@ -578,7 +578,7 @@ test("without ntfy, the settings say what to do", async ({ page }) => {
     route.fulfill({ json: { isSetUp: false, topics: [] } }),
   );
   await logIn(page, "/settings/notifications");
-  const card = page.getByRole("region", { name: "Messages from ntfy" });
+  const card = page.getByRole("region", { name: "Topics" });
   await expect(card).toContainText("NTFY_URL");
   await expect(card.getByRole("button")).toHaveCount(0);
 });

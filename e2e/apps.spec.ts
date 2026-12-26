@@ -624,7 +624,13 @@ test("pictures come back with the connection", async ({ page, context }) => {
   );
   await logIn(page, "/apps");
   const row = page.getByRole("listitem").filter({ hasText: "Grafana" });
-  await expect(row.getByText("G", { exact: true })).toBeVisible();
+  const fallback = row.locator("[data-initial]");
+  await expect(fallback).toBeVisible();
+  expect(
+    await fallback.evaluate(
+      (element) => getComputedStyle(element, "::before").content,
+    ),
+  ).toBe('"G"');
   isUp = true;
   await context.setOffline(true);
   await expect(page.getByText("Not connected.")).toBeVisible();

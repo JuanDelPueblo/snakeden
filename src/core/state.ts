@@ -24,6 +24,7 @@ import type {
   Pool,
   StateMessage,
 } from "./types.ts";
+import { bookmarkOf } from "./home-links.ts";
 
 type ListedMachine = Pick<Machine, "id" | "name" | "canSetUpAgain">;
 
@@ -224,6 +225,7 @@ export class LiveState {
 
   setProfile(profile: Profile): void {
     this.set("profile", profile);
+    this.set("bookmarks", this.joinEntries("bookmarks"));
   }
 
   /**
@@ -499,6 +501,9 @@ export class LiveState {
       for (const { alert } of this.unsaved.values()) {
         if (alert) joined.push(alert);
       }
+    }
+    if (key === "bookmarks") {
+      joined.push(...(this.current.profile.home?.links ?? []).map(bookmarkOf));
     }
     return joined as DenState[K];
   }

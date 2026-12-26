@@ -2,13 +2,15 @@ import { ChevronRightIcon, CloudOffIcon, ServerIcon } from "lucide-react";
 import { useId } from "react";
 import { Link } from "wouter";
 import type { Machine } from "@/core/types.ts";
-import { MachineUsageLegend } from "@/web/components/machine-usage.tsx";
+import {
+  MachineRings,
+  MachineUsageLegend,
+} from "@/web/components/machine-usage.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { useDen } from "@/web/live.ts";
 import { machinePath } from "@/web/paths.ts";
-import { MachineRings } from "./machine-rings.tsx";
 
 export function MachineList() {
   const machines = useDen("machines");

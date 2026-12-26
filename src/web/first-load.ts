@@ -13,9 +13,6 @@ addEventListener(
     if (!isApp && !isStyle) return;
     // Without its styles, the app is ugly but works.
     if ((await reloadOnce()) || !isApp) return;
-    // The app would set the theme. Its background follows the device already.
-    const isDark = matchMedia("(prefers-color-scheme: dark)").matches;
-    document.documentElement.classList.add(isDark ? "dark" : "light");
     const text = document.createElement("h1");
     text.textContent = "Couldn't open SnakeDen";
     text.className = "font-medium";

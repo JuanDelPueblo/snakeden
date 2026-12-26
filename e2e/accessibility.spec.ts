@@ -77,175 +77,165 @@ const pages: Record<string, string[]> = {
   ],
 };
 
-for (const theme of ["light", "dark"] as const) {
-  test.describe(`in the ${theme} theme`, () => {
-    test.use({ colorScheme: theme, reducedMotion: "reduce" });
+test.describe("with a light device and an old light choice", () => {
+  test.use({ colorScheme: "light", reducedMotion: "reduce" });
+  test.beforeEach(({ page }) =>
+    page.addInitScript(() => localStorage.setItem("theme", "light")),
+  );
 
-    test("everyone can read the login", async ({ page }) => {
-      await page.goto("/");
-      await expect(
-        page
-          .getByRole("main")
-          .getByRole("heading", { level: 1, name: "Log in to SnakeDen" }),
-      ).toBeVisible();
-      await check(page, "login");
-    });
+  test("everyone can read the login", async ({ page }) => {
+    await page.goto("/");
+    await expect(
+      page
+        .getByRole("main")
+        .getByRole("heading", { level: 1, name: "Log in to SnakeDen" }),
+    ).toBeVisible();
+    await check(page, "login");
+  });
 
-    for (const [name, paths] of Object.entries(pages)) {
-      test(`everyone can read the pages: ${name}`, async ({ page }) => {
-        test.setTimeout(45_000);
-        await logIn(page, paths[0]);
-        for (const path of paths) {
-          await test.step(path, async () => {
-            await page.goto(path);
+  for (const [name, paths] of Object.entries(pages)) {
+    test(`everyone can read the pages: ${name}`, async ({ page }) => {
+      test.setTimeout(45_000);
+      await logIn(page, paths[0]);
+      for (const path of paths) {
+        await test.step(path, async () => {
+          await page.goto(path);
+          await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
+          if (path !== "/no/such/page") {
             await expect(
               page.getByRole("heading", { level: 1 }),
-            ).toBeAttached();
-            if (path !== "/no/such/page") {
-              await expect(
-                page.getByRole("heading", { level: 1 }),
-              ).not.toHaveText("Page not found");
-            }
-            await expect(page.getByText("Loading")).toHaveCount(0);
-            await expect(page.getByText("Looking for backups")).toHaveCount(0);
-            // A button that becomes free while the check runs has half of its colour.
-            await expect(
-              page.getByRole("button", {
-                name: "Show older",
-                disabled: true,
-              }),
-            ).toHaveCount(0);
-            await check(page, path);
-          });
-        }
-      });
-    }
-
-    test("everyone can read a question and the logs", async ({ page }) => {
-      await logIn(page, "/apps/home-server/media");
-      await page.getByRole("button", { name: "Stop app" }).click();
-      await expect(page.getByRole("alertdialog")).toBeVisible();
-      await check(page, "question");
-      await page.keyboard.press("Escape");
-
-      await page.getByRole("button", { name: "Show logs" }).click();
-      await page.getByRole("textbox", { name: "Search the logs" }).fill("warn");
-      // A thousand lines would keep the check busy for half a minute.
-      await page.getByRole("button", { name: "Only matches" }).click();
-      await expect(
-        page.getByText(/^[\d,]+ (matches|of [\d,]+)$/),
-      ).toBeVisible();
-      await check(page, "logs");
-    });
-
-    test("everyone can read what opens on the way to an install", async ({
-      page,
-    }) => {
-      await logIn(page, "/install/immich");
-      await page
-        .getByRole("combobox", { name: "Who can open it" })
-        .selectOption("Everyone");
-      await page.getByRole("button", { name: "Review install" }).click();
-      const file = page.getByRole("button", { name: "compose.yaml" });
-      await file.click();
-      await check(page, "review of an install");
-    });
-
-    test("everyone can read menus and the search", async ({
-      page,
-      isMobile,
-    }) => {
-      await logIn(page, "/apps");
-      await page.getByRole("button", { name: "More for Jellyfin" }).click();
-      await expect(page.getByRole("menu")).toBeVisible();
-      // An open menu stands outside the parts of the page, and takes the focus right away.
-      await check(page, "menu", ["region"]);
-      await page.keyboard.press("Escape");
-
-      await page.getByRole("button", { name: /^Search/ }).click();
-      await expect(page.getByRole("option").first()).toBeVisible();
-      await check(page, "search");
-      await page.keyboard.press("Escape");
-
-      if (isMobile) {
-        await page.getByRole("button", { name: "More", exact: true }).click();
-        await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
-        await check(page, "more pages");
+            ).not.toHaveText("Page not found");
+          }
+          await expect(page.getByText("Loading")).toHaveCount(0);
+          await expect(page.getByText("Looking for backups")).toHaveCount(0);
+          // A button that becomes free while the check runs has half of its colour.
+          await expect(
+            page.getByRole("button", {
+              name: "Show older",
+              disabled: true,
+            }),
+          ).toHaveCount(0);
+          await check(page, path);
+        });
       }
     });
+  }
 
-    test("everyone can read the menu of a tile", async ({ page, isMobile }) => {
-      await logIn(page);
-      const name = "Paperless-ngx";
-      await page.getByRole("button", { name: `Actions for ${name}` }).focus();
-      await page.keyboard.press("Enter");
-      await expect(page.getByRole("menu")).toBeVisible();
-      // Axe allows the guards of the focus around an open menu only when it notices that one is open.
-      await check(page, "with a button", ["region", "aria-hidden-focus"]);
-      if (!isMobile) return;
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("menu")).toHaveCount(0);
-      const { up } = await finger(page, tileOf(page, name));
-      await expect(page.getByRole("dialog", { name })).toBeVisible();
-      await up();
-      await check(page, "with a finger");
-    });
+  test("everyone can read a question and the logs", async ({ page }) => {
+    await logIn(page, "/apps/home-server/media");
+    await page.getByRole("button", { name: "Stop app" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await check(page, "question");
+    await page.keyboard.press("Escape");
 
-    test("everyone can read settings that somebody changes", async ({
-      page,
-    }) => {
-      await logIn(page, "/apps/home-server/jellyfin/settings");
-      await page.getByRole("button", { name: "Add setting" }).click();
-      await page.getByRole("textbox", { name: "Name" }).fill("TZ");
-      await page.getByRole("textbox", { name: "Value" }).fill("Etc/UTC");
-      await expect(page.getByRole("alert")).toContainText(
-        "already in the list",
-      );
-      await check(page, "a wrong setting");
-      await page.getByRole("textbox", { name: "Name" }).fill("API_KEY");
-      await expect(page.getByText("could read API_KEY")).toBeVisible();
-      await check(page, "changed settings");
-      await page.getByRole("button", { name: "Show whole file" }).click();
-      await check(page, "the whole file");
-    });
-
-    test("everyone can read what opens on a machine", async ({ page }) => {
-      await logIn(page, "/machines/garage-server/storage");
-      await page.getByRole("button", { name: /^sda/ }).click();
-      await expect(page.getByText("Serial number")).toBeVisible();
-      await check(page, "an open disk");
-      await page.goto("/machines/cloud-server/system");
-      await page
-        .getByRole("button", { name: "Restart without updating" })
-        .click();
-      await expect(page.getByRole("alertdialog")).toBeVisible();
-      await check(page, "the question before a restart");
-      await page.keyboard.press("Escape");
-      await page.goto("/machines/add");
-      await page.getByLabel("Name").fill("Garage server");
-      await page.getByRole("button", { name: "Get command" }).click();
-      await expect(page.getByRole("alert")).toBeVisible();
-      await check(page, "a name that is taken");
-    });
-
-    test("everyone can read how an app sends to a topic", async ({ page }) => {
-      await logIn(page, "/settings/notifications");
-      await page.getByRole("button", { name: "More for cameras" }).click();
-      await page.getByRole("menuitem", { name: "Connect an app" }).click();
-      await expect(page.getByRole("dialog")).toBeVisible();
-      await check(page, "how an app sends to a topic");
-    });
-
-    test("everyone can read an open row", async ({ page }) => {
-      await logIn(page, "/activity/history");
-      await page.getByRole("button", { name: "Failed only" }).click();
-      const failure = page.getByRole("button", { name: /^Couldn't/ }).first();
-      await failure.click();
-      await expect(failure).toHaveAttribute("aria-expanded", "true");
-      await check(page, "an open row");
-    });
+    await page.getByRole("button", { name: "Show logs" }).click();
+    await page.getByRole("textbox", { name: "Search the logs" }).fill("warn");
+    // A thousand lines would keep the check busy for half a minute.
+    await page.getByRole("button", { name: "Only matches" }).click();
+    await expect(page.getByText(/^[\d,]+ (matches|of [\d,]+)$/)).toBeVisible();
+    await check(page, "logs");
   });
-}
+
+  test("everyone can read what opens on the way to an install", async ({
+    page,
+  }) => {
+    await logIn(page, "/install/immich");
+    await page
+      .getByRole("combobox", { name: "Who can open it" })
+      .selectOption("Everyone");
+    await page.getByRole("button", { name: "Review install" }).click();
+    const file = page.getByRole("button", { name: "compose.yaml" });
+    await file.click();
+    await check(page, "review of an install");
+  });
+
+  test("everyone can read menus and the search", async ({ page, isMobile }) => {
+    await logIn(page, "/apps");
+    await page.getByRole("button", { name: "More for Jellyfin" }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    // An open menu stands outside the parts of the page, and takes the focus right away.
+    await check(page, "menu", ["region"]);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: /^Search/ }).click();
+    await expect(page.getByRole("option").first()).toBeVisible();
+    await check(page, "search");
+    await page.keyboard.press("Escape");
+
+    if (isMobile) {
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
+      await check(page, "more pages");
+    }
+  });
+
+  test("everyone can read the menu of a tile", async ({ page, isMobile }) => {
+    await logIn(page);
+    const name = "Paperless-ngx";
+    await page.getByRole("button", { name: `Actions for ${name}` }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu")).toBeVisible();
+    // Axe allows the guards of the focus around an open menu only when it notices that one is open.
+    await check(page, "with a button", ["region", "aria-hidden-focus"]);
+    if (!isMobile) return;
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    const { up } = await finger(page, tileOf(page, name));
+    await expect(page.getByRole("dialog", { name })).toBeVisible();
+    await up();
+    await check(page, "with a finger");
+  });
+
+  test("everyone can read settings that somebody changes", async ({ page }) => {
+    await logIn(page, "/apps/home-server/jellyfin/settings");
+    await page.getByRole("button", { name: "Add setting" }).click();
+    await page.getByRole("textbox", { name: "Name" }).fill("TZ");
+    await page.getByRole("textbox", { name: "Value" }).fill("Etc/UTC");
+    await expect(page.getByRole("alert")).toContainText("already in the list");
+    await check(page, "a wrong setting");
+    await page.getByRole("textbox", { name: "Name" }).fill("API_KEY");
+    await expect(page.getByText("could read API_KEY")).toBeVisible();
+    await check(page, "changed settings");
+    await page.getByRole("button", { name: "Show whole file" }).click();
+    await check(page, "the whole file");
+  });
+
+  test("everyone can read what opens on a machine", async ({ page }) => {
+    await logIn(page, "/machines/garage-server/storage");
+    await page.getByRole("button", { name: /^sda/ }).click();
+    await expect(page.getByText("Serial number")).toBeVisible();
+    await check(page, "an open disk");
+    await page.goto("/machines/cloud-server/system");
+    await page
+      .getByRole("button", { name: "Restart without updating" })
+      .click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await check(page, "the question before a restart");
+    await page.keyboard.press("Escape");
+    await page.goto("/machines/add");
+    await page.getByLabel("Name").fill("Garage server");
+    await page.getByRole("button", { name: "Get command" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await check(page, "a name that is taken");
+  });
+
+  test("everyone can read how an app sends to a topic", async ({ page }) => {
+    await logIn(page, "/settings/notifications");
+    await page.getByRole("button", { name: "More for cameras" }).click();
+    await page.getByRole("menuitem", { name: "Connect an app" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await check(page, "how an app sends to a topic");
+  });
+
+  test("everyone can read an open row", async ({ page }) => {
+    await logIn(page, "/activity/history");
+    await page.getByRole("button", { name: "Failed only" }).click();
+    const failure = page.getByRole("button", { name: /^Couldn't/ }).first();
+    await failure.click();
+    await expect(failure).toHaveAttribute("aria-expanded", "true");
+    await check(page, "an open row");
+  });
+});
 
 for (const [name, paths] of Object.entries(pages)) {
   test(`a finger hits everything that can be tapped: ${name}`, async ({
@@ -327,13 +317,19 @@ test.describe("in a contrast theme of the device", () => {
       ),
     );
     expect.soft(on!.equals(off!), "switch").toBe(false);
-    await page.getByRole("link", { name: "General", exact: true }).click();
-    const light = page.locator("label").filter({ hasText: "Light" });
+    await page.goto("/storage/shares/add?machine=home-server");
+    const smb = page.locator("label").filter({ hasText: "SMB" });
+    const nfs = page.locator("label").filter({ hasText: "NFS" });
+    await expect(smb).toBeVisible();
     const choose = async () => {
-      await light.click();
+      await nfs.click();
       await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     };
-    expect.soft(await shows(page, light, choose), "theme").toBe(true);
+    expect.soft(await shows(page, smb, choose), "choice").toBe(true);
+    await page.goto("/apps");
+    await expect(
+      page.getByRole("heading", { name: "Apps", level: 1 }),
+    ).toBeVisible();
     const main = page.getByRole("navigation", { name: "Main" });
     const storage = main.getByRole("link", { name: "Storage" });
     const go = async () => {
