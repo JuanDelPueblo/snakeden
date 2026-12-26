@@ -158,12 +158,12 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
       ref={item}
       {...longPress}
       className={cn(
-        "group/tile relative isolate flex min-w-0 flex-col gap-2 px-2.5 py-2 @2xl:min-h-16 @2xl:flex-row @2xl:items-center @2xl:gap-3 @2xl:px-3.5",
+        "group/tile relative isolate flex min-w-0 flex-col items-center gap-2 px-2 py-2 text-center @2xl:min-h-16 @2xl:flex-row @2xl:gap-3 @2xl:px-3.5 @2xl:text-left",
         "before:absolute before:inset-x-1 before:inset-y-0 before:-z-10 before:rounded-xl before:transition-colors has-[[data-opens]:hover]:before:bg-muted/60",
         app && "select-none [-webkit-touch-callout:none]",
       )}
     >
-      <div className="relative shrink-0 self-start @2xl:self-center">
+      <div className="relative shrink-0">
         <AppIcon
           name={name}
           src={icon}
@@ -180,7 +180,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           />
         )}
       </div>
-      <div className="min-w-0 @2xl:grow @2xl:pr-6">
+      <div className="max-w-full min-w-0 @2xl:grow @2xl:pr-6">
         {isDead && app ? (
           <Link
             href={appPath(app.id)}
@@ -222,7 +222,8 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
       {app && (
         // The button waits for a mouse or the keyboard. Until then it's a single point that no finger hits, in
         // the edge of the tile that the link leaves free. VoiceOver looks for what is at the place of a button
-        // before it presses it, and would open the app if that were the link.
+        // before it presses it, and would open the app if that were the link. Next to a picture without words
+        // around it, the button is right beside that.
         <TileMenu
           tile={tile}
           app={app}
@@ -230,7 +231,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           isPressed={isPressed}
           onClose={() => setPressed(false)}
           focusAfter={() => item.current?.querySelector("a")}
-          className="pointer-events-none absolute top-1/2 right-0 z-10 size-px overflow-hidden opacity-0 transition-[opacity,color] group-data-mouse/tile:pointer-events-auto group-data-mouse/tile:top-0 group-data-mouse/tile:right-1 group-data-mouse/tile:size-11 group-data-mouse/tile:opacity-100 @2xl:group-data-mouse/tile:top-1/2 @2xl:group-data-mouse/tile:-translate-y-1/2 focus-visible:pointer-events-auto focus-visible:top-0 focus-visible:right-1 focus-visible:size-11 focus-visible:opacity-100 @2xl:focus-visible:top-1/2 @2xl:focus-visible:-translate-y-1/2 data-popup-open:pointer-events-auto data-popup-open:top-0 data-popup-open:right-1 data-popup-open:size-11 data-popup-open:opacity-100 @2xl:data-popup-open:top-1/2 @2xl:data-popup-open:-translate-y-1/2"
+          className="[--menu-at:max(0px,50%-3.875rem)] @2xl:[--menu-at:0.25rem] pointer-events-none absolute top-1/2 right-0 z-10 size-px overflow-hidden opacity-0 transition-[opacity,color] group-data-mouse/tile:pointer-events-auto group-data-mouse/tile:top-0 group-data-mouse/tile:right-(--menu-at) group-data-mouse/tile:size-11 group-data-mouse/tile:opacity-100 @2xl:group-data-mouse/tile:top-1/2 @2xl:group-data-mouse/tile:-translate-y-1/2 focus-visible:pointer-events-auto focus-visible:top-0 focus-visible:right-(--menu-at) focus-visible:size-11 focus-visible:opacity-100 @2xl:focus-visible:top-1/2 @2xl:focus-visible:-translate-y-1/2 data-popup-open:pointer-events-auto data-popup-open:top-0 data-popup-open:right-(--menu-at) data-popup-open:size-11 data-popup-open:opacity-100 @2xl:data-popup-open:top-1/2 @2xl:data-popup-open:-translate-y-1/2"
         />
       )}
     </li>

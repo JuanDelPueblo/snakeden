@@ -571,7 +571,9 @@ test("virtual machines, automations and config changes reach their driver", asyn
   const commit = configSources[1]?.commit?.id;
   const requests = [
     post("/api/vms/action", { id: "home-server/linux-test", action: "start" }),
-    post("/api/automations/run", { id: "clean-up-images" }),
+    post("/api/automations/run", {
+      id: "home-server/paperless-ngx/run.export-the-documents",
+    }),
     post("/api/config/apply", {
       id: "agent:cloud-server",
       commit,
@@ -598,7 +600,7 @@ test("virtual machines, automations and config changes reach their driver", asyn
   );
   expect(vm!.status).toBe("succeeded");
   expect(automation).toMatchObject({ status: "failed" });
-  expect(automation!.problem).toContain("Workshop server is offline");
+  expect(automation!.problem).toContain("Exit code 1");
   expect(config!.status).toBe("succeeded");
   expect(state.configSources[1]?.changes).toEqual([]);
   expect(state.vms.find(({ name }) => name === "Linux test")?.state).toBe(

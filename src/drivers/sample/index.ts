@@ -24,6 +24,7 @@ import type { App, AppAction, LogLine } from "../../core/types.ts";
 import {
   automationsIn,
   describeIn,
+  failedRun,
   failsIn,
   sampleLog,
 } from "./automations.ts";
@@ -31,7 +32,6 @@ import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
-  cleanUpProblem,
   forgetTrouble,
   home,
   type Homelab,
@@ -486,12 +486,7 @@ function appsDriver(
       const stopping = Promise.withResolvers<true>();
       stops.set(automationId, () => stopping.resolve(true));
       const command = commandOf(automationId);
-      const problem =
-        automation.id === "clean-up-images"
-          ? cleanUpProblem
-          : failsIn(command)
-            ? "Exit code 127. The log has the details."
-            : undefined;
+      const problem = failsIn(command) ? failedRun : undefined;
       const fails = problem !== undefined;
       progress.step("Getting ready");
       await wait(1000);

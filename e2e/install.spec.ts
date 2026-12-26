@@ -42,14 +42,14 @@ test("an app from the catalog is installed, and says what to do first", async ({
   ).toBeVisible();
   await expect(field(page, "Where are your films and series?")).toBeFocused();
   await field(page, "Where are your films and series?").fill("/mnt/tank/films");
-  await page.getByRole("switch", { name: "Update by itself" }).click();
+  await page.getByRole("switch", { name: "Automatic updates" }).click();
   await button(page, "Review install").click();
 
   const review = page.getByRole("group", { name: "Review install" });
   await expect(review).toBeFocused();
   await expect(review).toContainText(`https://${host}`);
   await expect(review).toContainText("/mnt/tank/films");
-  await expect(review).toContainText("Installed by themselves");
+  await expect(review).toContainText("Automatic");
   await button(page, "compose.yaml").click();
   await expect(review.getByRole("region")).toHaveCount(3);
   await expect(review).toContainText("- /mnt/tank/films:/media");
@@ -67,7 +67,7 @@ test("an app from the catalog is installed, and says what to do first", async ({
   await button(page, "Mark as done").click();
   await expect(page.getByText("First step")).toBeHidden();
   await page.reload();
-  await expect(page.getByText("Installed by themselves")).toBeVisible();
+  await expect(page.getByText("Automatic", { exact: true })).toBeVisible();
   await expect(page.getByText("First step")).toBeHidden();
 
   // Removing it takes it out of Git too, so nothing of it is left.

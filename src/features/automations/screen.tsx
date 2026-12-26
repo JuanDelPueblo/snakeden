@@ -13,8 +13,7 @@ import {
 import { useId, useState } from "react";
 import { Link } from "wouter";
 import type { Automation, Operation } from "@/core/types.ts";
-import { send, useAction } from "@/web/api.ts";
-import { confirm } from "@/web/components/confirm.tsx";
+import { useAction } from "@/web/api.ts";
 import { List } from "@/web/components/list.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationSteps } from "@/web/components/operation-progress.tsx";
@@ -58,9 +57,8 @@ export default function AutomationsScreen() {
   const failed = (one: Automation) => hasFailed(lastResult(one, operations));
   const found = automations
     ?.filter(
-      ({ name, description = "", schedule = "" }) =>
-        search.trim() === "" ||
-        match(search, [name, description, schedule]) > 0,
+      ({ name, schedule = "" }) =>
+        search.trim() === "" || match(search, [name, schedule]) > 0,
     )
     // Those that need a look come first.
     .toSorted((a, b) => Number(failed(b)) - Number(failed(a)));
@@ -136,7 +134,7 @@ function AutomationRow({
   automation: Automation;
   operations: Operation[];
 }) {
-  const { id, name, shortName = name, description, disruptive } = automation;
+  const { id, name, shortName = name } = automation;
   const { canStop, hasLog, problem, builds, isOff } = automation;
   const logId = useId();
   const [showsLog, setShowsLog] = useState(false);
@@ -150,16 +148,6 @@ function AutomationRow({
   const tookMs = last?.startedAt
     ? Date.parse(last.at) - Date.parse(last.startedAt)
     : undefined;
-
-  function run() {
-    if (!disruptive) return void start.run({ id });
-    confirm({
-      title: `Run ${name}?`,
-      description,
-      action: "Run automation",
-      run: () => send(path, { id }),
-    });
-  }
 
   return (
     <li className="flex items-start gap-3 px-4 py-3">
@@ -189,11 +177,6 @@ function AutomationRow({
               {shortName}
             </h2>
             <Whose automation={automation} />
-            {description && (
-              <p className="line-clamp-3 text-muted-foreground [overflow-wrap:anywhere]">
-                {description}
-              </p>
-            )}
           </div>
           {/* In a narrow row the button is next to the name, and the times are below both. */}
           <div className="flex items-start gap-1.5 justify-self-end @3xl:order-last">
@@ -216,7 +199,7 @@ function AutomationRow({
                 focusableWhenDisabled
                 disabled={running || start.pending || isUnreachable}
                 aria-label={`Run now: ${name}`}
-                onClick={run}
+                onClick={() => start.run({ id })}
               >
                 {start.pending ? <Spinner /> : <PlayIcon />}
                 Run now

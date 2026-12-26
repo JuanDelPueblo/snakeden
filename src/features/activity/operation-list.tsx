@@ -23,10 +23,7 @@ export function OperationList() {
       </div>
       {!operations && !isLost && <ListSkeleton />}
       {!operations && isLost && (
-        <EmptyState
-          icon={<CloudOffIcon />}
-          title="The history needs a connection"
-        />
+        <EmptyState icon={<CloudOffIcon />} title="Changes need a connection" />
       )}
       {operations?.length === 0 && !history.problem && (
         <EmptyState
