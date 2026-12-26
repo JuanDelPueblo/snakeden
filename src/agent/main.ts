@@ -157,6 +157,7 @@ const machine: Machine = {
   tellSealed: onlyInService,
   tellListed: onlyInService,
   tellEntries: onlyInService,
+  tellVmCopies: onlyInService,
   tellSealedBackup: onlyInService,
   tellJobLog: onlyInService,
   tellFileChange: onlyInService,
@@ -166,6 +167,8 @@ const machine: Machine = {
   backups: {
     ...{ work: onlyInService, stop: onlyInService, list: onlyInService },
     ...{ browse: onlyInService, seal: onlyInService, hold: onlyInService },
+    listVmCopies: onlyInService,
+    restoreVmCopy: onlyInService,
   },
   apps: {
     ...{ check: onlyInService, change: onlyInService, hold: onlyInService },

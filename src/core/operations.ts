@@ -23,6 +23,7 @@ export type NewOperation = Pick<
   from?: string;
   /** What another den has to know to go on with it, besides what the driver tells it. */
   context?: Record<string, string>;
+  vmCopyAt?: string;
   restores?: Operation["restores"];
 };
 
@@ -100,6 +101,7 @@ export class Operations {
       automatic,
       installsUpdate,
       firstStep,
+      vmCopyAt,
       restores,
       context = {},
       elsewhere,
@@ -130,6 +132,7 @@ export class Operations {
       ...(installsUpdate && { installsUpdate }),
       ...(firstStep && { firstStep }),
       ...(from && { from }),
+      ...(vmCopyAt && { vmCopyAt }),
       ...(restores && { restores }),
     };
     this.save(operation);

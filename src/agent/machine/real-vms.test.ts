@@ -1,10 +1,13 @@
 // These tests make a real VM with ZFS, Incus and KVM, from an image that they download. They need root and
 // a machine that nobody minds: VM_TEST=1. On Ubuntu, the packages are zfsutils-linux, incus,
-// qemu-system-x86, ovmf, qemu-utils and dnsmasq-base. They make the pool "sdvmpool" and the bridge "sdvmbr0".
+// qemu-system-x86, ovmf, qemu-utils and dnsmasq-base.
+// The test uses pools "sdvmpool" and "sdvmcopies" and the bridge "sdvmbr0".
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { changeVmDisk } from "../../config/vm-recovery.ts";
+import { VmCopies } from "../backups/vm-copies.ts";
 import { type Run, run } from "../run.ts";
 import { UsageReader } from "../usage.ts";
 import { VmConsoles } from "../vm-console.ts";
@@ -322,6 +325,75 @@ mac = "02:00:00:5d:0e:01"
       toml = before;
       await apply("Change the VM web");
       await reached(await until("it again", async () => (await vm()).address));
+    },
+    10 * minute,
+  );
+
+  test(
+    "boots an older copy on a new disk, then returns to the original with its newer data",
+    async () => {
+      const address = await until(
+        "an address",
+        async () => (await vm()).address,
+      );
+      const source = `${pool}/vms/web`;
+      const disk = `${pool}/vms/recovered`;
+      const vault = "sdvmcopies";
+      const to = `${vault}/vms`;
+      const original = toml;
+      const copies = new VmCopies(run);
+      const backup = { name: "web", disk: source, to, keep: 7 };
+      const boot = async (expected: string) => {
+        await apply("Change the VM web");
+        await reached(address);
+        expect((await vm()).disk).toBe(expected);
+        return inGuest(address, "cat recovery-note");
+      };
+      const change = (input: Parameters<typeof changeVmDisk>[2]) => {
+        const next = changeVmDisk(toml, "web", input);
+        if ("mistake" in next) throw new Error(next.mistake);
+        toml = next.text;
+      };
+      await sh(`truncate -s 24G ${folder}/copies
+        zpool create -m /mnt/${vault} ${vault} ${folder}/copies`);
+      try {
+        toml =
+          original.replace(
+            `pools = ["${pool}"]`,
+            `pools = ["${pool}", "${vault}"]`,
+          ) +
+          `
+[[backup.vm]]
+name = "web"
+to = "${to}"
+schedule = "0 4 * * *"
+keep = 7
+`;
+        await inGuest(address, "echo saved > recovery-note; sync");
+        await copies.copy(backup, step);
+        const [point] = await copies.list(backup);
+        if (!point) throw new Error("No VM disk copy was listed.");
+        await inGuest(address, "echo newer > recovery-note; sync");
+        await copies.restore(
+          backup,
+          { disk, snapshot: point.name, guid: point.guid },
+          step,
+        );
+        expect(await sh(`test -b /dev/zvol/${disk} && echo ready`)).toBe(
+          "ready",
+        );
+        expect(await inGuest(address, "cat recovery-note")).toBe("newer");
+        change({ disk, to: `${vault}/vms-restored` });
+        expect(await boot(disk)).toBe("saved");
+        await inGuest(address, "echo changed > recovery-note; sync");
+        change({ rollback: true });
+        expect(await boot(source)).toBe("newer");
+        expect(await sh(`zfs list -Ho name ${disk}`)).toBe(disk);
+        expect(await copies.list(backup)).toEqual([point]);
+      } finally {
+        toml = original;
+        await sh(`zpool destroy ${vault}`);
+      }
     },
     10 * minute,
   );

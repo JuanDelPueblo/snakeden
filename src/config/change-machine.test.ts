@@ -313,7 +313,7 @@ to = "vault/vms"
 schedule = "0 1 * * *"
 `;
   expect(mistakeOf(removeVm(copied, "dev"))).toStartWith(
-    "The disk of dev is still copied to vault/vms.",
+    "The disk of dev is still copied to vault/vms. Deselect the VM in Backups first.",
   );
   expect(mistakeOf(addVm(base, { ...dev, name: "42" }))).toContain(
     "Add a letter.",

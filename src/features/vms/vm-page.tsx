@@ -20,6 +20,7 @@ import { StateBadge } from "@/web/components/state-badge.tsx";
 import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import { useIsHome } from "@/web/dens.ts";
 import { formatMemory } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
@@ -27,6 +28,7 @@ import {
   machinePath,
   poolPath,
   vmConsolePath,
+  vmCopiesPath,
   vmSettingsPath,
 } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
@@ -135,6 +137,7 @@ function VmState({ vm }: { vm: Vm }) {
   const outdated = useOutdated(machineId);
   const running = useRunningOperation(id);
   const result = useResult(id);
+  const isHome = useIsHome();
   const actions = useSteadyActions(
     (Object.keys(verbs) as VmAction[]).filter((action) =>
       vm.actions.includes(action),
@@ -186,6 +189,16 @@ function VmState({ vm }: { vm: Vm }) {
           <Fact name="Threads">{cpus}</Fact>
           <Fact name="Memory">{formatMemory(memoryBytes)}</Fact>
           {vm.disk && <DiskFact machineId={machineId} disk={vm.disk} />}
+          {!isHome &&
+            machine?.canChange &&
+            vm.disk &&
+            !vm.disk.startsWith("/") && (
+              <Fact name="Backup">
+                <TextLink href={vmCopiesPath(vm.id, "vm")}>
+                  View disk copies
+                </TextLink>
+              </Fact>
+            )}
           <Fact name="Starts with the machine">
             {vm.startsWithMachine ? "Yes" : "No"}
           </Fact>

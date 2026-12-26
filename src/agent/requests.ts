@@ -6,7 +6,11 @@ import {
   type MachineBackups,
   NeedsAgreement,
 } from "./machine-backups.ts";
-import type { BackupEntries, ListedBackups } from "./backup-shapes.ts";
+import type {
+  BackupEntries,
+  ListedBackups,
+  ListedVmCopies,
+} from "./backup-shapes.ts";
 import type { SealedBackup } from "./seal-backup.ts";
 import type { Places } from "./machine/places.ts";
 import type { HomeDns } from "./home-dns.ts";
@@ -55,12 +59,20 @@ export type Machine = {
   >;
   backups: Pick<
     MachineBackups,
-    "work" | "stop" | "list" | "browse" | "seal" | "hold"
+    | "work"
+    | "stop"
+    | "list"
+    | "browse"
+    | "seal"
+    | "hold"
+    | "listVmCopies"
+    | "restoreVmCopy"
   >;
   dns: Pick<HomeDns, "pause">;
   /** Sends the den what it has asked for. */
   tellListed(id: string, listed: ListedBackups): void;
   tellEntries(id: string, listed: BackupEntries): void;
+  tellVmCopies(id: string, listed: ListedVmCopies): void;
   tellSealedBackup(id: string, sealed: SealedBackup): void;
   tellJobLog(id: string, lines: LogLine[]): void;
   /** Sends the den what somebody has changed in a file of the system. */
@@ -218,6 +230,11 @@ const handlers: { [K in Handled]: Handler<K> } = {
   // Nobody wants to begin these again because of an update of the system.
   "restore-files": worksOnBackups("own"),
   "restore-machine": worksOnBackups("own"),
+  "restore-vm-copy": {
+    how: "own",
+    run: (request, { backups }, step) =>
+      backups.restoreVmCopy(request as RestoreVmCopy, step),
+  },
   // It ends by itself, and a restart of the service changes nothing about it.
   "pause-blocking": {
     how: "read",
@@ -231,6 +248,11 @@ const handlers: { [K in Handled]: Handler<K> } = {
     how: "read",
     run: async (request, machine, _, id) =>
       machine.tellListed(id, await machine.backups.list(request)),
+  },
+  "list-vm-copies": {
+    how: "read",
+    run: async (request, machine, _, id) =>
+      machine.tellVmCopies(id, await machine.backups.listVmCopies(request)),
   },
   "browse-backup": {
     how: "read",
@@ -287,12 +309,13 @@ type VmRequest = Extract<
       | ("save-vm" | "undo-vm" | "delete-vm-state");
   }
 >;
+type RestoreVmCopy = Extract<Request, { kind: "restore-vm-copy" }>;
 type OwnRequest = Extract<
   Request,
   {
     kind:
       | ("apply-machine" | VmRequest["kind"])
-      | ("restore-files" | "restore-machine");
+      | ("restore-files" | "restore-machine" | "restore-vm-copy");
   }
 >;
 const isOwn = (request: Request | undefined): request is OwnRequest =>
@@ -504,6 +527,18 @@ export class Requests {
       return "Changes are already being applied to this machine. Try again when that's done.";
     }
     if (
+      request.kind === "restore-vm-copy" &&
+      own.some(({ kind }) => kind === "apply-machine")
+    ) {
+      return "The settings of this machine are still being applied. Try again when that's done.";
+    }
+    if (
+      request.kind === "apply-machine" &&
+      own.some(({ kind }) => kind === "restore-vm-copy")
+    ) {
+      return "A VM disk is being restored on this machine. Try again when that's done.";
+    }
+    if (
       "vm" in request &&
       own.some((one) => "vm" in one && one.vm === request.vm)
     ) {
@@ -594,7 +629,10 @@ export class Requests {
       if (status !== "running") continue;
       const request = jobs.request(id);
       const kind = request?.kind;
-      const isRestore = kind === "restore-files" || kind === "restore-machine";
+      const isRestore =
+        kind === "restore-files" ||
+        kind === "restore-machine" ||
+        kind === "restore-vm-copy";
       if (isRestore || isBackup(request)) {
         end(id, { status: "failed", problem: wasStopped });
         continue;

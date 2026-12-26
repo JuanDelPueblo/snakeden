@@ -287,7 +287,9 @@ The console is the text console of the VM. Systems from the list have one. An in
 
 ### Snapshots of a VM
 
-A snapshot has the disk as it was. It is on the same disks, so it's no backup. If the VM runs meanwhile, the snapshot is like the disk after a power failure, which every current system can start from.
+Use a snapshot to return to an earlier state on the same disk. A snapshot made while the VM runs can require file system or database recovery at startup. If the disk fails, its snapshots are lost too.
+
+For a copy on a different pool, [select the VM in Backups](backups.md#choose-folders-and-vms). Use **View disk copies** on the VM to [restore to a separate disk or switch back](backups.md#restore-a-vm-to-a-new-disk).
 
 A VM can have 50, and the one that is saved before going back always has a place. To go back, the agent makes sure that no other VM runs on this disk, shuts the VM down, takes a snapshot of now, and writes the blocks that differ. `zfs rollback` would be faster, but it deletes every newer snapshot. A clone would be another volume, and [the copies on another pool](backups.md#disks-of-vms) couldn't go on. If the power fails in the middle, the VM stays off until you go back again.
 

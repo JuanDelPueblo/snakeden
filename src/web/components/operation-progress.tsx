@@ -5,10 +5,13 @@ import {
   CircleSlashIcon,
   CircleXIcon,
 } from "lucide-react";
+import { useId, useState } from "react";
+import { Button } from "@/web/components/ui/button.tsx";
 import { describeChange } from "@/core/change-words.ts";
 import type { Operation, OperationStep } from "@/core/types.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
+import { formatDate } from "@/web/format.ts";
 import { took } from "@/web/operations.ts";
 
 const words: Record<OperationStep["status"], string> = {
@@ -20,7 +23,13 @@ const words: Record<OperationStep["status"], string> = {
 };
 
 /** The steps of a change while it runs, and how it ended. */
-export function OperationProgress({ operation }: { operation: Operation }) {
+export function OperationProgress({
+  operation,
+  collapseSuccess = false,
+}: {
+  operation: Operation;
+  collapseSuccess?: boolean;
+}) {
   const { status, steps, problem } = operation;
   return (
     <div className="flex flex-col gap-3">
@@ -36,12 +45,21 @@ export function OperationProgress({ operation }: { operation: Operation }) {
           )}
         </span>
       </p>
+      {operation.vmCopyAt && (
+        <p className="text-muted-foreground">
+          Copy from {formatDate(operation.vmCopyAt)}
+        </p>
+      )}
       {status === "succeeded" && operation.restores?.difference && (
         <ProblemNote title="Restored from an incomplete backup">
           {operation.restores.difference}
         </ProblemNote>
       )}
-      <OperationSteps steps={steps} />
+      {collapseSuccess && status === "succeeded" && steps.length > 0 ? (
+        <ResultDetails steps={steps} />
+      ) : (
+        <OperationSteps steps={steps} />
+      )}
       {/* While it runs, this says that it takes longer than expected. */}
       {problem && <ProblemNote>{problem}</ProblemNote>}
     </div>
@@ -116,5 +134,26 @@ function StepIcon({ status }: { status: OperationStep["status"] }) {
         status === "failed" && "text-warning",
       )}
     />
+  );
+}
+
+export function ResultDetails({ steps }: Pick<Operation, "steps">) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <Button
+        size="sm"
+        variant="outline"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "Hide details" : "Show details"}
+      </Button>
+      <div id={id} hidden={!open} className="w-full">
+        {open && <OperationSteps steps={steps} />}
+      </div>
+    </div>
   );
 }

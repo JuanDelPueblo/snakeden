@@ -369,6 +369,12 @@ schedule = "30 3 * * *"
 
 The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`. The backups have their own file, `backup.env`, with `BACKUP_PASSWORD` in it.
 
+### Restored VM disks
+
+When you [restore a VM to a new disk](backups.md#restore-a-vm-to-a-new-disk), SnakeDen records the old volume as `previous_disk` and its backup dataset as `previous_backup` in `[[vm]]`. Leave both entries in place to use **Switch back** after a restart. The restored volume must already exist, so SnakeDen removes the settings that create or install a disk. Future copies go to a separate dataset in `[[backup.vm]]`.
+
+Switching back clears both entries. If the VM is still selected for backup, it also restores the previous backup destination. Neither action deletes a volume.
+
 ### New VMs
 
 These keys of a `[[vm]]` are for a disk that is a ZFS volume:

@@ -78,7 +78,13 @@ type Answer = Extract<
   AgentMessage,
   {
     type:
-      | ("sealed" | "listed-backups" | "backup-entries" | "places")
+      | (
+          | "sealed"
+          | "listed-backups"
+          | "backup-entries"
+          | "vm-copies"
+          | "places"
+        )
       | ("sealed-backup" | "file-change" | "job-log");
   }
 >;

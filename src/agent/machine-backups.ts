@@ -4,8 +4,10 @@ import { fitBackups } from "./backup-reports.ts";
 import {
   type BackupEntries,
   type ListedBackups,
+  type ListedVmCopies,
   mostEntries,
   mostListed,
+  mostVmCopies,
 } from "./backup-shapes.ts";
 import {
   BackupDiffers,
@@ -212,6 +214,21 @@ export class MachineBackups {
         return bytes < largestEntries;
       });
     return { entries, ...(entries.length < all.length && { isCut: true }) };
+  }
+
+  async listVmCopies({
+    vm,
+  }: Extract<Request, { kind: "list-vm-copies" }>): Promise<ListedVmCopies> {
+    const { disk, to, copies } = await this.backups.listVmCopies(vm);
+    return { disk, to, copies: copies.slice(0, mostVmCopies) };
+  }
+
+  async restoreVmCopy(
+    request: Extract<Request, { kind: "restore-vm-copy" }>,
+    step: Step,
+  ): Promise<void> {
+    const { vm, ...from } = request;
+    await this.backups.restoreVmCopy(vm, from, step);
   }
 
   async seal(

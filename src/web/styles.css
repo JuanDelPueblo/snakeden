@@ -138,6 +138,17 @@
   --radius-2xl: calc(var(--radius) * 1.33);
 }
 
+/* The local layers cover the shadows at the ends of a scrolling confirmation. */
+.confirmation-details {
+  --edge: color-mix(in oklab, var(--foreground) 17%, transparent);
+  background:
+    linear-gradient(var(--popover) 35%, transparent) top / 100% 24px local,
+    linear-gradient(transparent, var(--popover) 65%) bottom / 100% 24px local,
+    linear-gradient(var(--edge), transparent) top / 100% 8px scroll,
+    linear-gradient(transparent, var(--edge)) bottom / 100% 8px scroll;
+  background-repeat: no-repeat;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring;

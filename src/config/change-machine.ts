@@ -120,7 +120,7 @@ export const removeVm = (text: string, name: string): Changed =>
     const copy = backup?.vms.find((one) => one.name === name);
     if (copy) {
       return {
-        mistake: `The disk of ${name} is still copied to ${copy.to}. Take its [[backup.vm]] out of machine.toml in Git first. The copies stay.`,
+        mistake: `The disk of ${name} is still copied to ${copy.to}. Deselect the VM in Backups first. The copies stay.`,
       };
     }
     return removeTable(text, { key: "vm", by: { name } });

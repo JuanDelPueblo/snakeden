@@ -95,10 +95,22 @@ export class Zfs {
     ]);
     if (code !== 0) {
       if (/does not exist/i.test(error)) return undefined;
-      throw new Error(`zfs get ended with ${code}: ${error}`);
+      throw new ZfsError(`zfs get ended with ${code}: ${error}`);
     }
     const value = out.trim();
     return value === "-" || value === "" ? undefined : value;
+  }
+
+  /** A received volume appears in ZFS before udev creates the device that Incus opens. */
+  async waitForDevice(volume: string): Promise<boolean> {
+    for (let attempt = 0; attempt <= 150; attempt++) {
+      const { code } = await this.run(["test", "-b", `/dev/zvol/${volume}`], {
+        timeoutMs: 5000,
+      });
+      if (code === 0) return true;
+      if (attempt < 150) await Bun.sleep(200);
+    }
+    return false;
   }
 
   async createParents(dataset: string): Promise<void> {

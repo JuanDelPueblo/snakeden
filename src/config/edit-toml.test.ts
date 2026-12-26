@@ -178,3 +178,141 @@ test("a list with a line for each entry keeps the comments of those that stay", 
     'client = ["192.0.2.22", "192.0.2.20"]\n',
   );
 });
+
+test("tables below another are changed and removed without their neighbours", () => {
+  const nested = `pools = ["tank", "vault"]
+
+# Backups
+[backup]
+
+[[backup.target]]
+name = "Vault"
+kind = "folder"
+path = "/mnt/vault/backups"
+schedule = "0 2 * * *"
+
+# The photos
+[[backup.folder]]
+"path" = "/mnt/tank/photos"
+'to' = ["Vault"]
+[backup.folder.meta]
+note = "photo"
+
+[[backup.folders]]
+path = "/mnt/tank/other"
+to = ["Vault"]
+
+# The dev machine
+[[backup.vm]]
+name = "dev"
+to = "vault/vms"
+schedule = "30 3 * * *"
+keep = 4
+
+# Unrelated
+[network]
+address = "192.0.2.10/24"
+`;
+  const folder = {
+    key: "backup.folder",
+    by: { path: "/mnt/tank/photos" },
+  };
+  expect(changeTable(nested, folder, { to: ["Vault", "Other"] })).toBe(
+    nested.replace(`'to' = ["Vault"]`, `'to' = ["Vault", "Other"]`),
+  );
+  expect(
+    changeTable(nested, { key: "backup.vm", by: { name: "dev" } }, { keep: 9 }),
+  ) //
+    .toBe(nested.replace("keep = 4", "keep = 9"));
+
+  const withoutFolder = removeTable(nested, folder)!;
+  expect(withoutFolder).not.toContain("backup.folder]]");
+  expect(withoutFolder).not.toContain("/mnt/tank/photos");
+  expect(withoutFolder).not.toContain('note = "photo"');
+  expect(withoutFolder).not.toContain("# The photos");
+  expect(withoutFolder).toContain("[backup]\n");
+  expect(withoutFolder).toContain('[[backup.target]]\nname = "Vault"');
+  expect(withoutFolder).toContain(
+    '[[backup.folders]]\npath = "/mnt/tank/other"',
+  );
+  expect(withoutFolder).toContain(
+    '# The dev machine\n[[backup.vm]]\nname = "dev"',
+  );
+  expect(withoutFolder).toContain(
+    '# Unrelated\n[network]\naddress = "192.0.2.10/24"',
+  );
+
+  const added = addTable(nested, "backup.folder", {
+    path: "/mnt/tank/docs",
+    to: ["Vault"],
+  })!;
+  expect(added).toContain(
+    '[[backup.folder]]\npath = "/mnt/tank/docs"\nto = ["Vault"]\n\n[[backup.folders]]',
+  );
+  expect(added).toContain(
+    '[[backup.folder]]\n"path" = "/mnt/tank/photos"\n\'to\' = ["Vault"]\n[backup.folder.meta]\nnote = "photo"',
+  );
+});
+
+test("an explicit empty parent stays, and a last implicit one goes", () => {
+  const explicit = `pools = ["tank"]
+
+# No entries yet
+[backup]
+
+[network]
+address = "192.0.2.10/24"
+`;
+  const added = addTable(explicit, "backup.folder", {
+    path: "/mnt/tank/photos",
+    to: ["Vault"],
+  })!;
+  expect(added).toBe(
+    `${explicit}\n[[backup.folder]]\npath = "/mnt/tank/photos"\nto = ["Vault"]\n`,
+  );
+  expect(
+    removeTable(added, {
+      key: "backup.folder",
+      by: { path: "/mnt/tank/photos" },
+    }),
+  ).toBe(explicit);
+
+  const implicit = `pools = ["tank"]
+
+[[backup.folder]]
+path = "/mnt/tank/photos"
+to = ["Vault"]
+`;
+  const removed = removeTable(implicit, {
+    key: "backup.folder",
+    by: { path: "/mnt/tank/photos" },
+  })!;
+  expect(removed).toBe('pools = ["tank"]\n');
+  expect(addTable("", "backup.folder", { path: "/mnt/tank/photos" })).toBe(
+    '[[backup.folder]]\npath = "/mnt/tank/photos"\n',
+  );
+});
+
+test("quoted sections that are named like nested ones are not changed", () => {
+  const quoted = `[[backup.folder]]
+path = "/mnt/tank/photos"
+to = ["Vault"]
+
+["backup.folder"]
+path = "/mnt/tank/other"
+to = ["Other"]
+`;
+  const folder = {
+    key: "backup.folder",
+    by: { path: "/mnt/tank/photos" },
+  };
+  expect(changeTable(quoted, folder, { to: ["Other"] })).toBeUndefined();
+  expect(removeTable(quoted, folder)).toBeUndefined();
+  expect(addTable(quoted, "backup.folder", { path: "/mnt/tank/docs" })) //
+    .toBeUndefined();
+  const quotedPart = `[[backup."folder"]]
+path = "/mnt/tank/photos"
+to = ["Vault"]
+`;
+  expect(changeTable(quotedPart, folder, { to: ["Other"] })).toBeUndefined();
+});

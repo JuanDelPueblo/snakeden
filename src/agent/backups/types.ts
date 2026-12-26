@@ -20,6 +20,27 @@ export class BackupDiffers extends BackupProblem {
   }
 }
 
+export type VmCopySnapshot = { name: string; guid: string; at: string };
+
+export type VmCopiesInfo = {
+  /** The configured disk of the VM, which the copies are of. */
+  disk: string;
+  /** The configured dataset that holds the copies. */
+  to: string;
+  copies: VmCopySnapshot[];
+};
+
+export type VmCopyRestore = {
+  /** The configured original disk, as the person saw it. */
+  source: string;
+  /** The configured dataset that holds the copies, as the person saw it. */
+  to: string;
+  snapshot: string;
+  guid: string;
+  /** The new disk. The original disk and the copies stay as they are. */
+  disk: string;
+};
+
 /**
  * Backs up this machine to the targets in its machine.toml, and brings things back. Everything that takes
  * long throws a `BackupProblem` when it couldn't do its work. Targets are named as in machine.toml.
@@ -48,6 +69,10 @@ export interface Backups {
   backUp(target: string, step?: Step): Promise<BackupResult>;
   /** Copies the disk of a VM to its other pool now. */
   copyVm(vm: string, step?: Step): Promise<void>;
+  /** The copies of the disk of a VM, and the settings that they belong to. */
+  listVmCopies(vm: string): Promise<VmCopiesInfo>;
+  /** Restores one copy to a new disk. The original disk and the copies stay as they are. */
+  restoreVmCopy(vm: string, request: VmCopyRestore, step?: Step): Promise<void>;
   /** Ends what runs for a target. What was uploaded so far isn't lost. */
   stop(target: string): Promise<void>;
   /** Reads all data of a target again and compares it with what was written. */

@@ -57,6 +57,14 @@ function announceFinished() {
  */
 function isOnScreen({ action, target, status }: Operation): boolean {
   const { pathname, search } = location;
+  if (action === "change-backup-selection")
+    return pathname + search === targetPath(target);
+  if (
+    (action === "restore-vm" || action === "rollback-vm") &&
+    pathname === `${backupsPath}/vm`
+  ) {
+    return new URLSearchParams(search).get("id") === target.id;
+  }
   if (target.kind === "app" && pathname === appSettingsPath(target.id)) {
     return status !== "succeeded";
   }

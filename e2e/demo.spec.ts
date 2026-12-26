@@ -1,8 +1,8 @@
-import type { FrameLocator, Page } from "@playwright/test";
+import type { FrameLocator, Locator, Page } from "@playwright/test";
 import { expect, test } from "./app.ts";
 
 /** What `docs/interface.md` promises about the demo. Each test has a den of its own, in its own page. */
-type Place = Page | FrameLocator;
+type Place = Page | FrameLocator | Locator;
 const slow = { timeout: 25_000 };
 const title = (place: Place, name: string | RegExp) =>
   place.getByRole("heading", { level: 1, name, exact: true });
@@ -257,6 +257,145 @@ test("backups run now, and one brings the data of an app back", async ({
     .click();
   await answer(page, "Restore Homebox", "Restore app");
   await expect(page.getByText("Homebox restored").first()).toBeVisible(slow);
+});
+
+test("choosing folders and VM disks for backup saves only confirmed changes", async ({
+  page,
+}) => {
+  test.setTimeout(75_000);
+  await open(page, "Storage");
+  await page.getByRole("link", { name: "Backups" }).click();
+  const choose = page.getByRole("link", {
+    name: /Choose folders and VMs on Home server/,
+  });
+  await choose.click();
+  const photos = page.getByRole("group", { name: "/mnt/tank/photos" });
+  const drive = photos.getByRole("checkbox", { name: "Google Drive" });
+  await expect(drive).not.toBeChecked();
+  await drive.check();
+  await page.getByRole("link", { name: "Back to backups" }).click();
+  await answer(page, "Discard backup changes?", "Discard changes");
+  await choose.click();
+  await expect(drive).not.toBeChecked();
+  const input = page.getByLabel("Folder on this machine");
+  await input.fill("photos");
+  await input.press("Enter");
+  await expect(input).toHaveValue("photos");
+  await expect(page.getByText(/Enter a full folder path/)).toBeVisible();
+  await input.fill("/mnt/fast/projects");
+  await expect(
+    page.getByText("Add the folder or clear the path before saving."),
+  ).toBeVisible();
+  await input.press("Enter");
+  await expect(button(page, "Save selection")).toBeDisabled();
+  const folder = page.getByRole("group", { name: "/mnt/fast/projects" });
+  const usb = folder.getByRole("checkbox", { name: "USB disk" });
+  await expect(folder.getByRole("checkbox").first()).toBeFocused();
+  await expect(
+    page.getByText(
+      "Choose a destination for /mnt/fast/projects or remove it before saving.",
+    ),
+  ).toBeVisible();
+  await expect(usb).toHaveAccessibleName("USB disk (not plugged in)");
+  await usb.check();
+  const windows = page.getByRole("combobox", { name: "Windows 11" });
+  await windows.selectOption("tank");
+  await button(page, "Save selection").click();
+  const question = page.getByRole("alertdialog", {
+    name: "Save backup selection?",
+  });
+  await expect(question).toContainText("Copy /mnt/fast/projects to USB disk");
+  await expect(question).toContainText("Copy Windows 11 to tank");
+  await expect(question).toContainText("Plug in USB disk");
+  await button(question, "Save selection").click();
+  await expect(
+    page
+      .getByText("Changed the backup selection on Home server", {
+        exact: false,
+      })
+      .first(),
+  ).toBeVisible(slow);
+  await expect(usb).toBeChecked();
+  await button(page, "Show details").click();
+  await expect(page.getByText("Changing the shares")).toHaveCount(0);
+  await expect(
+    page.getByText(/Waiting until Home server has it/),
+  ).toBeVisible();
+  await expect(windows).toHaveValue("tank");
+  await expect(button(page, "Save selection")).toBeDisabled();
+  await page.getByRole("link", { name: "Backups", exact: true }).click();
+  await expect(title(page, "Backups")).toBeVisible();
+  const entry = (name: string) =>
+    page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name, exact: true }) });
+  await expect(entry("/mnt/fast/projects")).toContainText("Plug in USB disk");
+  await expect(entry("Windows 11")).toContainText("Waiting for first copy");
+  await choose.click();
+  await expect(usb).toBeChecked();
+  await expect(windows).toHaveValue("tank");
+});
+
+test("a VM restores an older copy to a new disk and can switch back from Backups", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await open(page, "VMs");
+  await page
+    .getByRole("link", { name: /Home Assistant/ })
+    .first()
+    .click();
+  await page.getByRole("link", { name: "View disk copies" }).click();
+  await expect(title(page, "Disk copies of Home Assistant")).toBeVisible();
+  const copies = region(page, "Saved copies").getByRole("radio");
+  await expect(copies).toHaveCount(2);
+  await copies.last().check();
+  const chosenDate = await copies
+    .last()
+    .locator("..")
+    .locator(".font-medium")
+    .innerText();
+  const restore = button(region(page, "Saved copies"), "Restore to new disk");
+  await restore.click();
+  const question = page.getByRole("alertdialog", {
+    name: "Restore Home Assistant to a new disk?",
+  });
+  await expect(question).toContainText("fast/vms/home-assistant-restored");
+  await expect(question).toContainText("tank/vms-restored/home-assistant");
+  await button(question, "Cancel").click();
+  await expect(question).toBeHidden();
+  await expect(copies.last()).toBeChecked();
+  await restore.click();
+  await button(question, "Restore to new disk").click();
+  const disk = region(page, "Current disk");
+  await expect(disk).toContainText("fast/vms/home-assistant-restored", slow);
+  await expect(disk).toContainText("tank/vms-restored/home-assistant");
+  await expect(
+    page.getByText(`Copy from ${chosenDate}`, { exact: true }),
+  ).toBeVisible();
+  await expect(region(page, "Previous disk")).toContainText(
+    "fast/vms/home-assistant",
+  );
+  await expect(copies).toHaveCount(0);
+  await page.getByRole("link", { name: "Home Assistant", exact: true }).click();
+  await expect(title(page, "Home Assistant")).toBeVisible();
+  await goTo(page, "Storage");
+  await page.getByRole("link", { name: "Backups" }).click();
+  const home = region(page, "Apps and data of Home server");
+  await expect(home).toBeVisible();
+  const all = button(home, /^Show all .* entries$/);
+  if (await all.count()) await all.click();
+  await home.getByRole("link", { name: /Home Assistant/ }).click();
+  await button(page, "Switch back").click();
+  await answer(
+    page,
+    "Switch Home Assistant back to the previous disk?",
+    "Switch back",
+  );
+  await expect(copies).toHaveCount(2, slow);
+  await expect(disk).toContainText("tank/vms/home-assistant");
+  await expect(disk).not.toContainText("-restored");
+  await expect(region(page, "Previous disk")).toHaveCount(0);
 });
 
 test("a VM is made, stopped and started, and its console says what it is", async ({

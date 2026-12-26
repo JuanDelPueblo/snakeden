@@ -1,13 +1,11 @@
-import { useId, useState } from "react";
 import type { App, Machine, Operation } from "@/core/types.ts";
 import { Fact, Facts } from "@/web/components/facts.tsx";
 import {
   OperationIcon,
-  OperationSteps,
+  ResultDetails,
 } from "@/web/components/operation-progress.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
 import { machinePath } from "@/web/paths.ts";
 import { resultOf } from "./result.ts";
 
@@ -71,30 +69,5 @@ export function ResultCard({
         {outcome.steps.length > 0 && <ResultDetails steps={outcome.steps} />}
       </div>
     </SectionCard>
-  );
-}
-
-function ResultDetails({
-  steps,
-}: {
-  steps: NonNullable<ReturnType<typeof resultOf>>["steps"];
-}) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <Button
-        size="sm"
-        variant="outline"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? "Hide details" : "Show details"}
-      </Button>
-      <div id={id} hidden={!open} className="w-full">
-        {open && <OperationSteps steps={steps} />}
-      </div>
-    </div>
   );
 }

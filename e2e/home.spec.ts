@@ -703,12 +703,36 @@ test("without any apps, Home offers to install one", async ({ page }) => {
 });
 
 test("the first app group fits on a small phone", async ({ page }) => {
+  const say = await speakForDen(page);
   await page.setViewportSize({ width: 320, height: 568 });
   await logIn(page);
   const first = page.getByRole("link", {
     name: "Forgejo (opens in a new tab)",
   });
   await expect(first).toBeVisible();
+  // The config tests may have applied every pending change on the shared server.
+  const configSources: DenState["configSources"] = [
+    {
+      id: "homelab",
+      name: "homelab",
+      changes: Array.from({ length: 12 }, (_, i) => ({
+        id: `change-${i}`,
+        kind: "add",
+        title: `App ${i} on Home server`,
+      })),
+    },
+  ];
+  await say("/api/events", "state", { configSources });
+  await expect(
+    page.getByRole("link", { name: "12 config changes", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(0);
   const fits = await page.evaluate(() => {
     const bar = [...document.querySelectorAll('nav[aria-label="Main"]')].find(
       (one) => one.getBoundingClientRect().height > 0,

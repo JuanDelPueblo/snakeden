@@ -2,10 +2,14 @@ import {
   backupEntries,
   backupId,
   backupsState,
+  datasetName,
   inside,
   item,
   listedBackups,
+  listedVmCopies,
   targetName,
+  vmCopyGuid,
+  vmCopySnapshot,
 } from "./backup-shapes.ts";
 import {
   date,
@@ -330,6 +334,18 @@ const requests = {
   "restore-machine": object({
     kind: oneOf("restore-machine"),
     target: targetName,
+  }),
+  /** The copies of the disk of a VM. Answered with `vm-copies`. */
+  "list-vm-copies": object({ kind: oneOf("list-vm-copies"), vm: vmName }),
+  /** Restores a copy of a VM disk to a new disk. The original disk and the copies stay. */
+  "restore-vm-copy": object({
+    kind: oneOf("restore-vm-copy"),
+    vm: vmName,
+    source: datasetName,
+    to: datasetName,
+    snapshot: vmCopySnapshot,
+    guid: vmCopyGuid,
+    disk: datasetName,
   }),
   /** Encrypts what the backups need, for the files in Git. Answered with `sealed-backup`. */
   "seal-backup": object({
@@ -1090,6 +1106,9 @@ const agentMessages = {
   backups: object({ type: oneOf("backups"), backups: backupsState }),
   "listed-backups": object({
     ...{ type: oneOf("listed-backups"), id, listed: listedBackups },
+  }),
+  "vm-copies": object({
+    ...{ type: oneOf("vm-copies"), id, listed: listedVmCopies },
   }),
   "backup-entries": object({
     ...{ type: oneOf("backup-entries"), id, listed: backupEntries },

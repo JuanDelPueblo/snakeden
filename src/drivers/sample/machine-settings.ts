@@ -108,6 +108,28 @@ disk = "fast/vms/old-accounting"
 size = "20GB"
 mac = "02:00:00:00:00:04"
 autostart = false
+
+[[backup.target]]
+name = "Google Drive"
+kind = "rclone"
+path = "drive:backups/home-server"
+schedule = "0 3 * * *"
+
+[[backup.target]]
+name = "USB disk"
+kind = "disk"
+uuid = "6A3F-91C2"
+every = "30d"
+
+[[backup.folder]]
+path = "/mnt/tank/photos"
+to = ["USB disk"]
+
+[[backup.vm]]
+name = "home-assistant"
+to = "tank/vms"
+schedule = "0 4 * * *"
+keep = 7
 `;
 export const samplePasswords = (machineId: string) =>
   [
@@ -125,10 +147,12 @@ export function sampleMachine(
   homelab: Homelab,
   wait: Wait,
   show: () => void,
+  refreshBackups: (text: string) => void = () => {},
 ): Methods {
   /** The folders that were made since the start. */
   const made = new Set<string>();
   const changes = new Queue();
+  const savedStates = new Map<string, Vm["states"]>();
 
   async function apply(text: string, progress: Progress): Promise<void> {
     const found = read(text);
@@ -136,6 +160,7 @@ export function sampleMachine(
     const { vms, shares, exports } = found.machine;
     const idOf = (name: string) => `${home}/${name}`;
     for (const vm of vms) {
+      homelab.knownDisks.add(vm.disk);
       const now = homelab.vms.find(({ id }) => id === idOf(vm.name));
       const settings = {
         ...{ cpus: vm.cpus, memoryBytes: (vm.memory / 1024) * GiB },
@@ -146,7 +171,24 @@ export function sampleMachine(
         const isDifferent =
           now.cpus !== settings.cpus ||
           now.memoryBytes !== settings.memoryBytes;
-        if (isDifferent) {
+        if (now.disk && now.disk !== settings.disk) {
+          const wasRunning = now.state === "running";
+          if (wasRunning) {
+            progress.step(`Shutting down ${now.name}`);
+            await wait(700);
+            now.state = "stopped";
+            show();
+          }
+          savedStates.set(now.disk, now.states);
+          progress.step(`Switching to ${settings.disk}`);
+          await wait(600);
+          now.states = savedStates.get(settings.disk) ?? [];
+          if (wasRunning) {
+            progress.step(`Starting ${now.name}`);
+            await wait(700);
+            now.state = "running";
+          }
+        } else if (isDifferent) {
           progress.step(`Changing ${vm.name}`);
           await wait(1500);
         }
@@ -197,9 +239,16 @@ export function sampleMachine(
       }),
     ];
     const old = new Map(homelab.shares.map((one) => [one.id, one]));
+    // The sample and Git list the same properties in different orders.
+    const access = ({ id, path, clients, writers }: Share) => [
+      id,
+      path,
+      clients,
+      writers,
+    ];
     const isChanged =
-      JSON.stringify(all) !==
-      JSON.stringify(homelab.shares.map(({ problem: _, ...one }) => one));
+      JSON.stringify(all.map(access)) !==
+      JSON.stringify(homelab.shares.map(access));
     if (isChanged) {
       progress.step("Changing the shares");
       await wait(1000);
@@ -210,6 +259,7 @@ export function sampleMachine(
     });
     for (const { path } of all) made.add(path);
     show();
+    refreshBackups(text);
   }
 
   function find(id: string): Vm {
@@ -255,7 +305,13 @@ export function sampleMachine(
           { path: "/mnt/tank/isos/windows-11.iso", bytes: 6.2 * GiB },
         ],
         owners: [0, 1101, 1102, 1103],
-        disks: homelab.vms.map(({ id }) => `fast/vms/${id.split("/")[1]}`),
+        disks: [
+          ...new Set([
+            ...homelab.knownDisks,
+            ...homelab.vms.flatMap(({ disk }) => (disk ? [disk] : [])),
+            ...homelab.restoredDisks,
+          ]),
+        ],
       };
     },
 
