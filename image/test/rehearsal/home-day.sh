@@ -14,7 +14,7 @@ make_images() {
   publish_films v1.0.0 1
   files="$(sed -n 's|.*image: ghcr.io/\(.*\)|\1|p' "$here/repo-home/home/files/compose.yaml")"
   skopeo copy --quiet --all --preserve-digests --retry-times 3 --dest-tls-verify=false "docker://ghcr.io/${files%%:*}@${files##*@}" "docker://localhost:5000/${files%%@*}"
-  skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:first" "docker://$registry/snakeden-os:stable"
+  published first
 }
 
 make_cloud() {
@@ -244,6 +244,14 @@ everything_at_home_works() {
   denials > /dev/null
   [ "${#broken[@]}" != "$before" ] || result "$1: names, web addresses, apps, shares, the export and the virtual machine work" yes
   say "$1: ${#broken[@]} things are broken so far"
+}
+
+# The system image of the server at home, updated through the den and back, with everything working after each start.
+home_system_update() {
+  system_image_update home second
+  everything_at_home_works "After the system update"
+  system_image_back home first
+  everything_at_home_works "After going back"
 }
 
 power_cut() {

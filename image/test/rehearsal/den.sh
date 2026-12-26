@@ -49,6 +49,67 @@ den_does() {
   local end; end="$(den_ends "$1" "$2")"
   [ "$(jq -r .status <<< "$end")" = succeeded ] || fail "The den: $1 $end"
 }
+# image_digest VERSION: the digest of the system image with this tag.
+image_digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$REGISTRY/$NAME:$1"; }
+# published VERSION: what the server gets as the newest system.
+published() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$registry/snakeden-os:stable"; }
+# restart_from_den MACHINE NAME [UPDATE]: as the button does it, for one machine. With UPDATE, it comes back
+# with that version of the system. It waits until the machine and its apps are back.
+restart_from_den() {
+  local machine="$1" name="$2" update="${3:-}" before start=$SECONDS body running boot
+  before="$(boot_id)"
+  body="$(den_state | jq -c --arg id "$machine" --arg update "$update" '
+    . as $state
+    | ($state.machines[] | select(.id == $id)) as $machine
+    | {
+        id: $machine.id,
+        seen: $machine.system.bootId,
+        apps: [$state.apps[] | select(.machineId == $id and .state == "running") | .id]
+      }
+      + (if $update == "" then {} else {update: $update} end)')"
+  running="$(jq -ce '.apps | select(length > 0) | sort' <<< "$body")"
+  den_starts /api/machines/restart "$body"
+  vm_wait_new_boot "$before" 400
+  vm_settled
+  boot="$(boot_id)"
+  [ -n "$boot" ] || fail "Cannot read the new boot ID"
+  for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
+  den_shows "any(.machines[]; .id == \"$machine\" and .online and .system.bootId == \"$boot\")
+    and ([.apps[] | select(.machineId == \"$machine\" and .state == \"running\") | .id] | sort) == $running" 240
+  result "$name, until all apps run" "$((SECONDS - start)) seconds"
+}
+# system_image_update MACHINE VERSION: a new version of the system, installed from the den, and the expected
+# image runs afterwards.
+system_image_update() {
+  local machine="$1" version="$2" expected update now
+  say "A new version of the system, installed from the den"
+  published "$version"
+  expected="$(image_digest "$version")"
+  den /api/machines/updates/check --data "$(jq -nc --arg id "$machine" '{id: $id}')"
+  den_shows ".machines[] | select(.id == \"$machine\") | .system.updates.available.id != null"
+  update="$(den_state | jq -r --arg id "$machine" '.machines[] | select(.id == $id) | .system.updates.available.id')"
+  timed "Download of the new system" den_does /api/machines/updates/download \
+    "$(jq -nc --arg id "$machine" --arg seen "$update" '{id: $id, $seen}')"
+  den_shows ".machines[] | select(.id == \"$machine\") | .system.updates.available.isDownloaded"
+  update="$(den_state | jq -r --arg id "$machine" '.machines[] | select(.id == $id) | .system.updates.available.id')"
+  restart_from_den "$machine" "Restart into the new system" "$update"
+  now="$(booted)"
+  [ "$now" = "$expected" ] || fail "The new system does not run: expected $expected, got $now"
+}
+# system_image_back MACHINE VERSION: the version before, installed from the den, and the expected image runs
+# afterwards. VERSION is then the newest system again.
+system_image_back() {
+  local machine="$1" version="$2" expected previous now
+  say "Back to the version before"
+  expected="$(image_digest "$version")"
+  den_shows ".machines[] | select(.id == \"$machine\") | .system.previous.id != null"
+  previous="$(den_state | jq -r --arg id "$machine" '.machines[] | select(.id == $id) | .system.previous.id')"
+  den_does /api/machines/go-back "$(jq -nc --arg id "$machine" --arg seen "$previous" '{id: $id, $seen}')"
+  restart_from_den "$machine" "Restart into the version before"
+  now="$(booted)"
+  [ "$now" = "$expected" ] || fail "The version before does not run: expected $expected, got $now"
+  published "$version"
+}
 # trust_world: a Linux takes the pretended internet for the real one.
 trust_world() {
   if on test -e /etc/debian_version; then

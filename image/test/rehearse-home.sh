@@ -80,6 +80,9 @@ for round in $(seq "${2:-1}"); do
     try ups_shutdown
     everything_at_home_works "After the UPS"
   fi
+  if [ "$part" = day ] && [ "$round" = 1 ] && [ "${CHECK_HOME_UPDATE:-false}" = true ]; then
+    timed "System update and rollback at home" home_system_update
+  fi
   at_cloud; vm_stop
   at_home; vm_stop
   back_to_truenas

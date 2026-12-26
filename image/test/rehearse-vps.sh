@@ -30,8 +30,6 @@ apps_run() {
 
 # has_weeks ROUND: whether this round has them. They do the same after each way to install.
 has_weeks() { [ "$way" = rescue ] && [ "$1" = 1 ]; }
-# published VERSION: what the server gets as the newest system.
-published() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$registry/snakeden-os:stable"; }
 
 seed() {
   printf '#cloud-config\nhostname: %s\ndisable_root: false\nssh_authorized_keys:\n  - %s\n' "$1" "$(cat "$WORK/key.pub")" > "$WORK/user-data"
@@ -229,39 +227,11 @@ updates() {
   fi
   expected+=('after the update'); version=2
 }
-# booted: which version of the system runs.
-booted() { on bootc status --json | jq -r .status.booted.image.imageDigest; }
 system_update() {
-  say "A new version of the system, installed from the den"
-  published second
-  local old update previous; old="$(booted)"
-  den /api/machines/updates/check --data '{"id":"cloud"}'
-  den_shows '.machines[0].system.updates.available.id != null'
-  update="$(den_state | jq -r '.machines[0].system.updates.available.id')"
-  timed "Download of the new system" den_does /api/machines/updates/download "$(jq -nc --arg seen "$update" '{id: "cloud", $seen}')"
-  den_shows '.machines[0].system.updates.available.isDownloaded'
-  restart_from_den "Restart into the new system" "$(den_state | jq -r '.machines[0].system.updates.available.id')"
-  [ "$(booted)" != "$old" ] || fail "The new system does not run"
-  vm_settled; everything_works "$version"; notes_are "${expected[@]}"
-
-  say "Back to the version before"
-  den_shows '.machines[0].system.previous.id != null'
-  previous="$(den_state | jq -r '.machines[0].system.previous.id')"
-  den_does /api/machines/go-back "$(jq -nc --arg seen "$previous" '{id: "cloud", $seen}')"
-  restart_from_den "Restart into the version before"
-  [ "$(booted)" = "$old" ] || fail "The version before does not run"
-  vm_settled; everything_works "$version"; notes_are "${expected[@]}"
-  published first
-}
-# restart_from_den NAME [UPDATE]: as the button does it. The den itself runs on this machine.
-restart_from_den() {
-  local before start=$SECONDS body; before="$(boot_id)"
-  body="$(den_state | jq -c --arg update "${2:-}" '{id: "cloud", seen: .machines[0].system.bootId, apps: [.apps[] | select(.state == "running") | .id]} + if $update == "" then {} else {$update} end')"
-  den_starts /api/machines/restart "$body"
-  vm_wait_new_boot "$before" 400
-  for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
-  den_shows '([.apps[] | select(.state == "running")] | length) == 6' 240
-  result "$1, until all apps run" "$((SECONDS - start)) seconds"
+  system_image_update cloud second
+  everything_works "$version"; notes_are "${expected[@]}"
+  system_image_back cloud first
+  everything_works "$version"; notes_are "${expected[@]}"
 }
 
 attachments() {

@@ -124,6 +124,11 @@ jobs:
         with:
           path: artifacts
           pattern: "{registry-first,iso,fixture}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.shared && matrix.number == 1
+        with:
+          name: registry-second
+          path: artifacts/registry-second
       - run: image/test/prepare.sh
       # Between the rounds, 15 GB of disks are copied. On XFS, that writes nothing.
       - name: Make a disk where a copy costs nothing
@@ -144,6 +149,7 @@ jobs:
       - env:
           NUMBER: ${{ matrix.number }}
           PART: ${{ matrix.part }}
+          CHECK_HOME_UPDATE: ${{ inputs.shared && matrix.number == 1 }}
         run: |
           read -ra parts <<< "$PART"
           image/test/rehearse-home.sh "${parts[@]}"
