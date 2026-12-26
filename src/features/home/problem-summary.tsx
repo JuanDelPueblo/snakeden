@@ -52,19 +52,21 @@ function AllProblemsLink({ count }: { count: number }) {
   return (
     <Link
       href="/activity/problems"
-      className="flex min-h-11 flex-wrap items-center gap-x-1 rounded-lg px-2 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex min-h-11 items-center gap-x-1 rounded-lg px-2 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <span className="text-foreground">
-        {isOld ? (
-          <>
-            {countProblems(count).replace(/needs?/, "needed")}{" "}
-            <RelativeTime at={new Date(heardAt).toISOString()} />
-          </>
-        ) : (
-          countProblems(count)
-        )}
+      <span className="min-w-0">
+        <span className="text-foreground">
+          {isOld ? (
+            <>
+              {countProblems(count).replace(/needs?/, "needed")}{" "}
+              <RelativeTime at={new Date(heardAt).toISOString()} />
+            </>
+          ) : (
+            countProblems(count)
+          )}
+        </span>{" "}
+        in Activity
       </span>
-      <span>in Activity</span>
       <ChevronRightIcon aria-hidden className="ml-auto size-4 shrink-0" />
     </Link>
   );

@@ -61,7 +61,7 @@ function ConfigChip() {
     >
       <GitCompareArrowsIcon
         aria-hidden
-        className="size-3.5 text-muted-foreground"
+        className="size-3.5 text-muted-foreground max-[22rem]:hidden"
       />
       {count} config {count === 1 ? "change" : "changes"}
     </Link>

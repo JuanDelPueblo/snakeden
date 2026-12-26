@@ -709,6 +709,16 @@ test("the first app group fits on a small phone", async ({ page }) => {
     name: "Forgejo (opens in a new tab)",
   });
   await expect(first).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /config changes/ }).first(),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(0);
   const fits = await page.evaluate(() => {
     const bar = [...document.querySelectorAll('nav[aria-label="Main"]')].find(
       (one) => one.getBoundingClientRect().height > 0,

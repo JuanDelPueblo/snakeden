@@ -288,6 +288,76 @@ test("a mistake in the sign-in is explained, and nothing is lost", async ({
   ).toBeVisible();
 });
 
+test("backup actions fit on a narrow phone with one machine or several", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const say = await speakForDen(page);
+  await logIn(page, "/storage/backups");
+  const machine = {
+    id: "one",
+    name: "Home server",
+    online: true,
+    canChange: true,
+    capabilities: ["storage"],
+  };
+  const empty = {
+    id: "one",
+    machineId: "one",
+    hasPassword: false,
+    targets: [],
+    items: [],
+    pools: [],
+    disks: [],
+  };
+  const configured = {
+    ...empty,
+    items: [
+      {
+        id: "vm:dev",
+        name: "dev",
+        kind: "vm",
+        copies: [{ target: "Another pool" }],
+      },
+    ],
+  };
+  await say("/api/events", "state", {
+    machines: [machine],
+    backups: [configured],
+  });
+  const selection = (name: string) =>
+    page.getByRole("link", { name: `Choose folders and VMs on ${name}` });
+  const add = page.getByRole("link", { name: "Add place for Home server" });
+  await expect(add).toBeVisible();
+  const first = (await selection("Home server").boundingBox())!;
+  const second = (await add.boundingBox())!;
+  expect(
+    first.x + first.width <= second.x || first.y + first.height <= second.y,
+  ).toBe(true);
+  expect(second.x + second.width).toBeLessThanOrEqual(320);
+  for (const source of [configured, empty]) {
+    await say("/api/events", "state", {
+      machines: [machine, { ...machine, id: "two", name: "Attic server" }],
+      backups: [source, { ...empty, id: "two", machineId: "two" }],
+    });
+    const list = page.getByRole("list", {
+      name: source === empty ? "Machines" : "Machines without backups",
+      exact: true,
+    });
+    const row = list
+      .getByRole("listitem")
+      .filter({ has: selection("Attic server") });
+    await expect(row).toBeVisible();
+    const label = (await row
+      .getByText("Attic server", { exact: true })
+      .boundingBox())!;
+    const link = (await selection("Attic server").boundingBox())!;
+    expect(label.width).toBeGreaterThan(100);
+    expect(link.x + link.width).toBeLessThanOrEqual(320);
+    expect(label.y + label.height).toBeLessThanOrEqual(link.y);
+  }
+});
+
 test("without any backups, the page says so and offers them", async ({
   page,
 }) => {

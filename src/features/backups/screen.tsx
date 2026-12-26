@@ -76,12 +76,7 @@ export default function BackupsScreen() {
                   }
                   title={machine.name}
                   detail="Nothing is backed up yet"
-                  actions={
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <SelectLink machine={machine} />
-                      <AddLink machine={machine} isFirst />
-                    </div>
-                  }
+                  trailing={<BackupActions machine={machine} isFirst />}
                 />
               ))}
             </List>
@@ -104,12 +99,18 @@ function SelectLink({ machine }: { machine: Machine }) {
   );
 }
 
-function BackupActions({ machine }: { machine: Machine }) {
+function BackupActions({
+  machine,
+  isFirst = false,
+}: {
+  machine: Machine;
+  isFirst?: boolean;
+}) {
   return (
-    <>
+    <div className={cn("flex max-w-full flex-wrap gap-2", isFirst && "py-1")}>
       <SelectLink machine={machine} />
-      <AddLink machine={machine} />
-    </>
+      <AddLink machine={machine} isFirst={isFirst} />
+    </div>
   );
 }
 
@@ -169,12 +170,7 @@ function NothingYet({ machines }: { machines: Machine[] }) {
               <ListRow
                 key={machine.id}
                 title={machine.name}
-                actions={
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <SelectLink machine={machine} />
-                    <AddLink machine={machine} isFirst />
-                  </div>
-                }
+                trailing={<BackupActions machine={machine} isFirst />}
               />
             ))}
           </List>
@@ -206,9 +202,7 @@ function OneMachine({
           <h2 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
             {machine.name}
           </h2>
-          <div className="flex flex-wrap gap-2">
-            <BackupActions machine={machine} />
-          </div>
+          <BackupActions machine={machine} />
         </div>
       )}
       {outdated && <OutdatedNote machine={machine.name} outdated={outdated} />}
