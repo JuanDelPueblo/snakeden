@@ -102,7 +102,14 @@ export class HomeSide {
         ["keys for the command line", () => keys.replace(shared.keys)],
         ["passkeys", () => passkeys.replace(shared.passkeys ?? [])],
         ["devices", () => notifications.takeOver(shared.push)],
-        ["name", () => den.state.setProfile({ name: shared.name })],
+        [
+          "profile",
+          () =>
+            den.state.setProfile({
+              name: shared.name,
+              ...(shared.home !== undefined && { home: shared.home }),
+            }),
+        ],
       ];
       for (const [what, take] of parts) {
         try {

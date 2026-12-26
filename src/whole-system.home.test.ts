@@ -121,6 +121,46 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     );
   });
 
+  test("Home uses the shared layout after the main den restarts and resets from there", async () => {
+    const { main, home } = world;
+    const sections = [{ name: "Favorites", tiles: ["1".repeat(32)] }];
+    const path = "/api/profile/home";
+    expect((await main.post(path, { revision: 0, sections })).status).toBe(200);
+    await home.until(
+      ({ profile }) => profile.home?.revision === 1,
+      "the saved layout",
+    );
+    expect((await home.read())?.profile.home?.sections).toEqual(sections);
+    expect(
+      (await home.post(path, { revision: 1, sections: null })).status,
+    ).toBe(409);
+    await world.stopMain();
+    try {
+      await home.until(
+        ({ dens }) => dens.role === "home" && !dens.main.answers,
+        "the offline main den",
+      );
+      expect((await home.read())?.profile.home).toEqual({
+        revision: 1,
+        sections,
+      });
+    } finally {
+      world.startMain();
+    }
+    await main.until(
+      ({ profile }) => profile.home?.revision === 1,
+      "the layout on disk",
+    );
+    expect(
+      (await main.post(path, { revision: 1, sections: null })).status,
+    ).toBe(200);
+    await home.until(
+      ({ profile }) => profile.home?.revision === 2,
+      "the reset layout",
+    );
+    expect((await home.read())?.profile.home?.sections).toBeNull();
+  }, 60_000);
+
   test("each den sees what the other one does", async () => {
     const { main, home } = world;
     const goOn = world.holdDocker("garage");

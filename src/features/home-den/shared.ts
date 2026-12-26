@@ -2,6 +2,7 @@ import type { SharedKey } from "../../core/keys.ts";
 import type { LoginSecret } from "../../core/login-secret.ts";
 import type { SharedPasskey } from "../../core/passkeys.ts";
 import type { TrustedMachine } from "../../core/machine-care.ts";
+import type { HomeLayout } from "../../core/types.ts";
 import type { SharedPush } from "../notifications/notifications.ts";
 
 /**
@@ -23,6 +24,8 @@ export type SharedWithHome = {
   mainMachine?: string;
   /** The name that Home greets. */
   name?: string;
+  /** The shared Home layout. Missing from a main den before it sent one, and then it's the initial layout. */
+  home?: HomeLayout;
 };
 
 export const sharedPath = "/api/home-den/shared";
