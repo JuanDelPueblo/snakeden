@@ -1169,7 +1169,7 @@ function storageAlerts(): Alert[] {
       poolId: `${home}/fast`,
       source,
       level: "critical",
-      title: "Disk nvme1n1 in pool fast has failed",
+      title: "Home server · Disk nvme1n1 in pool fast has failed",
       since: ago(5 * hour),
     },
     ...folderAlerts(home, source),

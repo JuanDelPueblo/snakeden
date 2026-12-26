@@ -473,11 +473,19 @@ test("a failed disk leads to its place in storage, with what it means", async ({
     .click();
   await expect(title(page, "Activity")).toBeVisible();
   await page
-    .getByRole("link", { name: "Disk nvme1n1 in pool fast has failed" })
+    .getByRole("link", {
+      name: "Home server · Disk nvme1n1 in pool fast has failed",
+    })
     .click();
   await expect(title(page, "Storage")).toBeVisible();
   const pool = page.getByRole("region", { name: "fast" });
   await expect(pool.getByRole("heading", { name: "fast" })).toBeInViewport();
+  await expect(pool).toBeFocused();
+  await expect(
+    pool.getByText("Home server · Disk nvme1n1 in pool fast has failed"),
+  ).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(pool.locator(":focus")).toHaveCount(1);
   await expect(
     pool.getByText("Loses data if another disk fails"),
   ).toBeVisible();
@@ -590,8 +598,9 @@ test("a pool that never opened doesn't claim to be empty or unchecked", async ({
   await expect(page.getByText("Nothing yet")).toHaveCount(0);
   await expect(page.getByText(/checked for damage/i)).toHaveCount(0);
 
-  const card = page.getByRole("region", { name: "fast" });
-  await card.getByRole("link", { name: "Home server" }).click();
+  const host = page.getByRole("region", { name: "Home server", exact: true });
+  await expect(host.getByRole("region", { name: "fast" })).toBeVisible();
+  await host.getByRole("link", { name: "Home server" }).click();
   await expect(title(page, "Home server")).toBeVisible();
   await openTab(page, "Storage");
   await expect(

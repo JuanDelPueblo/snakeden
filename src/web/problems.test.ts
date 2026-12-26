@@ -114,7 +114,7 @@ test("what nobody sent an alert for is still a problem", () => {
       ],
     }),
   ).toEqual([
-    "Pool tank has a problem",
+    "home · Pool tank has a problem",
     "Couldn't load apps",
     'Automation "Back up" failed',
   ]);

@@ -1,3 +1,4 @@
+import { poolProblem } from "@/core/pool-problem.ts";
 import { describeChange, upperFirst } from "@/core/change-words.ts";
 import { lostTitle } from "@/core/connection-list.ts";
 import type {
@@ -208,13 +209,16 @@ export function findProblems({
     });
   }
   for (const pool of pools) {
-    const { id, machineId, name, problem, advice } = pool;
+    const { id, machineId, advice } = pool;
     const level = poolLevel(pool);
     if (!level || covered.has(id) || offline.has(machineId)) continue;
     others.push({
       id: `pool ${id}`,
       level,
-      title: problem ?? `Pool ${name} has a problem`,
+      title: poolProblem(
+        pool,
+        machines.find((one) => one.id === machineId)?.name ?? machineId,
+      ),
       text: advice,
       machineId,
       href: poolPath(id),

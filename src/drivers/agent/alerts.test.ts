@@ -294,7 +294,7 @@ test("a pool has one alert with the words of the pool", () => {
       poolId: "home-server/tank",
       level: "critical",
       isAboutStorage: true,
-      title: "Disk sda in pool tank has failed",
+      title: "Home server · Disk sda in pool tank has failed",
       text: "Replace the disk.",
     },
   ]);

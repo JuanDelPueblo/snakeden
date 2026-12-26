@@ -75,7 +75,10 @@ test("a pool that is missing and a change that failed say what to do", async ({
   const pool = page.getByRole("region", { name: "usb" });
   await expect(pool).toContainText("Check that its disks are connected.");
   await expect(pool).not.toContainText("0 disks");
-  await pool.getByRole("link", { name: "Attic" }).click();
+  await page
+    .getByRole("heading", { level: 2, name: "Attic" })
+    .getByRole("link")
+    .click();
   await expect(
     page.getByText('"Change the network" didn\'t work'),
   ).toBeVisible();

@@ -1,9 +1,9 @@
 import { CircleCheckIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { Link } from "wouter";
+import { StorageSection } from "./storage-section.tsx";
 import type { Machine, Share } from "@/core/types.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { addSharePath, changeSharePath } from "@/web/paths.ts";
@@ -14,12 +14,12 @@ import { shareKind, shareName, whoCanOpen } from "./words.ts";
 export function SharesCard({
   shares,
   machine: { id, canChange },
-  machineName,
+  whose,
 }: {
   shares: Share[];
   machine: Machine;
-  /** Its name, when there are several. */
-  machineName?: string;
+  /** The machine, when there are several. */
+  whose?: string;
 }) {
   // What it said last may be old, and it wouldn't hear about a change.
   const isOpen = useOutdated(id) === undefined && canChange;
@@ -28,9 +28,9 @@ export function SharesCard({
     (a, b) => Number(!a.problem) - Number(!b.problem),
   );
   return (
-    <SectionCard
+    <StorageSection
       title="Shares"
-      description={machineName}
+      whose={whose}
       padded={false}
       action={
         isOpen &&
@@ -92,7 +92,7 @@ export function SharesCard({
           </List>
         )}
       </ShowMore>
-    </SectionCard>
+    </StorageSection>
   );
 }
 

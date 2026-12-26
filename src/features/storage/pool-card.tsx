@@ -11,33 +11,29 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "wouter";
+import { StorageSection } from "./storage-section.tsx";
 import { completeContents, type Content, describeSafety } from "./words.ts";
+import { poolProblem } from "@/core/pool-problem.ts";
 import type { Disk, Machine, Pool } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
-import { TextLink } from "@/web/components/text-link.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { poolParts } from "@/web/usage-parts.ts";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
-import {
-  appPath,
-  changeSharePath,
-  diskPath,
-  machinePath,
-  vmPath,
-} from "@/web/paths.ts";
+import { appPath, changeSharePath, diskPath, vmPath } from "@/web/paths.ts";
 import { poolLevel } from "@/web/problems.ts";
 
 export function PoolCard({
   pool,
   machine,
+  className,
 }: {
   pool: Pool;
   machine: Machine | undefined;
+  className?: string;
 }) {
   const { id, name, problem, advice, usage, checkedAt } = pool;
   const safety = describeSafety(pool);
@@ -45,19 +41,19 @@ export function PoolCard({
   // A pool that could not be opened since the den started has no size.
   const isSizeKnown = usage.totalBytes > 0;
   return (
-    <SectionCard
+    <StorageSection
       id={id}
       title={name}
-      description={
-        machine && (
-          <TextLink href={machinePath(machine.id)}>{machine.name}</TextLink>
-        )
-      }
+      level={4}
+      className={className}
       action={<Condition pool={pool} />}
     >
       <div className="flex flex-col gap-4">
         {problem && (
-          <ProblemNote level={poolLevel(pool)} title={problem}>
+          <ProblemNote
+            level={poolLevel(pool)}
+            title={poolProblem(pool, machine?.name ?? pool.machineId)}
+          >
             {advice}
           </ProblemNote>
         )}
@@ -97,7 +93,7 @@ export function PoolCard({
           )}
         </div>
       </div>
-    </SectionCard>
+    </StorageSection>
   );
 }
 
@@ -142,7 +138,7 @@ function Remark({
 }
 
 function PartTitle({ children }: { children: ReactNode }) {
-  return <h3 className="mb-1.5 font-medium">{children}</h3>;
+  return <h5 className="mb-1.5 font-medium">{children}</h5>;
 }
 
 function Contents({ pool }: { pool: Pool }) {
