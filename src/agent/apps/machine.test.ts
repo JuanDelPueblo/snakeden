@@ -69,6 +69,17 @@ test("knows the machine", () => {
   expect(timeZoneOf(zone)).toBe("Europe/Vienna");
 });
 
+test("finds the render group in the system image and prefers a local override", () => {
+  const local = join(folder, "local");
+  const system = join(folder, "system");
+  writeFileSync(system, "render:x:105:\n");
+  expect(renderGroupOf(local, system)).toBe("105");
+  writeFileSync(local, "root:x:0:\nmyrender:x:5:\n");
+  expect(renderGroupOf(local, system)).toBe("105");
+  writeFileSync(local, "render:x:987:someone\n");
+  expect(renderGroupOf(local, system)).toBe("987");
+});
+
 test("ends what an engine that was killed has left", async () => {
   const left = withMark(run, folder)(["sleep", "60"]);
   const other = withMark(run, `${folder}-other`)(["sleep", "0.5"]);

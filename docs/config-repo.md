@@ -24,6 +24,8 @@ A folder at the top is a machine when it has a `machine.toml`, which may be empt
 
 The name of the folder is the name of the machine or the app everywhere. It has lower case letters, digits and single dashes, and 40 characters at most. The Compose project has the name of the app. Leave `name:` out of the Compose file, or write the same name.
 
+Use the public age key that setup generates for each machine. SnakeDen needs an X25519 identity, whose public key starts with `age1` and has 62 characters. If you prepare the configuration in advance, check the format before encrypting any files. A hybrid age key alone can work with SOPS but cannot be imported during setup. Additional recipients for recovery are allowed.
+
 ## A small example
 
 A machine with a pool named `tank`, and one app with a database and a web address:
@@ -114,7 +116,7 @@ It is a normal Compose file, so `docker compose` can run it without SnakeDen. Th
 | `APP_SECRETS`              | The folder with the decrypted files from `secrets/`. Mount single files from it, for example `${APP_SECRETS}/push.json`. |
 | `TZ`                       | The time zone of the machine                                                                                             |
 | `MACHINE`                  | The name of the machine                                                                                                  |
-| `RENDER_GROUP`             | The number of the group `render`, for apps that use the graphics card. It is missing on a machine without one.           |
+| `RENDER_GROUP`             | The numeric ID of the `render` group, from `/etc/group` or `/usr/lib/group`. Omitted if neither file defines it.         |
 | The names in `secrets.env` | Their values                                                                                                             |
 
 Keep these things in mind:

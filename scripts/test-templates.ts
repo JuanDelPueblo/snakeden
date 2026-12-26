@@ -1,7 +1,7 @@
 // Installs the apps of the catalog for real, one after the other: `bun scripts/test-templates.ts [ids...]`.
 // Each one gets test answers, goes through the plan of the den and the engine of the agent, and is asked for
 // its page through Traefik. It writes something, then it stops, starts again and has to know it still.
-// Needs root, sops, age-keygen and Docker with Compose. DOCKER_SOCKET names another socket. Removes
+// Needs root, sops and Docker with Compose. DOCKER_SOCKET names another socket. Removes
 // everything that it made, and the images that weren't there before.
 import {
   mkdirSync,
@@ -17,6 +17,7 @@ import { Resolver } from "node:dns/promises";
 import { request as requestSecurely } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { keyFileIn, newAgeKey, saveAgeKey } from "../src/agent/age-key.ts";
 import { createAppEngine } from "../src/agent/apps/engine.ts";
 import { layoutOf } from "../src/agent/apps/layout.ts";
 import { machine, TestRepo } from "../src/agent/apps/test-machine.ts";
@@ -636,9 +637,10 @@ const askHost =
 const folder = mkdtempSync(join(tmpdir(), "templates-"));
 const root = join(folder, "snakeden");
 const media = `/mnt/${pool}`;
-const keyFile = join(folder, "key");
-must("age-keygen", "-o", keyFile);
-const recipient = must("age-keygen", "-y", keyFile);
+const keyFile = keyFileIn(folder);
+const key = newAgeKey();
+saveAgeKey(folder, key);
+const recipient = key.publicKey;
 const repo = new TestRepo(join(folder, "config"));
 repo.write(
   ".sops.yaml",

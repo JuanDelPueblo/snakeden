@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { keyFileIn, newAgeKey, saveAgeKey } from "../age-key.ts";
 import { FakeDocker } from "../docker/fake-docker.ts";
 import { createAppEngine } from "../apps/engine.ts";
 import { layoutOf } from "../apps/layout.ts";
@@ -142,7 +143,7 @@ export class Lab {
   /** The socket of a real Docker, for the tests that need one. */
   private readonly socket: string | undefined;
   readonly folders = new CopiedFolders();
-  readonly keyFile = join(this.folder, "key.txt");
+  readonly keyFile = keyFileIn(this.folder);
   files: BackupFiles = {};
   engine: AppEngine;
   backups: Backups;
@@ -157,7 +158,7 @@ export class Lab {
     this.addDisk("pool", "ext4", poolSize).mount(this.pool);
     mkdirSync(this.links);
     mkdirSync(this.root);
-    sh(["age-keygen", "-o", this.keyFile]);
+    saveAgeKey(this.folder, newAgeKey());
     this.engine = this.startEngine();
     this.backups = this.start();
   }
