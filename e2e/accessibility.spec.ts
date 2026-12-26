@@ -9,6 +9,8 @@ const pages: Record<string, string[]> = {
     "/",
     "/config",
     "/activity",
+    "/inbox",
+    "/home/edit",
     "/activity/problems",
     "/activity/history",
     "/no/such/page",

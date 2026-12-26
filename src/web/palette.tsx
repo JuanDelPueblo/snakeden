@@ -1,6 +1,8 @@
 import { listConnections } from "@/core/connection-list.ts";
 import {
   BellIcon,
+  InboxIcon,
+  PencilIcon,
   KeyRoundIcon,
   PlugIcon,
   InfoIcon,
@@ -355,6 +357,7 @@ function listEntries({
       heading: "Pages",
       entries: [
         ...visibleSections(machines),
+        { href: "/inbox", label: "Inbox", icon: InboxIcon },
         ...(backups.length > 0 ? [backupsSection] : []),
         ...(configSources.length > 0 ? [configSection] : []),
         settingsSection,
@@ -363,6 +366,7 @@ function listEntries({
           ? []
           : [
               { href: installPath(), label: "Install app", icon: PlusIcon },
+              { href: "/home/edit", label: "Edit Home", icon: PencilIcon },
               { href: "/settings/access", label: "Access", icon: KeyRoundIcon },
               {
                 href: "/settings/notifications",
@@ -377,13 +381,15 @@ function listEntries({
         name: label,
         words: [
           "page",
-          ...(href === "/settings/access"
-            ? ["login", "password", "passkey", "settings"]
-            : href === "/settings/notifications"
-              ? ["notifications", "alerts", "topics"]
-              : href === "/settings"
-                ? ["theme", "general", "device"]
-                : []),
+          ...(href === "/inbox"
+            ? ["notifications", "unread", "messages"]
+            : href === "/settings/access"
+              ? ["login", "password", "passkey", "settings"]
+              : href === "/settings/notifications"
+                ? ["notifications", "alerts", "topics"]
+                : href === "/settings"
+                  ? ["theme", "general", "device"]
+                  : []),
         ],
         icon: <Icon aria-hidden className="mx-1" />,
         href,

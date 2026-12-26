@@ -24,6 +24,7 @@ type Screen = () => Promise<{ default: ComponentType }>;
  */
 const screens: Record<string, Screen> = {
   "/": () => import("@/features/home/screen.tsx"),
+  "/home/edit": () => import("@/features/home/edit-screen.tsx"),
   "/machines": () => import("@/features/machines/list-screen.tsx"),
   "/machines/add": () => import("@/features/machines/add-screen.tsx"),
   "/machines/:machine/:view?": () => import("@/features/machines/screen.tsx"),
@@ -54,6 +55,7 @@ const screens: Record<string, Screen> = {
   "/automations/add": () => import("@/features/automations/edit-screen.tsx"),
   "/automations/change": () => import("@/features/automations/edit-screen.tsx"),
   "/activity/:view?": () => import("@/features/activity/screen.tsx"),
+  "/inbox": () => import("@/features/activity/inbox-screen.tsx"),
   "/notifications/:id?": () =>
     import("@/features/notifications/notification-screen.tsx"),
   "/config": () => import("@/features/config/screen.tsx"),
@@ -83,7 +85,7 @@ export type Section = {
 };
 
 const sections: Section[] = [
-  { href: "/", label: "Home", icon: HouseIcon },
+  { href: "/", label: "Home", icon: HouseIcon, also: "/home/edit" },
   { href: "/apps", label: "Apps", icon: BoxesIcon, also: "/install" },
   { href: "/machines", label: "Machines", icon: ServerIcon },
   {

@@ -79,6 +79,8 @@ export function usePages<T, Cursor>({
         : undefined,
     loading,
     problem: problem?.message,
+    /** Refresh after a write, even if the live update is delayed. */
+    refresh: () => reload.current(),
     /** Loads the next page, if there is one. */
     loadMore: next === undefined ? undefined : () => void read(pages, 1),
     /** Loads again what couldn't be loaded. */

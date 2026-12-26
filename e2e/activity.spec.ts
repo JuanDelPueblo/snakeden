@@ -16,7 +16,9 @@ test("the problems page clears an old warning when it is resolved", async ({
 }) => {
   const say = await speakForDen(page);
   await logIn(page, "/activity/problems");
-  const problem = page.getByRole("link", { name: /^Disk nvme1n1/ });
+  const problem = page.getByRole("link", {
+    name: /^Home server · Disk nvme1n1/,
+  });
   await expect(problem).toBeVisible();
   await say("/api/events", "state", {
     alerts: [],
@@ -215,6 +217,9 @@ test("current problems and unread notifications have separate lists and counts",
   const notifications = main.getByRole("link", { name: /^Notifications/ });
   const problemsTab = main.getByRole("link", { name: /^Problems/ });
   await expect(notifications).toContainText("14 unread");
+  await expect(
+    page.getByRole("link", { name: "Inbox, 14 unread", exact: true }),
+  ).toBeVisible();
   const problems = main.getByRole("region", {
     name: /^\d+ problems? need attention$/,
   });

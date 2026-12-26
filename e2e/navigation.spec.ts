@@ -267,6 +267,8 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     "/automations",
     "/config",
     "/activity",
+    "/inbox",
+    "/home/edit",
     "/settings",
   ]) {
     await page.goto(path);

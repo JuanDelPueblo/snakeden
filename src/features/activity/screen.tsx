@@ -9,7 +9,7 @@ import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { useProblems } from "@/web/problems.ts";
 import { ProblemsList } from "./attention-list.tsx";
-import { Inbox } from "./inbox.tsx";
+import { NotificationHistory } from "./inbox.tsx";
 import { OperationList } from "./operation-list.tsx";
 
 export default function ActivityScreen() {
@@ -66,7 +66,9 @@ export default function ActivityScreen() {
       {view === "problems" ? (
         <ProblemsList problems={problems} />
       ) : (
-        <Card>{view === "history" ? <OperationList /> : <Inbox />}</Card>
+        <Card>
+          {view === "history" ? <OperationList /> : <NotificationHistory />}
+        </Card>
       )}
     </>
   );

@@ -166,6 +166,80 @@ const updating = test.extend<{
   },
 });
 
+updating(
+  "two devices share Home, reject a stale edit and see the saved order after restart",
+  async ({ page, browser, den }) => {
+    const other = await browser.newPage({
+      viewport: { width: 1280, height: 820 },
+      serviceWorkers: "block",
+    });
+    const edit = async (client: Page, name: string) => {
+      await client.getByRole("link", { name: "Edit Home" }).click();
+      await client.getByRole("button", { name: "Edit Files section" }).click();
+      const form = client.getByRole("dialog");
+      await form.getByRole("textbox", { name: "Section name" }).fill(name);
+      await form
+        .getByRole("combobox", { name: "Position" })
+        .selectOption({ label: "First" });
+      await form.getByRole("button", { name: "Apply changes" }).click();
+      await expect(
+        client.getByRole("button", { name: "Save layout" }),
+      ).toBeEnabled();
+    };
+    const files = (client: Page) =>
+      client.getByRole("region", { name: "Work", exact: true });
+    try {
+      await logIn(page, den.url);
+      await logIn(other, den.url);
+      await edit(page, "Work");
+      await edit(other, "My files");
+      await page.getByRole("button", { name: "Save layout" }).click();
+      await expect(files(page)).toContainText("Nextcloud");
+      await expect(other.getByRole("alert")).toContainText(
+        "Home changed on another device",
+      );
+      await expect(
+        other.getByRole("button", { name: "Save layout" }),
+      ).toBeDisabled();
+      await other.getByRole("button", { name: "Reload layout" }).click();
+      await other
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Reload layout" })
+        .click();
+      await expect(
+        other.getByRole("button", { name: "Edit Work section" }),
+      ).toBeVisible();
+      await expect(other.getByRole("alertdialog")).toHaveCount(0);
+      await other
+        .getByRole("main")
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click();
+      await expect(files(other)).toContainText("Nextcloud");
+
+      await den.release("second");
+      await other.reload();
+      await expect(files(other)).toContainText("Nextcloud");
+      await expect(other.getByRole("heading", { level: 2 }).first()).toHaveText(
+        "Work",
+      );
+      await other.getByRole("link", { name: "Edit Home" }).click();
+      await other.getByRole("button", { name: "Reset layout" }).click();
+      await other
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Reset layout" })
+        .click();
+      for (const device of [page, other]) {
+        await expect(
+          device.getByRole("region", { name: "Files", exact: true }),
+        ).toContainText("Nextcloud");
+        await expect(files(device)).toHaveCount(0);
+      }
+    } finally {
+      await other.close();
+    }
+  },
+);
+
 /** What the browser does by itself when someone comes back to the app. */
 const lookForUpdate = (page: Page) =>
   page.evaluate(async () => {

@@ -1,8 +1,9 @@
 import { cn } from "cn";
-import { BoxesIcon, PlusIcon } from "lucide-react";
+import { BoxesIcon, PencilIcon, PlusIcon } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "wouter";
 import { Greeting } from "./greeting.tsx";
+import { arrange } from "./layout.ts";
 import { MachineList } from "./machine-list.tsx";
 import { ProblemSummary } from "./problem-summary.tsx";
 import { TileGroups, TileSkeleton } from "./tile-groups.tsx";
@@ -22,16 +23,37 @@ export default function HomeScreen() {
   const bookmarks = useDen("bookmarks");
   const problems = useProblems();
   const isHome = useIsHome();
-  const groups = useMemo(
-    () => apps && groupTiles(apps, bookmarks ?? []),
-    [apps, bookmarks],
-  );
+  const saved = useDen("profile")?.home?.sections;
+  const groups = useMemo(() => {
+    if (!apps) return;
+    const defaults = groupTiles(apps, bookmarks ?? []);
+    if (!saved) return defaults;
+    return arrange(defaults, saved).filter(({ tiles }) => tiles.length);
+  }, [apps, bookmarks, saved]);
   const hidden = apps?.filter((app) => tilesOf(app).length === 0) ?? [];
   const hasProblems = problems.length > 0;
 
   return (
     <div className="@container">
-      <PageHeader title="Home" headline={<Greeting />} />
+      <PageHeader
+        title="Home"
+        headline={<Greeting />}
+        corner={
+          !isHome &&
+          !!groups?.length && (
+            <Link
+              href="/home/edit"
+              className={buttonVariants({
+                variant: "ghost",
+                className: "-mr-2 text-muted-foreground",
+              })}
+            >
+              <PencilIcon aria-hidden />
+              Edit Home
+            </Link>
+          )
+        }
+      />
       {/* On wide screens, showing or resolving a problem should never move a tile. */}
       <div className="grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_22.5rem] @4xl:grid-rows-[auto_1fr]">
         {hasProblems && (
