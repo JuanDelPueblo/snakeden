@@ -56,7 +56,7 @@ test("waits for what can still become good, and not for the rest", () => {
   expect(says([crashing]).is).toBe("waiting");
   expect(says([crashing], { passed: 100_000 })).toEqual({
     is: "bad",
-    why: "web exited repeatedly. The last exit code was 2.",
+    why: "web exited repeatedly, most recently with exit code 2.",
   });
   const gone = { state: "exited", comesBack: false } as const;
   expect(says([container(gone)]).is).toBe("bad");

@@ -112,7 +112,7 @@ function judgeOne(
           );
     }
     case "restarting": {
-      const why = `${name} exited repeatedly. The last exit code was ${exitCode}.`;
+      const why = `${name} exited repeatedly, most recently with exit code ${exitCode}.`;
       const isHopeless = restarts >= 5 && passed > timing.crashingMs;
       return { is: isHopeless ? "bad" : "waiting", why };
     }

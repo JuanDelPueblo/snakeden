@@ -147,7 +147,7 @@ test("a version that doesn't work is taken back, with the data", async () => {
     if (recovery) reports.push({ title, ...recovery });
   });
   await expect(change).rejects.toThrow(
-    "web exited repeatedly. The last exit code was 1. The version before runs again, with its data from before.",
+    "web exited repeatedly, most recently with exit code 1. The version before runs again, with its data from before.",
   );
   const failedAt = "Waiting until it works";
   const title = "Going back to the version before";
