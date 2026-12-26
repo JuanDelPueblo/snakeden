@@ -6,7 +6,12 @@ import {
   usageLevel,
   usageValue,
 } from "@/web/components/usage-bar.tsx";
-import { formatBytes, formatMemory, formatPercent } from "@/web/format.ts";
+import {
+  formatBytes,
+  formatCapacity,
+  formatMemory,
+  formatPercent,
+} from "@/web/format.ts";
 import {
   type Part,
   type PartKind,
@@ -73,10 +78,8 @@ export function ringDescription({
   const percent = formatPercent(Math.min(Math.max(value, 0), 1));
   const full = level ? " full" : "";
   const bytes = usage ?? memory;
-  const format = memory ? formatMemory : formatBytes;
-  const amount = bytes
-    ? `, ${format(bytes.usedBytes)} of ${format(bytes.totalBytes)}`
-    : "";
+  const capacity = bytes && formatCapacity(bytes, !!memory);
+  const amount = capacity ? `, ${capacity.used} of ${capacity.total}` : "";
   return `${label}: ${percent}${full}${amount}`;
 }
 
@@ -124,6 +127,8 @@ export function UsageRing({
       ? formatMemory
       : formatPercent;
   const bytes = amount.usage ?? amount.memory;
+  const capacity =
+    bytes && !isPending && formatCapacity(bytes, !!amount.memory);
   const display = isPending ? "–" : formatPercent(value);
   const pathBreak = label.lastIndexOf("/") + 1;
   const description = ringDescription({
@@ -217,11 +222,11 @@ export function UsageRing({
             label
           )}
         </span>
-        {bytes && !isPending && (
+        {capacity && (
           <span className="max-w-full text-muted-foreground tabular-nums">
-            <span className="whitespace-nowrap">{format(bytes.usedBytes)}</span>{" "}
+            <span className="whitespace-nowrap">{capacity.used}</span>{" "}
             <span className="block whitespace-nowrap @[7.5rem]/ring:inline">
-              of {format(bytes.totalBytes)}
+              of {capacity.total}
             </span>
           </span>
         )}

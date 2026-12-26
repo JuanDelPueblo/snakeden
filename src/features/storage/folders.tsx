@@ -27,7 +27,10 @@ export function AddShare({ machine }: { machine: Machine }) {
   return (
     <Link
       href={addSharePath(machine.id)}
-      className={buttonVariants({ size: "sm", variant: "outline" })}
+      className={buttonVariants({
+        variant: "outline",
+        className: "max-sm:pointer-coarse:mt-1",
+      })}
     >
       <PlusIcon />
       Share a folder
@@ -57,7 +60,8 @@ export function FolderDetails({
   if (!hasFolders(folders)) return null;
   const { shares, snapshots } = folders;
   const Heading = inPool ? "h4" : "h3";
-  const heading = "border-b pb-2 text-base font-semibold";
+  const heading =
+    "border-b pb-2 text-base font-semibold [overflow-wrap:anywhere]";
   const showShares =
     shares.findIndex((one) => shareAnchor(one.id) === place.id) >= 8;
   const showSnapshots =
@@ -67,7 +71,7 @@ export function FolderDetails({
       <div className="grid items-start gap-x-10 gap-y-5 @3xl:grid-cols-2">
         {shares.length > 0 && (
           <section aria-label={`Shares on ${name}`} className="min-w-0">
-            <Heading className={heading}>Shares</Heading>
+            <Heading className={heading}>Shares on {name}</Heading>
             <ShowMore
               key={showShares ? place.visit : ""}
               items={shares}
@@ -91,7 +95,7 @@ export function FolderDetails({
             id={snapshotsAnchor(parent)}
             className="min-w-0"
           >
-            <Heading className={heading}>Snapshots</Heading>
+            <Heading className={heading}>Snapshots on {name}</Heading>
             <ShowMore
               key={showSnapshots ? place.visit : ""}
               items={snapshots}

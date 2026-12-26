@@ -8,6 +8,9 @@ test("the machine Storage tab includes share problems and snapshot schedules", a
   await logIn(page, "/machines/home-server/storage");
   const shares = page.getByRole("region", { name: "Shares on tank" });
   // The one that needs a hand comes first.
+  await expect(
+    shares.getByRole("heading", { name: "Shares on tank" }),
+  ).toBeVisible();
   const scans = shares.getByRole("listitem").first();
   await expect(scans).toContainText("Scans");
   await expect(scans).toContainText(
@@ -21,6 +24,9 @@ test("the machine Storage tab includes share problems and snapshot schedules", a
   const states = page.getByRole("region", { name: "Snapshots on tank" });
   await expect(
     states.getByText(/^Every day at 0?3:00.*Keep the last 28/),
+  ).toBeVisible();
+  await expect(
+    states.getByRole("heading", { name: "Snapshots on tank" }),
   ).toBeVisible();
   await expect(states.getByText(/^Saved/).first()).toBeVisible();
 });
@@ -320,4 +326,24 @@ test("a broken address opens the page all the same, and two old disks with one n
   await expect(title(page, "Home server")).toBeVisible();
   await page.goto("/storage/backups#100%");
   await expect(title(page, "Backups")).toBeVisible();
+});
+
+test("a nearly full drive shows the same capacity in every view", async ({
+  page,
+}) => {
+  for (const path of [
+    "/",
+    "/machines",
+    "/storage",
+    "/machines/garage-server/storage",
+  ]) {
+    await logIn(page, path);
+    const capacity = "3.96 TB of 4 TB";
+    await expect(page.getByText(capacity, { exact: true })).toBeVisible();
+    if (path === "/" || path === "/machines") {
+      await expect(
+        page.getByRole("img", { name: "/srv/backups: 99% full, " + capacity }),
+      ).toBeVisible();
+    }
+  }
 });

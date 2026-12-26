@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   formatBytes,
+  formatCapacity,
   formatDay,
   formatDuration,
   formatMemory,
@@ -26,6 +27,27 @@ test("sizes use the unit that keeps them short", () => {
   expect(formatBytes(53_700_000_000)).toBe("54 GB");
   expect(formatBytes(12_000_000_000_000_000)).toBe("12,000 TB");
   expect(formatMemory(32 * 1024 ** 3)).toBe("32 GB");
+});
+
+test("near-full disks and memory show distinct amounts without changing ordinary capacities", () => {
+  expect(formatCapacity({ usedBytes: 3.96e12, totalBytes: 4e12 })).toEqual({
+    used: "3.96 TB",
+    total: "4 TB",
+  });
+  expect(
+    formatCapacity(
+      { usedBytes: 15.9 * 1024 ** 3, totalBytes: 16 * 1024 ** 3 },
+      true,
+    ),
+  ).toEqual({ used: "15.9 GB", total: "16 GB" });
+  expect(formatCapacity({ usedBytes: 3.21e12, totalBytes: 4e12 })).toEqual({
+    used: "3.2 TB",
+    total: "4 TB",
+  });
+  expect(formatCapacity({ usedBytes: 4e12, totalBytes: 4e12 })).toEqual({
+    used: "4 TB",
+    total: "4 TB",
+  });
 });
 
 test("times are told from the reader's now", () => {

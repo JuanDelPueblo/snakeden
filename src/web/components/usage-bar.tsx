@@ -3,6 +3,7 @@ import type { Level, Usage } from "@/core/types.ts";
 import { LevelIcon } from "@/web/components/notes.tsx";
 import {
   formatBytes,
+  formatCapacity,
   formatMemory,
   formatPercent,
   share,
@@ -76,7 +77,7 @@ export function UsageHead({
   ...amount
 }: { label: string; isPending?: boolean } & UsageAmount) {
   const bytes = isPending ? undefined : (amount.usage ?? amount.memory);
-  const format = amount.memory ? formatMemory : formatBytes;
+  const capacity = bytes && formatCapacity(bytes, !!amount.memory);
   const level = usageLevel(amount);
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3">
@@ -84,13 +85,10 @@ export function UsageHead({
         {label}
       </span>
       <span className="inline-flex items-center gap-1.5">
-        {bytes && (
+        {capacity && (
           <span>
-            {format(bytes.usedBytes)}
-            <span className="text-muted-foreground">
-              {" "}
-              of {format(bytes.totalBytes)}
-            </span>
+            {capacity.used}
+            <span className="text-muted-foreground"> of {capacity.total}</span>
           </span>
         )}
         <span

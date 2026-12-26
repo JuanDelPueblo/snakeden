@@ -19,7 +19,12 @@ import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { usageLevel } from "@/web/components/usage-bar.tsx";
-import { formatBytes, formatPercent, share } from "@/web/format.ts";
+import {
+  formatBytes,
+  formatCapacity,
+  formatPercent,
+  share,
+} from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { usePlace, useReturnToLink } from "@/web/navigation.ts";
 import {
@@ -283,10 +288,11 @@ function FolderRows({
   );
 }
 
-const capacity = ({ usedBytes, totalBytes }: Usage) =>
-  totalBytes > 0
-    ? `${formatBytes(usedBytes)} of ${formatBytes(totalBytes)}`
-    : undefined;
+function capacity(usage: Usage) {
+  if (usage.totalBytes <= 0) return undefined;
+  const { used, total } = formatCapacity(usage);
+  return `${used} of ${total}`;
+}
 
 function Warning({
   critical,
