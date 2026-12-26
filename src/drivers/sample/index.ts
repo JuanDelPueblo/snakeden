@@ -28,7 +28,7 @@ import {
   failsIn,
   sampleLog,
 } from "./automations.ts";
-import { backupsDriver } from "./backups.ts";
+import { backupsDriver, syncSampleBackups } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
@@ -82,6 +82,7 @@ export function sampleHomelab(
     })),
   );
   const apps = appsDriver(homelab, wait);
+  const backups = backupsDriver(homelab, wait, () => apps.publish());
   const messages =
     kind === "empty"
       ? undefined
@@ -91,8 +92,11 @@ export function sampleHomelab(
     care: sampleCare(homelab, machines, apps.publish, wait),
     drivers: [
       apps,
-      storageDriver(homelab, wait),
-      backupsDriver(homelab, wait, () => apps.publish()),
+      storageDriver(homelab, wait, (text) => {
+        syncSampleBackups(homelab, home, text);
+        backups.publish();
+      }),
+      backups,
       ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
       ...(messages ? [messages.driver] : []),
     ],
@@ -562,6 +566,7 @@ function appsDriver(
 function storageDriver(
   homelab: Homelab,
   wait: Wait,
+  refreshBackups: (text: string) => void,
 ): VmsDriver & MachinesDriver {
   let report: Report = () => {};
   const reportVms = () => report({ vms: homelab.vms.map(withVmActions) });
@@ -571,7 +576,7 @@ function storageDriver(
     report({ shares: homelab.shares });
   };
   return {
-    ...sampleMachine(homelab, wait, showAll),
+    ...sampleMachine(homelab, wait, showAll, refreshBackups),
     id: `sample-storage:${home}`,
     name: "Storage on Home server",
 

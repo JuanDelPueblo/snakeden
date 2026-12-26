@@ -18,6 +18,11 @@ export type VmCopy = {
   keep: number;
 };
 
+/** A snapshot of the copy of one VM disk, which can be restored to a new disk. */
+export type VmCopyPoint = { name: string; guid: string; at: string };
+
+const simpleName = /^[a-z0-9-]+$/;
+
 /**
  * Copies the disks of VMs to another pool with ZFS itself, which only sends the blocks that have changed.
  * Restic would have to read the whole disk each time. What is interrupted leaves nothing in the copy and
@@ -37,6 +42,165 @@ export class VmCopies {
       if (!(error instanceof ZfsError)) throw error;
       throw new BackupProblem(wordsFor(vm, error.message));
     }
+  }
+
+  /** The copy's recognized snapshots of this disk, newest first. */
+  async list(vm: VmCopy): Promise<VmCopyPoint[]> {
+    try {
+      const marks = await this.copyMarks(vm, true);
+      return marks
+        .filter(
+          ({ name, guid, isBookmark }) =>
+            !isBookmark && guid !== "" && ours.test(name),
+        )
+        .map(({ name, guid }) => ({ name, guid, at: atOf(name) }))
+        .sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+    } catch (error) {
+      if (!(error instanceof ZfsError)) throw error;
+      throw new BackupProblem(wordsFor(vm, error.message));
+    }
+  }
+
+  /**
+   * Restores one snapshot of the copy to a new zvol next to the original disk. The original is
+   * never needed, and nothing is overwritten or removed.
+   */
+  async restore(
+    vm: VmCopy,
+    request: { snapshot: string; guid: string; disk: string },
+    step: Step,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    try {
+      await this.restoreOnce(vm, request, step, signal);
+    } catch (error) {
+      if (!(error instanceof ZfsError)) throw error;
+      throw new BackupProblem(restoreWordsFor(vm, request.disk, error.message));
+    }
+  }
+
+  private async restoreOnce(
+    vm: VmCopy,
+    request: { snapshot: string; guid: string; disk: string },
+    step: Step,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const { zfs } = this;
+    const { disk, name } = vm;
+    const target = request.disk;
+    const to = placeOf(vm);
+    if (target === disk) {
+      throw new BackupProblem(
+        `${disk} is the disk of ${name}. Choose a new name next to it for the restored disk.`,
+      );
+    }
+    const slash = disk.lastIndexOf("/");
+    const parent = slash < 0 ? "" : disk.slice(0, slash);
+    const targetSlash = target.lastIndexOf("/");
+    const targetParent = targetSlash < 0 ? "" : target.slice(0, targetSlash);
+    const targetName = target.slice(targetSlash + 1);
+    if (!parent || targetParent !== parent) {
+      throw new BackupProblem(
+        `The restored disk has to be next to ${disk}, in ${parent || "the same dataset"}.`,
+      );
+    }
+    if (!simpleName.test(targetName)) {
+      throw new BackupProblem(
+        `The name "${targetName}" for the restored disk can only use lowercase letters, numbers, and hyphens.`,
+      );
+    }
+    if (!ours.test(request.snapshot)) {
+      throw new BackupProblem(
+        `That isn't a snapshot that SnakeDen made of ${name}. Choose one from the list.`,
+      );
+    }
+    const marks = await this.copyMarks(vm, false);
+    const source = marks.find(
+      ({ name, isBookmark }) => !isBookmark && name === request.snapshot,
+    );
+    if (!source) {
+      throw new BackupProblem(
+        `The copy of ${name} in ${to} doesn't have the snapshot ${request.snapshot} any more. Choose one from the list.`,
+      );
+    }
+    if (!source.guid || source.guid !== request.guid) {
+      throw new BackupProblem(
+        `The snapshot ${request.snapshot} of ${name} has changed. Choose it again from the list.`,
+      );
+    }
+    if ((await zfs.property(target, "type")) !== undefined) {
+      throw new BackupProblem(
+        `${target} is already there. Choose a name that isn't in use.`,
+      );
+    }
+    // A replacement pool can be empty. Recreate the parent datasets without creating a blank disk.
+    await zfs.createParents(parent);
+    step(`Restoring the disk of ${name}`);
+    await zfs.send(
+      {
+        dataset: to,
+        snapshot: request.snapshot,
+        to: target,
+        properties: { readonly: "off" },
+      },
+      signal,
+    );
+    const received = await zfs.marksOf(target);
+    const gotIt = received?.some(
+      ({ name, guid, isBookmark }) =>
+        !isBookmark && name === request.snapshot && guid === request.guid,
+    );
+    if (!gotIt) {
+      throw new BackupProblem(
+        `The restored disk ${target} didn't get the snapshot ${request.snapshot} of ${name}.`,
+      );
+    }
+    if ((await zfs.property(target, "type")) !== "volume") {
+      throw new BackupProblem(
+        `The restored disk ${target} isn't a usable volume.`,
+      );
+    }
+    const size = await zfs.property(target, "volsize");
+    if (!size || !/^[1-9]\d*$/.test(size)) {
+      throw new BackupProblem(
+        `The restored disk ${target} isn't a usable volume.`,
+      );
+    }
+    if ((await zfs.property(target, "readonly")) !== "off") {
+      throw new BackupProblem(`The restored disk ${target} is read-only.`);
+    }
+    if ((await zfs.property(target, copyProperty)) !== undefined) {
+      throw new BackupProblem(
+        `The restored disk ${target} is still marked as a backup copy.`,
+      );
+    }
+    if (!(await zfs.waitForDevice(target))) {
+      throw new BackupProblem(
+        `ZFS restored ${target}, but its device didn't appear. Check the disk before retrying.`,
+      );
+    }
+  }
+
+  /** The copy's marks, after checking that its dataset is really a copy of this disk. */
+  private async copyMarks(vm: VmCopy, allowMissing: boolean): Promise<Mark[]> {
+    const { zfs } = this;
+    const to = placeOf(vm);
+    const type = await zfs.property(to, "type");
+    if (type === undefined) {
+      if (allowMissing) return [];
+      throw new BackupProblem(
+        `The copy of ${vm.name} in ${to} isn't there yet. Back it up first.`,
+      );
+    }
+    if (
+      type !== "volume" ||
+      (await zfs.property(to, copyProperty)) !== vm.disk
+    ) {
+      throw new BackupProblem(
+        `${to} isn't a copy of the disk of ${vm.name} in ${vm.disk}.`,
+      );
+    }
+    return (await zfs.marksOf(to)) ?? [];
   }
 
   private async copyOnce(vm: VmCopy, step: Step, signal?: AbortSignal) {
@@ -118,6 +282,30 @@ export class VmCopies {
 }
 
 const isOurs = ({ name }: Mark) => ours.test(name);
+
+const placeOf = ({ to, name }: VmCopy) => `${to}/${name}`;
+
+function atOf(name: string): string {
+  const [, year, month, day, hour, minute, second] =
+    /^snakeden-copy-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(name)!;
+  return `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
+}
+
+function restoreWordsFor(vm: VmCopy, target: string, message: string): string {
+  if (/out of space|no space|quota exceeded/i.test(message)) {
+    return `The pool with ${target} is full. Free up some space there.`;
+  }
+  if (/already exists|destination exists/i.test(message)) {
+    return `${target} is already there. Choose a name that isn't in use.`;
+  }
+  if (/has been modified/i.test(message)) {
+    return `The copy of the disk of ${vm.name} in ${vm.to} was changed, so it can't be restored.`;
+  }
+  if (/no such pool|dataset does not exist/i.test(message)) {
+    return `The copy of ${vm.name} in ${vm.to}, or the place for ${target}, isn't there. Check that both pools are open.`;
+  }
+  return `ZFS says: ${message.split("\n")[0]?.slice(0, 300)}`;
+}
 
 /** The newest state that both sides know. ZFS only adds to a copy that has nothing newer. */
 function findBase(

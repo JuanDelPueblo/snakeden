@@ -108,12 +108,26 @@ export type TargetState = ReturnType<typeof parseTarget>;
 
 const parseVm = object({
   name: word,
+  /** The source disk and copy place that the rest of this entry belongs to. Missing in an older state. */
+  disk: optional(word),
+  to: optional(word),
   since: word,
   startedAt: optional(word),
   goodAt: optional(word),
   problem: optional(sentences),
 });
-export type VmState = ReturnType<typeof parseVm>;
+type StoredVm = ReturnType<typeof parseVm>;
+export type VmIdentity = { name: string; disk: string; to: string };
+export type VmState = Omit<StoredVm, "disk" | "to"> & {
+  disk: string;
+  to: string;
+};
+const isVm = (one: StoredVm, vm: VmIdentity): one is VmState =>
+  one.name === vm.name &&
+  one.disk === vm.disk &&
+  one.to === vm.to &&
+  one.disk !== undefined &&
+  one.to !== undefined;
 
 const parseState = object({
   targets: list(parseTarget),
@@ -164,15 +178,42 @@ export class BackupState {
     return now;
   }
 
-  vm(name: string): VmState {
-    const known = this.state.vms.find((one) => one.name === name);
-    return known ?? { name, since: "" };
+  /**
+   * Gives state from before VM entries named their disk and place to a current VM, but only when its name
+   * picks exactly one VM. Otherwise nobody can tell which disk and place it was about.
+   */
+  adoptLegacyVms(vms: VmIdentity[]): void {
+    const isLegacy = (one: StoredVm) =>
+      one.disk === undefined || one.to === undefined;
+    if (!this.state.vms.some(isLegacy)) return;
+    const kept = this.state.vms.filter((one) => !isLegacy(one));
+    let changed = false;
+    for (const old of this.state.vms.filter(isLegacy)) {
+      changed = true;
+      const candidates = vms.filter((vm) => vm.name === old.name);
+      if (candidates.length !== 1) continue;
+      const vm = candidates[0]!;
+      if (kept.some((one) => isVm(one, vm))) continue;
+      kept.push({ ...old, disk: vm.disk, to: vm.to });
+    }
+    if (changed) this.save({ vms: kept.slice(-100) });
   }
 
-  updateVm(name: string, change: Partial<VmState>): VmState {
-    const next = { ...this.vm(name), ...change, name };
+  vm(vm: VmIdentity): VmState {
+    const known = this.state.vms.find((one) => isVm(one, vm));
+    return known ?? { name: vm.name, disk: vm.disk, to: vm.to, since: "" };
+  }
+
+  updateVm(vm: VmIdentity, change: Partial<VmState>): VmState {
+    const next = {
+      ...this.vm(vm),
+      ...change,
+      name: vm.name,
+      disk: vm.disk,
+      to: vm.to,
+    };
     const now = { ...next, since: next.since || new Date().toISOString() };
-    const others = this.state.vms.filter((one) => one.name !== name);
+    const others = this.state.vms.filter((one) => !isVm(one, vm));
     this.save({ vms: [...others, now].slice(-100) });
     return now;
   }

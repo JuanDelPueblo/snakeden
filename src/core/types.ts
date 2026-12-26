@@ -865,7 +865,7 @@ export type TargetKind =
   | "machine"
   /**
    * `id` is that of a `BackupTarget`. With "/files" at the end, files come back from there, which can
-   * happen while something else runs.
+   * happen while something else runs. A selection uses "<machine id>/settings/selection".
    */
   | "backup";
 
@@ -892,6 +892,8 @@ export type Operation = {
   appRecovered?: true;
   /** Nothing has changed yet. Whoever wants it anyway agrees to exactly this. */
   asks?: string;
+  /** The time of the selected VM snapshot, even after the VM has a different disk. */
+  vmCopyAt?: string;
   /** Which backup an app gets its data from, for whoever agrees to `asks`. */
   restores?: {
     target: string;

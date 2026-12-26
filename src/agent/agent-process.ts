@@ -392,6 +392,8 @@ export async function runAgent(
         answer(id, { type: "listed-backups", id, listed }),
       tellEntries: (id, listed) =>
         answer(id, { type: "backup-entries", id, listed }),
+      tellVmCopies: (id, listed) =>
+        answer(id, { type: "vm-copies", id, listed }),
       tellSealedBackup: (id, sealed) =>
         answer(id, { type: "sealed-backup", id, ...sealed }),
     },
@@ -560,7 +562,7 @@ export type AgentOptions = {
     | ("report" | "testDisk" | "apps" | "own" | "backups" | "dns")
     | ("downloads" | "showFile" | "tellFileChange")
     | ("tellPlaces" | "tellSealed" | "tellListed" | "tellEntries")
-    | ("tellSealedBackup" | "tellJobLog")
+    | ("tellVmCopies" | "tellSealedBackup" | "tellJobLog")
   >;
   /** To find Pi-hole among the containers, and what each app needs. */
   docker: HomeDnsOptions["docker"] & UsageOptions["docker"];

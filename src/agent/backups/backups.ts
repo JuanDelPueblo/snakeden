@@ -46,6 +46,8 @@ import {
   type TargetBackups,
   type TargetReport,
   type TestResult,
+  type VmCopiesInfo,
+  type VmCopyRestore,
   type VmReport,
 } from "./types.ts";
 import { VmCopies } from "./vm-copies.ts";
@@ -83,6 +85,8 @@ type Busy = {
   controller: AbortController;
   why?: Stopped;
   done: Promise<unknown>;
+  /** A restore can't be ended safely halfway through, so a hold waits for it instead of stopping it. */
+  canStop: boolean;
 };
 
 const hour = 3_600_000;
@@ -105,6 +109,8 @@ class Service implements Backups {
   private readonly busy = new Map<string, Busy>();
   /** Restores, which nobody interrupts. */
   private readonly restoring = new Set<Promise<unknown>>();
+  /** Target volumes that a VM restore is writing right now. */
+  private readonly restoringVmDisks = new Set<string>();
   private isHeld = false;
   /** The disks that were there at the last look. */
   private readonly seen = new Map<string, boolean>();
@@ -205,9 +211,7 @@ class Service implements Backups {
       ...(settings.problem && { problem: settings.problem }),
       targets: settings.targets.map((target) => this.reportOf(target, now)),
       items,
-      vms: settings.vms.map(({ name, schedule }) =>
-        this.reportOfVm(name, schedule),
-      ),
+      vms: settings.vms.map((vm) => this.reportOfVm(vm)),
     };
   }
 
@@ -258,19 +262,88 @@ class Service implements Backups {
     }
     await this.work(keyOfVm(name), step, async (step, busy) => {
       const startedAt = new Date().toISOString();
-      this.state.updateVm(name, { startedAt });
+      this.state.updateVm(vm, { startedAt });
       try {
         await this.vmCopies.copy(vm, step, busy.controller.signal);
         const goodAt = startedAt;
-        this.state.updateVm(name, { goodAt, problem: undefined });
+        this.state.updateVm(vm, { goodAt, problem: undefined });
       } catch (error) {
         const problem = busy.why
           ? "Stopped before it was done."
           : errorText(error);
-        this.state.updateVm(name, { problem });
+        this.state.updateVm(vm, { problem });
         throw new BackupProblem(problem);
       }
     });
+  }
+
+  async listVmCopies(name: string): Promise<VmCopiesInfo> {
+    if (this.isHeld) throw new BackupProblem(heldText);
+    const vm = await this.findVm(name);
+    try {
+      const copies = await this.vmCopies.list(vm);
+      return { disk: vm.disk, to: vm.to, copies };
+    } catch (error) {
+      throw new BackupProblem(errorText(error));
+    }
+  }
+
+  async restoreVmCopy(
+    name: string,
+    request: VmCopyRestore,
+    step?: Step,
+  ): Promise<void> {
+    await this.work(
+      keyOfVm(name),
+      step,
+      async (step, busy) => {
+        const vm = await this.findVm(name);
+        if (request.source !== vm.disk) {
+          throw new BackupProblem(
+            `The disk of ${name} is ${vm.disk} now, not ${request.source}. Look at its copies again.`,
+          );
+        }
+        if (request.to !== vm.to) {
+          throw new BackupProblem(
+            `The copies of ${name} are in ${vm.to} now, not in ${request.to}. Look at them again.`,
+          );
+        }
+        if (this.restoringVmDisks.has(request.disk)) {
+          throw new BackupProblem(
+            "Another restore writes to that disk at the moment. Wait until it's done.",
+          );
+        }
+        this.restoringVmDisks.add(request.disk);
+        try {
+          await this.vmCopies.restore(
+            vm,
+            {
+              snapshot: request.snapshot,
+              guid: request.guid,
+              disk: request.disk,
+            },
+            step,
+            // A hold waits for this, and stopping halfway could leave a half-written disk.
+            busy.controller.signal,
+          );
+        } catch (error) {
+          throw new BackupProblem(errorText(error));
+        } finally {
+          this.restoringVmDisks.delete(request.disk);
+        }
+      },
+      { canStop: false },
+    );
+  }
+
+  /** A VM whose disk and copies machine.toml names now. */
+  private async findVm(name: string) {
+    const { vms } = await this.settings();
+    const vm = vms.find((one) => one.name === name);
+    if (!vm) {
+      throw new BackupProblem(`machine.toml has no backup of a VM "${name}".`);
+    }
+    return vm;
   }
 
   async stop(name: string): Promise<void> {
@@ -499,9 +572,10 @@ class Service implements Backups {
       if ((this.waiting.get(name) ?? 0) > performance.now()) continue;
       void this.doDue(target);
     }
-    for (const { name, schedule } of vms) {
-      const { since, startedAt, problem } = this.state.vm(name);
-      if (!since) this.state.updateVm(name, {});
+    for (const vm of vms) {
+      const { name, schedule } = vm;
+      const { since, startedAt, problem } = this.state.vm(vm);
+      if (!since) this.state.updateVm(vm, {});
       if (this.busy.has(keyOfVm(name))) continue;
       const from = new Date(startedAt || since || now);
       const isRetry = problem && isOld(startedAt, now, hour);
@@ -538,6 +612,7 @@ class Service implements Backups {
     key: string,
     outerStep: Step | undefined,
     work: (step: Step, busy: Busy) => Promise<T>,
+    options: { canStop?: boolean } = {},
   ): Promise<T> {
     if (this.isHeld) throw new BackupProblem(heldText);
     if (this.busy.has(key)) {
@@ -549,6 +624,7 @@ class Service implements Backups {
     const busy: Busy = {
       ...{ step: "", startedAt: new Date().toISOString(), done },
       controller: new AbortController(),
+      canStop: options.canStop ?? true,
     };
     this.busy.set(key, busy);
     const step = (title: string) => {
@@ -671,7 +747,7 @@ class Service implements Backups {
   }
 
   private interrupt(busy: Busy, why: Stopped): void {
-    if (busy.controller.signal.aborted) return;
+    if (!busy.canStop || busy.controller.signal.aborted) return;
     busy.why = why;
     busy.controller.abort();
   }
@@ -679,7 +755,10 @@ class Service implements Backups {
   private async settings(): Promise<Settings> {
     const { machineToml = "" } = await this.options.files();
     if (this.known?.text !== machineToml) {
-      this.known = { text: machineToml, settings: readSettings(machineToml) };
+      const settings = readSettings(machineToml);
+      this.known = { text: machineToml, settings };
+      // A broken machine.toml may have hidden a VM, so wait until it can be read again.
+      if (!settings.problem) this.state.adoptLegacyVms(settings.vms);
     }
     return this.known.settings;
   }
@@ -727,8 +806,9 @@ class Service implements Backups {
     };
   }
 
-  private reportOfVm(name: string, schedule: string): VmReport {
-    const { goodAt, startedAt, since, problem } = this.state.vm(name);
+  private reportOfVm(vm: Settings["vms"][number]): VmReport {
+    const { name, schedule } = vm;
+    const { goodAt, startedAt, since, problem } = this.state.vm(vm);
     const busy = this.busy.get(keyOfVm(name));
     const from = new Date(startedAt || since || Date.now());
     return {

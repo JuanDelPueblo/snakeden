@@ -53,7 +53,7 @@ test.skipIf(process.env.VM_COPY_TEST !== "1")(
       const mark = marks![0]!;
       expect(mark.isBookmark).toBe(true);
       expect((await zfs.marksOf(destination))?.at(-1)?.guid).toBe(mark.guid);
-      return mark.name;
+      return mark;
     };
     const check = (volume: string, name: string) => {
       sh([
@@ -81,31 +81,115 @@ test.skipIf(process.env.VM_COPY_TEST !== "1")(
       check(destination, "first");
       const second = await save("second");
       expect(sends).toHaveLength(2);
-      expect(sends[1]).toContain(`'-i' '${vm.disk}#${first}'`);
+      expect(sends[1]).toContain(`'-i' '${vm.disk}#${first.name}'`);
       expect(await zfs.property(destination, "readonly")).toBe("on");
       expect(await zfs.property(destination, copyProperty)).toBe(vm.disk);
-      for (const [name, snapshot] of Object.entries({ first, second })) {
-        const restored = `tank/${label}/restored-${name}`;
-        // A full send to a new name, as in the recovery guide. No forced receive.
-        sh([
-          "bash",
-          "-o",
-          "pipefail",
-          "-c",
-          'zfs send "$1" | zfs receive "$2"',
-          "restore",
-          `${destination}@${snapshot}`,
-          restored,
-        ]);
-        await wait(restored);
+      const points = await copies.list(vm);
+      expect(points.map(({ name }) => name)).toEqual([second.name, first.name]);
+      expect(points[0]).toMatchObject({ guid: second.guid });
+      expect(points[1]).toMatchObject({ guid: first.guid });
+      for (const point of points) {
+        expect(point.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+      }
+      const restoredTarget = (name: string) => `tank/${label}/restored-${name}`;
+      for (const [name, point] of [
+        ["first", points[1]!],
+        ["second", points[0]!],
+      ] as const) {
+        const restored = restoredTarget(name);
+        await copies.restore(
+          vm,
+          { snapshot: point.name, guid: point.guid, disk: restored },
+          () => {},
+        );
+        expect(existsSync(device(restored))).toBe(true);
+        expect(await zfs.property(restored, "type")).toBe("volume");
         expect(await zfs.property(restored, "readonly")).toBe("off");
+        expect(await zfs.property(restored, copyProperty)).toBeUndefined();
+        const gotIt = (await zfs.marksOf(restored))?.some(
+          ({ name: snapshot, guid }) =>
+            snapshot === point.name && guid === point.guid,
+        );
+        expect(gotIt).toBe(true);
         check(restored, name);
       }
       check(vm.disk, "second");
       check(destination, "second");
       expect(await zfs.marksOf(destination)).toHaveLength(2);
+      const rejected = restoredTarget("rejected");
+      await expect(
+        copies.restore(
+          vm,
+          {
+            snapshot: "snakeden-copy-19990101T000000Z",
+            guid: points[0]!.guid,
+            disk: rejected,
+          },
+          () => {},
+        ),
+      ).rejects.toThrow("doesn't have the snapshot");
+      await expect(
+        copies.restore(
+          vm,
+          {
+            snapshot: points[0]!.name,
+            guid: `${points[0]!.guid}-changed`,
+            disk: rejected,
+          },
+          () => {},
+        ),
+      ).rejects.toThrow("has changed");
+      await expect(
+        copies.restore(
+          vm,
+          {
+            snapshot: points[0]!.name,
+            guid: points[0]!.guid,
+            disk: restoredTarget("first"),
+          },
+          () => {},
+        ),
+      ).rejects.toThrow("is already there");
+      await expect(
+        copies.restore(
+          vm,
+          {
+            snapshot: points[0]!.name,
+            guid: points[0]!.guid,
+            disk: vm.disk,
+          },
+          () => {},
+        ),
+      ).rejects.toThrow("Choose a new name next to it");
+      await expect(
+        copies.restore(
+          vm,
+          {
+            snapshot: points[0]!.name,
+            guid: points[0]!.guid,
+            disk: `tank/${label}/Bad_Name`,
+          },
+          () => {},
+        ),
+      ).rejects.toThrow("lowercase letters, numbers, and hyphens");
+      const other = { ...vm, disk: `tank/${label}/other` };
+      await expect(copies.list(other)).rejects.toThrow("isn't a copy");
+      await expect(
+        copies.restore(
+          other,
+          {
+            snapshot: points[0]!.name,
+            guid: points[0]!.guid,
+            disk: rejected,
+          },
+          () => {},
+        ),
+      ).rejects.toThrow("isn't a copy");
+      expect(await zfs.property(rejected, "type")).toBeUndefined();
+      check(vm.disk, "second");
+      check(destination, "second");
       console.log(
-        "RESULT real VM copy: both snapshots restored to new volumes",
+        "RESULT real VM copy: listed and restored snapshots to new volumes",
       );
     } finally {
       rmSync(folder, { recursive: true, force: true });

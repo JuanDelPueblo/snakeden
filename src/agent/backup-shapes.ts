@@ -22,6 +22,18 @@ const bytes = number(0);
 export const targetName = text(40, /^[\p{L}\d][\p{L}\d ._-]*$/u);
 /** The name that restic gives a backup. */
 export const backupId = text(64, /^[0-9a-f]{6,64}$/);
+/** A ZFS dataset or volume, such as "vault/vms" or "tank/vms/dev". */
+export const datasetName: Shape<string> = (value) => {
+  const name = text(300, /^[a-z][\w.-]*(\/[\w.-]+)+$/i)(value);
+  if (name.split("/").some((part) => part === "." || part === "..")) {
+    throw new ShapeError("Expected a ZFS dataset.");
+  }
+  return name;
+};
+/** The snapshot that `VmCopies` makes. */
+export const vmCopySnapshot = text(40, /^snakeden-copy-\d{8}T\d{6}Z$/);
+/** The numeric GUID that ZFS gives a snapshot. */
+export const vmCopyGuid = text(20, /^\d{1,20}$/);
 
 type Item =
   | { kind: "app"; app: string }
@@ -137,6 +149,7 @@ export type BackupsState = ReturnType<typeof backupsState>;
 /** Longer lists are cut, and the newest stay. */
 export const mostListed = 1000;
 export const mostEntries = 3000;
+export const mostVmCopies = 1000;
 
 export const listedBackups = object({
   targets: list(
@@ -159,6 +172,20 @@ export const listedBackups = object({
   ),
 });
 export type ListedBackups = ReturnType<typeof listedBackups>;
+
+export const listedVmCopies = object({
+  disk: datasetName,
+  to: datasetName,
+  copies: list(
+    object({
+      name: vmCopySnapshot,
+      guid: vmCopyGuid,
+      at: date,
+    }),
+    mostVmCopies,
+  ),
+});
+export type ListedVmCopies = ReturnType<typeof listedVmCopies>;
 
 export const backupEntries = object({
   entries: list(

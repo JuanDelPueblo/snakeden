@@ -554,6 +554,30 @@ export type NewBackupSecrets = {
   rclone?: string;
 };
 
+/** One snapshot of a VM disk copy. */
+export type VmCopySnapshot = { name: string; guid: string; at: string };
+
+/** The copies of a VM disk, and the settings that they belong to. */
+export type VmCopiesInfo = {
+  /** The configured disk of the VM, which the copies are of. */
+  disk: string;
+  /** The configured dataset that holds the copies. */
+  to: string;
+  copies: VmCopySnapshot[];
+};
+
+/** What to restore from a VM disk copy, and where the new disk goes. */
+export type VmCopyRestore = {
+  /** The configured original disk, as the person saw it. */
+  source: string;
+  /** The configured dataset that holds the copies, as the person saw it. */
+  to: string;
+  snapshot: string;
+  guid: string;
+  /** The new disk. The original disk and the copies stay as they are. */
+  disk: string;
+};
+
 export interface BackupsDriver extends Driver {
   /** `target` is the id of a `BackupTarget`, as everywhere here. */
   backUp(target: string, progress: Progress): Promise<void>;
@@ -607,6 +631,15 @@ export interface BackupsDriver extends Driver {
   ): Promise<void>;
   /** After a new installation: every app that Git has and that isn't there yet, with its newest backup. */
   restoreMachine(target: string, progress: Progress): Promise<void>;
+  /** The copies of the disk of a VM, with the configured disk and copy dataset. */
+  listVmCopies(machineId: string, name: string): Promise<VmCopiesInfo>;
+  /** Restores one copy to a new disk. The original disk and the copies stay as they are. */
+  restoreVmCopy(
+    machineId: string,
+    name: string,
+    request: VmCopyRestore,
+    progress: Progress,
+  ): Promise<void>;
   /**
    * Encrypts for the machine. The answer has whole files, by their names as `gitFile` writes them, and
    * what the service is called in them. That is another name when the given one belongs to an older one.

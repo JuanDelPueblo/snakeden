@@ -189,6 +189,7 @@ home.addPool("tank", {
   "tank/vms": {},
   "tank/vms/dev": { type: "volume" },
 });
+if (process.env.FAKE_VM_RECOVERY === "1") home.addPool("vault");
 const pool = home.pools.get("tank")!;
 const datasets = new Map(home.datasets);
 setInterval(() => {
@@ -278,6 +279,7 @@ await runAgent(
       process.env.REAL_BACKUPS === undefined
         ? fakeBackups({
             ...{ root: folder, store: inFolder("copies"), files, engine },
+            machine: home,
             isWaiting: () => existsSync(inFolder("backup-waits")),
           })
         : createBackups({

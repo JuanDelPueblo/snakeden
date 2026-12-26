@@ -24,7 +24,8 @@ export class FakeZfs {
   add(name: string, type: Dataset["type"], content = ""): Dataset {
     const dataset: Dataset = {
       ...{ type, content, snapshots: [], bookmarks: [] },
-      properties: {},
+      properties:
+        type === "volume" ? { volsize: String(64 * 1024 * 1024) } : {},
     };
     this.datasets.set(name, dataset);
     return dataset;
@@ -51,6 +52,12 @@ export class FakeZfs {
   }
 
   private answer(command: string[]): string {
+    if (command[0] === "test" && command[1] === "-b") {
+      const path = command[2]!.replace(/^\/dev\/zvol\//, "");
+      if (this.need(path).type !== "volume")
+        throw new Error("Not a block device");
+      return "";
+    }
     if (command[0] === "nice") {
       // Two commands with a pipe between them, each word in quotes.
       const [from = "", to = ""] = command.at(-1)!.split(" | ");

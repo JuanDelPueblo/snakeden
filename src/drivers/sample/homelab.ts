@@ -6,7 +6,11 @@ import {
   versionOf,
 } from "./system.ts";
 import { contentId } from "../../core/content-id.ts";
-import type { ProposedUpdate, Undeployed } from "../../core/drivers.ts";
+import type {
+  ProposedUpdate,
+  Undeployed,
+  VmCopySnapshot,
+} from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type {
   Alert,
@@ -27,7 +31,7 @@ import type {
   Vm,
 } from "../../core/types.ts";
 import { automationsIn, failedRun, sampleTimeZone } from "./automations.ts";
-import { sampleBackups } from "./backups.ts";
+import { sampleBackups, sampleHomeAssistantCopies } from "./backups.ts";
 import { fileOf, filesOf } from "./files.ts";
 import {
   calmUps,
@@ -67,6 +71,12 @@ export type Homelab = {
   files: Map<string, Map<string, string>>;
   /** The settings and secrets of the machines themselves in Git, by the name of the file. */
   machineFiles: Map<string, string>;
+  /** Snapshots of VM disk copies, by the dataset of the copies such as "tank/vms/home-assistant". */
+  vmCopies: Map<string, { disk: string; copies: VmCopySnapshot[] }>;
+  /** Disks that the machine has, including ones that no VM uses now. */
+  knownDisks: Set<string>;
+  /** Disks that a restore made, which no VM has in its settings yet. */
+  restoredDisks: Set<string>;
   /** How often each app was started from its files. That stands for the commit that it runs. */
   starts: Map<string, number>;
   /** Whether the next new version of an app that runs doesn't work. */
@@ -117,7 +127,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
       pools: [],
       shares: [],
       snapshots: [],
-      backups: sampleBackups([home], [], true).map((one) => ({
+      vmCopies: new Map(),
+      knownDisks: new Set(),
+      restoredDisks: new Set(),
+      backups: sampleBackups([home], [], true, []).map((one) => ({
         ...{ ...one, hasPassword: false, targets: [], items: [] },
       })),
       alerts: [],
@@ -159,6 +172,8 @@ export function buildHomelab(kind: SampleKind): Homelab {
     }));
   }
   const files = new Map(allApps.map((app) => [app.id, new Map(filesOf(app))]));
+  const homeCopies = sampleHomeAssistantCopies();
+  const allVms = vms();
   const homelab: Homelab = {
     machines: machines(),
     systems: new Map([
@@ -183,11 +198,16 @@ export function buildHomelab(kind: SampleKind): Homelab {
         group: "Network",
       },
     ],
-    vms: vms(),
+    vms: allVms,
     pools: pools(),
     shares: sampleShares(home),
     snapshots: sampleSnapshots(home),
-    backups: sampleBackups([home, cloud, garage], allApps, kind === "calm"),
+    backups: sampleBackups(
+      [home, cloud, garage],
+      allApps,
+      kind === "calm",
+      homeCopies,
+    ),
     alerts: alerts(),
     storageAlerts: storageAlerts(),
     automations: allApps.flatMap((app) =>
@@ -201,6 +221,14 @@ export function buildHomelab(kind: SampleKind): Homelab {
       [machineFile(home), sampleSettings],
       samplePasswords(home),
     ]),
+    vmCopies: new Map([
+      [
+        "tank/vms/home-assistant",
+        { disk: "fast/vms/home-assistant", copies: homeCopies },
+      ],
+    ]),
+    knownDisks: new Set(allVms.flatMap(({ disk }) => (disk ? [disk] : []))),
+    restoredDisks: new Set(),
     starts: new Map(),
   };
   return kind === "calm" ? calm(homelab) : homelab;

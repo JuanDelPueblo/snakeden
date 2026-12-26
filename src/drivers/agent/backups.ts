@@ -5,6 +5,7 @@ import type {
   Job,
   Request,
 } from "../../agent/protocol.ts";
+import { machineFormat } from "../../config/machine.ts";
 import { backupSecretsFile, rcloneFile } from "../../config/backup.ts";
 import {
   type BackupsDriver,
@@ -125,20 +126,21 @@ export function aboutBackups(
       ...{ title: `Some backups of ${machine} are missing`, text: problem },
     });
   }
-  if (targets.length === 0) return found;
-  const without = items.filter(
-    ({ isLeftOut, backups, problem }) =>
-      !isLeftOut && (backups.length === 0 || problem !== undefined),
-  );
-  const [first, second] = without;
-  if (first) {
-    found.push({
-      ...{ key: "backup/without", level: "warning", ...shared },
-      title: second
-        ? `${without.length} things on ${machine} have no backup`
-        : `${first.name} on ${machine} has no backup`,
-      ...(!second && first.problem && { text: first.problem }),
-    });
+  if (targets.length > 0) {
+    const without = items.filter(
+      ({ isLeftOut, backups, problem }) =>
+        !isLeftOut && (backups.length === 0 || problem !== undefined),
+    );
+    const [first, second] = without;
+    if (first) {
+      found.push({
+        ...{ key: "backup/without", level: "warning", ...shared },
+        title: second
+          ? `${without.length} things on ${machine} have no backup`
+          : `${first.name} on ${machine} has no backup`,
+        ...(!second && first.problem && { text: first.problem }),
+      });
+    }
   }
   for (const { name, problem } of vms) {
     if (!problem) continue;
@@ -167,6 +169,16 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
   const quick = (late: string) => ({
     ...{ limitMs: pace.quickMs, late, awayMs: pace.graceMs },
   });
+
+  function requireVmRecovery() {
+    if (!link.own?.look) throw link.silent();
+    if ((link.own.look.format ?? 1) < machineFormat) {
+      throw new Problem(
+        `Update SnakeDen's program on ${machine} first, on the page of the machine.`,
+        409,
+      );
+    }
+  }
 
   async function carryOut(request: Request, progress: Progress) {
     requireSingle(link);
@@ -215,6 +227,26 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
         { kind: "restore-app", app, target: nameOf(target), ...from },
         progress,
       ),
+
+    async listVmCopies(_, name) {
+      requireVmRecovery();
+      const { listed } = await link.ask(
+        { kind: "list-vm-copies", vm: name },
+        "vm-copies",
+        quick(
+          `Looking at the copies of ${name} takes too long. Try again in a few minutes.`,
+        ),
+      );
+      return listed;
+    },
+
+    async restoreVmCopy(_, name, request, progress) {
+      requireVmRecovery();
+      await carryOut(
+        { kind: "restore-vm-copy", vm: name, ...request },
+        progress,
+      );
+    },
 
     async stopBackup(id) {
       requireSingle(link);

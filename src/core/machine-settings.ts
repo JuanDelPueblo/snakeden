@@ -93,21 +93,64 @@ export class MachineSettings {
     clear: () => Promise<void>,
     secrets: Secret[] = [],
   ): Promise<void> {
+    return this.changeOrRevert(edit, message, progress, { clear, secrets });
+  }
+
+  /** A failed switch should reconnect the original disk. Neither disk is disposable. */
+  async switchDisk(
+    edit: (text: string) => Changed,
+    message: string,
+    progress: Progress,
+    disk: DiskSwitch,
+  ): Promise<void> {
+    return this.changeOrRevert(edit, message, progress, { disk });
+  }
+
+  private async changeOrRevert(
+    edit: (text: string) => Changed,
+    message: string,
+    progress: Progress,
+    {
+      clear,
+      secrets = [],
+      disk,
+    }: { clear?: () => Promise<void>; secrets?: Secret[]; disk?: DiskSwitch },
+  ): Promise<void> {
     const saved: Saved = {};
     try {
-      await this.save(edit, message, progress, secrets, saved);
+      await this.save(edit, message, progress, secrets, saved, disk);
     } catch (error) {
+      const original = disk?.original;
       const { before, after } = saved;
       if (!(error instanceof Problem) || after === undefined) throw error;
       progress.fail?.();
       try {
-        progress.step("Taking it back");
+        progress.step(
+          original ? "Restoring previous settings" : "Taking it back",
+        );
+        if (
+          original &&
+          !(await this.driver.findPlaces(this.id)).disks.includes(original)
+        ) {
+          // The old settings could create a blank disk in place of a missing one.
+          throw new Problem(
+            `The original disk ${original} is missing. The new settings are in Git.`,
+            409,
+          );
+        }
         const back = (text: string) =>
           text === after
             ? { text: before! }
             : { mistake: "Git has newer settings for this machine by now." };
-        await this.save(back, `Take back: ${message}`, progress, [], {}, true);
-        await clear();
+        await this.save(
+          back,
+          `Take back: ${message}`,
+          progress,
+          [],
+          {},
+          "revert",
+        );
+        await clear?.();
       } catch (problem) {
         if (!(problem instanceof Problem)) throw problem;
         throw new Problem(
@@ -116,7 +159,9 @@ export class MachineSettings {
         );
       }
       throw new Problem(
-        `${error.message} Everything is as before, so you can try again.`,
+        original
+          ? `${error.message} SnakeDen restored the previous settings. Check the VM on ${original}.`
+          : `${error.message} Everything is as before, so you can try again.`,
         error.status,
       );
     }
@@ -129,11 +174,13 @@ export class MachineSettings {
     secrets: Secret[],
     /** Says what Git had and has, as soon as that is there. */
     saved: Saved,
-    isTakenBack?: true,
+    mode?: "revert" | DiskSwitch,
   ): Promise<void> {
     await this.driver.changeMachine(
       this.id,
       async (seen) => {
+        // Copy only after the machine has checked Git, while its queue excludes other edits.
+        if (mode && mode !== "revert") await mode.prepare(seen);
         if (secrets.length > 0) progress.step("Encrypting the password");
         const sealed =
           secrets.length > 0
@@ -174,11 +221,15 @@ export class MachineSettings {
         return after;
       },
       progress,
-      isTakenBack,
+      mode === "revert" ? true : undefined,
     );
   }
 }
 
+type DiskSwitch = {
+  original: string;
+  prepare: (seen: string) => Promise<void>;
+};
 type Secret = { name: string; value: string };
 type Saved = { before?: string; after?: string };
 

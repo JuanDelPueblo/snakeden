@@ -4,12 +4,15 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { layoutOf } from "../apps/layout.ts";
 import type { AppEngine } from "../apps/types.ts";
+import type { TestMachine } from "../machine/test-machine.ts";
+import { nextOf } from "./schedule.ts";
 import { type Settings, readSettings, requireTarget } from "./settings.ts";
 import {
   BackupDiffers,
@@ -21,9 +24,21 @@ import {
   type Item,
   type ListedBackup,
   type MachineRestore,
+  type VmCopySnapshot,
 } from "./types.ts";
 
 type Kept = ListedBackup & { target: string };
+type FakeVmCopies = {
+  disk: string;
+  copies: VmCopySnapshot[];
+};
+type FakeVmStore = {
+  vms: Record<string, FakeVmCopies>;
+  disks: Record<string, { vm: string; snapshot: string; guid: string }>;
+  nextGuid: number;
+};
+
+const defaultDiskSize = 32 * 2 ** 30;
 
 /**
  * Backups that are plain copies in a folder, for tests on computers without btrfs and restic. What it's
@@ -34,6 +49,7 @@ export function fakeBackups({
   store,
   files,
   engine,
+  machine,
   isWaiting = () => false,
 }: {
   root: string;
@@ -41,11 +57,14 @@ export function fakeBackups({
   store: string;
   files: () => Promise<BackupFiles>;
   engine: Pick<AppEngine, "list" | "restoreData">;
+  /** The VM service lists restored volumes on the same two pools. */
+  machine?: TestMachine;
   /** For as long as this is true, a backup doesn't end. */
   isWaiting?: () => boolean;
 }): Backups {
   const layout = layoutOf(root);
   const index = join(store, "index.json");
+  const vmFile = join(store, "vm-copies.json");
   const busy = new Map<string, { step: string; startedAt: string }>();
   const results = new Map<string, BackupResult>();
   const stopped = new Set<string>();
@@ -56,6 +75,29 @@ export function fakeBackups({
     existsSync(index) ? JSON.parse(readFileSync(index, "utf8")) : [];
   const settings = async (): Promise<Settings> =>
     readSettings((await files()).machineToml ?? "");
+  const emptyVmStore = (): FakeVmStore => ({
+    vms: {},
+    disks: {},
+    nextGuid: 1,
+  });
+  const vmStore = (): FakeVmStore =>
+    existsSync(vmFile)
+      ? { ...emptyVmStore(), ...JSON.parse(readFileSync(vmFile, "utf8")) }
+      : emptyVmStore();
+  const saveVmStore = (state: FakeVmStore) => {
+    mkdirSync(store, { recursive: true });
+    writeFileSync(vmFile, JSON.stringify(state));
+  };
+  const vmKey = (name: string) => `vm:${name}`;
+  const copyPlace = (vm: { name: string; to: string }) => `${vm.to}/${vm.name}`;
+  async function findVm(name: string) {
+    const { vms } = await settings();
+    const vm = vms.find((one) => one.name === name);
+    if (!vm) {
+      throw new BackupProblem(`machine.toml has no backup of a VM "${name}".`);
+    }
+    return vm;
+  }
   const isSame = (a: Item, b: Item) => JSON.stringify(a) === JSON.stringify(b);
   const placeOf = (id: string) => join(store, id);
   function find(target: string, id: string): Kept {
@@ -65,8 +107,9 @@ export function fakeBackups({
   }
 
   async function report(): Promise<BackupsReport> {
-    const { targets, problem } = await settings();
+    const { targets, problem, vms } = await settings();
     const apps = (await engine.list()).filter(({ deployed }) => deployed);
+    const stored = vmStore();
     return {
       ...(problem && { problem }),
       targets: targets.map(({ name, kind }) => {
@@ -88,7 +131,21 @@ export function fakeBackups({
           )?.at,
         })),
       })),
-      vms: [],
+      vms: vms.map(({ name, disk, to, schedule }) => {
+        const place = stored.vms[`${to}/${name}`];
+        const goodAt =
+          place?.disk === disk ? place.copies.at(-1)?.at : undefined;
+        const working = busy.get(vmKey(name));
+        return {
+          name,
+          ...(working && { busy: working }),
+          ...(goodAt && { goodAt }),
+          nextAt: nextOf(
+            schedule,
+            goodAt ? new Date(goodAt) : new Date(),
+          ).toISOString(),
+        };
+      }),
     };
   }
 
@@ -96,8 +153,20 @@ export function fakeBackups({
     recover: async () => {},
     report,
     async watch(tell, signal) {
+      const requestFile = join(root, "copy-vm");
       let told = "";
       while (!signal.aborted) {
+        if (machine && existsSync(requestFile)) {
+          const name = readFileSync(requestFile, "utf8").trim();
+          rmSync(requestFile, { force: true });
+          if (name) {
+            try {
+              await backups.copyVm(name);
+            } catch (error) {
+              console.error(`Couldn't copy the VM ${name}:`, error);
+            }
+          }
+        }
         const now = await report();
         if (JSON.stringify(now) !== told) tell(now);
         told = JSON.stringify(now);
@@ -143,7 +212,146 @@ export function fakeBackups({
         isRunning--;
       }
     },
-    async copyVm() {},
+    async copyVm(name, step = () => {}) {
+      if (isHeld) throw new BackupProblem("The system is being changed.");
+      const vm = await findVm(name);
+      const key = vmKey(name);
+      if (busy.has(key)) {
+        throw new BackupProblem(
+          "Something else runs there at the moment. Try again when it's done, or stop it.",
+        );
+      }
+      const startedAt = new Date().toISOString();
+      busy.set(key, {
+        step: `Copying the disk of ${name}`,
+        startedAt,
+      });
+      isRunning++;
+      try {
+        step(`Copying the disk of ${name}`);
+        while (isWaiting()) {
+          if (isHeld) throw new BackupProblem("Stopped before it was done.");
+          await Bun.sleep(5);
+        }
+        const state = vmStore();
+        const place = copyPlace(vm);
+        const known = state.vms[place];
+        if (known && known.disk !== vm.disk) {
+          throw new BackupProblem(
+            `${place} is there already, and it isn't a copy of ${vm.disk}. Rename it, or choose another place.`,
+          );
+        }
+        const copies = known?.copies ?? [];
+        const snapshot = nextCopyName(copies.at(-1)?.name);
+        const copy = {
+          name: snapshot,
+          guid: `${state.nextGuid++}`,
+          at: new Date().toISOString(),
+        };
+        state.vms[place] = {
+          disk: vm.disk,
+          copies: [...copies, copy].slice(-Math.max(vm.keep, 1)),
+        };
+        saveVmStore(state);
+      } finally {
+        busy.delete(key);
+        isRunning--;
+      }
+    },
+    async listVmCopies(name) {
+      if (isHeld) throw new BackupProblem("The system is being changed.");
+      const vm = await findVm(name);
+      const known = vmStore().vms[copyPlace(vm)];
+      if (known && known.disk !== vm.disk) {
+        throw new BackupProblem(
+          `${copyPlace(vm)} is there already, and it isn't a copy of ${vm.disk}.`,
+        );
+      }
+      return { disk: vm.disk, to: vm.to, copies: known?.copies ?? [] };
+    },
+    async restoreVmCopy(name, request, step = () => {}) {
+      if (isHeld) throw new BackupProblem("The system is being changed.");
+      const vm = await findVm(name);
+      if (request.source !== vm.disk) {
+        throw new BackupProblem(
+          `The disk of ${name} is ${vm.disk} now, not ${request.source}. Look at its copies again.`,
+        );
+      }
+      if (request.to !== vm.to) {
+        throw new BackupProblem(
+          `The copies of ${name} are in ${vm.to} now, not in ${request.to}. Look at them again.`,
+        );
+      }
+      const key = vmKey(name);
+      if (busy.has(key)) {
+        throw new BackupProblem(
+          "Something else runs there at the moment. Try again when it's done, or stop it.",
+        );
+      }
+      const state = vmStore();
+      const place = copyPlace(vm);
+      const known = state.vms[place];
+      if (known && known.disk !== vm.disk) {
+        throw new BackupProblem(
+          `${place} is there already, and it isn't a copy of ${vm.disk}.`,
+        );
+      }
+      const copy = known?.copies.find(
+        ({ name, guid }) => name === request.snapshot && guid === request.guid,
+      );
+      if (!copy) {
+        throw new BackupProblem(
+          `That copy of ${name} isn't there anymore. Look at its copies again.`,
+        );
+      }
+      if (
+        request.disk === vm.disk ||
+        request.disk === place ||
+        state.disks[request.disk]
+      ) {
+        throw new BackupProblem(
+          `${request.disk} is there already. Choose a new disk.`,
+        );
+      }
+      if (machine) {
+        if (machine.datasets.has(request.disk)) {
+          throw new BackupProblem(
+            `${request.disk} is there already. Choose a new disk.`,
+          );
+        }
+        const size = machine.datasets.get(vm.disk)?.size ?? defaultDiskSize;
+        const made = await machine.run([
+          "zfs",
+          "create",
+          "-V",
+          String(size),
+          request.disk,
+        ]);
+        if (made.code !== 0) {
+          throw new BackupProblem(
+            `Couldn't create ${request.disk}: ${made.error.trim()}`,
+          );
+        }
+      }
+      const startedAt = new Date().toISOString();
+      busy.set(key, {
+        step: `Restoring ${name} to ${request.disk}`,
+        startedAt,
+      });
+      isRunning++;
+      try {
+        step(`Restoring ${name} to ${request.disk}`);
+        state.disks[request.disk] = {
+          vm: name,
+          snapshot: copy.name,
+          guid: copy.guid,
+        };
+        saveVmStore(state);
+      } finally {
+        busy.delete(key);
+        isRunning--;
+      }
+    },
     async stop(target) {
       if (busy.has(target)) stopped.add(target);
       while (busy.has(target)) await Bun.sleep(5);
@@ -232,4 +440,25 @@ export function fakeBackups({
     },
   };
   return backups;
+}
+
+function nextCopyName(last = ""): string {
+  const timeName = (date: Date) =>
+    date
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d+Z$/, "Z");
+  let time = Date.now();
+  for (;;) {
+    const name = `snakeden-copy-${timeName(new Date(time))}`;
+    if (name > last) return name;
+    const match = /(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(last);
+    if (!match) {
+      time += 1000;
+      continue;
+    }
+    const [, year, month, day, hour, minute, second] = match;
+    time =
+      Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`) + 1000;
+  }
 }

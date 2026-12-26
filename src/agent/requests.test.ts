@@ -100,6 +100,7 @@ beforeEach(() => {
     tellFileChange: (id, diff) => void done.push(`changed ${id} ${diff}`),
     tellListed: (id) => void done.push(`listed ${id}`),
     tellEntries: (id) => void done.push(`entries ${id}`),
+    tellVmCopies: (id) => void done.push(`vm copies ${id}`),
     tellPlaces: (id) => void done.push(`places ${id}`),
     tellSealedBackup: (id) => void done.push(`sealed backup ${id}`),
     backups: {
@@ -112,6 +113,17 @@ beforeEach(() => {
       stop: async (target) => void done.push(`stop ${target}`),
       list: async () => ({ targets: [] }),
       browse: async () => ({ entries: [] }),
+      listVmCopies: async ({ vm }) => ({
+        disk: `tank/vms/${vm}`,
+        to: "vault/vms",
+        copies: [],
+      }),
+      restoreVmCopy: async (request, step) => {
+        const { vm, disk } = request;
+        step(`Restoring ${vm}`);
+        done.push(`restore ${vm} to ${disk}`);
+        await changing[`vm:${vm}`]?.promise;
+      },
       seal: async () => ({}),
       hold: async () => {
         held.push("hold");
@@ -568,6 +580,82 @@ test("no update of the system interrupts somebody who restores files", async () 
   expect(last("network")?.problem).toContain("being restored");
   changing.usb.resolve();
   await until(() => last("files")?.status === "succeeded");
+});
+
+test("a VM restore blocks changes of its VM and system updates, and lists copies meanwhile", async () => {
+  const { requests, last } = service();
+  changing["vm:dev"] = Promise.withResolvers();
+  const restore = {
+    ...{ kind: "restore-vm-copy" as const, vm: "dev" },
+    ...{
+      source: "tank/vms/dev",
+      to: "vault/vms",
+      snapshot: "snakeden-copy-20260105T030000Z",
+      guid: "42",
+    },
+    disk: "tank/vms/dev-new",
+  };
+  await requests.receive("vm-restore", restore, fresh);
+  await until(() => last("vm-restore")?.step === "Restoring dev");
+  await requests.receive("update", update, fresh);
+  expect(last("update")?.problem).toContain("still busy");
+  await requests.receive("network", apply("network"), fresh);
+  expect(last("network")?.problem).toContain("being restored");
+  await requests.receive("same-vm", stopVm("dev"), fresh);
+  expect(last("same-vm")?.problem).toContain("This VM is still busy");
+  await requests.receive("settings", apply(), fresh);
+  expect(last("settings")?.problem).toContain("A VM disk is being restored");
+  await requests.receive(
+    "copies",
+    { kind: "list-vm-copies", vm: "dev" },
+    fresh,
+  );
+  await until(() => done.includes("vm copies copies"));
+  expect(last("copies")?.status).toBe("succeeded");
+  changing["vm:dev"].resolve();
+  await until(() => last("vm-restore")?.status === "succeeded");
+});
+
+test("settings can't change while a VM disk is being restored", async () => {
+  const { requests, last } = service();
+  changing.machine = Promise.withResolvers();
+  await requests.receive("settings", apply(), fresh);
+  await until(() => last("settings")?.status === "running");
+  const restore = {
+    ...{ kind: "restore-vm-copy" as const, vm: "dev" },
+    ...{
+      source: "tank/vms/dev",
+      to: "vault/vms",
+      snapshot: "snakeden-copy-20260105T030000Z",
+      guid: "42",
+    },
+    disk: "tank/vms/dev-new",
+  };
+  await requests.receive("restore", restore, fresh);
+  expect(last("restore")?.problem).toContain(
+    "The settings of this machine are still being applied",
+  );
+  changing.machine.resolve();
+  await until(() => last("settings")?.status === "succeeded");
+});
+
+test("a VM restore that a restart has ended says so", async () => {
+  const restore = {
+    ...{ kind: "restore-vm-copy" as const, vm: "dev" },
+    ...{
+      source: "tank/vms/dev",
+      to: "vault/vms",
+      snapshot: "snakeden-copy-20260105T030000Z",
+      guid: "42",
+    },
+    disk: "tank/vms/dev-new",
+  };
+  jobs.add("lost-vm-restore", restore, true);
+  service();
+  await until(() => jobs.read("lost-vm-restore")?.status === "failed");
+  expect(jobs.read("lost-vm-restore")?.problem).toContain(
+    "so this was stopped",
+  );
 });
 
 test("a backup that a restart has ended says so, and a long one stays in the list", async () => {

@@ -20,6 +20,20 @@ const operation = (
   startedAt: "",
 });
 
+test("backup selection and disk changes name the affected machine or VM", () => {
+  const example = (action: string, name: string, status: Operation["status"]) =>
+    describeChange({ ...operation("Change", name, status), action });
+  expect(example("change-backup-selection", "Lab", "succeeded")).toBe(
+    "Changed the backup selection on Lab",
+  );
+  expect(example("restore-vm", "Lab VM", "failed")).toBe(
+    "Couldn't restore the disk for Lab VM",
+  );
+  expect(example("rollback-vm", "Lab VM", "succeeded")).toBe(
+    "Switched back to the previous disk for Lab VM",
+  );
+});
+
 test("every kind of change ends in a sentence that names it as it is spelled", () => {
   const all = [
     operation("Restart Jellyfin", "Jellyfin", "running"),

@@ -188,6 +188,27 @@ const parts: Record<
     what: "the backups with a wrong date",
     at: "in",
   },
+  "change-backup-selection": {
+    plain: "change",
+    doing: "Changing",
+    done: "Changed",
+    what: "the backup selection",
+    at: "on",
+  },
+  "restore-vm": {
+    plain: "restore",
+    doing: "Restoring",
+    done: "Restored",
+    what: "the disk",
+    at: "for",
+  },
+  "rollback-vm": {
+    plain: "switch back to",
+    doing: "Switching back to",
+    done: "Switched back to",
+    what: "the previous disk",
+    at: "for",
+  },
   "restore-files": {
     plain: "restore",
     doing: "Restoring",

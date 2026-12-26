@@ -5,7 +5,10 @@ import {
   Problem,
   type Progress,
   type Report,
+  type VmCopyRestore,
+  type VmCopySnapshot,
 } from "../../core/drivers.ts";
+import { read } from "../../config/change-machine.ts";
 import type {
   Alert,
   App,
@@ -43,6 +46,7 @@ export function sampleBackups(
   machines: string[],
   apps: App[],
   isCalm: boolean,
+  homeCopies: VmCopySnapshot[],
 ): MachineBackups[] {
   const [home = "", ...others] = machines;
   return [
@@ -90,7 +94,12 @@ export function sampleBackups(
         },
         {
           ...{ id: "vm:home-assistant", kind: "vm", name: "home-assistant" },
-          copies: [{ target: "Another pool", at: ago(7 * hour) }],
+          copies: [
+            {
+              target: "Another pool",
+              ...(homeCopies[0] && { at: homeCopies[0].at }),
+            },
+          ],
         },
       ],
       pools: ["fast", "tank"],
@@ -128,6 +137,112 @@ function itemOf(app: App, index: number): BackupItem {
         ],
     ...(isLeftOut && { isLeftOut }),
   };
+}
+
+let copiesMade = 0;
+
+/** Two copies of the original disk of the sample Home Assistant VM, newest first. */
+export function sampleHomeAssistantCopies(): VmCopySnapshot[] {
+  const generation = copiesMade++;
+  const now = Math.floor(Date.now() / 1000) * 1000 - generation * 2000;
+  const firstGuid = 1548392017456201180n + BigInt(generation * 2);
+  return [
+    { age: 7 * hour, guid: String(firstGuid) },
+    { age: 31 * hour, guid: String(firstGuid + 1n) },
+  ].map(({ age, guid }) => {
+    const at = new Date(now - age).toISOString();
+    const name = `snakeden-copy-${at
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}Z$/, "Z")}`;
+    return { name, guid, at };
+  });
+}
+
+const configKinds = {
+  rclone: "cloud",
+  rest: "server",
+  folder: "folder",
+  disk: "disk",
+} as const;
+
+function targetFromConfig(
+  machineId: string,
+  target: {
+    name: string;
+    kind: keyof typeof configKinds;
+    apps?: string[];
+  },
+): BackupTarget {
+  return {
+    id: `${machineId}/${target.name}`,
+    name: target.name,
+    kind: configKinds[target.kind],
+    problems: [],
+    ...(target.kind === "disk"
+      ? { disk: { isThere: true, mayBeRemoved: true } }
+      : { nextAt: nextAt(3) }),
+  };
+}
+
+/** Takes the backup choices from machine.toml, keeping what is already known about existing backups. */
+export function syncSampleBackups(
+  homelab: Homelab,
+  machineId: string,
+  text: string,
+): void {
+  const found = read(text);
+  if ("mistake" in found) throw new Problem(found.mistake, 409);
+  const own = homelab.backups.find((one) => one.machineId === machineId);
+  if (!own) return;
+  const { machine } = found;
+  const backup = machine.backup ?? { targets: [], folders: [], vms: [] };
+  const beforeTargets = new Map(own.targets.map((one) => [one.name, one]));
+  const targets = backup.targets.map((one) => {
+    const before = beforeTargets.get(one.name);
+    return before
+      ? { ...before, kind: configKinds[one.kind] }
+      : targetFromConfig(machineId, one);
+  });
+  const beforeItems = new Map(own.items.map((one) => [one.id, one]));
+  const copyTo = (item: BackupItem | undefined, target: string) =>
+    item?.copies.find((one) => one.target === target) ?? { target };
+  const appItems = own.items
+    .filter(({ kind }) => kind === "app")
+    .map((before): BackupItem => {
+      if (before.isLeftOut) return { ...before, copies: [] };
+      const slug = before.appId?.split("/")[1] ?? before.id.slice(4);
+      return {
+        ...before,
+        copies: backup.targets
+          .filter((one) => !one.apps || one.apps.includes(slug))
+          .map(({ name }) => copyTo(before, name)),
+      };
+    });
+  const folderItems = backup.folders.map((folder): BackupItem => {
+    const id = `folder:${folder.path}`;
+    const before = beforeItems.get(id);
+    return {
+      ...(before ?? { id, kind: "folder", name: folder.path }),
+      copies: folder.to.map((name) => copyTo(before, name)),
+    };
+  });
+  const vmItems = backup.vms.flatMap((one): BackupItem[] => {
+    const vm = machine.vms.find((candidate) => candidate.name === one.name);
+    if (!vm || vm.disk.startsWith("/")) return [];
+    const place = homelab.vmCopies.get(`${one.to}/${one.name}`);
+    const copies = place && place.disk === vm.disk ? place.copies : [];
+    const newest = copies[0];
+    const id = `vm:${one.name}`;
+    const before = beforeItems.get(id);
+    return [
+      {
+        ...(before ?? { id, kind: "vm", name: one.name }),
+        copies: [{ target: "Another pool", ...(newest && { at: newest.at }) }],
+      },
+    ];
+  });
+  own.targets = targets;
+  own.items = [...appItems, ...folderItems, ...vmItems];
 }
 
 export function backupAlerts(all: MachineBackups[]): Alert[] {
@@ -176,7 +291,7 @@ export function backupsDriver(
   wait: Wait,
   /** Tells how the apps are, after one of them was restored. */
   publishApps: () => void,
-): BackupsDriver {
+): BackupsDriver & { publish: () => void } {
   let report: Report = () => {};
   const all = homelab.backups;
   const publish = () =>
@@ -217,8 +332,43 @@ export function backupsDriver(
     }
   }
 
+  /** The VM disk copy settings and snapshots that machine.toml names now. */
+  function findVmCopy(machineId: string, name: string) {
+    const text = homelab.machineFiles.get(machineFile(machineId));
+    if (text === undefined) {
+      throw new Problem("machine.toml isn't there for this machine.", 404);
+    }
+    const found = read(text);
+    if ("mistake" in found) throw new Problem(found.mistake, 409);
+    const { machine } = found;
+    const backup = machine.backup?.vms.find((one) => one.name === name);
+    if (!backup) {
+      throw new Problem(`machine.toml has no backup of a VM "${name}".`, 404);
+    }
+    const vm = machine.vms.find((one) => one.name === name);
+    if (!vm || vm.disk.startsWith("/")) {
+      throw new Problem(`The VM ${name} has no ZFS disk to copy.`, 409);
+    }
+    const place = `${backup.to}/${name}`;
+    const known = homelab.vmCopies.get(place);
+    if (known && known.disk !== vm.disk) {
+      throw new Problem(
+        `${place} isn't a copy of the disk of ${name} in ${vm.disk}.`,
+        409,
+      );
+    }
+    return {
+      disk: vm.disk,
+      to: backup.to,
+      place,
+      copies: known?.copies ?? [],
+      disks: machine.vms.map(({ disk }) => disk),
+    };
+  }
+
   return {
     ...{ id: source, name: "Backups" },
+    publish,
 
     async run(send, signal) {
       report = send;
@@ -371,6 +521,104 @@ export function backupsDriver(
       await wait(1500);
     },
 
+    async listVmCopies(machineId, name) {
+      await wait(300);
+      const found = findVmCopy(machineId, name);
+      return {
+        disk: found.disk,
+        to: found.to,
+        copies: found.copies.map((one) => ({ ...one })),
+      };
+    },
+
+    async restoreVmCopy(
+      machineId: string,
+      name: string,
+      request: VmCopyRestore,
+      progress: Progress,
+    ) {
+      const found = findVmCopy(machineId, name);
+      if (request.source !== found.disk) {
+        throw new Problem(
+          `The disk of ${name} is ${found.disk} now, not ${request.source}. Look at its copies again.`,
+          409,
+        );
+      }
+      if (request.to !== found.to) {
+        throw new Problem(
+          `The copies of ${name} are in ${found.to} now, not in ${request.to}. Look at them again.`,
+          409,
+        );
+      }
+      if (!/^snakeden-copy-\d{8}T\d{6}Z$/.test(request.snapshot)) {
+        throw new Problem(
+          `That isn't a snapshot that SnakeDen made of ${name}. Choose one from the list.`,
+          409,
+        );
+      }
+      if (!homelab.vmCopies.has(found.place)) {
+        throw new Problem(
+          `The copy of ${name} in ${found.to} isn't there yet. Back it up first.`,
+          409,
+        );
+      }
+      const snapshot = found.copies.find(
+        ({ name: snapshotName }) => snapshotName === request.snapshot,
+      );
+      if (!snapshot) {
+        throw new Problem(
+          `The copy of ${name} in ${found.to} doesn't have the snapshot ${request.snapshot} any more. Choose one from the list.`,
+          409,
+        );
+      }
+      if (!snapshot.guid || snapshot.guid !== request.guid) {
+        throw new Problem(
+          `The snapshot ${request.snapshot} of ${name} has changed. Choose it again from the list.`,
+          409,
+        );
+      }
+      const target = request.disk;
+      if (target === found.disk) {
+        throw new Problem(
+          `${found.disk} is the disk of ${name}. Choose a new name next to it for the restored disk.`,
+          409,
+        );
+      }
+      const slash = found.disk.lastIndexOf("/");
+      const parent = slash < 0 ? "" : found.disk.slice(0, slash);
+      const targetSlash = target.lastIndexOf("/");
+      const targetParent = targetSlash < 0 ? "" : target.slice(0, targetSlash);
+      const targetName = target.slice(targetSlash + 1);
+      if (!parent || targetParent !== parent) {
+        throw new Problem(
+          `The restored disk has to be next to ${found.disk}, in ${parent || "the same dataset"}.`,
+          409,
+        );
+      }
+      if (!/^[a-z0-9-]+$/.test(targetName)) {
+        throw new Problem(
+          `The name "${targetName}" for the restored disk can only use lowercase letters, numbers, and hyphens.`,
+          409,
+        );
+      }
+      if (
+        found.disks.includes(target) ||
+        homelab.vms.some(({ disk }) => disk === target) ||
+        homelab.knownDisks.has(target) ||
+        homelab.restoredDisks.has(target) ||
+        homelab.vmCopies.has(target)
+      ) {
+        throw new Problem(
+          `${target} is already there. Choose a name that isn't in use.`,
+          409,
+        );
+      }
+      progress.step(`Restoring the disk of ${name}`);
+      await wait(1200);
+      homelab.restoredDisks.add(target);
+      homelab.knownDisks.add(target);
+    },
+
     async sealBackupSecrets(machineId, { password, rclone }) {
       await wait(500);
       const sealed = (text: string) => `ENC[${text.length} characters]\n`;
@@ -391,6 +639,13 @@ export function backupsDriver(
       const [machineId = "", name = ""] = id.split("/");
       const own = all.find((one) => one.machineId === machineId);
       if (!own || own.targets.some((one) => one.id === id)) return;
+      const text = homelab.machineFiles.get(machineFile(machineId));
+      if (text !== undefined) {
+        syncSampleBackups(homelab, machineId, text);
+        own.hasPassword = true;
+        publish();
+        if (own.targets.some((one) => one.id === id)) return;
+      }
       own.hasPassword = true;
       own.targets = [
         ...own.targets,
