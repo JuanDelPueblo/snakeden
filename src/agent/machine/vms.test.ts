@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { writeSafely } from "../store.ts";
+import { Incus, IncusError } from "./incus.ts";
 import { keyPath } from "./pools.ts";
 import { TestMachine } from "./test-machine.ts";
 
@@ -210,7 +211,7 @@ test("without its disk, a VM isn't made", async () => {
   );
 });
 
-test("VMs with an encrypted disk start once it is unlocked", async () => {
+async function rebootWithLockedDisk() {
   const settings = machine.settings();
   await apply(settings);
   machine.addPool("tank", {
@@ -221,8 +222,41 @@ test("VMs with an encrypted disk start once it is unlocked", async () => {
   machine.reboot();
   // Incus couldn't start it, because the disk was locked.
   dev().status = "Stopped";
+}
+
+test("VMs with an encrypted disk start once it is unlocked", async () => {
+  await rebootWithLockedDisk();
   expect((await machine.settings().recover()).failed).toEqual([]);
   expect(dev().status).toBe("Running");
+});
+
+test("recovery accepts a VM that Incus started while its disk was unlocking", async () => {
+  await rebootWithLockedDisk();
+  using change = spyOn(Incus.prototype, "change").mockImplementation(
+    async () => {
+      dev().status = "Running";
+      throw new IncusError("The instance is already running", 400);
+    },
+  );
+  expect((await machine.settings().recover()).failed).toEqual([]);
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(dev().status).toBe("Running");
+});
+
+test("already running isn't accepted when the VM is still stopped", async () => {
+  const settings = machine.settings();
+  await apply(settings);
+  await settings.controlVm("dev", "stop");
+  using change = spyOn(Incus.prototype, "change").mockImplementation(
+    async () => {
+      throw new IncusError("The instance is already running", 400);
+    },
+  );
+  await expect(settings.controlVm("dev", "start")).rejects.toThrow(
+    "Couldn't start the VM dev. Incus says: The instance is already running",
+  );
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(dev().status).toBe("Stopped");
 });
 
 test("says so when Incus doesn't answer", async () => {
