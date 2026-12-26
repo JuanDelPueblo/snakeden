@@ -133,7 +133,7 @@ function SubjectLink({
         ? { href: problem.href, name: "storage" }
         : problem && vm
           ? { href: problem.href, name: vm.name }
-          : problem && machine && isIn(machinePath(machine.id))
+          : problem && machine && /^\/machines\//.test(problem.href)
             ? { href: problem.href, name: machine.name }
             : app
               ? { href: appPath(app.id), name: app.name }

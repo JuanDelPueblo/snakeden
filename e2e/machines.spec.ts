@@ -9,7 +9,7 @@ import type {
   Operation,
   Vm,
 } from "../src/core/types.ts";
-import { expect, logIn, speakForDen, test, title } from "./app.ts";
+import { expect, logIn, openTab, speakForDen, test, title } from "./app.ts";
 
 const card = (page: Page, name: string) => page.getByRole("region", { name });
 const question = (page: Page, name: string | RegExp) =>
@@ -44,6 +44,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await page.keyboard.press("Enter");
   await expect(title(page, name)).toBeFocused();
 
+  await openTab(page, "System");
   const updates = card(page, "System updates");
   await expect(updates).toContainText(/New version of \w+ \d+, 20\d\d/);
   await expect(updates).toContainText("Downloads by itself at night");
@@ -57,6 +58,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   });
   await expect(page.getByText("No restart needed")).toBeVisible();
 
+  await openTab(page, "Storage");
   const disks = card(page, "Disks");
   await disks.getByRole("button", { name: /nvme0n1/ }).click();
   await disks
@@ -64,6 +66,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
     .click();
   await expect(disks).toContainText("Testing");
   await expect(disks).toContainText("Short test passed", { timeout: 25_000 });
+  await openTab(page, "System");
 
   await updates
     .getByRole("button", { name: "Restart into new version" })
@@ -146,7 +149,7 @@ test("going back and a restart after which an app stays away", async ({
 }) => {
   test.skip(isMobile, "Both sizes share one den.");
   test.setTimeout(60_000);
-  await logIn(page, "/machines/garage-server");
+  await logIn(page, "/machines/garage-server/system");
   await expect(
     page.getByText("Stop Duplicati and Frigate first."),
   ).toBeVisible();
@@ -186,6 +189,7 @@ test("going back and a restart after which an app stays away", async ({
   await expect(page.getByText("Open the app to see why.")).toBeVisible();
   await expect(updates).toContainText(/At the version of .* The newest is of/);
   await expect(page.getByText("Stop Duplicati first.")).toBeVisible();
+  await openTab(page, "Overview");
   await page.getByRole("link", { name: /Frigate/ }).click();
   await page.getByRole("button", { name: "Start app" }).click();
   await expect(page.getByText("Frigate started in")).toBeVisible({
@@ -258,7 +262,11 @@ const sensor: App = {
 };
 
 /** Opens the page of a machine that only this test knows. `show` changes the state. */
-async function openShed(page: Page, state: Partial<DenState>) {
+async function openShed(
+  page: Page,
+  state: Partial<DenState>,
+  tab?: "Storage" | "System",
+) {
   const say = await speakForDen(page);
   await logIn(page, "/machines");
   const show = (more: Partial<DenState>) =>
@@ -273,6 +281,7 @@ async function openShed(page: Page, state: Partial<DenState>) {
   await show(state);
   await page.getByRole("link", { name: "Shed" }).click();
   await expect(title(page, "Shed")).toBeVisible();
+  if (tab) await openTab(page, tab);
   return show;
 }
 
@@ -293,11 +302,13 @@ test("the page that sets up a machine notices when it's done", async ({
   const show = await openShed(page, {
     machines: [{ ...silent, canSetUpAgain: true }],
   });
+  await openTab(page, "System");
   await page.getByRole("link", { name: "Set up again" }).click();
   await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByText("Waiting for Shed")).toBeVisible();
   await show({ machines: [shed] });
   await page.getByRole("link", { name: "Open Shed" }).click();
+  await openTab(page, "System");
   await expect(card(page, "System updates")).toBeVisible();
 });
 
@@ -325,9 +336,10 @@ test("requests carry what the person saw, and a refusal stays in the question", 
   await openShed(page, {
     machines: [{ ...shed, system: { ...system, previous } }],
   });
-  await page.getByRole("button", { name: "Older versions" }).click();
   await expect(card(page, "In use")).toContainText("/usr (read-only)");
   await expect(card(page, "In use")).not.toContainText("full");
+  await openTab(page, "System");
+  await page.getByRole("button", { name: "Older versions" }).click();
   for (const [button, title, action] of [
     ["Restart machine", "Restart Shed?", "Restart machine"],
     [
@@ -356,16 +368,21 @@ test("while a machine is offline, its values stay and only removing works", asyn
   await openShed(page, {
     machines: [{ ...shed, online: false, offlineSince: ago(2) }],
   });
-  for (const name of ["System updates", "Disks"]) {
-    await expect(card(page, name)).toContainText("Last seen 2 days ago");
-  }
+  await openTab(page, "Storage");
+  await expect(card(page, "Disks")).toContainText("Last seen 2 days ago");
   await page.getByRole("button", { name: /^sda/ }).click();
   await expect(page.getByText("12 damaged sectors.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Start short test of sda" }),
+  ).toBeDisabled();
+  await openTab(page, "System");
+  await expect(card(page, "System updates")).toContainText(
+    "Last seen 2 days ago",
+  );
   for (const name of [
     "Restart machine",
     "Download update",
     "Check for updates",
-    "Start short test of sda",
   ]) {
     await expect(page.getByRole("button", { name }), name).toBeDisabled();
   }
@@ -378,7 +395,11 @@ test("while a machine is offline, its values stay and only removing works", asyn
 test("a machine whose program has been silent for long can be set up again", async ({
   page,
 }) => {
-  await openShed(page, { machines: [{ ...shed, canSetUpAgain: true }] });
+  await openShed(
+    page,
+    { machines: [{ ...shed, canSetUpAgain: true }] },
+    "System",
+  );
   await page.getByRole("link", { name: "Set up again" }).click();
   await expect(title(page, "Set up Shed")).toBeFocused();
   await expect(page.getByText("Shed is set up")).toHaveCount(0);
@@ -396,7 +417,11 @@ test("a machine can be thrown out while its apps run", async ({ page }) => {
   const other: Connection = {
     ...{ id: "agent:other", name: "Other", state: "connecting" },
   };
-  const show = await openShed(page, { machines: [shed], connections: [other] });
+  const show = await openShed(
+    page,
+    { machines: [shed], connections: [other] },
+    "System",
+  );
   await expect(page.getByText("Stop Sensors first.")).toBeVisible();
   await page.getByRole("button", { name: "Remove it anyway" }).click();
   const dialog = question(page, "Remove Shed anyway?");
@@ -448,6 +473,7 @@ test("a note about a removed machine never comes from another time", async ({
     apps: [],
   });
   const remove = async () => {
+    await openTab(page, "System");
     await page.getByRole("button", { name: "Remove machine" }).click();
     await question(page, "Remove Shed?")
       .getByRole("button", { name: "Remove machine" })
@@ -488,6 +514,7 @@ test("the advice comes also when the browser keeps nothing", async ({
     dens: { role: "main", home },
   });
   await show({ apps: [], dens: { role: "main", home }, machines: [shed] });
+  await openTab(page, "System");
   await page.getByRole("button", { name: "Remove machine" }).click();
   await expect(question(page, "Remove Shed?")).toContainText(
     "The home den on it goes too.",
@@ -531,6 +558,7 @@ test("a disk that its pool has given up is called the same as in the storage", a
     machines: [{ ...shed, system: { ...system, disks } }],
     pools: [pool, other],
   });
+  await openTab(page, "Storage");
   const rows = card(page, "Disks").getByRole("button");
   await expect(rows).toHaveText([/worn.*Failing/, /lost.*Failed/, /good/]);
   await expect(rows.last()).not.toContainText("Fail");
@@ -562,7 +590,11 @@ test("a disk that is too hot is marked, and comes before healthy ones", async ({
     since: ago(1),
   };
   const machine = { ...shed, system: { ...system, disks } };
-  const show = await openShed(page, { machines: [machine], alerts: [alert] });
+  const show = await openShed(
+    page,
+    { machines: [machine], alerts: [alert] },
+    "Storage",
+  );
   const rows = card(page, "Disks").getByRole("button");
   await expect(rows).toHaveText([/disk-hot.*Too hot/, /disk-cool/]);
   await expect(rows.last()).not.toContainText("Too hot");
@@ -582,6 +614,7 @@ test("an update that waits says what it's good for and what went wrong", async (
   const show = await openShed(
     page,
     withUpdates({ available: { ...available, isUrgent: true } }),
+    "System",
   );
   const updates = card(page, "System updates");
   await expect(updates).toContainText("New version of December 18, 2026");
@@ -635,7 +668,7 @@ test("an update that waits says what it's good for and what went wrong", async (
 test("what somebody has changed on a machine is listed, and opens when it's harmless", async ({
   page,
 }) => {
-  await logIn(page, "/machines/home-server");
+  await logIn(page, "/machines/home-server/system");
   const changed = card(page, "Changed on this machine");
   await expect(changed).toContainText("Changed. Users: bob");
   // This one can hold a password, so there is nothing to open.
@@ -643,7 +676,7 @@ test("what somebody has changed on a machine is listed, and opens when it's harm
   await changed.getByRole("button", { name: /\/etc\/hosts/ }).click();
   await expect(changed).toContainText("192.0.2.30 printer");
 
-  await page.goto("/machines/backup-server");
+  await page.goto("/machines/backup-server/system");
   await expect(changed).toContainText("Nobody has changed the system by hand.");
 });
 
@@ -653,6 +686,7 @@ test("a machine that must not be changed says why", async ({ page }) => {
   await openShed(page, {
     machines: [{ ...shed, system: { ...system, problem } }],
   });
+  await openTab(page, "System");
   await expect(page.getByText(problem)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Restart machine" }),
@@ -671,7 +705,9 @@ test("a machine without disks and updates says so", async ({ page }) => {
     updates: undefined,
   };
   const show = await openShed(page, { machines: [{ ...shed, system: bare }] });
+  await openTab(page, "Storage");
   await expect(page.getByText("No disks found")).toBeVisible();
+  await openTab(page, "System");
   await expect(page.getByText("Not checked yet")).toBeVisible();
   await expect(page.getByText("No restart needed")).toBeVisible();
   const updates = { checkedAt: "2026-05-01T09:00:00Z" };
@@ -695,12 +731,14 @@ test("a machine that restarts isn't reported as offline", async ({ page }) => {
     machines: [{ ...shed, online: false }],
     operations: [restart],
   });
+  await expect(page.getByText("Restarting", { exact: true })).toBeVisible();
+  await expect(card(page, "1 problem needs attention")).toHaveCount(0);
+  await openTab(page, "System");
   await expect(card(page, "System").first()).toContainText("Restarting Shed");
   await expect(page.getByText("Offline since")).toHaveCount(0);
   await expect(page.getByText("went offline")).toHaveCount(0);
   await expect(page.getByText("Shed is offline")).toHaveCount(0);
   await expect(page.getByText(/^Last seen/)).toHaveCount(0);
-  await expect(card(page, "1 problem needs attention")).toHaveCount(0);
 });
 
 test("the pages of machines fit a small phone, with long names", async ({
@@ -713,6 +751,10 @@ test("the pages of machines fit a small phone, with long names", async ({
   await openShed(page, { machines: [{ ...shed, name: "Shed" }] });
   const extra = () =>
     page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(await extra()).toBeLessThanOrEqual(0);
+  await openTab(page, "System");
+  expect(await extra()).toBeLessThanOrEqual(0);
+  await openTab(page, "Storage");
   await page.getByRole("button", { name: /^sda/ }).click();
   expect(await extra()).toBeLessThanOrEqual(0);
   await page.route("**/api/machines/invite", (route) =>
@@ -770,33 +812,77 @@ test("a problem leads to its place on the page of the machine", async ({
   });
   await failing.click();
   await expect(title(page, "Garage server")).toBeVisible();
-  // The list says only what is wrong, and the disk has the rest and is open already.
+  // The disk is in another tab than the one that opens first, and is open already.
+  const disk = page.getByRole("button", { name: /^sda/ });
+  await expect(disk).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("12 damaged sectors.")).toBeInViewport();
+  await page.goBack();
+  await expect(title(page, "Activity")).toBeVisible();
+  await page.goForward();
+  await expect(disk).toBeVisible();
+
+  await openTab(page, "Overview");
+  // The list says only what is wrong.
   const problems = page.getByRole("region", {
     name: "3 problems need attention",
   });
   await expect(problems).not.toContainText("sectors");
-  const disk = page.getByRole("button", { name: /^sda/ });
-  await expect(disk).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByText("12 damaged sectors.")).toBeInViewport();
-
-  // From here, it's no step to go back from, however often somebody follows one.
-  await disk.click();
-  await expect(disk).toHaveAttribute("aria-expanded", "false");
+  // On the same tab, it's no step to go back from, however often somebody follows one.
+  const inUse = page.getByRole("region", { name: "In use" });
+  for (const _ of [1, 2]) {
+    await problems.getByRole("link", { name: /almost full$/ }).click();
+    await expect(inUse).toBeFocused();
+    await expect(inUse).toBeInViewport();
+  }
   await problems.getByRole("link", { name: /^Disk sda/ }).click();
   await expect(disk).toHaveAttribute("aria-expanded", "true");
-  await problems.getByRole("link", { name: /almost full$/ }).click();
-  const inUse = page.getByRole("region", { name: "In use" });
-  await expect(inUse).toBeFocused();
-  await expect(inUse).toBeInViewport();
   await page.goBack();
-  await expect(title(page, "Activity")).toBeVisible();
+  await expect(problems).toBeVisible();
+  await page.goBack();
+  await expect(disk).toBeVisible();
+});
+
+test("a tab says that something in it needs a hand, or is new", async ({
+  page,
+}) => {
+  const failing = {
+    ...{
+      id: "failing",
+      machineId: "shed",
+      diskId: "one",
+      isAboutStorage: true,
+    },
+    ...{ source: "agent:shed", level: "critical" as const },
+    ...{ title: "Disk sda in Shed is failing", since: ago(1) },
+  };
+  const show = await openShed(page, { machines: [shed], alerts: [failing] });
+  const tabs = page.getByRole("navigation", { name: "Shed" });
+  await expect(tabs.getByRole("link")).toHaveText([
+    "Overview",
+    "StorageNeeds attention",
+    "SystemUpdate",
+  ]);
+  await show({
+    machines: [{ ...shed, system: { ...system, updates: undefined } }],
+  });
+  await expect(tabs.getByRole("link")).toHaveText([
+    "Overview",
+    "Storage",
+    "SystemRestart needed",
+  ]);
+  // Nothing is known about its disks, so an old link leads to the first tab.
+  await openTab(page, "Storage");
+  const { system: _, ...silent } = shed;
+  await show({ machines: [silent] });
+  await expect(tabs.getByRole("link")).toHaveText(["Overview", "System"]);
+  await expect(card(page, "Apps")).toBeVisible();
 });
 
 test("more about a problem is on the page that it leads to", async ({
   page,
 }) => {
   const say = await speakForDen(page);
-  await logIn(page, "/machines/garage-server");
+  await logIn(page, "/machines/garage-server/system");
   const alert = (id: string, more: Partial<Alert>): Alert => ({
     ...{ id, source: "github", level: "warning", title: id },
     ...{ since: new Date().toISOString(), text: `More about ${id}`, ...more },
@@ -815,6 +901,7 @@ test("more about a problem is on the page that it leads to", async ({
   // One whose title says it all has to be there too, or the card would look fine.
   await expect(system).toContainText("Docker");
   await expect(system).not.toContainText("a test");
+  await openTab(page, "Overview");
   await page
     .getByRole("region", { name: "3 problems need attention" })
     .getByRole("link", { name: "a test" })
@@ -836,6 +923,7 @@ test("an address with a broken place still opens the page", async ({
   await logIn(page);
   for (const [path, name] of [
     ["/machines/garage-server", "Garage server"],
+    ["/machines/garage-server/storage", "Garage server"],
     ["/storage", "Storage"],
     ["/storage/backups", "Backups"],
     ["/settings", "Settings"],

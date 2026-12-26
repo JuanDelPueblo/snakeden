@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { Dens } from "../src/core/types.ts";
-import { expect, logIn, speakForDen, test, title } from "./app.ts";
+import { expect, logIn, openTab, speakForDen, test, title } from "./app.ts";
 
 const url = "http://home.localhost:4999";
 const dens = {
@@ -78,7 +78,7 @@ test("the home den leaves some things to the main den, and leads back to it", as
 test("a home den is removed and added again", async ({ page, isMobile }) => {
   // The desktop and the phone run at the same time and share one den.
   test.skip(isMobile, "Only one of them can change it.");
-  await logIn(page, "/machines/home-server");
+  await logIn(page, "/machines/home-server/system");
   await expect(card(page)).toContainText("Connected to this den");
   const garage = card(page).getByRole("switch", { name: "Garage server" });
   await expect(garage).toBeChecked();
@@ -95,12 +95,12 @@ test("a home den is removed and added again", async ({ page, isMobile }) => {
     .click();
   const add = card(page).getByRole("button", { name: "Add home den" });
   await expect(add).toBeVisible();
-  await page.goto("/machines/cloud-server");
+  await page.goto("/machines/cloud-server/system");
   await expect(title(page, "Cloud server")).toBeVisible();
   // The main den runs there.
   await expect(card(page)).toBeHidden();
 
-  await page.goto("/machines/home-server");
+  await page.goto("/machines/home-server/system");
   await add.click();
   await page
     .getByRole("alertdialog")
@@ -112,7 +112,7 @@ test("a home den is removed and added again", async ({ page, isMobile }) => {
 
 test("a name that leads nowhere says what to enter where", async ({ page }) => {
   const say = await speakForDen(page);
-  await logIn(page, "/machines/home-server");
+  await logIn(page, "/machines/home-server/system");
   await expect(title(page, "Home server")).toBeVisible();
   await say("/api/events", "state", {
     dens: { ...dens, home: { ...dens.home, isFound: false } },
@@ -129,7 +129,7 @@ test("a home den that never answered, or knows an old login, can be added again"
   page,
 }) => {
   const say = await speakForDen(page);
-  await logIn(page, "/machines/home-server");
+  await logIn(page, "/machines/home-server/system");
   await expect(title(page, "Home server")).toBeVisible();
   const add = card(page).getByRole("button", { name: "Add home den" });
   const at = (addAgain: "unanswered" | "login-changed") => ({
@@ -141,6 +141,7 @@ test("a home den that never answered, or knows an old login, can be added again"
   await expect(add).toBeVisible();
   await say("/api/events", "state", at("login-changed"));
   await expect(card(page)).toContainText("The home den has to be added again");
+  await openTab(page, "Overview");
   await page
     .getByRole("link", { name: "The home den has to be added again" })
     .click();

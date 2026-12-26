@@ -27,6 +27,7 @@ test("the shares and snapshots of a machine are below its pools", async ({
 
 test("a share that is off leads from Home to the storage", async ({ page }) => {
   await logIn(page, "/machines/home-server");
+  await page.getByRole("button", { name: /^Show all/ }).click();
   await page
     .getByRole("link", { name: "Share Scans on Home server is off" })
     .click();
@@ -34,7 +35,7 @@ test("a share that is off leads from Home to the storage", async ({ page }) => {
 });
 
 test("the machine says how its UPS is", async ({ page }) => {
-  await logIn(page, "/machines/home-server");
+  await logIn(page, "/machines/home-server/system");
   const ups = page.getByRole("region", { name: "UPS" });
   await expect(ups).toContainText("Runs on battery, power went off");
   await expect(ups).toContainText("25 min");

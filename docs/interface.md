@@ -173,12 +173,14 @@ These colours say nothing about how full something is. A bar that is nearly full
 
 ## The page of a machine
 
+It has three tabs, each with an address of its own: how the machine is and what runs on it, its disks and pools (`/storage`), and its system (`/system`). A sign on a tab says that something in it needs a hand, and a dot that there is an update or a restart to do. `machinePartPath` and `diskPath` know the tab of a card. Put something new in the tab where a person would look for it, and into the first one only if it matters on each visit.
+
 `machine.system` is what the machine says about itself. It is missing until the machine has reported once, for example right after the den has started. Each card shows the change that belongs to it, so the steps of an update are next to its button. `useMachineChange(machine)` tells what runs and whether anything can be done.
 
 - Call the program on the machine "SnakeDen's program", never "agent".
 - Send back what the person saw: `updates.available.id`, `bootId`, `previous.id` and the apps from the question. The den decides whether it is still true.
 - `isUp(app)` decides which apps the question before a restart names. The den counts with the same function.
-- Alerts about an app, a VM or a pool lead to the page of that. Those about backups lead to their page, those about shares and snapshots to Storage, and all others about a machine lead to a card here.
+- Alerts about an app, a VM or a pool lead to the page of that. Those about backups lead to their page, those about shares and snapshots to Storage, and all others about a machine lead to a card here, in the right tab.
 
 The page that adds a machine keeps the name in its address. The command isn't kept anywhere, because it holds a secret. After a reload, one click makes a new one, and the one before stops working.
 

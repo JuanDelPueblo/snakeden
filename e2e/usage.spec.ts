@@ -153,8 +153,11 @@ test("machines that are offline keep the legend of what is on their disks", asyn
 });
 
 test("the name of a part and its amount stay in one line", async ({ page }) => {
-  await logIn(page, "/machines/home-server");
-  for (const name of ["In use", "Storage"]) {
+  for (const [tab, name] of [
+    ["", "In use"],
+    ["/storage", "Pools"],
+  ] as const) {
+    await logIn(page, `/machines/home-server${tab}`);
     const parts = page
       .getByRole("region", { name, exact: true })
       .getByRole("listitem")

@@ -10,7 +10,7 @@ You need these things:
 
 ## Add it
 
-1. In the app, open the page of the machine at home.
+1. In the app, open the page of the machine at home, and its tab "System".
 2. Under "Home den", select "Add home den".
 3. [Add its name](#its-name) to your DNS.
 

@@ -95,3 +95,14 @@ export async function speakForDen(page: Page) {
       [path, type, data] as const,
     );
 }
+
+/** Opens another tab of the page of a machine. */
+export const openTab = (
+  page: Page,
+  name: "Overview" | "Storage" | "System",
+): Promise<void> =>
+  page
+    .getByRole("main")
+    .getByRole("navigation")
+    .getByRole("link", { name })
+    .click();

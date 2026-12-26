@@ -262,7 +262,7 @@ It then does this:
 1. It finds the machine that the key belongs to.
 2. If SnakeDen itself ran on this machine, it starts it again. If the machine has a new address in Tailscale, setup asks before it changes the DNS record. If one of the tokens from before has ended, it asks for a new one and saves it in the config repo.
 3. If SnakeDen itself has no data anymore but there is a backup of it, setup restores that first. Your phones then still get notifications, and your other machines still know SnakeDen.
-4. If SnakeDen runs on another machine, setup asks for a command. Open SnakeDen, go to the machine, choose "Set up again", and paste the command.
+4. If SnakeDen runs on another machine, setup asks for a command. Open SnakeDen, go to the machine, open "System", choose "Set up again", and paste the command.
 5. It starts the other apps whose data is on the disk, with the versions from the config repo.
 6. If an app has kept data before and there is none now, it offers to restore the newest backup of each such app. Data that is on the disk is never replaced.
 

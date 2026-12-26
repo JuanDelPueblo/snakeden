@@ -103,7 +103,7 @@ Choose something else for every app that asks for a login. The question before t
 
 1. Install Pi-hole from the catalog, on a machine at home. The form asks for the address of that machine, because Pi-hole answers only there. It takes only an address of a network at home, because an open DNS server on the internet would be used to attack others.
 2. In your router, set that address as the DNS server for your home.
-3. Open the page of the machine. "DNS at home" shows whether Pi-hole answers, and how many addresses of your apps it knows.
+3. Open the page of the machine, and its tab "System". "DNS at home" shows whether Pi-hole answers, and how many addresses of your apps it knows.
 
 Every address of an app is in Pi-hole a moment after the app is there, and goes when the app goes. This also works for apps on your other machines, if they're in the same network and have an address in `machine.toml`. What you add in Pi-hole yourself stays as it is.
 
@@ -115,7 +115,7 @@ These get no name at home:
 
 ### Pause blocking
 
-If a website doesn't work, choose "Pause blocking for 5 minutes" on the page of the machine, and load the website again. Blocking starts again by itself. "Block again" ends the pause.
+If a website doesn't work, choose "Pause blocking for 5 minutes" on the page of the machine, under "System", and load the website again. Blocking starts again by itself. "Block again" ends the pause.
 
 ### Which DNS server the machine itself uses
 
