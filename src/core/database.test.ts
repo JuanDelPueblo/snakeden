@@ -31,7 +31,16 @@ test("the backup is one complete file, replaced after a day", () => {
   expect(countIn(backup)).toEqual({ n: 1 });
 
   add("2");
-  backUpDaily(database, folder);
+  // A filesystem can record a fraction of a millisecond that Date.now() drops.
+  const now = Date.now();
+  const justWritten = (now + 0.5) / 1000;
+  utimesSync(backup, justWritten, justWritten);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  try {
+    backUpDaily(database, folder);
+  } finally {
+    clock.mockRestore();
+  }
   expect(countIn(backup)).toEqual({ n: 1 });
 
   const yesterday = Date.now() / 1000 - 25 * 60 * 60;
