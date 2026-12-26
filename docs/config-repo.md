@@ -114,7 +114,7 @@ It is a normal Compose file, so `docker compose` can run it without SnakeDen. Th
 | `APP_SECRETS`              | The folder with the decrypted files from `secrets/`. Mount single files from it, for example `${APP_SECRETS}/push.json`. |
 | `TZ`                       | The time zone of the machine                                                                                             |
 | `MACHINE`                  | The name of the machine                                                                                                  |
-| `RENDER_GROUP`             | The number of the group `render`, for apps that use the graphics card. It is missing on a machine without one.           |
+| `RENDER_GROUP`             | The numeric ID of the `render` group, from `/etc/group` or `/usr/lib/group`. Omitted if neither file defines it.         |
 | The names in `secrets.env` | Their values                                                                                                             |
 
 Keep these things in mind:
