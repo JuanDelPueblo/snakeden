@@ -149,6 +149,8 @@ const migrations = [
     started_at INTEGER PRIMARY KEY,
     seen_at INTEGER NOT NULL
   ) STRICT;`,
+
+  `ALTER TABLE notifications ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */

@@ -29,6 +29,7 @@ export function notificationsApi({
             before,
             source: query.get("source") ?? undefined,
             unread: query.has("unread"),
+            inbox: query.get("inbox") === "1",
           }),
         );
       },
@@ -59,6 +60,24 @@ export function notificationsApi({
         const source =
           body.source === undefined ? undefined : textField(body, "source");
         inbox.markAllRead(source);
+        return done();
+      },
+    },
+    "/api/notifications/dismiss": {
+      async POST(request) {
+        const body = await readBody(request);
+        const id = body.id;
+        if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
+          throw invalid();
+        }
+        inbox.dismiss(id);
+        return done();
+      },
+    },
+    "/api/notifications/clear": {
+      async POST(request) {
+        await readBody(request);
+        inbox.clear();
         return done();
       },
     },
