@@ -205,7 +205,7 @@ function appsDriver(
     await version?.takeBack?.();
     reportApps();
     throw new Problem(
-      `${app.name} ends again and again. The version before runs again, with its data from before.${version?.takeBack ? " Git has the version before again too." : ""}`,
+      `The new version of ${app.name} exited repeatedly. The previous version is running again with its earlier data.${version?.takeBack ? " Git has the version before again too." : ""}`,
     );
   }
 

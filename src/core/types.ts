@@ -888,6 +888,8 @@ export type Operation = {
   problem?: string;
   /** Takes the place of the usual words when it failed only in part. */
   outcome?: string;
+  /** The machine confirmed that it restored the app after an unsuccessful change. */
+  appRecovered?: true;
   /** Nothing has changed yet. Whoever wants it anyway agrees to exactly this. */
   asks?: string;
   /** Which backup an app gets its data from, for whoever agrees to `asks`. */

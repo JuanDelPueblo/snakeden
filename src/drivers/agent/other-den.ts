@@ -88,6 +88,9 @@ export function adoptJobs(
               }),
             finishedAt: link.moveDate(job.endedAt ?? job.startedAt),
             ...(job.problem && { problem: job.problem }),
+            ...(job.status === "failed" &&
+              job.step &&
+              job.recovery?.status === "succeeded" && { appRecovered: true }),
           },
           steps,
         );

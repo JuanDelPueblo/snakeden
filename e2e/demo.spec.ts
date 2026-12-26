@@ -133,8 +133,15 @@ test("an update fails and goes back, works the second time and is undone", async
   await expect(page.getByText("Downloading the new version")).toBeVisible();
   await expect(page.getByText("Going back to the version before")) //
     .toBeVisible(slow);
-  await expect(page.getByText(/^Jellyfin ends again and again/).first()) //
+  await expect(
+    page.getByText(/^The new version of Jellyfin exited repeatedly/).first(),
+  ) //
     .toBeVisible(slow);
+  await expect(
+    page
+      .getByText(/Couldn't update Jellyfin.*Previous app state restored/)
+      .first(),
+  ).toBeVisible();
   await expect(page.getByText("10.11.4").first()).toBeVisible();
   await expect(
     page.getByText("Waiting until it's healthy, failed").first(),

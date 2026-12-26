@@ -111,6 +111,18 @@ test("a change to a machine reads naturally however it ends", () => {
   ]);
 });
 
+test("a failed update only announces confirmed recovery", () => {
+  const update = operation("Update Jellyfin", "Jellyfin", "failed");
+  expect(describeChange(update)).toBe("Couldn't update Jellyfin");
+  update.appRecovered = true;
+  expect(describeChange(update)).toBe(
+    "Couldn't update Jellyfin. Previous app state restored",
+  );
+  expect(describeChangeHere(update)).toBe(
+    "Couldn't update. Previous app state restored",
+  );
+});
+
 test("a restart that some apps didn't survive says so", () => {
   const outcome = restartedWithout("Home server", ["Photos"]);
   const restart = {

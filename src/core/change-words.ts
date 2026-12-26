@@ -235,7 +235,8 @@ export function describeChange(operation: Operation): string {
     case "succeeded":
       return `${upperFirst(from)}${target.name} ${doneWord(operation)}`;
     case "failed":
-      return isRun ? `${target.name} failed` : `Couldn't ${lowerFirst(title)}`;
+      if (isRun) return `${target.name} failed`;
+      return `Couldn't ${lowerFirst(title)}${recoveryNote(operation)}`;
     case "stopped":
       return `Stopped ${lowerFirst(doing(operation))} ${from}${target.name}`;
     case "interrupted":
@@ -258,13 +259,16 @@ export function describeChangeHere(operation: Operation): string {
     case "failed":
       return operation.installsUpdate
         ? "Couldn't update and restart"
-        : `Couldn't ${operation.action}`;
+        : `Couldn't ${operation.action}${recoveryNote(operation)}`;
     case "stopped":
       return `Stopped ${lowerFirst(doing(operation))}`;
     case "interrupted":
       return `${doing(operation)} didn't finish`;
   }
 }
+
+const recoveryNote = ({ appRecovered }: Operation) =>
+  appRecovered ? ". Previous app state restored" : "";
 
 function ofPart(
   status: Operation["status"],

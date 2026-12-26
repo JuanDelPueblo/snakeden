@@ -98,6 +98,7 @@ test("a den that was away learns whether a failed update was taken back", () => 
     expect(history).toMatchObject([
       {
         status: "failed",
+        appRecovered: true,
         steps: [
           { title: failedAt, status: "failed" },
           { title: step, status: "succeeded" },

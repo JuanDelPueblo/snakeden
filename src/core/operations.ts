@@ -248,6 +248,7 @@ export class Operations {
             ...(!recovery && restartsDen && { restartsDen }),
           });
         }
+        if (recovery?.status === "succeeded") operation.appRecovered = true;
         this.save(operation);
         this.publish();
       },

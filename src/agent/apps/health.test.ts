@@ -56,7 +56,7 @@ test("waits for what can still become good, and not for the rest", () => {
   expect(says([crashing]).is).toBe("waiting");
   expect(says([crashing], { passed: 100_000 })).toEqual({
     is: "bad",
-    why: "web ends again and again, the last time with exit code 2.",
+    why: "web exited repeatedly. The last exit code was 2.",
   });
   const gone = { state: "exited", comesBack: false } as const;
   expect(says([container(gone)]).is).toBe("bad");
@@ -64,6 +64,18 @@ test("waits for what can still become good, and not for the rest", () => {
   const failed = container({ ...gone, exitCode: 3 });
   expect(says([failed], { role: "once" })).toEqual({
     ...{ is: "bad", why: "web ended with exit code 3." },
+  });
+});
+
+test("a service in its first seconds hasn't necessarily crashed", () => {
+  const startedAt = new Date().toISOString();
+  expect(says([container({ startedAt })])).toEqual({
+    is: "waiting",
+    why: "web hasn't run long enough to confirm it started.",
+  });
+  expect(says([container({ startedAt, restarts: 3 })])).toEqual({
+    is: "waiting",
+    why: "web exited repeatedly.",
   });
 });
 

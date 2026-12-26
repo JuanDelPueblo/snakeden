@@ -147,7 +147,7 @@ test("a version that doesn't work is taken back, with the data", async () => {
     if (recovery) reports.push({ title, ...recovery });
   });
   await expect(change).rejects.toThrow(
-    "web ends again and again, the last time with exit code 1. The version before runs again, with its data from before.",
+    "web exited repeatedly. The last exit code was 1. The version before runs again, with its data from before.",
   );
   const failedAt = "Waiting until it works";
   const title = "Going back to the version before";
@@ -331,7 +331,7 @@ test("only installs what is on the main branch now", async () => {
   expectVersion("3");
   // An older one is on it too. Here it only fails because of the data.
   const older = engine.deploy("wiki", repo.git("rev-parse", "HEAD~1"));
-  await expect(older).rejects.toThrow("web ends again and again");
+  await expect(older).rejects.toThrow("web exited repeatedly");
 });
 
 test("nobody can agree to something else than what they saw", async () => {

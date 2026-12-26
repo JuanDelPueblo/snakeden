@@ -132,6 +132,7 @@ test.each([true, false])(
     );
     await Bun.sleep(5);
     expect(latest()?.status).toBe("failed");
+    expect(!!latest()?.appRecovered).toBe(restored);
     expect(latest()?.steps).toEqual([
       { title: failedAt, status: "failed" },
       { title, status: restored ? "succeeded" : "failed" },
