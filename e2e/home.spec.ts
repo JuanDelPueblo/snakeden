@@ -478,7 +478,9 @@ test("a failed disk leads to its place in storage, with what it means", async ({
     .click();
   await expect(title(page, "Home server")).toBeVisible();
   const pool = page.getByRole("region", { name: "fast", exact: true });
-  await expect(pool.getByRole("heading", { name: "fast" })).toBeInViewport();
+  await expect(
+    pool.getByRole("heading", { name: "fast", exact: true }),
+  ).toBeInViewport();
   await expect(pool).toBeFocused();
   await expect(
     pool.getByText("Home server · Disk nvme1n1 in pool fast has failed"),
