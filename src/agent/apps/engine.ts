@@ -175,6 +175,8 @@ class Engine implements AppEngine {
   private isMeasuring = false;
   /** Apps that `recover` couldn't look at, for example because Docker didn't answer. */
   private readonly unsettled = new Set<string>();
+  /** A busy app may have to wait until the next tick after Docker reconnects. */
+  private readonly recheck = new Set<string>();
 
   constructor(options: EngineOptions) {
     const {
@@ -363,7 +365,10 @@ class Engine implements AppEngine {
     tell: (apps: AppReport[]) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    await this.reports.watch(tell, signal, () => {
+    await this.reports.watch(tell, signal, (reconnected) => {
+      if (reconnected) {
+        for (const app of this.states.names()) this.recheck.add(app);
+      }
       this.lookAfter().catch((error) =>
         console.error("Couldn't look after the apps:", error),
       );
@@ -1348,7 +1353,7 @@ class Engine implements AppEngine {
   }
 
   private async recoverApp(app: string): Promise<AppResult | undefined> {
-    const { change, deployed, stopped, restarts } = this.states.read(app);
+    const { change, deployed } = this.states.read(app);
     // Neither this app nor the others wait for it, because its end can take long.
     if (deployed) void this.endLostRun(app);
     if (change) {
@@ -1370,6 +1375,12 @@ class Engine implements AppEngine {
     } catch (error) {
       console.error(`Couldn't set the firewall for ${app}:`, error);
     }
+    return await this.recoverContainers(app, deployed);
+  }
+
+  /** A Docker restart can leave services stopped even while the agent continues to run. */
+  private async recoverContainers(app: string, deployed: Version) {
+    const { stopped, restarts } = this.states.read(app);
     const begun = newBegun();
     const mount = stopped ? undefined : this.runner.missingMount(deployed);
     if (stopped || mount) {
@@ -1391,9 +1402,15 @@ class Engine implements AppEngine {
       ({ name, role }) =>
         role === "job" ||
         containers.some(
-          ({ service, comesBack, state }) =>
+          ({ service, restart, state, isOneOff }) =>
             service === name &&
-            (role === "once" || comesBack || state === "running"),
+            !isOneOff &&
+            (role === "once" ||
+              restart === "always" ||
+              restart === "unless-stopped" ||
+              state === "running" ||
+              state === "restarting" ||
+              state === "paused"),
         ),
     );
     if (isWhole && !restarts) return undefined;
@@ -1417,9 +1434,12 @@ class Engine implements AppEngine {
     await Promise.all(
       this.states.names().map(async (app) => {
         if (this.busy.has(app) || this.isHeld) return;
+        // A second reconnect can arrive while a service is starting. Leave its request queued.
+        const recheck = this.recheck.delete(app);
         try {
-          await this.lookAfterOne(app, isTimeToRetry);
+          await this.lookAfterOne(app, isTimeToRetry, recheck);
         } catch (error) {
+          if (recheck) this.recheck.add(app);
           console.error(`Couldn't look after ${app}:`, error);
         }
       }),
@@ -1427,16 +1447,25 @@ class Engine implements AppEngine {
     if (!this.isMeasuring) void this.measure();
   }
 
-  private async lookAfterOne(app: string, isTimeToRetry: boolean) {
-    const { change, deployed, down } = this.states.read(app);
+  private async lookAfterOne(
+    app: string,
+    isTimeToRetry: boolean,
+    recheck: boolean,
+  ) {
+    const { change, deployed, down, stopped } = this.states.read(app);
     if (this.unsettled.has(app) || (change && isTimeToRetry)) {
       await this.recoverApp(app);
       this.unsettled.delete(app);
       return;
     }
-    if (change || !deployed || !down) return;
+    if (change || !deployed || stopped) return;
+    if (!down) {
+      if (recheck) await this.recoverContainers(app, deployed);
+      return;
+    }
     if (this.runner.missingMount(deployed)) return;
-    if (!down.mount && !isTimeToRetry) return;
+    // Another Docker restart may have interrupted the previous attempt.
+    if (!down.mount && !recheck && !isTimeToRetry) return;
     const containers = await this.docker.containers(app);
     // One that runs but isn't healthy may still need time, and to start it anew would take that away.
     if (isRunning(deployed.services, containers)) {

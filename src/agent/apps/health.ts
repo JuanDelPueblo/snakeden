@@ -89,7 +89,7 @@ export function judge(
 function judgeOne(
   name: string,
   role: "service" | "once",
-  { state, health, exitCode, restarts, comesBack, startedAt }: Container,
+  { state, health, exitCode, restarts, restart, startedAt }: Container,
   passed: number,
   timing: HealthTiming,
 ): Verdict {
@@ -119,6 +119,7 @@ function judgeOne(
         role === "service" && exitCode === 0
           ? `${name} ended by itself. If it is meant to, give it restart: "no" in the Compose file.`
           : `${name} ended with exit code ${exitCode}.`;
+      const comesBack = restart === "always" || restart === "unless-stopped";
       return { is: comesBack ? "waiting" : "bad", why };
     }
     default:
@@ -236,14 +237,20 @@ function ask(
   });
 }
 
-/** Whether somebody has stopped it with other tools: Docker would have started it again otherwise. */
+/** A deploy should respect a stop made outside SnakeDen, but a failed service still needs repair. */
 export function isStoppedByHand(containers: Container[]): boolean {
   const lasting = containers.filter(
-    ({ comesBack, isOneOff }) => comesBack && !isOneOff,
+    ({ restart, isOneOff }) => restart !== "no" && !isOneOff,
   );
+  // Docker may send SIGTERM or SIGKILL if the service doesn't exit cleanly on stop.
   return (
     lasting.length > 0 &&
-    lasting.every(({ state, hasFailed }) => state === "exited" && !hasFailed)
+    lasting.every(
+      ({ state, hasFailed, restart, exitCode }) =>
+        state === "exited" &&
+        !hasFailed &&
+        (restart !== "on-failure" || [0, 137, 143].includes(exitCode)),
+    )
   );
 }
 
