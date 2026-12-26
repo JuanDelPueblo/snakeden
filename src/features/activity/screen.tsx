@@ -1,9 +1,8 @@
-import { cn } from "cn";
 import { SettingsIcon } from "lucide-react";
-import type { ReactNode } from "react";
 import { Link, useParams } from "wouter";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
+import { Tab, Tabs } from "@/web/components/tabs.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
@@ -40,7 +39,7 @@ export default function ActivityScreen() {
       <div className="flex flex-col gap-4">
         <AttentionList />
         <Card>
-          <nav aria-label="Activity" className="mb-3 flex gap-5 border-b px-4">
+          <Tabs label="Activity" className="mb-3 px-4">
             <Tab href="/activity" current={view === undefined}>
               Notifications
               {unread > 0 && (
@@ -52,35 +51,10 @@ export default function ActivityScreen() {
             <Tab href="/activity/history" current={view === "history"}>
               Changes
             </Tab>
-          </nav>
+          </Tabs>
           {view === "history" ? <OperationList /> : <Inbox />}
         </Card>
       </div>
     </>
-  );
-}
-
-function Tab({
-  href,
-  current,
-  children,
-}: {
-  href: string;
-  current: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <Link
-      href={href}
-      aria-current={current ? "page" : undefined}
-      className={cn(
-        "-mb-px flex h-12 items-center gap-1.5 border-b-2 text-base font-semibold transition-colors",
-        current
-          ? "border-primary"
-          : "border-transparent text-muted-foreground hover:text-foreground",
-      )}
-    >
-      {children}
-    </Link>
   );
 }

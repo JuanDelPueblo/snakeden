@@ -136,7 +136,7 @@ test("the machine shows its DNS server, and blocking can be paused", async ({
   isMobile,
 }) => {
   test.skip(isMobile, "It would meet the one on the desktop.");
-  await logIn(page, "/machines/home-server");
+  await logIn(page, "/machines/home-server/system");
   const dns = card(page, "DNS at home");
   await expect(dns).toContainText("Works");
   await expect(dns).toContainText("Pi-hole knows 14 of 14 addresses");

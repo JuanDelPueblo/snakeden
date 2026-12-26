@@ -140,6 +140,8 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     "/storage/shares/change?share=home-server%2Fshare+Photos",
     "/machines",
     "/machines/home-server",
+    "/machines/home-server/storage",
+    "/machines/home-server/system",
     "/machines/garage-server",
     "/machines/cloud-server",
     "/machines/add",

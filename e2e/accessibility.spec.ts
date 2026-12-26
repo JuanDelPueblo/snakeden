@@ -46,6 +46,8 @@ const pages: Record<string, string[]> = {
   machines: [
     "/machines",
     "/machines/home-server",
+    "/machines/home-server/storage",
+    "/machines/home-server/system",
     "/machines/cloud-server",
     "/machines/garage-server",
     "/machines/workshop-server",
@@ -211,11 +213,11 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     test("everyone can read what opens on a machine", async ({ page }) => {
-      await logIn(page, "/machines/garage-server");
+      await logIn(page, "/machines/garage-server/storage");
       await page.getByRole("button", { name: /^sda/ }).click();
       await expect(page.getByText("Serial number")).toBeVisible();
       await check(page, "an open disk");
-      await page.goto("/machines/cloud-server");
+      await page.goto("/machines/cloud-server/system");
       await page.getByRole("button", { name: "Restart machine" }).click();
       await expect(page.getByRole("alertdialog")).toBeVisible();
       await check(page, "the question before a restart");

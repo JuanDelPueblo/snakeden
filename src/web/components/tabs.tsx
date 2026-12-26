@@ -1,0 +1,46 @@
+import { cn } from "cn";
+import type { ReactNode } from "react";
+import { Link } from "wouter";
+
+/** The parts of a page that has several, each with an address of its own. */
+export function Tabs({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  /** `Tab` entries. */
+  children: ReactNode;
+}) {
+  return (
+    <nav aria-label={label} className={cn("flex gap-5 border-b", className)}>
+      {children}
+    </nav>
+  );
+}
+
+export function Tab({
+  href,
+  current,
+  children,
+}: {
+  href: string;
+  current: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={current ? "page" : undefined}
+      className={cn(
+        "-mb-px flex h-12 items-center gap-1.5 border-b-2 text-base font-semibold transition-colors",
+        current
+          ? "border-primary"
+          : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+    </Link>
+  );
+}

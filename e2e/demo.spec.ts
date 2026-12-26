@@ -275,6 +275,7 @@ test("an automation runs by hand", async ({ page }) => {
 test("a machine restarts into its new system", async ({ page }) => {
   await open(page, "Machines");
   await page.getByRole("link", { name: "Cloud server" }).click();
+  await page.getByRole("link", { name: /^System/ }).click();
   const updates = region(page, "System updates");
   await button(page, "Restart into new version").click();
   await answer(page, /^Restart Cloud server into/, "Restart machine");

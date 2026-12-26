@@ -41,13 +41,16 @@ export const restorePath = (
   >,
 ) =>
   `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
-export const machinePath = (id: string) => `/machines/${encode(id)}`;
-/** One card on the page of a machine, or one of its disks. */
 export const configPath = "/config";
+/** The page of a machine, or one of its other tabs. */
+export const machinePath = (id: string, view?: MachineView) =>
+  `/machines/${encode(id)}${view ? `/${view}` : ""}`;
+export type MachineView = "storage" | "system";
+/** One card on the page of a machine, in the tab that it's in. */
 export const machinePartPath = (id: string, part: MachinePart) =>
-  `${machinePath(id)}#${part}`;
+  `${machinePath(id, part === "in-use" ? undefined : "system")}#${part}`;
 export const diskPath = (id: string, disk: string) =>
-  `${machinePath(id)}#${encodeURIComponent(diskAnchor(disk))}`;
+  `${machinePath(id, "storage")}#${encodeURIComponent(diskAnchor(disk))}`;
 export const diskAnchor = (disk: string) => `disk ${disk}`;
 export const addMachinePath = "/machines/add";
 /** Where a machine from the list learns to say more about itself. */
@@ -69,7 +72,8 @@ export function targetPath({ kind, id }: Operation["target"]): string {
     case "config":
       return configPath;
     case "machine":
-      return machinePath(id);
+      // Its changes are shown there: a restart, an update, and that it goes away.
+      return machinePath(id, "system");
     case "backup":
       return backupTargetPath(id.replace(/\/files$/, ""));
   }

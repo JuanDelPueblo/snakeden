@@ -440,7 +440,7 @@ The label `org.snakeden.security` of the image says when the newest version was 
 
 ### Going back
 
-"Older versions" on the page of a machine lists all versions that the registry has, by date. The one from before the last update needs no download. After you have chosen one, it starts with the next restart, and updates are paused until you choose "Resume updates". Until then, the machine only looks what is new.
+"Older versions" on the page of a machine, under "System", lists all versions that the registry has, by date. The one from before the last update needs no download. After you have chosen one, it starts with the next restart, and updates are paused until you choose "Resume updates". Until then, the machine only looks what is new.
 
 The agent isn't part of the image, so it stays as it is when the system gets older. Pools can be a problem, because an older ZFS doesn't know what a newer one can write. Before it goes to any other version, the agent compares what the pools use with what the ZFS of that version knows, and refuses if something is missing. That needs the label `org.snakeden.zfs`, which has the version of ZFS.
 

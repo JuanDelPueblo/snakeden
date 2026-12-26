@@ -34,7 +34,8 @@ export function SystemCard({
       // The list of the mistakes says more.
       !id.endsWith("/git") &&
       !about.isAboutGit &&
-      !(about.appId || about.vmId || about.isAboutStorage || about.diskId),
+      !(about.appId || about.vmId || about.poolId) &&
+      !(about.isAboutStorage || about.diskId),
   );
   const update = useAction("/api/machines/update-agent");
   const askToRestart = useRestart(machine, system);

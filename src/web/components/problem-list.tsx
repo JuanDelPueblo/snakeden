@@ -12,13 +12,16 @@ import { countProblems, type FoundProblem } from "@/web/problems.ts";
 export function ProblemList({
   problems,
   withHeading = true,
+  limit = 5,
 }: {
   problems: FoundProblem[];
+  /** How many are there before somebody asks for all. */
+  limit?: number;
   /** Turn this off where the page itself already says how many there are. */
   withHeading?: boolean;
 }) {
   const list = (
-    <ShowMore items={problems} limit={5} what="problems">
+    <ShowMore items={problems} limit={limit} what="problems">
       {(shown) => (
         <List label={withHeading ? undefined : "Problems"}>
           {shown.map(({ id, level, title, since, href }) => (

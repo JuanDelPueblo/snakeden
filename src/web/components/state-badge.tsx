@@ -53,6 +53,7 @@ export function StateBadge({
   isOffline = false,
   isOld = false,
   className,
+  wordClassName,
 }: {
   state: RunState;
   /** Set when its machine is offline. */
@@ -60,6 +61,8 @@ export function StateBadge({
   /** Set when nobody knows whether it's still like this. */
   isOld?: boolean;
   className?: string;
+  /** Hides the word from sight where only the sign has room. */
+  wordClassName?: string;
 }) {
   const { icon: Icon, tone } = isOffline
     ? { icon: CloudOffIcon, tone: "" }
@@ -83,7 +86,9 @@ export function StateBadge({
           state === "starting" && isKnown && "animate-spin",
         )}
       />
-      <span>{stateWord(state, isOffline, isOld)}</span>
+      <span className={wordClassName}>
+        {stateWord(state, isOffline, isOld)}
+      </span>
     </span>
   );
 }
