@@ -152,6 +152,8 @@ test("an automation is added, tried, edited, turned off and removed", async ({
   });
   await expect(row.getByRole("button", { name: "Run now" })).toBeEnabled();
   await expect(more).toBeEnabled();
+  const messages = page.getByRole("region", { name: "Latest messages" });
+  expect(await messages.getByText(/Turned off an automation/).count()).toBe(0);
 
   // The form knows that too, and its address follows another name.
   await more.click();
