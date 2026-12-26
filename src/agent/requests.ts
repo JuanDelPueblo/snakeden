@@ -776,8 +776,8 @@ async function carryOut(
     const result = await handlerOf(request).run(
       request as never,
       machine,
-      (step) => {
-        jobs.change(id, { step });
+      (step, recovery) => {
+        jobs.change(id, { step, recovery });
         onStep?.();
       },
       id,

@@ -1261,9 +1261,9 @@ class Engine implements AppEngine {
     work: (step: Step) => Promise<Outcome>,
   ): Promise<AppResult> {
     return await this.alone(app, action, begun.startedAt, async (now) => {
-      const step = (title: string) => {
+      const step: Step = (title, recovery) => {
         now.step = title;
-        outerStep?.(title);
+        outerStep?.(title, recovery);
         this.reports.wake(app);
       };
       let outcome: Outcome;

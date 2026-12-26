@@ -65,22 +65,26 @@ test("an app gets its data back from a backup, after a question", async ({
   await expect(question).toContainText("Everything saved since then is gone");
   await question.getByRole("button", { name: "Restore app" }).click();
   await expect(
-    page.getByRole("button", { name: "Restore anyway" }),
+    page.getByRole("button", { name: "Restore incomplete backup" }),
   ).toBeVisible(patience);
   // The question is still there for whoever comes back later.
   await page.reload();
   await expect(page.getByText(/^3 files couldn't be read/)).toBeVisible();
-  await page.getByRole("button", { name: "Restore anyway" }).click();
-  const again = page.getByRole("alertdialog", { name: "this backup anyway" });
-  await again.getByRole("button", { name: "Restore anyway" }).click();
+  await page.getByRole("button", { name: "Restore incomplete backup" }).click();
+  const again = page.getByRole("alertdialog", {
+    name: "from an incomplete backup",
+  });
+  await expect(again).toContainText("3 files couldn't be read");
+  await expect(again).toContainText("Home server");
+  await again
+    .getByRole("button", { name: "Restore incomplete backup" })
+    .click();
   await expect(page.getByText(`${name} restored`).first()).toBeVisible(
     patience,
   );
 
   await page.goto(`/apps/home-server/${id}`);
-  await expect(
-    page.getByText("before its data came from a backup").first(),
-  ).toBeVisible();
+  await expect(page.getByText("before a backup restore").first()).toBeVisible();
 });
 
 test("a single file is found in a backup and restored", async ({

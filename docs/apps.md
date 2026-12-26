@@ -66,6 +66,8 @@ On btrfs, the agent asks `btrfs filesystem usage` instead of Linux. Btrfs keeps 
 
 If anything fails in the second part, the agent removes the containers, puts back the snapshot, and starts the version before. The result says what failed, and how the app is now. The logs of the failed version stay.
 
+A failed update and a successful rollback have different results. Check the failed step and the result of going back before you retry. To restore an earlier state, open **Earlier states** and check the version, machine and time in the confirmation. Going back replaces the app's data with the saved copy.
+
 The agent remembers the exact content of the folder that failed. It doesn't install that again by itself, only when a person asks for it. A new app that doesn't work is taken away again. Data that was there before it stays.
 
 If even going back fails, for example because the disk is full, the snapshot stays, the app has a `problem` in the report, and the agent tries again every 10 minutes.

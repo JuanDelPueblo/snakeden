@@ -106,7 +106,7 @@ export function UpdatesCard({
                 onClick={() => askToRestart(available)}
               >
                 <RotateCwIcon />
-                Restart into new version
+                Install update and restart
               </Button>
             )}
           </div>

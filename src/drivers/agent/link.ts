@@ -41,7 +41,7 @@ export type Line = {
 };
 
 type Follow = {
-  onStep?: (title: string) => void;
+  onStep?: (title: string, recovery?: Job["recovery"]) => void;
   /** What else there is to know when it has worked. */
   onNote?: (note: string) => void;
   /** How long to wait for the end, and what to say when it doesn't come. */
@@ -529,7 +529,15 @@ export class Link {
     }
   }
 
-  private hearJob({ id, status, step, problem, note, asks }: Job): void {
+  private hearJob({
+    id,
+    status,
+    step,
+    recovery,
+    problem,
+    note,
+    asks,
+  }: Job): void {
     if (status === "failed") {
       const why = problem ?? `${this.name} can't do that.`;
       this.readers.get(id)?.end(new Problem(why));
@@ -539,7 +547,7 @@ export class Link {
     const waiting = this.waiting.get(id);
     if (!waiting) return;
     waiting.known = true;
-    if (step) waiting.options.onStep?.(step);
+    if (step) waiting.options.onStep?.(step, recovery);
     if (status === "succeeded") {
       if (note) waiting.options.onNote?.(note);
       waiting.settle();

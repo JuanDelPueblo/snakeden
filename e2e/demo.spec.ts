@@ -136,6 +136,12 @@ test("an update fails and goes back, works the second time and is undone", async
   await expect(page.getByText(/^Jellyfin ends again and again/).first()) //
     .toBeVisible(slow);
   await expect(page.getByText("10.11.4").first()).toBeVisible();
+  await expect(
+    page.getByText("Waiting until it's healthy, failed").first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Going back to the version before, done").first(),
+  ).toBeVisible();
 
   await button(page, "Update app").click();
   await answer(page, "Update Jellyfin?", "Update app");
@@ -277,8 +283,12 @@ test("a machine restarts into its new system", async ({ page }) => {
   await page.getByRole("link", { name: "Cloud server" }).click();
   await page.getByRole("link", { name: /^System/ }).click();
   const updates = region(page, "System updates");
-  await button(page, "Restart into new version").click();
-  await answer(page, /^Restart Cloud server into/, "Restart machine");
+  await button(page, "Install update and restart").click();
+  await answer(
+    page,
+    /^Install the .* update on Cloud server/,
+    "Install update and restart",
+  );
   await expect(page.getByText("Cloud server restarted in")).toBeVisible(slow);
   await expect(updates).toContainText("Up to date");
 });

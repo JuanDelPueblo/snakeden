@@ -112,7 +112,7 @@ export class Changes {
       await atPoint("proven");
     } catch (error) {
       const why = runner.explain(app, error);
-      return { ...(await this.goBack(app, why, step)), step: doing };
+      return { ...(await this.goBack(app, why, step, doing)), step: doing };
     }
     return await this.finish(app);
   }
@@ -386,12 +386,20 @@ export class Changes {
   }
 
   /** Puts everything back as it was before the change, and starts it when it ran before. */
-  private async goBack(app: string, why: string, step: Step): Promise<Outcome> {
+  private async goBack(
+    app: string,
+    why: string,
+    step: Step,
+    failedAt?: string,
+  ): Promise<Outcome> {
     const { layout, states, snapshots, volumes, runner, atPoint } =
       this.options;
     const { change, deployed, stopped, failed } = states.read(app);
     const { version, snapshot, action, data, keepDataIn } = change!;
-    step(deployed ? "Going back to the version before" : "Removing it again");
+    const title = deployed
+      ? "Going back to the version before"
+      : "Removing it again";
+    step(title, { failedAt, status: "running" });
     if (change!.phase === "switching") {
       await runner.takeDown(app, "failed");
       await atPoint("back: stopped");
@@ -442,6 +450,7 @@ export class Changes {
     }
     if (isAsBefore) await snapshots.remove(app, snapshot!);
     await this.tidy(app, deployed);
+    if (isAsBefore) step(title, { failedAt, status: "succeeded" });
     return {
       state: { change: undefined, down },
       problem: `${why} ${now}`,

@@ -142,9 +142,19 @@ test("Traefik can read its folder as another user, also when nobody may by defau
 test("a version that doesn't work is taken back, with the data", async () => {
   const { commit: first } = await deploy("1");
   const commit = home.repo.save("wiki", wiki("2-crashes"));
-  await expect(home.engine.deploy("wiki", commit)).rejects.toThrow(
+  const reports: unknown[] = [];
+  const change = home.engine.deploy("wiki", commit, {}, (title, recovery) => {
+    if (recovery) reports.push({ title, ...recovery });
+  });
+  await expect(change).rejects.toThrow(
     "web ends again and again, the last time with exit code 1. The version before runs again, with its data from before.",
   );
+  const failedAt = "Waiting until it works";
+  const title = "Going back to the version before";
+  expect(reports).toEqual([
+    { title, failedAt, status: "running" },
+    { title, failedAt, status: "succeeded" },
+  ]);
   expectVersion("1");
   expect(home.data("wiki")).toBe("1\n");
   const now = await report();
@@ -941,7 +951,13 @@ test("when even going back fails, it's tried again until it works", async () => 
       ? { code: 1, out: "", error: "No space left on device" }
       : await run(command, options);
   home.start({ run: full });
-  await expect(deploy("2-crashes")).rejects.toThrow("The disk");
+  const commit = home.repo.save("wiki", wiki("2-crashes"));
+  const statuses: string[] = [];
+  const attempt = home.engine.deploy("wiki", commit, {}, (_, recovery) => {
+    if (recovery) statuses.push(recovery.status);
+  });
+  await expect(attempt).rejects.toThrow("The disk");
+  expect(statuses).toEqual(["running"]);
   expect(await report()).toMatchObject({ problem: expect.any(String) });
   await expect(home.engine.stop("wiki")).rejects.toThrow("The disk");
   expect(home.data("wiki")).toBeUndefined();

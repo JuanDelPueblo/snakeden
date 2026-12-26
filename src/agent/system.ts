@@ -1,7 +1,7 @@
-import type { UpdatesReport } from "./protocol.ts";
+import type { Job, UpdatesReport } from "./protocol.ts";
 
 /** Tells what a job does now, for example "Downloading the new version". */
-export type Step = (title: string) => void;
+export type Step = (title: string, recovery?: Job["recovery"]) => void;
 
 /** An error whose message is written for the person who uses SnakeDen. */
 export class AgentProblem extends Error {

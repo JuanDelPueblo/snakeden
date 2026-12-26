@@ -29,6 +29,7 @@ type From = NonNullable<Operation["restores"]>;
 /** Every copy of an app or a folder, in all places, newest first. */
 export function CopiesPage({ shown }: { shown: Shown }) {
   const { machineId, item, name, kind, fromAppId } = shown;
+  const machine = useDen("machines")?.find(({ id }) => id === machineId);
   const appId = `${machineId}/${item.slice("app:".length)}`;
   const { value, problem, again } = useLoaded<Listed>(
     `/api/backups/list?${new URLSearchParams({ machine: machineId, item })}`,
@@ -65,15 +66,27 @@ export function CopiesPage({ shown }: { shown: Shown }) {
                 variant="outline"
                 onClick={() => {
                   const { asks, restores } = operation;
+                  if (!asks || !restores) return;
+                  const { backup, target, version } = restores;
+                  const copy = value?.backups.find(
+                    (one) => one.id === backup && one.target === target,
+                  );
+                  const source = copy
+                    ? formatDate(copy.at)
+                    : `backup ${backup}`;
+                  const replaces =
+                    version === "then" ? "app version and data" : "app data";
                   confirm({
-                    title: `Restore ${name} from this backup anyway?`,
-                    action: "Restore anyway",
-                    run: () => restore(restores!, asks),
+                    title: `Restore ${name} from an incomplete backup?`,
+                    description: `${asks} The copy from ${source} on ${targetName(target)} will replace the ${replaces} on ${machine?.name ?? machineId}.`,
+                    action: "Restore incomplete backup",
+                    destructive: true,
+                    run: () => restore(restores, asks),
                   });
                 }}
               >
                 <ArchiveRestoreIcon />
-                Restore anyway
+                Restore incomplete backup
               </Button>
             )}
           </SectionCard>

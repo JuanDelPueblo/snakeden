@@ -83,10 +83,12 @@ export function adoptJobs(
       try {
         den.operations.start({ ...operation, elsewhere, from }, (progress) => {
           let last = job.step;
-          if (last) progress.step(last);
+          if (last)
+            progress.step(last, job.recovery && { recovery: job.recovery });
           return link.follow(job.id, {
-            onStep(step) {
-              if (step !== last) progress.step(step);
+            onStep(step, recovery) {
+              if (step !== last || recovery)
+                progress.step(step, recovery && { recovery });
               last = step;
             },
             limitMs: 6 * hour,

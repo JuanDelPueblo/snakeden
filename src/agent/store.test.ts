@@ -105,6 +105,23 @@ test("a damaged job counts as failed and never starts", () => {
   expect(jobs.add("one", request, false)).toBe(false);
 });
 
+test("the final job report preserves a successful recovery after a failed update", () => {
+  const jobs = new JobStore(folder);
+  jobs.add("one", { kind: "app-action", app: "wiki", action: "start" }, false);
+  jobs.begin("one");
+  const step = "Restoring";
+  jobs.change("one", {
+    step,
+    recovery: { failedAt: "Checking", status: "running" },
+  });
+  const recovery = { failedAt: "Checking", status: "succeeded" } as const;
+  jobs.change("one", { step, recovery });
+  jobs.change("one", { status: "failed", problem: "The new version failed." });
+  expect(new JobStore(folder).list()).toMatchObject([
+    { status: "failed", step, recovery },
+  ]);
+});
+
 test("a job begins only once, and long texts are cut to what the den accepts", () => {
   const jobs = new JobStore(folder);
   jobs.add("one", { kind: "leave" }, false);

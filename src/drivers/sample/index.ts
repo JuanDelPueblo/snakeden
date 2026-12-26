@@ -185,11 +185,13 @@ function appsDriver(
     setAppState(app, "starting");
     reportApps();
     await wait(1500);
-    progress.step("Waiting until it's healthy");
+    const failedAt = "Waiting until it's healthy";
+    progress.step(failedAt);
     setAppState(app, "unhealthy");
     reportApps();
     await wait(3000);
-    progress.step("Going back to the version before");
+    const recovery = "Going back to the version before";
+    progress.step(recovery, { recovery: { failedAt, status: "running" } });
     setAppState(app, "stopped");
     reportApps();
     await wait(1500);
@@ -199,6 +201,7 @@ function appsDriver(
     setAppState(app, "running");
     // Git keeps a version that nobody has proposed there, but it isn't offered again.
     app.updateAvailable = false;
+    progress.step(recovery, { recovery: { failedAt, status: "succeeded" } });
     await version?.takeBack?.();
     reportApps();
     throw new Problem(
