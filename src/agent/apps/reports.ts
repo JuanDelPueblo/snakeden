@@ -89,7 +89,6 @@ export class Reports {
       // A line to Docker can be silent for another reason than that nothing happens.
       this.wake();
     }, lookAfterMs);
-    lookAfter();
     let told = "";
     let containers: Map<string, Container[]> | undefined;
     this.wake();
@@ -126,24 +125,19 @@ export class Reports {
 
   private async listen(
     signal: AbortSignal,
-    reconnected: () => void,
+    connected: () => void,
   ): Promise<void> {
-    let retrying = false;
     while (!signal.aborted) {
       try {
         await this.options.docker.events((app) => {
-          // Docker sends the first notification once the new event stream is open.
-          if (retrying && app === undefined) {
-            retrying = false;
-            reconnected();
-          }
+          // The first connection also covers a restart between initial recovery and this stream.
+          if (app === undefined && !signal.aborted) connected();
           this.wake(app);
         }, signal);
       } catch {
         // Docker restarts, or isn't there yet.
       }
       if (signal.aborted) return;
-      retrying = true;
       this.wake();
       await sleep(1_000);
     }

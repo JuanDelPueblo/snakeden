@@ -1434,9 +1434,12 @@ class Engine implements AppEngine {
     await Promise.all(
       this.states.names().map(async (app) => {
         if (this.busy.has(app) || this.isHeld) return;
+        // A second reconnect can arrive while a service is starting. Leave its request queued.
+        const recheck = this.recheck.delete(app);
         try {
-          await this.lookAfterOne(app, isTimeToRetry);
+          await this.lookAfterOne(app, isTimeToRetry, recheck);
         } catch (error) {
+          if (recheck) this.recheck.add(app);
           console.error(`Couldn't look after ${app}:`, error);
         }
       }),
@@ -1444,26 +1447,25 @@ class Engine implements AppEngine {
     if (!this.isMeasuring) void this.measure();
   }
 
-  private async lookAfterOne(app: string, isTimeToRetry: boolean) {
+  private async lookAfterOne(
+    app: string,
+    isTimeToRetry: boolean,
+    recheck: boolean,
+  ) {
     const { change, deployed, down, stopped } = this.states.read(app);
     if (this.unsettled.has(app) || (change && isTimeToRetry)) {
       await this.recoverApp(app);
       this.unsettled.delete(app);
-      this.recheck.delete(app);
       return;
     }
-    if (change) return;
-    if (!deployed || stopped) {
-      this.recheck.delete(app);
+    if (change || !deployed || stopped) return;
+    if (!down) {
+      if (recheck) await this.recoverContainers(app, deployed);
       return;
     }
-    if (this.recheck.has(app)) {
-      if (!down) await this.recoverContainers(app, deployed);
-      this.recheck.delete(app);
-    }
-    if (!down) return;
     if (this.runner.missingMount(deployed)) return;
-    if (!down.mount && !isTimeToRetry) return;
+    // Another Docker restart may have interrupted the previous attempt.
+    if (!down.mount && !recheck && !isTimeToRetry) return;
     const containers = await this.docker.containers(app);
     // One that runs but isn't healthy may still need time, and to start it anew would take that away.
     if (isRunning(deployed.services, containers)) {

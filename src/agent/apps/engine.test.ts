@@ -1281,14 +1281,34 @@ const afterFailure = (tag: string) => ({
   ),
 });
 
-async function afterDockerRestart(recovered: () => boolean) {
+test.each(["running", "restarting", "paused"] as const)(
+  "a Docker restart before the first event connection recovers a %s service",
+  async (state) => {
+    await deploy("1", afterFailure("1"));
+    await home.engine.recover();
+    home.docker.change("wiki", { state });
+    home.docker.restartDaemon();
+    expect(home.docker.running.get("wiki")![0]!.state).toBe("exited");
+    const ended = new AbortController();
+    await home.engine.watch(([app]) => {
+      if (app?.state === "running" && !app.busy) ended.abort();
+    }, ended.signal);
+    expectVersion("1");
+  },
+);
+
+async function afterDockerRestart(
+  recovered: () => boolean,
+  beforeRestart?: () => void,
+) {
   const ended = new AbortController();
   const ready = Promise.withResolvers<void>();
   const watching = home.engine.watch(() => ready.resolve(), ended.signal);
   try {
     await ready.promise;
+    beforeRestart?.();
     home.docker.restartDaemon();
-    const until = Date.now() + 3000;
+    const until = Date.now() + 4000;
     while (!recovered() && Date.now() < until) await Bun.sleep(10);
     expect(recovered()).toBe(true);
   } finally {
@@ -1296,6 +1316,29 @@ async function afterDockerRestart(recovered: () => boolean) {
     await watching;
   }
 }
+
+test("a second Docker restart retries an interrupted service without the normal ten-minute delay", async () => {
+  await deploy("1", afterFailure("1"));
+  const name = imageOf("1");
+  let repeated = false;
+  await afterDockerRestart(
+    () => {
+      const { down } = home.state("wiki");
+      if (down && !repeated) {
+        repeated = true;
+        home.docker.crashing.delete(name);
+        home.docker.restartDaemon();
+      }
+      return (
+        repeated &&
+        !down &&
+        home.docker.running.get("wiki")?.[0]?.state === "running"
+      );
+    },
+    () => home.docker.crashing.add(name),
+  );
+  expectVersion("1");
+}, 10000);
 
 test("a Docker restart brings back services after the agent has checked their disks", async () => {
   home.mounts.add("/mnt/films");
@@ -1336,9 +1379,9 @@ test("on Docker reconnect the agent waits for the missing disk and respects a st
   );
   await home.engine.deploy("films", filmsCommit);
   await home.engine.stop("films");
-  home.mounts.clear();
   await afterDockerRestart(
     () => home.state("wiki").down?.mount === "/mnt/films",
+    () => home.mounts.clear(),
   );
   expect(home.docker.running.has("wiki")).toBe(false);
   expect(home.docker.running.has("films")).toBe(false);

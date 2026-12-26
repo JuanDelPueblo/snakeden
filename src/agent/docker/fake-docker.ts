@@ -225,10 +225,12 @@ export class FakeDocker implements Docker {
   ): Promise<void> {
     this.tell = tell;
     tell(undefined);
-    await new Promise<void>((resolve) => {
-      this.disconnect = resolve;
-      signal.addEventListener("abort", () => resolve(), { once: true });
-    });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const close = () => resolve();
+    this.disconnect = close;
+    signal.addEventListener("abort", close, { once: true });
+    if (!signal.aborted) await promise;
+    signal.removeEventListener("abort", close);
     this.disconnect = undefined;
     this.tell = undefined;
   }
@@ -238,7 +240,7 @@ export class FakeDocker implements Docker {
     for (const containers of this.running.values()) {
       for (const one of containers) {
         if (
-          one.state === "running" &&
+          ["running", "restarting", "paused"].includes(one.state) &&
           (one.restart === "on-failure" || one.restart === "no")
         ) {
           one.state = "exited";
