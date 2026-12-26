@@ -13,7 +13,12 @@ git init --quiet --bare --initial-branch=main "$world/git/someone/notes.git"
 write_repo
 add_home_to_repo
 mkdir -p "$fixture"
-skopeo copy --quiet --preserve-digests --src-tls-verify=false "docker://$registry/snakeden:0.1.1" "dir:$fixture/den"
+# Git pins the image index when Docker includes build provenance. Copying only the
+# current platform would publish a different digest on the rehearsal machines.
+skopeo copy --quiet --all --preserve-digests --src-tls-verify=false "docker://$registry/snakeden:0.1.1" "dir:$fixture/den"
+digest="$(skopeo inspect --format '{{.Digest}}' "dir:$fixture/den")"
+check_den_digest "$digest"
+result "Shared den image" "$digest"
 git -C "$pc" bundle create "$fixture/config.bundle" main
 cp "$WORK/cloud.key" "$WORK/home.key" "$fixture/"
 printf '%s' "$den_password" > "$fixture/password"

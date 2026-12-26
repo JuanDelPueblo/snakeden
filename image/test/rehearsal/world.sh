@@ -230,7 +230,7 @@ only_first_release() {
 
 make_den() {
   if [ -d "$fixture/den" ]; then
-    skopeo copy --quiet --preserve-digests --dest-tls-verify=false "dir:$fixture/den" "docker://$registry/snakeden:0.1.1"
+    skopeo copy --quiet --all --preserve-digests --dest-tls-verify=false "dir:$fixture/den" "docker://$registry/snakeden:0.1.1"
     return
   fi
   say "Build the den"
@@ -266,11 +266,17 @@ add_home_to_repo() {
   push "Add the server at home"
 }
 
+check_den_digest() {
+  local expected
+  expected="$(sed -n 's|.*snakeden:0\.1\.1@\(sha256:[a-f0-9]\{64\}\)$|\1|p' "$pc/cloud/snakeden/compose.yaml")"
+  [ -n "$expected" ] && [ "$expected" = "$1" ] || fail "The den image differs from the one in Git (expected $expected, got $1)"
+}
+
 rehearsal_versions() {
   local image den
   image="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$REGISTRY/$NAME:first")"
   den="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$registry/snakeden:0.1.1")"
-  grep -Fq "snakeden:0.1.1@$den" "$pc/cloud/snakeden/compose.yaml" || fail "The den image differs from the one in Git"
+  check_den_digest "$den"
   result "System image" "$image"
   result "Den image" "$den"
   result "Starting config commit" "$(git -C "$pc" rev-parse HEAD)"
