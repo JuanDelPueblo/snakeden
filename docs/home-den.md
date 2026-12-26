@@ -42,6 +42,8 @@ Traefik gets a certificate for the name by itself. That needs the internet once,
 
 ## When the main den is away
 
+You can update an installed app to a version the machine has already seen in Git. The machine still needs access to any images or source code it has to download. Wait for the main den to return before you install a new app or change the version in Git.
+
 - **In the app.** After four seconds without an answer, the app offers "Open home den". It opens the same page there. Once the main den answers again, the home den offers "Open main den".
 - **On the command line.** [The program](command-line.md#from-another-computer) asks the home den by itself, and says so.
 - **As a notification.** After about four minutes, the home den tells your devices that the machine with the main den is down, and once more when it's back. If your line at home is down instead, the main den tells you "Home is offline".

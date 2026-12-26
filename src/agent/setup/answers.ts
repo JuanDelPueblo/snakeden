@@ -125,7 +125,7 @@ const rules = {
   },
   SNAKEDEN_RESTORE: {
     question: "Restore from",
-    help: "Type the name of the place, or no to go on without.",
+    help: "Type a backup destination or no to skip recovery. If the main den is missing, no stops setup.",
     read: (value) => (/^no?$/i.test(value) ? "no" : value),
     mistake: "isn't the name of a place with backups.",
   },

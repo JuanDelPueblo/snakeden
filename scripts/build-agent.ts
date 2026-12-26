@@ -159,7 +159,12 @@ function readVersion(): number {
 /** Undefined without a key, as in a build for a pull request. */
 function readSigner(): KeyPair | undefined {
   const privateKey = process.env.AGENT_RELEASE_KEY?.trim();
-  if (!privateKey) return undefined;
+  if (!privateKey) {
+    if (releaseKey && process.env.SNAKEDEN_RELEASE === "true") {
+      fail("Set AGENT_RELEASE_KEY to sign the agent for this release.");
+    }
+    return undefined;
+  }
   if (!releaseKey) {
     fail(
       'AGENT_RELEASE_KEY is set, but src/agent/release-key.ts has no key. Run "bun scripts/build-agent.ts new-key".',

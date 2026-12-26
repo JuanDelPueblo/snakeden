@@ -430,6 +430,118 @@ test("a den on the machine that restarts goes on with the apps afterwards", asyn
   expect(new MachineStore(next.database).machines()[0]?.restarting).toBeNull();
 });
 
+test("going back works while the next den checks the apps after a restart", async () => {
+  const den = testDen({ ownBootId: bootA });
+  const { identity } = await restarting(den, appOn(id, "Wiki"));
+  await den.stop({ keepFolder: true });
+
+  const next = start({
+    folder: den.folder,
+    ownBootId: bootB,
+    pace: { staleMs: 20 },
+  });
+  const check = next.den.state
+    .read()
+    .operations.find(({ action }) => action === "check")!;
+  expect(check).toMatchObject({
+    title: "Check the apps on Cloud server",
+    status: "running",
+    target: { kind: "machine", id },
+  });
+  const line = await agentOf(
+    next,
+    { ...identity, run: newNonce() },
+    { bootId: bootB, previous: { id: "old-1", name: "1" } },
+  );
+  tellApps(next, appOn(id, "Wiki", "stopped"));
+  await Bun.sleep(20);
+  expect(
+    next.den.state.read().operations.find(({ id }) => id === check.id)?.status,
+  ).toBe("running");
+
+  const going = change(next, "go-back", (progress) =>
+    next.care.goBack(id, "old-1", progress),
+  );
+  const request = await line.request();
+  expect(request.request).toEqual({ kind: "go-back", seen: "old-1" });
+  // Actual changes still wait for one another.
+  expect(() =>
+    next.den.operations.start(
+      {
+        title: "Restart Cloud server",
+        action: "restart",
+        target: { kind: "machine", id, name: "Cloud server" },
+        timeoutMs: 1000,
+      },
+      async () => {},
+    ),
+  ).toThrow('"go-back" is still running');
+
+  // The old check can finish while "go back" still runs, without freeing the machine.
+  tellApps(next, appOn(id, "Wiki"));
+  await untilState(next, ({ operations }) =>
+    operations.some((one) => one.id === check.id && one.status === "succeeded"),
+  );
+  expect(going.current().status).toBe("running");
+  expect(() =>
+    next.den.operations.start(
+      {
+        title: "Restart Cloud server",
+        action: "restart",
+        target: { kind: "machine", id, name: "Cloud server" },
+        timeoutMs: 1000,
+      },
+      async () => {},
+    ),
+  ).toThrow('"go-back" is still running');
+
+  line.job(request, { status: "succeeded" });
+  expect((await going.end()).status).toBe("succeeded");
+});
+
+test("an old app check doesn't clear the note of a newer restart", async () => {
+  const den = testDen({ ownBootId: bootA });
+  const { identity } = await restarting(den, appOn(id, "Wiki"));
+  await den.stop({ keepFolder: true });
+
+  const next = start({ folder: den.folder, ownBootId: bootB });
+  const check = next.den.state
+    .read()
+    .operations.find(({ action }) => action === "check")!;
+  const line = await agentOf(
+    next,
+    { ...identity, run: newNonce() },
+    { bootId: bootB },
+  );
+  tellApps(next, appOn(id, "Wiki", "stopped"));
+  await Bun.sleep(20);
+
+  const again = change(next, "restart", (progress) =>
+    next.care.restart(id, bootB, [], progress),
+  );
+  const request = await line.request();
+  expect(request.request).toEqual({ kind: "restart", bootId: bootB });
+  const note = () => new MachineStore(next.database).machines()[0]?.restarting;
+  expect(note()?.job).toBe(request.id);
+
+  // The check of the earlier restart ends while the new one is still waiting.
+  tellApps(next, appOn(id, "Wiki"));
+  await untilState(next, ({ operations }) =>
+    operations.some((one) => one.id === check.id && one.status === "succeeded"),
+  );
+  expect(note()?.job).toBe(request.id);
+
+  line.job(request, { status: "succeeded" });
+  await line.leave();
+  await agentOf(
+    next,
+    { ...identity, run: newNonce() },
+    { bootId: "cccccccc-0000-4000-8000-000000000000" },
+  );
+  expect((await again.end()).status).toBe("succeeded");
+  expect(note()).toBeNull();
+});
+
 test("the next den says so when the restart never happened", async () => {
   const den = testDen({ ownBootId: bootA });
   const { identity } = await restarting(den, appOn(id, "Wiki"));

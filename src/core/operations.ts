@@ -106,7 +106,7 @@ export class Operations {
     }: NewOperation,
     run: (progress: Progress) => Promise<void>,
   ): Operation {
-    const lock = lockOf({ target });
+    const lock = lockOf({ target, action });
     const other = this.running.get(lock);
     if (other) {
       throw new Problem(
@@ -397,8 +397,11 @@ function parse(row: Row): Kept {
   return JSON.parse(row.operation) as Kept;
 }
 
-const lockOf = ({ target }: Pick<Operation, "target">) =>
-  `${target.kind} ${target.id}`;
+// After a restart, the den waits for the apps to report again. That check must never block a rollback.
+const lockOf = ({ target, action }: Pick<Operation, "target" | "action">) =>
+  target.kind === "machine" && action === "check"
+    ? `machine-check ${target.id}`
+    : `${target.kind} ${target.id}`;
 
 /** What is only for the next den isn't for browsers. */
 function withoutNote({

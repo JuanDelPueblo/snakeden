@@ -381,7 +381,7 @@ To find a mistake before you push it, run the same checks on your computer:
 bun src/config/check.ts path/to/the/repo
 ```
 
-The command prints every problem with its file, its line and what to do. It ends with 1 if there is an error. A warning doesn't stop anything. With `--secrets-can-wait`, a secret that nobody has added yet is only a warning. Use that while you fill a new repo.
+The command prints every problem with its file, its line and what to do. It ends with 1 if there is an error. A warning doesn't stop anything. Use `--secrets-can-wait` while you fill a new repo. It turns missing secret files into warnings. You still need to declare the names used in Compose in `secrets.env.example` with empty values, and set up the matching rules in `.sops.yaml`. An unknown variable or a missing encryption rule is an error.
 
 The checks refuse:
 
