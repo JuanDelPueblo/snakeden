@@ -1,7 +1,7 @@
 // What setup asks GitHub, Cloudflare and Tailscale, and what it says when they refuse.
 import { $ } from "bun";
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run as realRun, type Run } from "../run.ts";
@@ -116,9 +116,14 @@ test("files arrive in one commit, also in a repository that is empty", async () 
 test("a push by somebody else at the same moment isn't lost, and the token is in no command", async () => {
   await changeRepo(repoWith("write"), add, "Start");
   const commands: string[] = [];
+  const clones = new Set<string>();
   let pushes = 0;
   const run: Run = async (command, options) => {
     commands.push(command.join(" "));
+    // Other setup runs may have temporary clones in the same directory.
+    if (command[1] === "-C" && command[2] && command[3] === "clone") {
+      clones.add(command[2]);
+    }
     if (command.includes("push") && ++pushes < 3) {
       const other = async () => ({ [`other-${pushes}`]: "theirs" });
       await changeRepo(repoWith("write"), other, "Theirs");
@@ -136,10 +141,8 @@ test("a push by somebody else at the same moment isn't lost, and the token is in
   const login = Buffer.from("x-access-token:write").toString("base64");
   expect(commands.join("\n")).not.toContain(login);
   expect(commands.join("\n")).not.toContain("x-access-token");
-  const left = readdirSync(tmpdir()).filter((name) =>
-    name.startsWith("snakeden-repo-"),
-  );
-  expect(left).toEqual([]);
+  expect(clones.size).toBe(seen.length);
+  for (const folder of clones) expect(existsSync(folder)).toBe(false);
 });
 
 test("a workflow that is there already stays, and doesn't stand in the way", async () => {
