@@ -205,14 +205,7 @@ export class ConnectionHistory {
   day(connection: string, now = Date.now()): Day {
     const from = now - day;
     const spans = this.spans(connection, from, now);
-    const hours = Array.from({ length: 24 }, (_, index): HourState => {
-      const start = from + index * hour;
-      const inside = spans.filter(
-        (span) => span.to > start && span.from < start + hour,
-      );
-      if (inside.some(({ works }) => works === false)) return "failed";
-      return inside.some(({ works }) => works) ? "worked" : "unknown";
-    });
+    const hours = bucketSpans(spans, from, day, 24);
     const lengthOf = (works: boolean | undefined) =>
       spans
         .filter((span) => span.works === works)
@@ -222,6 +215,12 @@ export class ConnectionHistory {
       failedMs: lengthOf(false),
       unknownMs: lengthOf(undefined),
     };
+  }
+
+  /** The last 24 hours in 96 fifteen-minute slices, oldest first. */
+  daySlices(connection: string, now = Date.now()): HourState[] {
+    const from = now - day;
+    return bucketSpans(this.spans(connection, from, now), from, day, 96);
   }
 
   /** What has happened, the newest first: outages, times without the den, and what the driver told. */
@@ -347,6 +346,24 @@ export class ConnectionHistory {
         .run(before, this.startedAt);
     })();
   }
+}
+
+/** Splits a time window into equal slices. One failure marks the whole slice. */
+function bucketSpans(
+  spans: Span[],
+  from: number,
+  windowMs: number,
+  count: number,
+): HourState[] {
+  const step = windowMs / count;
+  return Array.from({ length: count }, (_, index): HourState => {
+    const start = from + index * step;
+    const inside = spans.filter(
+      (span) => span.to > start && span.from < start + step,
+    );
+    if (inside.some(({ works }) => works === false)) return "failed";
+    return inside.some(({ works }) => works) ? "worked" : "unknown";
+  });
 }
 
 /** "44 days ago" and "45 days ago" are the same trouble. */

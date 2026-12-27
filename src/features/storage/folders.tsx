@@ -60,8 +60,9 @@ export function FolderDetails({
   if (!hasFolders(folders)) return null;
   const { shares, snapshots } = folders;
   const Heading = nested ? "h4" : "h3";
-  const heading =
-    "border-b pb-2 text-base font-semibold [overflow-wrap:anywhere]";
+  const heading = nested
+    ? "mb-1.5 text-base font-semibold [overflow-wrap:anywhere]"
+    : "border-b pb-2 text-base font-semibold [overflow-wrap:anywhere]";
   const showShares =
     shares.findIndex((one) => shareAnchor(one.id) === place.id) >= 8;
   const showSnapshots =

@@ -86,10 +86,7 @@ export function OwnFile({
               {inEnv.text}
             </MistakeText>
           )}
-          <p
-            id={`${id}-hint`}
-            className="text-[0.8125rem] text-muted-foreground"
-          >
+          <p id={`${id}-hint`} className="text-compact text-muted-foreground">
             Some apps have a second file with settings. Passwords in it are
             encrypted.
           </p>

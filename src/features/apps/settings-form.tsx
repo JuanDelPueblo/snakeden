@@ -341,7 +341,7 @@ function RowFields({
               <div key={sides[i]} className="contents">
                 {i === 1 && <Arrow />}
                 <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[0.8125rem] text-muted-foreground @lg:sr-only">
+                  <span className="text-compact text-muted-foreground @lg:sr-only">
                     {sides[i]}
                   </span>
                   <Closed icon={i === 0 && <LockIcon />}>{text}</Closed>
@@ -357,7 +357,7 @@ function RowFields({
                 <div className="flex min-w-0 flex-col gap-1">
                   <label
                     htmlFor={`${id}-${side}`}
-                    className="text-[0.8125rem] text-muted-foreground @lg:sr-only"
+                    className="text-compact text-muted-foreground @lg:sr-only"
                   >
                     {sides[i]}
                   </label>
@@ -391,12 +391,12 @@ function RowFields({
         )}
       </div>
       {row.isFixed && (
-        <p className="text-[0.8125rem] text-muted-foreground">
+        <p className="text-compact text-muted-foreground">
           Can only be changed in the whole file
         </p>
       )}
       {row.isReadOnly && (
-        <p className="text-[0.8125rem] text-muted-foreground">
+        <p className="text-compact text-muted-foreground">
           The app can read this but not change it
         </p>
       )}

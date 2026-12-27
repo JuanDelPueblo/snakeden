@@ -156,7 +156,7 @@ export function LogView({ app }: { app: App }) {
 
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 pb-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 pt-1 pb-3">
         <SearchField
           label="Search the logs"
           placeholder="Search"

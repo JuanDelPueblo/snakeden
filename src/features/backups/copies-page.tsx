@@ -119,7 +119,10 @@ export function CopiesPage({ shown }: { shown: Shown }) {
                 </div>
               </ProblemNote>
             ) : (
-              <SectionCard title={kind === "app" ? "Restore" : "Files"}>
+              <SectionCard
+                variant="panel"
+                title={kind === "app" ? "Restore" : "Files"}
+              >
                 <OperationProgress operation={operation} />
               </SectionCard>
             )}

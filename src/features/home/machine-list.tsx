@@ -18,7 +18,7 @@ export function MachineList() {
     <SectionCard title="Machines" padded={false}>
       <MachineUsageLegend
         machines={(machines ?? []).filter(({ online }) => online !== false)}
-        className="gap-x-3 px-0 pt-3 pb-2"
+        className="gap-x-3 border-b border-border/50 px-0 pt-3 pb-2.5"
       />
       {!machines && <ListSkeleton rows={2} />}
       {machines?.length === 0 && (
@@ -42,7 +42,7 @@ function MachineSection({ machine }: { machine: Machine }) {
   return (
     <section
       aria-labelledby={heading}
-      className="relative px-0 py-4 transition-colors hover:bg-muted/60 active:bg-muted"
+      className="relative isolate px-0 py-4 before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-lg before:transition-colors hover:before:bg-hover active:before:bg-active"
     >
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <h3
@@ -51,7 +51,7 @@ function MachineSection({ machine }: { machine: Machine }) {
         >
           <Link
             href={machinePath(machine.id)}
-            className="outline-none after:absolute after:inset-0 after:z-10 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+            className="outline-none after:absolute after:-inset-x-2 after:inset-y-0 after:z-10 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
           >
             {machine.name}
           </Link>

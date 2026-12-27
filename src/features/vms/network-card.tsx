@@ -2,7 +2,7 @@ import { CableIcon, UnplugIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Vm, VmNetwork, VmTraffic } from "@/core/types.ts";
 import { CopyText } from "@/web/components/copy-text.tsx";
-import { Fact, Facts } from "@/web/components/facts.tsx";
+import { Fact } from "@/web/components/facts.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { useLoad } from "@/web/live.ts";
 import { networkName, networkNote, otherName, trafficWords } from "./words.ts";
@@ -39,17 +39,17 @@ export function NetworkCard({
         {others.map(({ name, addresses }) => (
           <div key={name}>
             <h3 className="mb-2 font-medium">{otherName(name)}</h3>
-            <Facts>
+            <NetworkFacts>
               <Addresses addresses={addresses} />
-            </Facts>
+            </NetworkFacts>
           </div>
         ))}
         {lastAddress && (
-          <Facts>
+          <NetworkFacts>
             <Fact name="Last address">
               <CopyText what="Address">{lastAddress}</CopyText>
             </Fact>
-          </Facts>
+          </NetworkFacts>
         )}
         {note && <p className="text-muted-foreground">{note}</p>}
       </div>
@@ -79,11 +79,13 @@ function Card({
           )}
         </div>
       )}
-      <Facts>
+      <NetworkFacts>
         <Addresses addresses={addresses} />
         <Fact name="Connected to">{networkName(card)}</Fact>
         <Fact name="MAC address">
-          <CopyText what="MAC address">{mac}</CopyText>
+          <span className="whitespace-nowrap">
+            <CopyText what="MAC address">{mac}</CopyText>
+          </span>
         </Fact>
         {traffic && (
           <>
@@ -95,7 +97,7 @@ function Card({
             </Fact>
           </>
         )}
-      </Facts>
+      </NetworkFacts>
     </div>
   );
 }
@@ -113,6 +115,14 @@ function Connection({
       <Icon aria-hidden className={isUp ? "size-4 text-primary" : "size-4"} />
       {children}
     </span>
+  );
+}
+
+function NetworkFacts({ children }: { children: ReactNode }) {
+  return (
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11.5rem),1fr))] gap-x-6 gap-y-3">
+      {children}
+    </dl>
   );
 }
 

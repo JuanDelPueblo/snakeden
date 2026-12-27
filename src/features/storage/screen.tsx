@@ -161,7 +161,7 @@ function MachineStorage({
                   )}
                   disks={group.disks}
                   href={storagePath(id, parent)}
-                  amount={capacity(one.usage)}
+                  amount={capacity(one.usage, !one.level && !!one.parts)}
                   state={
                     !one.parts ? (
                       "Read-only"
@@ -169,10 +169,7 @@ function MachineStorage({
                       <Warning critical={one.level === "critical"}>
                         Almost full
                       </Warning>
-                    ) : (
-                      one.usage.totalBytes > 0 &&
-                      formatPercent(share(one.usage))
-                    )
+                    ) : undefined
                   }
                 />
               </List>
@@ -222,7 +219,9 @@ function MachineStorage({
         })}
         {unmatchedDisks.length > 0 && (
           <div role="group" aria-label={`Unmatched disks on ${name}`}>
-            <h3 className="px-0 pt-3 pb-1 font-semibold">Unmatched disks</h3>
+            <h3 className="px-0 pt-4 pb-1 text-compact font-semibold text-muted-foreground">
+              Unmatched disks
+            </h3>
             <List>
               {unmatchedDisks.map(
                 ({ disk, label, level }) =>
@@ -251,7 +250,9 @@ function MachineStorage({
         )}
         {hasFolders(unmatched) && (
           <div role="group" aria-label={`Unmatched folders on ${name}`}>
-            <h3 className="px-0 py-3 font-medium">Unmatched folders</h3>
+            <h3 className="px-0 pt-4 pb-1 text-compact font-semibold text-muted-foreground">
+              Unmatched folders
+            </h3>
             <FolderRows
               machine={id}
               name="unmatched folders"
@@ -282,7 +283,7 @@ function FolderRows({
   const { shares, snapshots } = folders;
   const failed = snapshots.filter((one) => one.problem).length;
   return (
-    <div className="ml-3 mb-2 border-l border-border pl-3">
+    <div className="ml-2 mb-2 border-l border-border/60 pl-4">
       <List>
         {shares.map((one) => {
           // A share can be a subfolder. An unmeasured share has no reported size.
@@ -318,10 +319,12 @@ function FolderRows({
   );
 }
 
-function capacity(usage: Usage) {
+function capacity(usage: Usage, withPercent = false) {
   if (usage.totalBytes <= 0) return undefined;
   const { used, total } = formatCapacity(usage);
-  return `${used} of ${total}`;
+  return withPercent
+    ? `${used} of ${total} · ${formatPercent(share(usage))}`
+    : `${used} of ${total}`;
 }
 
 function Warning({
@@ -398,7 +401,7 @@ function Row({
   state: ReactNode;
 }) {
   return (
-    <li className="relative flex min-h-12 items-center gap-x-3 px-0 py-2 transition-colors hover:bg-muted/60 active:bg-muted">
+    <li className="relative isolate flex min-h-12 items-center gap-x-3 px-0 py-2 before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-lg before:transition-colors hover:before:bg-hover active:before:bg-active">
       <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <div
         className={cn(
@@ -409,7 +412,7 @@ function Row({
         <div className="min-w-0 [overflow-wrap:anywhere] @max-xs:col-span-full">
           <Link
             href={href}
-            className="font-medium outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+            className="font-medium outline-none after:absolute after:-inset-x-2 after:inset-y-0 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
           >
             {name}
           </Link>

@@ -120,7 +120,7 @@ export function StateMark({
     <span
       aria-hidden
       className={cn(
-        "grid size-5 place-items-center rounded-full text-[0.8125rem] leading-none font-bold text-card ring-2 ring-card forced-colors:border",
+        "grid size-5 place-items-center rounded-full text-[0.8125rem] leading-none font-bold text-background ring-2 ring-(--surface-cutout) forced-colors:border",
         isWarning ? "bg-warning" : "bg-muted-foreground",
         className,
       )}

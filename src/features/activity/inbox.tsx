@@ -54,10 +54,11 @@ export function NotificationHistory() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-3">
         <SourceFilter source={source} onChange={setSource} />
         <Button
           variant="ghost"
+          size="sm"
           disabled={!hasUnread || readAll.pending}
           focusableWhenDisabled
           onClick={() => readAll.run(source ? { source } : {})}
@@ -123,7 +124,10 @@ export function NotificationRow({
   return (
     <li
       data-notification-id={id}
-      className="min-w-0 transition-colors hover:bg-muted/60 has-focus-visible:bg-muted/60 has-[[data-row-toggle]:active]:bg-muted"
+      className={cn(
+        "min-w-0 pl-3 transition-colors hover:bg-hover has-focus-visible:bg-hover has-[[data-row-toggle]:active]:bg-active",
+        onDismiss ? "pr-1.5" : "pr-3",
+      )}
     >
       <div className="flex items-center">
         <button
@@ -139,15 +143,22 @@ export function NotificationRow({
             setOpen(!open);
           }}
           className={cn(
-            "flex min-w-0 grow items-center gap-3 pl-0 text-left outline-none focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-            open ? "min-h-12 py-3" : "min-h-16 py-3.5",
-            onDismiss ? "pr-1" : "pr-0",
+            "flex min-w-0 grow items-start gap-3 pl-0 text-left outline-none focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset min-h-12 py-3.5",
+            onDismiss ? "pr-2" : "pr-0",
           )}
         >
-          <span className="shrink-0">
-            <NotificationIcon notification={notification} />
+          <span className="flex h-6 shrink-0 items-center">
+            <span className="relative">
+              <NotificationIcon notification={notification} />
+              {!read && (
+                <span
+                  aria-hidden
+                  className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-primary ring-2 ring-background"
+                />
+              )}
+            </span>
           </span>
-          <span className="flex min-w-0 grow flex-wrap items-center gap-x-4 gap-y-0.5">
+          <span className="flex min-w-0 grow flex-wrap items-baseline gap-x-4 gap-y-0.5">
             <span className="min-w-0 grow basis-40">
               <span
                 className={cn(
@@ -155,15 +166,7 @@ export function NotificationRow({
                   read && "font-normal",
                 )}
               >
-                {!read && (
-                  <>
-                    <span
-                      aria-hidden
-                      className="mr-2 inline-block size-2 rounded-full bg-primary align-[0.06em]"
-                    />
-                    <span className="sr-only">Unread: </span>
-                  </>
-                )}
+                {!read && <span className="sr-only">Unread: </span>}
                 {title}
               </span>
               {!open && text && (
@@ -184,13 +187,13 @@ export function NotificationRow({
           <ChevronDownIcon
             aria-hidden
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform",
+              "size-4 shrink-0 self-center text-muted-foreground transition-transform",
               open && "rotate-180",
             )}
           />
         </button>
         {onDismiss && (
-          <div className="shrink-0">
+          <div className="ml-1 shrink-0">
             <Button
               type="button"
               variant="ghost"

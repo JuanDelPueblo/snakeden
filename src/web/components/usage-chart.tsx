@@ -87,17 +87,17 @@ export function UsageChart({
           </svg>
           {now !== undefined && (
             <span
-              className="absolute -right-1 size-2 -translate-y-1/2 rounded-full bg-chart ring-2 ring-card forced-colors:bg-[CanvasText]"
+              className="absolute -right-1 size-2 -translate-y-1/2 rounded-full bg-chart ring-2 ring-(--surface-cutout) forced-colors:bg-[CanvasText]"
               style={{ top: `${y(now)}%` }}
             />
           )}
         </div>
-        <span className="flex flex-col justify-between text-xs leading-none">
-          <span>100%</span>
-          <span>50%</span>
-          <span>0%</span>
+        <span className="relative h-24 w-8 text-right text-xs leading-none">
+          <span className="absolute top-0 right-0 -translate-y-1/2">100%</span>
+          <span className="absolute top-1/2 right-0 -translate-y-1/2">50%</span>
+          <span className="absolute right-0 bottom-0 translate-y-1/2">0%</span>
         </span>
-        <p className="col-span-2 mt-1.5 flex justify-between gap-x-2 whitespace-nowrap text-[0.8125rem]">
+        <p className="col-span-2 mt-1.5 flex justify-between gap-x-2 whitespace-nowrap text-compact">
           <span>{since}</span>
           {minutes > 0 && <span>Highest {formatPercent(most)}</span>}
           <span>Now</span>

@@ -230,7 +230,7 @@ function ContentRow({ content, part }: { content: Content; part: number }) {
     <li
       className={cn(
         "relative -mx-2 flex min-h-9 items-center gap-2.5 rounded-lg px-2 py-1 pointer-coarse:min-h-11",
-        href && "transition-colors hover:bg-muted/60 active:bg-muted",
+        href && "transition-colors hover:bg-hover active:bg-active",
       )}
     >
       {app ? (
@@ -258,7 +258,7 @@ function ContentRow({ content, part }: { content: Content; part: number }) {
       </span>
       <span
         aria-hidden
-        className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full @md:w-32"
+        className="hidden h-1.5 w-16 shrink-0 overflow-hidden rounded-full @sm:block @md:w-32"
       >
         <span
           className="block h-full min-w-0.5 rounded-full bg-foreground/35"

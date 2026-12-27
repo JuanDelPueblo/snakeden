@@ -174,7 +174,7 @@ function Disks({
               <legend className="pb-2 text-muted-foreground">
                 Choose a copy to restore to a new disk.
               </legend>
-              <div className="divide-y">
+              <div className="divide-y divide-border/70">
                 {copies.map((one, index) => (
                   <label
                     key={one.guid}

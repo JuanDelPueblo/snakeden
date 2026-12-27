@@ -109,7 +109,7 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
   return (
     <SectionCard title={`Remove from ${isOnlyInGit ? "Git" : machine}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <p className="min-w-0 grow basis-60 text-muted-foreground">
+        <p className="min-w-0 grow basis-48 text-muted-foreground [overflow-wrap:anywhere]">
           {isOnlyInGit
             ? "Not installed, but Git has its files."
             : "You choose if its data stays."}

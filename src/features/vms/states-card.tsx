@@ -81,7 +81,7 @@ export function StatesCard({
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        className="text-muted-foreground hover:bg-destructive-surface/50 hover:text-destructive"
+                        className="text-muted-foreground hover:bg-destructive-surface/60 hover:text-destructive"
                         disabled={disabled}
                         focusableWhenDisabled
                         aria-label={`Delete the snapshot of ${formatDate(state.at)}`}

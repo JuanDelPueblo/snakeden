@@ -78,7 +78,7 @@ export function AccessCard({
           }}
         />
         {login && !canLogIn && login.domain && (
-          <p className="text-[0.8125rem] text-muted-foreground">
+          <p className="text-compact text-muted-foreground">
             {login.name} can only ask for a login at addresses that end with{" "}
             {login.domain}.
           </p>

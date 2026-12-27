@@ -37,15 +37,19 @@ export function EmptyState({
 }
 
 const levels = {
-  info: { icon: InfoIcon, look: "bg-secondary", tone: "text-muted-foreground" },
+  info: {
+    icon: InfoIcon,
+    look: "border border-border/70 bg-card",
+    tone: "text-muted-foreground",
+  },
   warning: {
     icon: TriangleAlertIcon,
-    look: "bg-warning-surface",
+    look: "border border-warning/25 bg-warning-surface",
     tone: "text-warning",
   },
   critical: {
     icon: OctagonAlertIcon,
-    look: "bg-destructive-surface",
+    look: "border border-destructive/25 bg-destructive-surface",
     tone: "text-destructive",
   },
 } satisfies Record<Level, object>;

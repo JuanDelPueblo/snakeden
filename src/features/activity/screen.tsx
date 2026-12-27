@@ -39,10 +39,7 @@ export default function ActivityScreen() {
           )
         }
       />
-      <Tabs
-        label="Activity"
-        className="mb-4 gap-3 overflow-x-auto max-[24rem]:gap-2.5 sm:gap-5 max-[24rem]:[&>a]:gap-1 max-[24rem]:[&>a]:text-sm"
-      >
+      <Tabs label="Activity" className="mb-4">
         <Tab href="/activity/problems" current={view === "problems"}>
           Problems
           {problems.length > 0 && (

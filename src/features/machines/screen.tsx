@@ -174,7 +174,7 @@ export default function MachineScreen() {
         </Tabs>
       )}
       {machine && view === undefined && (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-6">
           {problems.length > 0 && <ProblemList problems={problems} limit={3} />}
           {/* The card about the system says it, once there is one. */}
           {!system && outdated?.problem && (
@@ -297,29 +297,33 @@ export default function MachineScreen() {
           )}
           {groups.pools.length > 0 && (
             <SectionCard title="Pools" description={seen}>
-              <div className="flex flex-col divide-y divide-border/70 gap-6 [&>*+*]:pt-5">
+              <div className="divide-y divide-border/70">
                 {groups.pools.map((group) => (
-                  <PoolCard
+                  <div
                     key={group.pool.id}
-                    pool={group.pool}
-                    machine={machine}
-                    disks={
-                      <DiskList
-                        machine={machine}
-                        disks={group.disks}
-                        place={place}
-                      />
-                    }
+                    className="py-5 first:pt-0 last:pb-0"
                   >
-                    <FolderDetails
+                    <PoolCard
+                      pool={group.pool}
                       machine={machine}
-                      folders={group}
-                      parent={group.pool.id}
-                      name={group.pool.name}
-                      place={place}
-                      nested
-                    />
-                  </PoolCard>
+                      disks={
+                        <DiskList
+                          machine={machine}
+                          disks={group.disks}
+                          place={place}
+                        />
+                      }
+                    >
+                      <FolderDetails
+                        machine={machine}
+                        folders={group}
+                        parent={group.pool.id}
+                        name={group.pool.name}
+                        place={place}
+                        nested
+                      />
+                    </PoolCard>
+                  </div>
                 ))}
               </div>
             </SectionCard>
@@ -397,9 +401,9 @@ function Columns({
 }: {
   children: [ReactNode, ReactNode];
 }) {
-  const look = "flex min-w-0 flex-col gap-4 empty:hidden";
+  const look = "flex min-w-0 flex-col gap-6 empty:hidden";
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-2">
+    <div className="grid items-start gap-6 lg:grid-cols-2">
       <div className={look}>{first}</div>
       <div className={look}>{second}</div>
     </div>

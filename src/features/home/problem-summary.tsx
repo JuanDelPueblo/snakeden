@@ -20,7 +20,7 @@ export function ProblemSummary({ problems }: { problems: FoundProblem[] }) {
       <div className="p-1.5">
         <Link
           href={top.href}
-          className="flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 font-medium outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 font-medium outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
         >
           <LevelIcon level={top.level} className="size-5" />
           <span className="min-w-0 grow [overflow-wrap:anywhere]">
@@ -37,7 +37,7 @@ export function ProblemSummary({ problems }: { problems: FoundProblem[] }) {
           />
         </Link>
       </div>
-      <div className="border-t p-1.5">
+      <div className="border-t border-border/60 p-1.5">
         <AllProblemsLink count={problems.length} />
       </div>
     </Card>
@@ -52,7 +52,7 @@ function AllProblemsLink({ count }: { count: number }) {
   return (
     <Link
       href="/activity/problems"
-      className="flex min-h-11 items-center gap-x-1 rounded-lg px-2 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex min-h-11 items-center gap-x-1 rounded-lg px-2 text-sm text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="min-w-0">
         <span className="text-foreground">

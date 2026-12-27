@@ -1,6 +1,9 @@
+import { TriangleAlertIcon } from "lucide-react";
 import { Component, type ReactNode } from "react";
+import { Link } from "wouter";
 import { EmptyState } from "@/web/components/notes.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
+import { PageHeader } from "@/web/components/page-header.tsx";
+import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 
 /** Keeps the navigation usable when a screen breaks or its code can't be loaded. */
 export class ScreenBoundary extends Component<
@@ -33,14 +36,26 @@ export class ScreenBoundary extends Component<
   override render() {
     if (!this.state.failedAt) return this.props.children;
     return (
-      <div role="alert">
-        <EmptyState
-          title="Couldn't open this page"
-          action={
-            <Button onClick={() => location.reload()}>Reload page</Button>
-          }
-        />
-      </div>
+      <>
+        <PageHeader title="Something unexpected went wrong" />
+        <div role="alert">
+          <EmptyState
+            icon={<TriangleAlertIcon />}
+            title="Couldn't open this page"
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={() => location.reload()}>Reload page</Button>
+                <Link
+                  href="/"
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  Go to Home
+                </Link>
+              </div>
+            }
+          />
+        </div>
+      </>
     );
   }
 }

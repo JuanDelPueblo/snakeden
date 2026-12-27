@@ -76,6 +76,24 @@ export const AppRow = memo(function AppRow({
     <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
   );
 
+  const updateButton = hasUpdate && canUpdate && (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={disabled}
+      focusableWhenDisabled
+      aria-label={
+        hasNewSettings
+          ? `Use the new settings of ${app.name}`
+          : `Update ${app.name}`
+      }
+      onClick={() => change("update")}
+    >
+      <UpdateIcon />
+      {updateVerb}
+    </Button>
+  );
+
   return (
     <ListRow
       href={appPath(app.id)}
@@ -111,6 +129,11 @@ export const AppRow = memo(function AppRow({
           {update && <Versions update={update} />}
           {hasUpdate && !canUpdate && <div>{updateLabel(app)}</div>}
           {explainsUpdate && update?.problem && <div>{update.problem}</div>}
+          {updateButton && (
+            <div className="relative z-10 mt-2 min-[26rem]:hidden">
+              {updateButton}
+            </div>
+          )}
         </>
       }
       trailing={
@@ -123,22 +146,8 @@ export const AppRow = memo(function AppRow({
       }
       actions={
         <div className="flex items-center justify-end gap-2 @3xl:w-34">
-          {hasUpdate && canUpdate && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={disabled}
-              focusableWhenDisabled
-              aria-label={
-                hasNewSettings
-                  ? `Use the new settings of ${app.name}`
-                  : `Update ${app.name}`
-              }
-              onClick={() => change("update")}
-            >
-              <UpdateIcon />
-              {updateVerb}
-            </Button>
+          {updateButton && (
+            <div className="max-[26rem]:hidden">{updateButton}</div>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger

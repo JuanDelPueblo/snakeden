@@ -54,7 +54,7 @@ export function LogPanel({
         initialFocus={sheetTitle}
         className="gap-0 pt-[env(safe-area-inset-top)] data-[side=bottom]:h-dvh data-[side=bottom]:border-t-0"
       >
-        <SheetHeader className="h-15 shrink-0 justify-center py-0 pr-14">
+        <SheetHeader className="h-14 shrink-0 justify-center py-0 pr-14">
           <SheetTitle
             ref={sheetTitle}
             tabIndex={-1}
@@ -100,7 +100,7 @@ function DockedPanel({
       }}
       style={{ width: wide ? "100vw" : width }}
       className={cn(
-        "fixed inset-y-0 right-0 flex flex-col border-l bg-card animate-in duration-200 fade-in-0 slide-in-from-right-4",
+        "fixed top-(--top-chrome) bottom-0 right-0 flex flex-col border-l bg-card animate-in duration-200 fade-in-0 slide-in-from-right-4",
         wide ? "z-45" : "z-30",
       )}
     >

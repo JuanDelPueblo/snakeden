@@ -96,14 +96,19 @@ export function TargetCard({
   return (
     <SectionCard
       id={id}
+      variant="panel"
+      level={whose ? 3 : 2}
       title={name}
       whose={whose}
-      className={cn(isAlone && "lg:col-span-2")}
+      className={cn(
+        "flex h-full flex-col [&>div:last-child]:flex [&>div:last-child]:grow [&>div:last-child]:flex-col",
+        isAlone && "lg:col-span-2",
+      )}
       action={
         <Icon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
       }
     >
-      <div className="flex flex-col gap-4">
+      <div className="flex grow flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <State
             target={target}
@@ -205,11 +210,11 @@ export function TargetCard({
           </ProblemNote>
         ))}
         {(operation ?? result) && (
-          <div className="border-t pt-4">
+          <div className="border-t border-border/60 pt-4">
             <OperationProgress operation={(operation ?? result)!} />
           </div>
         )}
-        <div className="flex flex-col gap-3 border-t pt-3">
+        <div className="mt-auto flex flex-col gap-3 border-t border-border/60 pt-3">
           {hasFacts && (
             <Facts>
               <Next target={target} />

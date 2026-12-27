@@ -17,7 +17,7 @@ const looks = {
   warning: {
     name: "Warning",
     icon: TriangleAlertIcon,
-    row: "border-warning bg-warning-surface/60",
+    row: "border-warning bg-warning-surface/40",
     tone: "text-warning",
   },
 } satisfies Record<LogLevel, object>;

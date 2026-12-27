@@ -54,7 +54,7 @@ export function RemoveCard({
   return (
     <SectionCard title={`Remove from ${machine}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <p className="min-w-0 grow basis-40 text-muted-foreground">
+        <p className="min-w-0 grow basis-48 text-muted-foreground [overflow-wrap:anywhere]">
           {isFile ? "Its disk stays." : "You choose if its disk stays."}
         </p>
         <Button

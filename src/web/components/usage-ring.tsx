@@ -168,9 +168,13 @@ export function UsageRing({
           {!isPending &&
             arcs.map((arc, index) => {
               const look =
-                arc.kind === "plain"
-                  ? "stroke-foreground/55"
-                  : partStroke[arc.kind];
+                level === "critical"
+                  ? "stroke-destructive"
+                  : level === "warning"
+                    ? "stroke-warning"
+                    : arc.kind === "plain"
+                      ? "stroke-foreground/55"
+                      : partStroke[arc.kind];
               return (
                 <circle
                   key={index}

@@ -64,13 +64,14 @@ export function ListRow({
 }) {
   const leavesApp = href !== undefined && !href.startsWith("/");
   const linkLook =
-    "outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
+    "outline-none after:absolute after:-inset-x-2 after:inset-y-0 in-data-[surface=panel]:after:inset-x-0 focus-visible:after:rounded-lg in-data-[surface=panel]:focus-visible:after:rounded-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
   return (
     <li
       id={id}
       className={cn(
         "relative flex min-h-14 items-center gap-3 px-0 py-2.5 in-data-[surface=panel]:px-4",
-        href && "transition-colors hover:bg-muted/60 active:bg-muted",
+        href &&
+          "isolate before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-lg before:transition-colors hover:before:bg-hover active:before:bg-active in-data-[surface=panel]:before:inset-x-0 in-data-[surface=panel]:before:rounded-none",
       )}
     >
       {icon}

@@ -9,6 +9,7 @@ import {
   MonitorIcon,
   PlusIcon,
   ServerIcon,
+  XIcon,
 } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -21,6 +22,7 @@ import {
 import type { DenState, RunState } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
+import { Button } from "@/web/components/ui/button.tsx";
 import {
   Command,
   CommandDialog,
@@ -75,7 +77,6 @@ export default function Palette({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  useCloseOnBack(open, () => onOpenChange(false));
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
   const all = useEntries();
@@ -91,11 +92,16 @@ export default function Palette({
     .flatMap(({ entries }) => entries)
     .find(({ key }) => key === selected);
 
-  // The next search starts from nothing.
-  if (!open && search !== "") setSearch("");
+  function handleOpenChange(next: boolean) {
+    // The next search starts from nothing.
+    if (!next) setSearch("");
+    onOpenChange(next);
+  }
+
+  useCloseOnBack(open, () => handleOpenChange(false));
 
   function go(address: string) {
-    onOpenChange(false);
+    handleOpenChange(false);
     openAddress(address);
   }
 
@@ -109,10 +115,10 @@ export default function Palette({
   return (
     <CommandDialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       title="Search"
       description="Type a name and press Enter to open it."
-      className="top-[max(1rem,env(safe-area-inset-top))] sm:max-w-xl md:top-[14vh]"
+      className="top-[max(calc(var(--top-chrome)+1rem),env(safe-area-inset-top))] sm:max-w-xl md:top-[14vh]"
     >
       <Command
         label="Search"
@@ -126,6 +132,17 @@ export default function Palette({
           placeholder="Search apps, machines and pages"
           value={search}
           onValueChange={setSearch}
+          trailing={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close search"
+              onClick={() => handleOpenChange(false)}
+              className="hidden text-muted-foreground max-sm:inline-flex pointer-coarse:inline-flex"
+            >
+              <XIcon />
+            </Button>
+          }
         />
         <CommandList ref={list} className="max-h-[min(26rem,60dvh)]">
           <CommandEmpty>No matches</CommandEmpty>
@@ -162,7 +179,7 @@ export default function Palette({
                           event.stopPropagation();
                           go(entry.details!);
                         }}
-                        className="-my-1.5 -mr-1 flex min-h-9 cursor-pointer items-center gap-1 rounded-lg px-2 text-sm font-medium hover:bg-foreground/10 hover:text-foreground pointer-coarse:min-h-12"
+                        className="-my-1.5 -mr-1 flex min-h-9 cursor-pointer items-center gap-1 rounded-lg px-2 text-sm font-medium group-data-selected/command-item:bg-foreground/10 group-data-selected/command-item:text-foreground hover:bg-foreground/10 hover:text-foreground pointer-coarse:min-h-12"
                       >
                         <InfoIcon className="max-sm:hidden" />
                         Details

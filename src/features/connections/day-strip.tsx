@@ -9,16 +9,28 @@ const looks: Record<HourState, string> = {
   unknown: "border border-dashed border-input",
 };
 
-/** The last 24 hours, one field for each. The sentence below says the same in words. */
-export function DayStrip({ day }: { day: Day }) {
+/** The last 24 hours as ticks. The sentence below says the same in words. */
+export function DayStrip({ day, slices }: { day: Day; slices?: HourState[] }) {
+  const items = slices ?? day.hours;
+  const isDense = items.length > 24;
   return (
     <div>
-      <div aria-hidden className="flex h-7 gap-0.5">
-        {day.hours.map((hour, index) => (
-          <span key={index} className={cn("grow rounded-sm", looks[hour])} />
+      <div
+        aria-hidden
+        className={cn("flex h-7", isDense ? "gap-px" : "gap-0.5")}
+      >
+        {items.map((state, index) => (
+          <span
+            key={index}
+            className={cn(
+              "grow",
+              isDense ? "rounded-[2px]" : "rounded-sm",
+              looks[state],
+            )}
+          />
         ))}
       </div>
-      <p className="mt-1.5 flex justify-between gap-3 text-[0.8125rem] text-muted-foreground">
+      <p className="mt-1.5 flex justify-between gap-3 text-compact text-muted-foreground">
         <span aria-hidden className="shrink-0">
           24 hours ago
         </span>

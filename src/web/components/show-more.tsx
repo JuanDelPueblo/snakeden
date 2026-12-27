@@ -23,7 +23,7 @@ export function ShowMore<T>({
   return (
     <>
       {children(all ? items : items.slice(0, limit))}
-      <div className="p-1.5">
+      <div className="mt-1 border-t border-border/60 py-1.5">
         <Button
           variant="ghost"
           aria-expanded={all}

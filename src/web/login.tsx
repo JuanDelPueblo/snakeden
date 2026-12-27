@@ -44,7 +44,7 @@ const wait = (ms: number, signal: AbortSignal) =>
 export function LoginScreen() {
   const isExpired = useLive("isExpired");
   const [visible, setVisible] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"password" | "passkey" | false>(false);
   const [problem, setProblem] = useState<{
     text: string;
     ofPassword?: boolean;
@@ -114,7 +114,7 @@ export function LoginScreen() {
   async function askForPasskey() {
     // A browser asks for one thing at a time.
     suggesting.current?.abort();
-    setPending(true);
+    setPending("passkey");
     setProblem(undefined);
     try {
       const { request: held, until = 0 } = ready.current ?? {};
@@ -144,7 +144,7 @@ export function LoginScreen() {
   async function logIn(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const password = new FormData(event.currentTarget).get("password");
-    setPending(true);
+    setPending("password");
     setProblem(undefined);
     try {
       await send("/api/login", { password });
@@ -159,7 +159,7 @@ export function LoginScreen() {
   }
 
   return (
-    <main className="grid min-h-dvh place-items-center px-6 pt-[env(safe-area-inset-top)] pb-[max(12vh,env(safe-area-inset-bottom))]">
+    <main className="grid min-h-[calc(100dvh-var(--top-chrome))] place-items-center px-6 pt-[env(safe-area-inset-top)] pb-[max(12vh,env(safe-area-inset-bottom))]">
       <div className="w-full max-w-xs">
         <Mark className="size-12 text-primary" />
         <h1 className="mt-5 text-2xl font-semibold tracking-tight">
@@ -196,7 +196,7 @@ export function LoginScreen() {
               size="icon"
               aria-label={visible ? "Hide password" : "Show password"}
               onClick={() => setVisible(!visible)}
-              className="absolute inset-y-0 right-1 my-auto text-muted-foreground"
+              className="absolute inset-y-0 right-1.5 my-auto size-8 text-muted-foreground pointer-coarse:right-0 pointer-coarse:size-11"
             >
               {visible ? <EyeOffIcon /> : <EyeIcon />}
             </Button>
@@ -208,8 +208,13 @@ export function LoginScreen() {
           >
             {problem?.text}
           </p>
-          <Button type="submit" size="lg" disabled={pending} className="mt-2">
-            {pending && <Spinner />}
+          <Button
+            type="submit"
+            size="lg"
+            disabled={pending !== false}
+            className="mt-2"
+          >
+            {pending === "password" && <Spinner />}
             Log in
           </Button>
           {/* The page stays where it is when the button shows up. */}
@@ -219,12 +224,12 @@ export function LoginScreen() {
                 ref={passkeyButton}
                 variant="outline"
                 size="lg"
-                disabled={pending}
+                disabled={pending !== false}
                 focusableWhenDisabled
                 onClick={askForPasskey}
                 className="w-full"
               >
-                <KeyRoundIcon />
+                {pending === "passkey" ? <Spinner /> : <KeyRoundIcon />}
                 Use passkey
               </Button>
             )}

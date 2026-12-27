@@ -13,7 +13,7 @@ export function ListSkeleton({ rows = 4 }: { rows?: number }) {
           key={index}
           className="flex min-h-14 items-center gap-3 px-0 in-data-[surface=panel]:px-4"
         >
-          <Skeleton className="size-5 rounded-md" />
+          <Skeleton className="size-9 rounded-lg" />
           <div className="grow space-y-2">
             <Skeleton className="h-3.5 w-1/3" />
             <Skeleton className="h-3 w-1/2" />
@@ -41,7 +41,7 @@ export function CardSkeleton({
           className={
             variant === "panel"
               ? "space-y-3 rounded-2xl border bg-card p-4"
-              : "space-y-3 border-b py-4"
+              : "space-y-3 border-b border-border/60 pt-1 pb-4"
           }
         >
           <Skeleton className="h-6 w-1/3" />

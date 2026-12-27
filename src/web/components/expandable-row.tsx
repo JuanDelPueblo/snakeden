@@ -42,7 +42,7 @@ export function ExpandableRow({
           if (!open) onOpen?.();
           setOpen(!open);
         }}
-        className="flex min-h-14 w-full items-center gap-3 px-0 py-2.5 text-left transition-colors outline-none hover:bg-muted/60 active:bg-muted focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset in-data-[surface=panel]:px-4"
+        className="relative isolate flex min-h-14 w-full items-center gap-3 px-0 py-2.5 text-left outline-none before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-lg before:transition-colors hover:before:bg-hover active:before:bg-active focus-visible:before:ring-2 focus-visible:before:ring-ring focus-visible:before:ring-inset in-data-[surface=panel]:px-4 in-data-[surface=panel]:before:inset-x-0 in-data-[surface=panel]:before:rounded-none"
       >
         {/* Next to the title, where a preview follows below it. */}
         {icon && (
@@ -51,7 +51,7 @@ export function ExpandableRow({
           </span>
         )}
         <span className="flex min-w-0 grow flex-wrap items-center gap-x-4 gap-y-0.5">
-          <span className="min-w-0 grow basis-40">
+          <span className="min-w-0 grow basis-36">
             <span className="block font-medium [overflow-wrap:anywhere]">
               {title}
             </span>

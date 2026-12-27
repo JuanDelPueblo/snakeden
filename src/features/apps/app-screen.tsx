@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import {
   ArrowUpRightIcon,
+  ChevronDownIcon,
   CircleArrowUpIcon,
   ScrollTextIcon,
   SquareIcon,
@@ -29,6 +30,12 @@ import { StateBadge } from "@/web/components/state-badge.tsx";
 import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/web/components/ui/dropdown-menu.tsx";
 import { formatBytes, formatCores, formatMemory } from "@/web/format.ts";
 import { useDen, useLoad } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
@@ -163,11 +170,35 @@ function AppPage({ app }: { app: App }) {
                   Open app
                 </OutsideLink>
               )}
-              {others.map(({ url, label }) => (
-                <OutsideLink key={url} href={url} look="outline">
-                  {label}
+              {others.length === 1 && (
+                <OutsideLink href={others[0]!.url} look="outline">
+                  {others[0]!.label === "Settings"
+                    ? "Open Settings"
+                    : others[0]!.label}
                 </OutsideLink>
-              ))}
+              )}
+              {others.length >= 2 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<Button variant="outline" />}>
+                    More links
+                    <ChevronDownIcon data-icon="inline-end" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-auto min-w-44">
+                    {others.map(({ url, label }) => (
+                      <DropdownMenuItem
+                        key={url}
+                        render={
+                          <a href={url} target="_blank" rel="noreferrer" />
+                        }
+                      >
+                        <ArrowUpRightIcon />
+                        {label}
+                        <span className="sr-only"> (opens in a new tab)</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {/* Nothing can be started on a machine that is off. */}
               {app.settingsInGit && !isOffline && (
                 <Link

@@ -87,12 +87,21 @@ export default function BackupsScreen() {
   );
 }
 
-function SelectLink({ machine }: { machine: Machine }) {
+function SelectLink({
+  machine,
+  isFirst = false,
+}: {
+  machine: Machine;
+  isFirst?: boolean;
+}) {
   if (useIsHome() || !machine.canChange) return null;
   return (
     <Link
       href={backupSelectionPath(machine.id)}
-      className={buttonVariants({ variant: "outline" })}
+      className={buttonVariants({
+        variant: "outline",
+        size: isFirst ? "sm" : "default",
+      })}
     >
       Choose folders and VMs<span className="sr-only"> on {machine.name}</span>
     </Link>
@@ -108,7 +117,7 @@ function BackupActions({
 }) {
   return (
     <div className={cn("flex max-w-full flex-wrap gap-2", isFirst && "py-1")}>
-      <SelectLink machine={machine} />
+      <SelectLink machine={machine} isFirst={isFirst} />
       <AddLink machine={machine} isFirst={isFirst} />
     </div>
   );
@@ -199,7 +208,7 @@ function OneMachine({
     <section aria-label={machine.name} className="flex flex-col gap-4">
       {!isOnly && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">
+          <h2 className="min-w-0 text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">
             {machine.name}
           </h2>
           <BackupActions machine={machine} />
@@ -207,7 +216,7 @@ function OneMachine({
       )}
       {outdated && <OutdatedNote machine={machine.name} outdated={outdated} />}
       {problem && <ProblemNote>{problem}</ProblemNote>}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid items-stretch gap-4 lg:grid-cols-2">
         {sorted.map((target) => (
           <TargetCard
             key={target.id}

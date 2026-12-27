@@ -28,8 +28,8 @@ export function OptionCard<T extends string>({
   return (
     <label
       className={cn(
-        "flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors has-checked:border-primary has-checked:bg-primary/8 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 @lg:flex-col @lg:items-start @lg:gap-2",
-        disabled ? "cursor-default opacity-60" : "hover:bg-muted/60",
+        "flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors has-checked:border-primary/70 has-checked:bg-accent/70 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 @lg:flex-col @lg:items-start @lg:gap-2",
+        disabled ? "cursor-default opacity-60" : "hover:bg-hover",
         "forced-colors:has-checked:outline-2",
       )}
     >
@@ -110,8 +110,8 @@ export function Select({
         value={value}
         onChange={({ target }) => onChange(target.value)}
         className={cn(
-          "h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-card py-1 pr-8 pl-2.5 text-base outline-none pointer-coarse:h-11 md:text-sm",
-          "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 aria-invalid:border-destructive",
+          "h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-input/80 bg-card py-1 pr-8 pl-2.5 text-base outline-none pointer-coarse:h-11 md:text-sm",
+          "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:bg-surface-sunken disabled:opacity-60 aria-invalid:border-destructive",
         )}
       />
       <ChevronDownIcon

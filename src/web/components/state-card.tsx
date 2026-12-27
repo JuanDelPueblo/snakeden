@@ -45,11 +45,11 @@ export function StateCard({
         </div>
         {note}
         {operation && (
-          <div className="border-t pt-4">
+          <div className="border-t border-border/60 pt-4">
             <OperationProgress operation={operation} />
           </div>
         )}
-        <div className="border-t pt-3">
+        <div className="border-t border-border/60 pt-3">
           <Facts>{facts}</Facts>
         </div>
       </div>

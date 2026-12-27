@@ -167,8 +167,8 @@ function Page({ connection }: { connection: ListedConnection }) {
           {failure}
         </ProblemNote>
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
-        <div className="flex min-w-0 flex-col gap-4">
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="flex min-w-0 flex-col gap-6">
           <SectionCard
             title="State"
             action={<ConnectionState connection={connection} />}
@@ -193,7 +193,7 @@ function Page({ connection }: { connection: ListedConnection }) {
               ))}
               {page ? (
                 <>
-                  <DayStrip day={page.day} />
+                  <DayStrip day={page.day} slices={page.daySlices} />
                   <PageFacts connection={connection} page={page} />
                   {page.settings && (
                     <p>
@@ -223,7 +223,7 @@ function Page({ connection }: { connection: ListedConnection }) {
           )}
         </div>
         {page && (
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-6">
             <SectionCard title="Latest events" padded={false}>
               <Events events={page.events} />
             </SectionCard>
@@ -342,11 +342,7 @@ function Events({ events }: { events: PastEvent[] }) {
         <ListRow
           key={`${at} ${text}`}
           title={
-            <span
-              className={cn(
-                isProblem ? "font-medium text-warning" : "font-normal",
-              )}
-            >
+            <span className={cn("font-medium", isProblem && "text-warning")}>
               {text}
             </span>
           }

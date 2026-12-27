@@ -1,7 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { PlugZapIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useParams } from "wouter";
 import type { Vm } from "@/core/types.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
@@ -37,15 +37,25 @@ export default function ConsoleScreen() {
   );
 }
 
+const TOUCH_KEYS = [
+  { label: "Esc", text: "\x1b" },
+  { label: "Tab", text: "\t" },
+  { label: "Ctrl+C", text: "\x03" },
+  { label: "↑", text: "\x1b[A", ariaLabel: "Up arrow" },
+  { label: "↓", text: "\x1b[B", ariaLabel: "Down arrow" },
+  { label: "Enter", text: "\r" },
+] as const;
+
 function Console({ vm: { id, name } }: { vm: Vm }) {
   /** Another number is another try. */
   const [tries, setTries] = useState(0);
   const [end, setEnd] = useState<{ problem?: string }>();
   const place = useRef<HTMLDivElement>(null);
+  const sendKey = useRef<((text: string) => void) | undefined>(undefined);
 
   useEffect(() => {
     setEnd(undefined);
-    return openConsole(id, name, place.current!, setEnd);
+    return openConsole(id, name, place.current!, setEnd, sendKey);
   }, [id, name, tries]);
 
   return (
@@ -70,14 +80,29 @@ function Console({ vm: { id, name } }: { vm: Vm }) {
           </ProblemNote>
         </div>
       )}
-      <Card className="bg-black p-2">
+      <Card variant="panel" className="border-border/80 bg-black p-2">
         <div
           ref={place}
           role="group"
           aria-label={`${name} console`}
-          className="h-[calc(100dvh-16rem)] min-h-64 overflow-hidden"
+          className="h-[calc(100dvh-var(--top-chrome)-var(--bottom-bar)-15.5rem)] min-h-56 overflow-hidden pointer-coarse:h-[calc(100dvh-var(--top-chrome)-var(--bottom-bar)-19rem)]"
         />
       </Card>
+      <div className="hidden flex-wrap gap-1.5 pointer-coarse:flex">
+        {TOUCH_KEYS.map((key) => (
+          <Button
+            key={key.label}
+            type="button"
+            variant="outline"
+            disabled={end !== undefined}
+            aria-label={"ariaLabel" in key ? key.ariaLabel : undefined}
+            className="h-11 min-w-11 px-3 font-mono text-xs"
+            onClick={() => sendKey.current?.(key.text)}
+          >
+            {key.label}
+          </Button>
+        ))}
+      </div>
       <p className="text-muted-foreground">
         Nothing there? Press Enter to wake it up.
       </p>
@@ -91,10 +116,11 @@ function openConsole(
   name: string,
   place: HTMLElement,
   ended: (end: { problem?: string }) => void,
+  sendKey: RefObject<((text: string) => void) | undefined>,
 ): () => void {
   const terminal = new Terminal({
     cursorBlink: true,
-    fontSize: 14,
+    fontSize: window.innerWidth < 640 ? 12 : 14,
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
     theme: { background: "#000000" },
     screenReaderMode: true,
@@ -125,12 +151,17 @@ function openConsole(
   };
   const isOpen = () => line.readyState === WebSocket.OPEN;
   const bytes = new TextEncoder();
-  terminal.onData((text) => {
+  const sendText = (text: string) => {
     // A long text that somebody pastes goes in pieces.
     for (let at = 0; isOpen() && at < text.length; at += 4096) {
       line.send(bytes.encode(text.slice(at, at + 4096)));
     }
-  });
+  };
+  terminal.onData(sendText);
+  sendKey.current = (text) => {
+    sendText(text);
+    terminal.focus();
+  };
   terminal.onResize(({ cols, rows }) => {
     if (isOpen()) line.send(JSON.stringify({ columns: cols, rows }));
   });
@@ -139,6 +170,7 @@ function openConsole(
 
   return () => {
     isLeaving = true;
+    sendKey.current = undefined;
     watcher.disconnect();
     line.close();
     terminal.dispose();

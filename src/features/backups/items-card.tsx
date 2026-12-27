@@ -41,12 +41,17 @@ export function ItemsCard({
   // More than that would leave no room for the names.
   const hasColumns = targets.length > 0 && targets.length <= 3;
   return (
-    <SectionCard title="Apps and data" whose={whose} padded={false}>
+    <SectionCard
+      title="Apps and data"
+      whose={whose}
+      level={whose ? 3 : 2}
+      padded={false}
+    >
       {items.length === 0 && <EmptyState title="Nothing to back up yet" />}
       {hasColumns && (
         <div
           aria-hidden
-          className="hidden items-center gap-4 border-b border-border/70 pt-3 pr-7 pb-2 text-[0.8125rem] text-muted-foreground @3xl:flex"
+          className="hidden items-center gap-4 border-b border-border/70 pt-3 pr-7 pb-2 text-compact text-muted-foreground @3xl:flex"
         >
           <span className="grow" />
           {targets.map((target) => (
@@ -54,7 +59,7 @@ export function ItemsCard({
               {target}
             </span>
           ))}
-          <span className="w-16 text-right">Size</span>
+          <span className="text-left @3xl:w-16 @3xl:text-right">Size</span>
         </div>
       )}
       <ShowMore items={sorted} limit={12} what="entries">
@@ -172,9 +177,18 @@ function Row({
               );
             })
           )}
-          <span className="w-16 text-right empty:hidden @3xl:empty:block">
-            {size > 0 && formatBytes(size)}
-          </span>
+          {size > 0 ? (
+            <span className="text-left @3xl:w-16 @3xl:text-right">
+              {formatBytes(size)}
+            </span>
+          ) : (
+            <span
+              aria-hidden
+              className="hidden text-muted-foreground/60 @3xl:inline @3xl:w-16 @3xl:text-right"
+            >
+              —
+            </span>
+          )}
           {/* The others end with an arrow. */}
           {!href && <span className="hidden w-3 @3xl:block" />}
         </div>

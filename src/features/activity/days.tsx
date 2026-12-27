@@ -22,7 +22,7 @@ export function Days<T>({
   );
   return days.map(([day, dayEntries = []]) => (
     <section key={day} aria-label={day}>
-      <h2 className="border-y border-border/70 bg-muted/50 px-0 py-1 text-xs font-medium text-muted-foreground">
+      <h2 className="sticky top-[calc(var(--top-chrome)+var(--connection-note)+3.5rem+env(safe-area-inset-top))] short-landscape:top-[calc(var(--top-chrome)+var(--connection-note)+2.75rem+env(safe-area-inset-top))] z-10 border-b border-border/60 bg-background/95 pt-4 pb-1.5 text-compact font-medium text-muted-foreground backdrop-blur-xs">
         {day}
       </h2>
       <ul className="divide-y divide-border/70">{dayEntries.map(row)}</ul>
@@ -68,7 +68,7 @@ export function LoadMore({
   }
   if (!loadMore) return null;
   return (
-    <div className="border-t p-1.5">
+    <div className="border-t border-border/60 py-1.5">
       <Button
         variant="ghost"
         className="w-full text-muted-foreground"

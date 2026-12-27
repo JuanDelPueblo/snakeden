@@ -43,7 +43,10 @@ export default function MachinesScreen() {
       )}
       {machines && machines.length > 0 && (
         <Card>
-          <MachineUsageLegend machines={machines} className="px-0 pb-3" />
+          <MachineUsageLegend
+            machines={machines}
+            className="border-b border-border/50 px-0 pb-3"
+          />
           <ul className="divide-y divide-border/70">
             {machines.map((machine) => (
               <li key={machine.id} className="min-w-0">
@@ -84,7 +87,7 @@ function MachineRow({ machine }: { machine: Machine }) {
   return (
     <section
       aria-labelledby={heading}
-      className="relative grid gap-3 px-0 py-4 transition-colors hover:bg-muted/60 active:bg-muted @2xl:grid-cols-[minmax(0,1fr)_minmax(21rem,55%)_1rem] @2xl:items-center @2xl:gap-x-6"
+      className="relative isolate grid gap-3 px-0 py-4 before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-lg before:transition-colors hover:before:bg-hover active:before:bg-active @2xl:grid-cols-[minmax(0,1fr)_minmax(21rem,55%)_1rem] @2xl:items-center @2xl:gap-x-6"
     >
       <div className="flex min-w-0 items-start gap-3">
         <div className="min-w-0 grow">
@@ -94,7 +97,7 @@ function MachineRow({ machine }: { machine: Machine }) {
           >
             <Link
               href={machinePath(id)}
-              className="outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+              className="outline-none after:absolute after:-inset-x-2 after:inset-y-0 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
             >
               {name}
             </Link>

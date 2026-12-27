@@ -43,30 +43,32 @@ export default function SettingsScreen() {
   return (
     <>
       <PageHeader title="Settings" />
-      {!isHome && (
-        <Tabs label="Settings sections" className="mb-4 gap-4 sm:gap-5">
-          <Tab href="/settings" current={!view}>
-            General
-          </Tab>
-          <Tab href="/settings/access" current={view === "access"}>
-            Access
-          </Tab>
-          <Tab
-            href="/settings/notifications"
-            current={view === "notifications"}
-          >
-            Notifications
-          </Tab>
-        </Tabs>
-      )}
-      <div className="flex max-w-2xl flex-col gap-4">
-        {view === "access" ? (
-          <Access />
-        ) : view === "notifications" ? (
-          <NotificationSettings />
-        ) : (
-          <General isHome={isHome} />
+      <div className="max-w-3xl">
+        {!isHome && (
+          <Tabs label="Settings sections" className="mb-5">
+            <Tab href="/settings" current={!view}>
+              General
+            </Tab>
+            <Tab href="/settings/access" current={view === "access"}>
+              Access
+            </Tab>
+            <Tab
+              href="/settings/notifications"
+              current={view === "notifications"}
+            >
+              Notifications
+            </Tab>
+          </Tabs>
         )}
+        <div className="flex flex-col gap-6">
+          {view === "access" ? (
+            <Access />
+          ) : view === "notifications" ? (
+            <NotificationSettings />
+          ) : (
+            <General isHome={isHome} />
+          )}
+        </div>
       </div>
     </>
   );
@@ -131,7 +133,7 @@ function General({ isHome }: { isHome: boolean }) {
     <>
       {!isHome && <NameSetting />}
       <SectionCard id="device" title="Device">
-        <div className="divide-y">
+        <div className="divide-y divide-border/70">
           <InstallSetting />
           <Setting
             title="Log out"
