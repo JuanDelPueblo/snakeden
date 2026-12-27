@@ -58,7 +58,7 @@ export function RemoveCard({
           {isFile ? "Its disk stays." : "You choose if its disk stays."}
         </p>
         <Button
-          variant="outline"
+          variant="destructive-outline"
           disabled={disabled}
           focusableWhenDisabled
           onClick={() => ask(true)}

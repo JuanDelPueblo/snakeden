@@ -11,7 +11,7 @@ import {
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card, SectionCard } from "@/web/components/section-card.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -53,7 +53,7 @@ export default function AddVmScreen() {
       />
       <div className="flex max-w-2xl flex-col gap-4">
         {machine && machines.length > 1 && (
-          <Card className="p-4">
+          <div>
             <Field label="Machine">
               {(props) => (
                 <Select
@@ -71,7 +71,7 @@ export default function AddVmScreen() {
                 </Select>
               )}
             </Field>
-          </Card>
+          </div>
         )}
         {machine && <Options key={machine.id} machineId={machine.id} />}
       </div>
@@ -170,7 +170,7 @@ function NewVm({
         </div>
       </SectionCard>
 
-      <Card className="flex flex-col gap-5 p-4">
+      <div className="flex flex-col gap-5">
         {kind === "image" ? (
           <Field label="System">
             {(props) => (
@@ -251,9 +251,9 @@ function NewVm({
             </Field>
           </>
         )}
-      </Card>
+      </div>
 
-      <Card className="flex flex-col gap-5 p-4">
+      <div className="@container flex flex-col gap-5 border-t pt-4">
         <Sizes
           {...{ cpus, memory, size, setCpus, setMemory, setSize }}
           minSize={
@@ -276,13 +276,13 @@ function NewVm({
           checked={autostart}
           onChange={setAutostart}
         />
-      </Card>
+      </div>
 
       <FormProblem problem={problem} />
       {operation && (
-        <Card className="p-4">
+        <div className="border-t pt-4">
           <OperationProgress operation={operation} />
-        </Card>
+        </div>
       )}
       <Button
         type="submit"

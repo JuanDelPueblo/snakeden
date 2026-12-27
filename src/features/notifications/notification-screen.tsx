@@ -4,7 +4,6 @@ import { Problem } from "@/core/drivers.ts";
 import { load, send } from "@/web/api.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useIsLost } from "@/web/connection-note.tsx";
 import { formatDate } from "@/web/format.ts";
@@ -107,9 +106,9 @@ function NotificationPage({ id }: { id: string }) {
         description={formatDate(notification.at)}
         back={back}
       />
-      <Card className="max-w-3xl p-4">
+      <div className="max-w-3xl border-t pt-4">
         <NotificationContent notification={notification} />
-      </Card>
+      </div>
     </>
   );
 }

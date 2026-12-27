@@ -137,7 +137,7 @@ export const AppRow = memo(function AppRow({
               onClick={() => change("update")}
             >
               <UpdateIcon />
-              <span className="max-[25rem]:hidden">{updateVerb}</span>
+              {updateVerb}
             </Button>
           )}
           <DropdownMenu>

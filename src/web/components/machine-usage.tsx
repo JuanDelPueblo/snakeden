@@ -27,13 +27,7 @@ export function MachineRings({
   if (storage.length === 0 && !busy) return null;
   return (
     <div className={cn("@container min-w-0 pointer-events-none", className)}>
-      <div
-        className={cn(
-          "grid grid-cols-2 items-start gap-x-1 gap-y-4 @[16rem]:grid-cols-3 @[21rem]:grid-cols-4 @[30rem]:grid-cols-5",
-          // Leave room for the processor and memory columns when a machine is offline.
-          !busy && "@[16rem]:[&>:first-child]:col-start-3",
-        )}
-      >
+      <div className="grid grid-cols-2 items-start gap-x-1 gap-y-4 @[16rem]:grid-cols-3 @[21.25rem]:grid-cols-5">
         {busy && (
           <>
             <UsageRing

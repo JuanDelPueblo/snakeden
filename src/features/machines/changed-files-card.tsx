@@ -44,7 +44,7 @@ export function ChangedFilesCard({
       padded={false}
     >
       {files.length === 0 && (
-        <p className="flex items-start gap-1.5 px-4 pt-1 pb-4 text-muted-foreground">
+        <p className="flex items-start gap-1.5 pt-3 pb-4 text-muted-foreground">
           <CircleCheckIcon
             aria-hidden
             className="mt-0.5 size-4 shrink-0 text-primary"
@@ -69,7 +69,7 @@ export function ChangedFilesCard({
         </ShowMore>
       )}
       {isCut && (
-        <p className="border-t px-4 py-3 text-muted-foreground">
+        <p className="border-t py-3 text-muted-foreground">
           The machine has more changed files. Run{" "}
           <code className="font-mono text-[0.8125rem] text-foreground">
             snakeden changes
@@ -101,7 +101,7 @@ function Row({
   if (!canShow || isClosed) return <ListRow {...row} />;
   return (
     <ExpandableRow {...row}>
-      <div className="px-4 pb-4">
+      <div className="pb-4">
         <Difference
           path={`/api/machines/changed-file?${new URLSearchParams({ id: machineId, file: id })}`}
         />

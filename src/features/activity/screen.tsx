@@ -2,7 +2,7 @@ import { SettingsIcon } from "lucide-react";
 import { Link, useParams } from "wouter";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
-import { Tab, Tabs } from "@/web/components/tabs.tsx";
+import { Tab, TabCount, Tabs } from "@/web/components/tabs.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
@@ -41,22 +41,30 @@ export default function ActivityScreen() {
       />
       <Tabs
         label="Activity"
-        className="mb-4 max-sm:justify-between max-sm:gap-2 max-sm:[&>a]:h-14 max-sm:[&>a]:flex-col max-sm:[&>a]:items-start max-sm:[&>a]:gap-0 max-sm:[&>a]:pt-1 max-sm:[&>a]:text-sm"
+        className="mb-4 gap-3 overflow-x-auto max-[24rem]:gap-2.5 sm:gap-5 max-[24rem]:[&>a]:gap-1 max-[24rem]:[&>a]:text-sm"
       >
         <Tab href="/activity/problems" current={view === "problems"}>
           Problems
           {problems.length > 0 && (
-            <span className="text-sm font-normal text-muted-foreground max-sm:text-xs">
-              {problems.length} active
-            </span>
+            <TabCount
+              tone={
+                problems.some(({ level }) => level === "critical")
+                  ? "critical"
+                  : "warning"
+              }
+            >
+              {problems.length}
+              <span className="sr-only"> active</span>
+            </TabCount>
           )}
         </Tab>
         <Tab href="/activity" current={view === undefined}>
           Notifications
           {unread > 0 && (
-            <span className="text-sm font-normal text-muted-foreground max-sm:text-xs">
-              {unread} unread
-            </span>
+            <TabCount tone="primary">
+              {unread}
+              <span className="sr-only"> unread</span>
+            </TabCount>
           )}
         </Tab>
         <Tab href="/activity/history" current={view === "history"}>

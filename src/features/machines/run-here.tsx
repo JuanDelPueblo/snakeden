@@ -40,7 +40,7 @@ export function AppsHere({
       padded={false}
     >
       {apps.length === 0 && (
-        <div className="px-4 pb-4">
+        <div className="pt-3 pb-4">
           <NoneLoaded what="apps">
             <EmptyState
               icon={<BoxesIcon />}
@@ -60,7 +60,7 @@ export function AppsHere({
       {apps.length > 0 && (
         <ShowMore items={sorted} limit={24} what="apps">
           {(shown) => (
-            <ul className="grid grid-cols-2 px-2 pb-2">
+            <ul className="-mx-2 grid grid-cols-2 pt-2 pb-2">
               {shown.map((app) => (
                 <Row
                   key={app.id}
@@ -79,6 +79,7 @@ export function AppsHere({
                   isOffline={isOffline}
                   isOld={outdated !== undefined}
                   isShort
+                  hideUsual
                 />
               ))}
             </ul>
@@ -103,7 +104,7 @@ export function VmsHere({
     <SectionCard title="VMs" description={seen} padded={false}>
       <ShowMore items={vms} limit={6} what="VMs">
         {(shown) => (
-          <ul className="px-2 pb-2">
+          <ul className="-mx-2 pt-2 pb-2">
             {shown.map((vm) => (
               <Row
                 key={vm.id}
@@ -114,6 +115,7 @@ export function VmsHere({
                 state={vm.state}
                 isOffline={outdated?.reason === "offline"}
                 isOld={outdated !== undefined}
+                hideUsual
               />
             ))}
           </ul>
@@ -130,6 +132,7 @@ function Row({
   name,
   detail,
   isShort = false,
+  hideUsual = false,
   ...state
 }: {
   id: string;
@@ -140,8 +143,10 @@ function Row({
   state: RunState;
   isOffline: boolean;
   isOld: boolean;
-  /** Says only what isn't as usual, and in a narrow card only with the sign. */
+  /** In a narrow card, shows only the sign. */
   isShort?: boolean;
+  /** Leaves out the state when it is running or the machine is offline. */
+  hideUsual?: boolean;
 }) {
   const operation = useRunningOperation(id);
   const isChanging = operation !== undefined && !state.isOffline;
@@ -171,7 +176,7 @@ function Row({
             <span className={wordLook}>{doing(operation)}</span>
           </span>
         ) : (
-          (!isShort || !isUsual) && (
+          (!hideUsual || !isUsual) && (
             <StateBadge
               {...state}
               className="shrink-0 rounded-none bg-transparent p-0"

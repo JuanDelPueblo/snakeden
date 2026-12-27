@@ -155,7 +155,9 @@ export const OnOff = ({ isOn }: { isOn: boolean }) => (
     ) : (
       <LevelIcon level="warning" />
     )}
-    <span className={isOn ? "text-muted-foreground" : "font-medium"}>
+    <span
+      className={isOn ? "text-muted-foreground" : "font-medium text-warning"}
+    >
       {isOn ? "On" : "Off"}
     </span>
   </span>

@@ -12,7 +12,7 @@ import { NameSetting } from "@/features/profile/name-setting.tsx";
 import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card, SectionCard } from "@/web/components/section-card.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
@@ -76,7 +76,7 @@ function Access() {
   return (
     <>
       <LoginSettings />
-      <Card>
+      <SectionCard title="Command-line access" padded={false}>
         <List>
           <ListRow
             href={commandLineSection.href}
@@ -90,7 +90,7 @@ function Access() {
             detail="Use SnakeDen from a terminal on another computer"
           />
         </List>
-      </Card>
+      </SectionCard>
     </>
   );
 }

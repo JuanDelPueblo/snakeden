@@ -8,14 +8,14 @@ const sizes = {
   lg: "size-12 rounded-xl text-lg",
 };
 const plates = {
-  sm: "bg-foreground/85 p-0.5",
-  md: "bg-foreground/85 p-1",
-  lg: "bg-foreground/85 p-1.5",
+  sm: "bg-foreground/75 p-0.5",
+  md: "bg-foreground/75 p-1",
+  lg: "bg-foreground/75 p-1.5",
 };
 
 /** The same plate for each, so that wide, small and round pictures all stand in one line. */
 const frame =
-  "grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-muted";
+  "grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-card ring-1 ring-inset ring-border/70";
 
 /** What is known about each picture, by its address. "closed" is one whose site lets nobody look. */
 const looks = new Map<string, "dark" | "fine" | "closed">();
@@ -77,7 +77,7 @@ export function AppIcon({
           "object-contain",
           look === "dark" && !framed && plates[size],
           // A thin light edge has to do where nobody can tell.
-          isClosed && "[filter:drop-shadow(0_0_1px_rgb(255_255_255/0.7))]",
+          isClosed && "[filter:drop-shadow(0_0_1px_rgb(255_255_255/0.45))]",
           box,
         )}
       />
@@ -85,7 +85,7 @@ export function AppIcon({
     if (!framed) return picture;
     return (
       <span
-        className={cn(frame, look === "dark" && "bg-foreground/85", className)}
+        className={cn(frame, look === "dark" && "bg-foreground/75", className)}
       >
         {picture}
       </span>
@@ -96,8 +96,10 @@ export function AppIcon({
       aria-hidden
       data-initial={[...name.trim()][0]?.toUpperCase() ?? "?"}
       className={cn(
-        framed ? cn(frame, "text-base", className) : box,
-        "grid place-items-center bg-accent font-semibold text-accent-foreground before:content-[attr(data-initial)]",
+        framed
+          ? cn(frame, "text-base", className)
+          : cn(box, "ring-1 ring-inset ring-border/70"),
+        "grid place-items-center bg-secondary font-semibold text-foreground/85 before:content-[attr(data-initial)]",
       )}
     />
   );

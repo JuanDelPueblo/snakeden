@@ -4,7 +4,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CloudIcon,
-  EllipsisIcon,
+  EllipsisVerticalIcon,
   FlaskConicalIcon,
   HardDriveIcon,
   type LucideIcon,
@@ -84,10 +84,17 @@ export function TargetCard({
   const disabled = isBusy || isOutdated || isAway;
   const isDamaged = problems.some(({ kind }) => kind === "damaged");
   const future = problems.flatMap(({ backups }) => backups ?? []);
+  const hasFacts = Boolean(
+    target.disk ||
+    target.nextAt ||
+    target.bytes !== undefined ||
+    target.freeBytes !== undefined ||
+    test ||
+    target.checkedAt,
+  );
 
   return (
     <SectionCard
-      variant="panel"
       id={id}
       title={name}
       whose={whose}
@@ -138,7 +145,7 @@ export function TargetCard({
                   />
                 }
               >
-                <EllipsisIcon />
+                <EllipsisVerticalIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-auto min-w-52">
                 <DropdownMenuItem
@@ -202,36 +209,45 @@ export function TargetCard({
             <OperationProgress operation={(operation ?? result)!} />
           </div>
         )}
-        <div className="border-t pt-3">
-          <Facts>
-            <Next target={target} />
-            <Fact name="Connection">
-              <TextLink href={connectionPath(`backups/${id}`)}>
-                Check connection
-                <span className="sr-only">
-                  {" "}
-                  to {name}
-                  {whose && ` from ${whose}`}
-                </span>
-              </TextLink>
-            </Fact>
-            {target.bytes !== undefined && (
-              <Fact name="Space in use">{formatBytes(target.bytes)}</Fact>
-            )}
-            {target.freeBytes !== undefined && (
-              <Fact name="Free">{formatBytes(target.freeBytes)}</Fact>
-            )}
-            {test && (
-              <Fact name="Sample restored">
-                {test.succeeded ? <RelativeTime at={test.at} /> : "Didn't work"}
-              </Fact>
-            )}
-            {target.checkedAt && (
-              <Fact name="All data checked">
-                <RelativeTime at={target.checkedAt} />
-              </Fact>
-            )}
-          </Facts>
+        <div className="flex flex-col gap-3 border-t pt-3">
+          {hasFacts && (
+            <Facts>
+              <Next target={target} />
+              {target.bytes !== undefined && (
+                <Fact name="Space in use">{formatBytes(target.bytes)}</Fact>
+              )}
+              {target.freeBytes !== undefined && (
+                <Fact name="Free">{formatBytes(target.freeBytes)}</Fact>
+              )}
+              {test && (
+                <Fact name="Sample restored">
+                  {test.succeeded ? (
+                    <RelativeTime at={test.at} />
+                  ) : (
+                    "Didn't work"
+                  )}
+                </Fact>
+              )}
+              {target.checkedAt && (
+                <Fact name="All data checked">
+                  <RelativeTime at={target.checkedAt} />
+                </Fact>
+              )}
+            </Facts>
+          )}
+          <div>
+            <TextLink
+              href={connectionPath(`backups/${id}`)}
+              className="font-medium"
+            >
+              Check connection
+              <span className="sr-only">
+                {" "}
+                to {name}
+                {whose && ` from ${whose}`}
+              </span>
+            </TextLink>
+          </div>
         </div>
       </div>
     </SectionCard>

@@ -192,8 +192,8 @@ function AppPage({ app }: { app: App }) {
         />
         <AppsOutdatedNote className="mb-4" />
         <FirstStep appId={app.id} />
-        <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
-          <div className="grid min-w-0 gap-4">
+        <div className="grid items-start gap-8 @4xl:grid-cols-[minmax(0,1fr)_24rem]">
+          <div className="grid min-w-0 gap-6">
             {firstResult && (
               <div
                 ref={resultRef}
@@ -230,11 +230,11 @@ function AppPage({ app }: { app: App }) {
             {showsServices && (
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}
+            <RecentChanges kind="app" id={app.id} />
           </div>
-          <div className="grid min-w-0 gap-4">
+          <div className="grid min-w-0 gap-6">
             {!isOffline && <EarlierCard app={app} />}
             <BackupsCard app={app} />
-            <RecentChanges kind="app" id={app.id} />
             <AutomationsCard app={app} />
             {!isOffline && (
               <RemoveCard app={app} machine={machine?.name ?? app.machineId} />

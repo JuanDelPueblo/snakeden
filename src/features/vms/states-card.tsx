@@ -55,7 +55,7 @@ export function StatesCard({
       }
     >
       {states.length === 0 ? (
-        <p className="px-4 pb-4 text-muted-foreground">No snapshots yet</p>
+        <p className="pt-3 pb-4 text-muted-foreground">No snapshots yet</p>
       ) : (
         <ShowMore items={states} limit={3} what="snapshots">
           {(shown) => (
@@ -81,6 +81,7 @@ export function StatesCard({
                       <Button
                         size="icon-sm"
                         variant="ghost"
+                        className="text-muted-foreground hover:bg-destructive-surface/50 hover:text-destructive"
                         disabled={disabled}
                         focusableWhenDisabled
                         aria-label={`Delete the snapshot of ${formatDate(state.at)}`}

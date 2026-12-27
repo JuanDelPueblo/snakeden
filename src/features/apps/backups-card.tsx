@@ -50,7 +50,7 @@ export function BackupsCard({ app }: { app: App }) {
           ))}
         </List>
       ) : (
-        <p className="px-4 pt-1 pb-4 text-muted-foreground">
+        <p className="pt-3 pb-4 text-muted-foreground">
           {isLeftOut ? (
             "Its settings leave it out of the backups."
           ) : own.targets.length === 0 ? (

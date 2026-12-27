@@ -22,7 +22,7 @@ export function Days<T>({
   );
   return days.map(([day, dayEntries = []]) => (
     <section key={day} aria-label={day}>
-      <h2 className="border-y border-border/70 bg-muted/50 px-4 py-1 text-xs font-medium text-muted-foreground">
+      <h2 className="border-y border-border/70 bg-muted/50 px-0 py-1 text-xs font-medium text-muted-foreground">
         {day}
       </h2>
       <ul className="divide-y divide-border/70">{dayEntries.map(row)}</ul>
@@ -53,7 +53,7 @@ export function LoadMore({
 }) {
   if (problem) {
     return (
-      <div role="alert" className="px-4 py-3">
+      <div role="alert" className="px-0 py-3">
         <ProblemNote
           action={
             <Button variant="outline" size="sm" onClick={retry}>

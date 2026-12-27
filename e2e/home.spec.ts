@@ -369,26 +369,46 @@ test("tiles stand below each other in all groups", async ({ page }) => {
   const phone = [320, 390, 412];
   for (const width of [...phone, 820, 1024, 1280, 1920]) {
     await page.setViewportSize({ width, height: 900 });
-    const { icons, columns } = await page.evaluate(() => {
-      const tiles = [...document.querySelectorAll("li:has([data-opens])")];
-      const boxes = tiles.map((tile) =>
-        tile
-          .querySelector("[data-opens]")!
-          .closest("li")!
-          .firstElementChild!.firstElementChild!.getBoundingClientRect(),
-      );
-      const grid = document.querySelector("section:has([data-opens]) ul")!;
-      return {
-        icons: boxes.map(({ x, width, height }) =>
-          [x, width, height].map((one) => Math.round(one * 2) / 2),
-        ),
-        columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
-      };
-    });
-    const places = new Set(icons.map(([x]) => x));
+    const { fullIcons, allIcons, columns, compactMisaligned } =
+      await page.evaluate(() => {
+        const grids = [
+          ...document.querySelectorAll("section:has([data-opens]) ul"),
+        ];
+        const fullGrids = grids.filter(
+          (ul) => ul.querySelectorAll("li:has([data-opens])").length > 2,
+        );
+        const gridIcons = (ul: Element) =>
+          [...ul.querySelectorAll("li:has([data-opens])")].map((tile) =>
+            tile
+              .querySelector("[data-opens]")!
+              .closest("li")!
+              .firstElementChild!.firstElementChild!.getBoundingClientRect(),
+          );
+        const fullBoxes = fullGrids.flatMap(gridIcons);
+        const allBoxes = grids.flatMap(gridIcons);
+        const toTuple = ({ x, width, height }: DOMRect) =>
+          [x, width, height].map((one) => Math.round(one * 2) / 2);
+        const firstFull = fullGrids[0] ?? grids[0]!;
+        return {
+          fullIcons: fullBoxes.map(toTuple),
+          allIcons: allBoxes.map(toTuple),
+          columns:
+            getComputedStyle(firstFull).gridTemplateColumns.split(" ").length,
+          compactMisaligned: grids
+            .filter((ul) => !fullGrids.includes(ul))
+            .some((ul) => {
+              const cols =
+                getComputedStyle(ul).gridTemplateColumns.split(" ").length;
+              const xs = new Set(gridIcons(ul).map((b) => toTuple(b)[0]));
+              return xs.size > cols;
+            }),
+        };
+      });
+    const places = new Set(fullIcons.map(([x]) => x));
     expect.soft(places.size, `${width} px`).toBeLessThanOrEqual(columns);
+    expect.soft(compactMisaligned, `${width} px`).toBe(false);
     // Each picture has the same room, whatever its shape is.
-    const sizes = new Set(icons.map(([, wide, high]) => `${wide} ${high}`));
+    const sizes = new Set(allIcons.map(([, wide, high]) => `${wide} ${high}`));
     expect.soft([...sizes], `${width} px`).toEqual(["48 48"]);
     expect
       .soft(

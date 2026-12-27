@@ -18,7 +18,7 @@ export function MachineList() {
     <SectionCard title="Machines" padded={false}>
       <MachineUsageLegend
         machines={(machines ?? []).filter(({ online }) => online !== false)}
-        className="gap-x-3 px-1 pt-3 pb-2"
+        className="gap-x-3 px-0 pt-3 pb-2"
       />
       {!machines && <ListSkeleton rows={2} />}
       {machines?.length === 0 && (
@@ -42,7 +42,7 @@ function MachineSection({ machine }: { machine: Machine }) {
   return (
     <section
       aria-labelledby={heading}
-      className="relative px-1 py-4 transition-colors hover:bg-muted/60 active:bg-muted"
+      className="relative px-0 py-4 transition-colors hover:bg-muted/60 active:bg-muted"
     >
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <h3

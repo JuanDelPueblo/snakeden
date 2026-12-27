@@ -115,7 +115,7 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
             : "You choose if its data stays."}
         </p>
         <Button
-          variant="outline"
+          variant="destructive-outline"
           disabled={disabled || isAsking}
           focusableWhenDisabled
           onClick={() => void ask()}

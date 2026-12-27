@@ -15,7 +15,7 @@ import {
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card, SectionCard } from "@/web/components/section-card.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -211,7 +211,7 @@ function Form({
           </SectionCard>
         )}
 
-        <Card className="flex flex-col gap-5 p-4">
+        <div className="flex flex-col gap-5">
           {kind === "smb" && (
             <Field label="Name">
               {(props) => (
@@ -303,7 +303,7 @@ function Form({
               />
             </>
           )}
-        </Card>
+        </div>
 
         {kind === "smb" && (
           <People
@@ -315,9 +315,9 @@ function Form({
 
         <FormProblem problem={problem} />
         {operation && (
-          <Card className="p-4">
+          <div className="border-t pt-4">
             <OperationProgress operation={operation} />
-          </Card>
+          </div>
         )}
         <div className="flex flex-wrap justify-between gap-3">
           <Button

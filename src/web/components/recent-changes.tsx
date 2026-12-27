@@ -19,12 +19,12 @@ export function RecentChanges({ kind, id }: { kind: TargetKind; id: string }) {
     <SectionCard title="Recent changes" padded={false}>
       {!operations && !isMissing && <ListSkeleton rows={2} />}
       {!operations && isMissing && (
-        <p className="px-4 pt-1 pb-4 text-muted-foreground">
+        <p className="pt-3 pb-4 text-muted-foreground">
           The changes couldn't be loaded
         </p>
       )}
       {operations?.length === 0 && (
-        <p className="px-4 pt-1 pb-4 text-muted-foreground">No changes yet</p>
+        <p className="pt-3 pb-4 text-muted-foreground">No changes yet</p>
       )}
       {operations && operations.length > 0 && (
         <ShowMore

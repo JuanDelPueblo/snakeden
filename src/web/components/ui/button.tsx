@@ -16,6 +16,8 @@ const variants = cva(
         ghost:
           "hover:bg-muted/50 hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
         destructive: "bg-destructive text-background hover:bg-destructive/85",
+        "destructive-outline":
+          "border-destructive/45 bg-destructive-surface/40 text-destructive hover:border-destructive/70 hover:bg-destructive-surface",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
@@ -23,7 +25,7 @@ const variants = cva(
           "h-8 gap-1.5 px-3 pointer-coarse:h-11 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         xs: "h-6 gap-1 rounded-[min(var(--radius-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
         // A finger reaches the smaller ones a little outside of what is drawn.
-        sm: "relative h-7 gap-1 pointer-coarse:h-9 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-[5px] pointer-coarse:after:inset-x-0 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        sm: "relative h-7 gap-1 pointer-coarse:h-9 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-[5px] pointer-coarse:after:inset-x-0 rounded-[min(var(--radius-md),12px)] px-2.5 text-compact in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-10 gap-1.5 px-4 pointer-coarse:h-12 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         icon: "size-8 pointer-coarse:size-11",
         "icon-xs":

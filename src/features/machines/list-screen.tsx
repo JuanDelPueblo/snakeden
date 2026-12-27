@@ -43,7 +43,7 @@ export default function MachinesScreen() {
       )}
       {machines && machines.length > 0 && (
         <Card>
-          <MachineUsageLegend machines={machines} className="px-1 pb-3" />
+          <MachineUsageLegend machines={machines} className="px-0 pb-3" />
           <ul className="divide-y divide-border/70">
             {machines.map((machine) => (
               <li key={machine.id} className="min-w-0">
@@ -84,7 +84,7 @@ function MachineRow({ machine }: { machine: Machine }) {
   return (
     <section
       aria-labelledby={heading}
-      className="relative grid gap-3 px-1 py-4 transition-colors hover:bg-muted/60 active:bg-muted @2xl:grid-cols-[minmax(0,1fr)_minmax(21rem,55%)_1rem] @2xl:items-center @2xl:gap-x-6"
+      className="relative grid gap-3 px-0 py-4 transition-colors hover:bg-muted/60 active:bg-muted @2xl:grid-cols-[minmax(0,1fr)_minmax(21rem,55%)_1rem] @2xl:items-center @2xl:gap-x-6"
     >
       <div className="flex min-w-0 items-start gap-3">
         <div className="min-w-0 grow">

@@ -83,7 +83,7 @@ export function SystemCard({
 
   return (
     <SectionCard id="system" title="System" description={seen} padded={false}>
-      <div className="flex flex-col gap-4 px-4 pt-1 pb-4">
+      <div className="flex flex-col gap-4 pt-3 pb-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div role="status" className="min-w-0">
             <SystemHeadline state={state} />
@@ -232,7 +232,12 @@ function SystemHeadline({ state }: { state: SystemState }) {
         .filter(Boolean)
         .join(" ");
       return (
-        <StateLine icon={CircleArrowUpIcon} title={title} detail={detail} />
+        <StateLine
+          icon={CircleArrowUpIcon}
+          tone="text-warning"
+          title={title}
+          detail={detail}
+        />
       );
     }
     case "paused": {
@@ -245,6 +250,7 @@ function SystemHeadline({ state }: { state: SystemState }) {
       return (
         <StateLine
           icon={CirclePauseIcon}
+          tone="text-muted-foreground"
           title="Updates are paused"
           detail={detail || undefined}
         />
@@ -254,6 +260,7 @@ function SystemHeadline({ state }: { state: SystemState }) {
       return (
         <StateLine
           icon={CircleArrowUpIcon}
+          tone="text-muted-foreground"
           title="Update ready to install"
           detail={`${describeVersion(state.to)} is downloaded.`}
         />
@@ -262,6 +269,7 @@ function SystemHeadline({ state }: { state: SystemState }) {
       return (
         <StateLine
           icon={CircleArrowUpIcon}
+          tone="text-muted-foreground"
           title="Update available"
           detail={`${describeVersion(state.to)}${
             state.failedBefore
@@ -274,6 +282,7 @@ function SystemHeadline({ state }: { state: SystemState }) {
       return (
         <StateLine
           icon={RotateCwIcon}
+          tone="text-warning"
           title="Restart needed"
           detail={`Since ${formatDate(state.since)}`}
         />
@@ -306,7 +315,13 @@ function SystemHeadline({ state }: { state: SystemState }) {
         />
       );
     case "current":
-      return <StateLine icon={CircleCheckIcon} title="No restart needed" />;
+      return (
+        <StateLine
+          icon={CircleCheckIcon}
+          tone="text-primary"
+          title="No restart needed"
+        />
+      );
   }
 }
 
@@ -314,7 +329,7 @@ function StateLine({
   icon: Icon,
   title,
   detail,
-  tone = "text-primary",
+  tone = "text-muted-foreground",
 }: {
   icon: LucideIcon;
   title: string;

@@ -49,7 +49,7 @@ export function AutomationsCard({ app }: { app: App }) {
           ))}
         </List>
       ) : (
-        <p className="px-4 pt-1 pb-4 text-muted-foreground">No automations</p>
+        <p className="pt-3 pb-4 text-muted-foreground">No automations</p>
       )}
     </SectionCard>
   );

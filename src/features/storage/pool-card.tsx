@@ -124,7 +124,15 @@ export function PoolCondition({ pool }: { pool: Pool }) {
       ) : (
         <CircleCheckIcon aria-hidden className="size-4 text-primary" />
       )}
-      <span className={level ? "font-medium" : "text-muted-foreground"}>
+      <span
+        className={
+          level === "critical"
+            ? "font-medium text-destructive"
+            : level === "warning"
+              ? "font-medium text-warning"
+              : "text-muted-foreground"
+        }
+      >
         {conditions[pool.condition]}
       </span>
     </span>

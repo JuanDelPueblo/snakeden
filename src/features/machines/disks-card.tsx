@@ -117,7 +117,7 @@ function DiskRow({
       anchor={diskAnchor(disk.id)}
       startsOpen={startsOpen}
     >
-      <div className="flex flex-col gap-4 pt-1 pr-4 pb-4 pl-12">
+      <div className="flex flex-col gap-4 pt-1 pb-4 pl-8 in-data-[surface=panel]:pr-4 in-data-[surface=panel]:pl-12">
         {about && <ProblemNote level="critical">{about}</ProblemNote>}
         {alerts.map(({ id, level, title, text }) => (
           <ProblemNote key={id} level={level} title={title}>

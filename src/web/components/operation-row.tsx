@@ -39,7 +39,7 @@ export function OperationRow({
       }
       trailing={<RowTime>{time}</RowTime>}
     >
-      <div className="flex flex-col gap-3 pr-4 pb-4 pl-11">
+      <div className="flex flex-col gap-3 pb-4 pl-7 in-data-[surface=panel]:pr-4 in-data-[surface=panel]:pl-11">
         {problem && <ProblemNote>{problem}</ProblemNote>}
         <OperationSteps steps={steps} />
         {(finishedAt || !isHere) && (

@@ -69,7 +69,7 @@ export function ListRow({
     <li
       id={id}
       className={cn(
-        "relative flex min-h-14 items-center gap-3 px-4 py-2.5",
+        "relative flex min-h-14 items-center gap-3 px-0 py-2.5 in-data-[surface=panel]:px-4",
         href && "transition-colors hover:bg-muted/60 active:bg-muted",
       )}
     >

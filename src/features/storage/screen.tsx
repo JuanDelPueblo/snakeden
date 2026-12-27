@@ -18,7 +18,6 @@ import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
-import { TextLink } from "@/web/components/text-link.tsx";
 import { usageLevel } from "@/web/components/usage-bar.tsx";
 import {
   formatBytes,
@@ -120,7 +119,18 @@ function MachineStorage({
     !unmatchedDisks.length;
   return (
     <SectionCard
-      title={<TextLink href={machinePath(id, "storage")}>{name}</TextLink>}
+      title={
+        <Link
+          href={machinePath(id, "storage")}
+          className="inline-flex items-center gap-1.5 rounded-sm outline-none hover:underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-2.5"
+        >
+          {name}
+          <ChevronRightIcon
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        </Link>
+      }
       padded={false}
     >
       {outdated && (
@@ -212,7 +222,7 @@ function MachineStorage({
         })}
         {unmatchedDisks.length > 0 && (
           <div role="group" aria-label={`Unmatched disks on ${name}`}>
-            <h3 className="px-1 pt-3 pb-1 font-semibold">Unmatched disks</h3>
+            <h3 className="px-0 pt-3 pb-1 font-semibold">Unmatched disks</h3>
             <List>
               {unmatchedDisks.map(
                 ({ disk, label, level }) =>
@@ -241,7 +251,7 @@ function MachineStorage({
         )}
         {hasFolders(unmatched) && (
           <div role="group" aria-label={`Unmatched folders on ${name}`}>
-            <h3 className="px-1 py-3 font-medium">Unmatched folders</h3>
+            <h3 className="px-0 py-3 font-medium">Unmatched folders</h3>
             <FolderRows
               machine={id}
               name="unmatched folders"
@@ -322,7 +332,12 @@ function Warning({
   children: ReactNode;
 }) {
   return (
-    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap",
+        critical ? "text-destructive" : "text-warning",
+      )}
+    >
       <LevelIcon level={critical ? "critical" : "warning"} />
       {children}
     </span>
@@ -383,7 +398,7 @@ function Row({
   state: ReactNode;
 }) {
   return (
-    <li className="relative flex min-h-12 items-center gap-x-3 px-1 py-2 transition-colors hover:bg-muted/60 active:bg-muted">
+    <li className="relative flex min-h-12 items-center gap-x-3 px-0 py-2 transition-colors hover:bg-muted/60 active:bg-muted">
       <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <div
         className={cn(
@@ -391,7 +406,7 @@ function Row({
           disks && "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_10rem_9rem]",
         )}
       >
-        <div className="min-w-0 [overflow-wrap:anywhere]">
+        <div className="min-w-0 [overflow-wrap:anywhere] @max-xs:col-span-full">
           <Link
             href={href}
             className="font-medium outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
@@ -400,15 +415,19 @@ function Row({
           </Link>
           {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
         </div>
-        {amount && (
-          <span className="col-start-1 row-start-2 text-sm text-muted-foreground tabular-nums @xl:col-start-[-3] @xl:row-start-1 @xl:text-right">
-            {amount}
-          </span>
-        )}
-        {state && (
-          <span className="col-start-[-2] row-span-2 row-start-1 flex items-center justify-end text-right text-sm text-muted-foreground tabular-nums @max-xs:max-w-24 @max-xs:[&>span]:shrink @xl:row-span-1">
-            {state}
-          </span>
+        {(amount || state) && (
+          <div className="@max-xs:col-span-full @max-xs:flex @max-xs:flex-wrap @max-xs:items-center @max-xs:justify-between @max-xs:gap-x-3 @max-xs:gap-y-0.5 @xs:contents">
+            {amount && (
+              <span className="col-start-1 row-start-2 text-sm text-muted-foreground tabular-nums @xl:col-start-[-3] @xl:row-start-1 @xl:text-right">
+                {amount}
+              </span>
+            )}
+            {state && (
+              <span className="col-start-[-2] row-span-2 row-start-1 flex shrink-0 items-center justify-end whitespace-nowrap text-right text-sm text-muted-foreground tabular-nums @xl:row-span-1">
+                {state}
+              </span>
+            )}
+          </div>
         )}
         {disks && (
           <div className="col-span-full flex min-w-0 flex-col gap-1 text-sm text-muted-foreground @3xl:col-span-1 @3xl:col-start-2 @3xl:row-start-1">

@@ -1,8 +1,4 @@
-import {
-  TriangleAlertIcon,
-  ArchiveIcon,
-  ArchiveRestoreIcon,
-} from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Backup, Operation } from "@/core/types.ts";
 import { send } from "@/web/api.ts";
@@ -84,18 +80,8 @@ export function CopiesPage({ shown }: { shown: Shown }) {
             className="rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             {operation.asks && operation.restores ? (
-              <Card>
-                <div className="flex flex-wrap items-center justify-between gap-2 p-3">
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 font-medium"
-                  >
-                    <TriangleAlertIcon
-                      aria-hidden
-                      className="mt-0.5 size-4 shrink-0 text-warning"
-                    />
-                    {operation.asks}
-                  </div>
+              <ProblemNote
+                action={
                   <Button
                     className="min-h-11"
                     variant="outline"
@@ -126,8 +112,12 @@ export function CopiesPage({ shown }: { shown: Shown }) {
                     <ArchiveRestoreIcon />
                     Restore incomplete backup
                   </Button>
+                }
+              >
+                <div role="alert" className="font-medium">
+                  {operation.asks}
                 </div>
-              </Card>
+              </ProblemNote>
             ) : (
               <SectionCard title={kind === "app" ? "Restore" : "Files"}>
                 <OperationProgress operation={operation} />
@@ -151,7 +141,7 @@ export function CopiesPage({ shown }: { shown: Shown }) {
           <Card>
             <p
               role="status"
-              className="flex items-center gap-2 px-4 py-6 text-muted-foreground"
+              className="flex items-center gap-2 py-6 text-muted-foreground"
             >
               <Spinner />
               Looking for backups, which can take a minute

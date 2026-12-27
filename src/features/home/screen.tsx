@@ -1,6 +1,11 @@
-import { cn } from "cn";
 import { BoxesIcon, PencilIcon, PlusIcon } from "lucide-react";
-import { useMemo } from "react";
+import {
+  type RefObject,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link } from "wouter";
 import { Greeting } from "./greeting.tsx";
 import { arrange, visible } from "./layout.ts";
@@ -34,9 +39,37 @@ export default function HomeScreen() {
   }, [apps, bookmarks, saved]);
   const hidden = apps?.filter((app) => tilesOf(app).length === 0) ?? [];
   const hasProblems = problems.length > 0;
+  const container = useRef<HTMLDivElement>(null);
+  const isWide = useIsWide(container);
+  const tileContent = (
+    <>
+      {!groups && <TileSkeleton />}
+      {groups && groups.length === 0 && hidden.length === 0 ? (
+        <NoneLoaded what="apps">
+          <Card>
+            <EmptyState
+              icon={<BoxesIcon />}
+              title="No apps yet"
+              action={
+                // Only the main den can install one.
+                !isHome && (
+                  <Link href={installPath()} className={buttonVariants()}>
+                    <PlusIcon />
+                    Install app
+                  </Link>
+                )
+              }
+            />
+          </Card>
+        </NoneLoaded>
+      ) : (
+        groups && <TileGroups groups={groups} hidden={hidden} />
+      )}
+    </>
+  );
 
   return (
-    <div className="@container">
+    <div ref={container} className="@container">
       <PageHeader
         title="Home"
         headline={<Greeting />}
@@ -46,8 +79,8 @@ export default function HomeScreen() {
             <Link
               href="/home/edit"
               className={buttonVariants({
-                variant: "ghost",
-                className: "-mr-2 text-muted-foreground",
+                variant: "outline",
+                size: "sm",
               })}
             >
               <PencilIcon aria-hidden />
@@ -56,46 +89,54 @@ export default function HomeScreen() {
           )
         }
       />
-      {/* On wide screens, showing or resolving a problem should never move a tile. */}
-      <div className="grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_22.5rem] @4xl:grid-rows-[auto_1fr]">
-        {hasProblems && (
-          <div className="min-w-0 @4xl:col-start-2">
+      {/* On wide screens, showing or resolving a problem should never move a tile.
+          Place ProblemSummary before TileGroups when stacked so tab order matches visual order. */}
+      <div className="grid items-start gap-6 @4xl:grid-cols-[minmax(0,1fr)_22.5rem] @4xl:gap-8">
+        {!isWide && hasProblems && (
+          <div key="problems" className="min-w-0">
             <ProblemSummary problems={problems} />
           </div>
         )}
-        <div className="@container min-w-0 @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1">
-          {!groups && <TileSkeleton />}
-          {groups && groups.length === 0 && hidden.length === 0 ? (
-            <NoneLoaded what="apps">
-              <Card>
-                <EmptyState
-                  icon={<BoxesIcon />}
-                  title="No apps yet"
-                  action={
-                    // Only the main den can install one.
-                    !isHome && (
-                      <Link href={installPath()} className={buttonVariants()}>
-                        <PlusIcon />
-                        Install app
-                      </Link>
-                    )
-                  }
-                />
-              </Card>
-            </NoneLoaded>
-          ) : (
-            groups && <TileGroups groups={groups} hidden={hidden} />
-          )}
+        <div
+          key="tiles"
+          className="@container min-w-0 @4xl:col-start-1 @4xl:row-start-1"
+        >
+          {tileContent}
         </div>
         <div
-          className={cn(
-            "min-w-0 @4xl:col-start-2",
-            !hasProblems && "@4xl:row-span-2 @4xl:row-start-1",
-          )}
+          key="rail"
+          className="flex min-w-0 flex-col gap-6 @4xl:sticky @4xl:top-[calc(var(--demo-bar,0rem)+4.5rem)] @4xl:col-start-2 @4xl:row-start-1 @4xl:self-start"
         >
+          {isWide && hasProblems && (
+            <div key="problems" className="min-w-0">
+              <ProblemSummary problems={problems} />
+            </div>
+          )}
           <MachineList />
         </div>
       </div>
     </div>
   );
+}
+
+/** Matches Tailwind's `@4xl` container breakpoint (56rem) so ProblemSummary moves without duplicating it in the DOM. */
+function useIsWide(ref: RefObject<HTMLDivElement | null>) {
+  const [isWide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const check = (width: number) => {
+      const rootPx =
+        parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setWide(width >= 56 * rootPx);
+    };
+    check(element.clientWidth);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) check(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return isWide;
 }

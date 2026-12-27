@@ -84,7 +84,7 @@ export function LoginSettings() {
 
   return (
     <SectionCard id="login" title="Login" padded={false}>
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 pt-1 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 pt-3 pb-4">
         <div className="min-w-0 grow basis-60">
           <h3 ref={heading} tabIndex={-1} className="font-medium outline-none">
             Passkeys
@@ -107,7 +107,7 @@ export function LoginSettings() {
         )}
       </div>
       {problem && (
-        <div className="px-4 pb-4">
+        <div className="pb-4">
           <ProblemNote
             action={
               <Button variant="outline" size="sm" onClick={reload}>
@@ -134,7 +134,7 @@ export function LoginSettings() {
           </List>
         </div>
       )}
-      <div className="border-t border-border/70 px-4 py-3">
+      <div className="border-t border-border/70 py-3">
         <h3 className="font-medium">Password</h3>
         <p className="text-muted-foreground">
           To change your password, replace <code>DEN_PASSWORD</code> under

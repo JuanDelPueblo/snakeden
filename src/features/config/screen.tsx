@@ -130,7 +130,7 @@ function Source({ source }: { source: ConfigSource }) {
         )
       }
     >
-      <div className="flex flex-col gap-3 px-4 pt-1 pb-3">
+      <div className="flex flex-col gap-3 py-3">
         {problem && <ProblemNote>{problem}</ProblemNote>}
         {!operation && lastOne?.problem && changes.length > 0 && (
           <ProblemNote title={describeChange(lastOne)}>
@@ -245,7 +245,7 @@ function Change({
 
   if (lines.length === 0) {
     return (
-      <li className={cn("flex min-h-14 items-center gap-3 px-4 py-2.5", look)}>
+      <li className={cn("flex min-h-14 items-center gap-3 px-0 py-2.5", look)}>
         {icon}
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <p className="font-medium">{title}</p>
@@ -278,7 +278,7 @@ function Change({
         </span>
       }
     >
-      <div className="px-4 pt-1 pb-4">
+      <div className="pt-1 pb-4">
         <DiffView lines={lines} />
       </div>
     </ExpandableRow>

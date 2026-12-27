@@ -133,10 +133,7 @@ export function SecretsCard({
           {drafts
             .filter(({ isKnown }) => !isKnown)
             .map((draft) => (
-              <li
-                key={draft.id}
-                className="grid gap-2 px-4 py-3 sm:grid-cols-2"
-              >
+              <li key={draft.id} className="grid gap-2 py-3 sm:grid-cols-2">
                 <Input
                   aria-label="Name of the new secret"
                   placeholder="NAME"
@@ -155,7 +152,7 @@ export function SecretsCard({
             ))}
         </List>
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t py-3">
         <Button
           size="sm"
           variant="outline"

@@ -48,7 +48,7 @@ export function Review({
           <ProblemNote>{problem}</ProblemNote>
         </div>
       )}
-      <SectionCard variant="panel" title="Summary">
+      <SectionCard title="Summary">
         <div className="flex flex-col gap-4">
           <dl className="grid gap-x-8 gap-y-3 @md:grid-cols-2">
             <Fact name="App">{name}</Fact>
@@ -91,7 +91,7 @@ export function Review({
         <SectionCard title="Changes to your file" padded={false}>
           <ul className="divide-y divide-border/70">
             {plan.changes.map(({ what, why }) => (
-              <li key={what} className="px-4 py-3 [overflow-wrap:anywhere]">
+              <li key={what} className="py-3 [overflow-wrap:anywhere]">
                 <p className="font-medium">{what}</p>
                 <p className="text-muted-foreground">{why}</p>
               </li>
@@ -117,7 +117,7 @@ export function Review({
                 tabIndex={0}
                 role="region"
                 aria-label={path}
-                className="mx-4 mb-4 max-h-[60dvh] overflow-auto rounded-xl border bg-background px-3 py-2 font-mono text-xs/5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="mb-4 max-h-[60dvh] overflow-auto rounded-xl border bg-background px-3 py-2 font-mono text-xs/5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {text}
               </pre>
