@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import {
   ArchiveIcon,
   ChevronRightIcon,
@@ -37,7 +38,7 @@ import {
   snapshotsAnchor,
   storagePath,
 } from "@/web/paths.ts";
-import { useOutdated, useProblems } from "@/web/problems.ts";
+import { findOutdated, type Outdated, useProblems } from "@/web/problems.ts";
 import {
   type Folders,
   type StorageGroups,
@@ -46,13 +47,16 @@ import {
 } from "./grouping.ts";
 import { PoolCondition } from "./pool-card.tsx";
 import { OnOff } from "./folders.tsx";
-import { lastBackup, shareKind, shareName } from "./words.ts";
+import type { StorageDisk } from "./disks.ts";
+import { mountLabel, lastBackup, shareKind, shareName } from "./words.ts";
 
 export default function StorageScreen() {
   const pools = useDen("pools");
   const shares = useDen("shares");
   const snapshots = useDen("snapshots");
   const machines = useDen("machines");
+  const alerts = useDen("alerts");
+  const connections = useDen("connections");
   const known = !!(pools && shares && snapshots && machines);
   const place = usePlace(known);
   useReturnToLink(known, "storage");
@@ -63,13 +67,20 @@ export default function StorageScreen() {
 
   const groups = known
     ? machines.flatMap((machine) => {
-        const groups = groupStorage(machine, pools, shares, snapshots);
+        const outdated = findOutdated(machine.id, { machines, connections });
+        const groups = groupStorage(
+          machine,
+          pools,
+          shares,
+          snapshots,
+          outdated ? [] : alerts,
+        );
         return machine.capabilities.includes("storage") ||
           machine.system?.disks.length ||
           groups.systems.length ||
           groups.pools.length ||
           hasFolders(groups.unmatched)
-          ? [{ machine, groups }]
+          ? [{ machine, groups, outdated }]
           : [];
       })
     : [];
@@ -94,24 +105,19 @@ export default function StorageScreen() {
 
 function MachineStorage({
   machine,
-  groups: { systems, pools, unmatched },
+  groups: { systems, pools, unmatched, unmatchedDisks },
+  outdated,
 }: {
   machine: Machine;
   groups: StorageGroups;
+  outdated?: Outdated;
 }) {
-  const { id, name, system } = machine;
-  const outdated = useOutdated(id);
-  // A file system and a physical drive need not correspond one to one.
-  const disks =
-    system?.disks.filter(
-      (disk) =>
-        (!systems.length || disk.condition === "failing") &&
-        !pools.some(({ pool }) =>
-          pool.disks.some((member) => member.name === disk.name),
-        ),
-    ) ?? [];
+  const { id, name } = machine;
   const empty =
-    !systems.length && !pools.length && !hasFolders(unmatched) && !disks.length;
+    !systems.length &&
+    !pools.length &&
+    !hasFolders(unmatched) &&
+    !unmatchedDisks.length;
   return (
     <SectionCard
       title={<TextLink href={machinePath(id, "storage")}>{name}</TextLink>}
@@ -126,28 +132,6 @@ function MachineStorage({
         <p className="pt-3 text-muted-foreground">No storage reported yet.</p>
       )}
       <div className="divide-y divide-border/70">
-        {disks.length > 0 && (
-          <List>
-            {disks.map((disk) => (
-              <Row
-                key={disk.id}
-                icon={HardDriveIcon}
-                href={diskPath(id, disk.id)}
-                name={disk.name}
-                amount={disk.sizeBytes > 0 && formatBytes(disk.sizeBytes)}
-                state={
-                  disk.condition === "failing" ? (
-                    <Warning critical>Failing</Warning>
-                  ) : disk.condition === "healthy" ? (
-                    "Healthy"
-                  ) : (
-                    "Unknown"
-                  )
-                }
-              />
-            ))}
-          </List>
-        )}
         {systems.map((group) => {
           const { system: one } = group;
           const parent = fileSystemAnchor(one.name);
@@ -161,6 +145,11 @@ function MachineStorage({
                 <Row
                   icon={HardDriveIcon}
                   name={one.name}
+                  detail={mountLabel(
+                    group.fsType,
+                    group.path === "/" ? "/" : undefined,
+                  )}
+                  disks={group.disks}
                   href={storagePath(id, parent)}
                   amount={capacity(one.usage)}
                   state={
@@ -196,6 +185,8 @@ function MachineStorage({
                 <Row
                   icon={LayersIcon}
                   name={label}
+                  detail={mountLabel("zfs", pool.mountPath)}
+                  disks={group.disks}
                   href={poolPath(pool.id)}
                   amount={capacity(pool.usage)}
                   state={
@@ -219,6 +210,35 @@ function MachineStorage({
             </div>
           );
         })}
+        {unmatchedDisks.length > 0 && (
+          <div role="group" aria-label={`Unmatched disks on ${name}`}>
+            <h3 className="px-1 pt-3 pb-1 font-semibold">Unmatched disks</h3>
+            <List>
+              {unmatchedDisks.map(
+                ({ disk, label, level }) =>
+                  "id" in disk && (
+                    <Row
+                      key={disk.id}
+                      icon={HardDriveIcon}
+                      href={diskPath(id, disk.id)}
+                      name={disk.name}
+                      detail={disk.model}
+                      amount={disk.sizeBytes > 0 && formatBytes(disk.sizeBytes)}
+                      state={
+                        level ? (
+                          <Warning critical={level === "critical"}>
+                            {label}
+                          </Warning>
+                        ) : (
+                          label
+                        )
+                      }
+                    />
+                  ),
+              )}
+            </List>
+          </div>
+        )}
         {hasFolders(unmatched) && (
           <div role="group" aria-label={`Unmatched folders on ${name}`}>
             <h3 className="px-1 py-3 font-medium">Unmatched folders</h3>
@@ -309,38 +329,91 @@ function Warning({
   );
 }
 
+/** Group healthy drives on one line while naming each drive that needs attention. */
+function DiskSummary({ disks }: { disks: StorageDisk[] }) {
+  if (!disks.length) return <>Backing disk unknown</>;
+  const groups = Map.groupBy(disks, (item) => item.label);
+  return (
+    <>
+      {[...groups].map(([label, items]) => {
+        const { level } = items[0]!;
+        return (
+          <span
+            key={label}
+            className="flex min-w-0 flex-wrap items-baseline gap-x-2"
+          >
+            <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">
+              <span className="text-muted-foreground">
+                {items.length === 1 ? "Disk" : "Disks"}{" "}
+              </span>
+              {items.map(({ disk }) => disk.name).join(", ")}
+            </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1",
+                level === "critical" && "font-medium text-destructive",
+                level === "warning" && "font-medium text-warning",
+              )}
+            >
+              {level && <LevelIcon level={level} className="size-3.5" />}
+              {label}
+            </span>
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 function Row({
   icon: Icon,
   href,
   name,
+  detail,
+  disks,
   amount,
   state,
 }: {
   icon: LucideIcon;
   href: string;
   name: ReactNode;
+  detail?: string;
+  disks?: StorageDisk[];
   amount: ReactNode;
   state: ReactNode;
 }) {
   return (
     <li className="relative flex min-h-12 items-center gap-x-3 px-1 py-2 transition-colors hover:bg-muted/60 active:bg-muted">
       <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <div className="grid min-w-0 grow grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 @xl:grid-cols-[minmax(0,1fr)_12rem_11rem]">
-        <Link
-          href={href}
-          className="min-w-0 font-medium outline-none after:absolute after:inset-0 [overflow-wrap:anywhere] focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
-        >
-          {name}
-        </Link>
+      <div
+        className={cn(
+          "grid min-w-0 grow grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 @xl:grid-cols-[minmax(0,1fr)_10rem_9rem]",
+          disks && "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_10rem_9rem]",
+        )}
+      >
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <Link
+            href={href}
+            className="font-medium outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+          >
+            {name}
+          </Link>
+          {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
+        </div>
         {amount && (
-          <span className="col-start-1 row-start-2 text-sm text-muted-foreground tabular-nums @xl:col-start-2 @xl:row-start-1 @xl:text-right">
+          <span className="col-start-1 row-start-2 text-sm text-muted-foreground tabular-nums @xl:col-start-[-3] @xl:row-start-1 @xl:text-right">
             {amount}
           </span>
         )}
         {state && (
-          <span className="col-start-2 row-span-2 row-start-1 flex items-center justify-end text-right text-sm text-muted-foreground tabular-nums @max-xs:max-w-24 @max-xs:[&>span]:shrink @xl:col-start-3 @xl:row-span-1">
+          <span className="col-start-[-2] row-span-2 row-start-1 flex items-center justify-end text-right text-sm text-muted-foreground tabular-nums @max-xs:max-w-24 @max-xs:[&>span]:shrink @xl:row-span-1">
             {state}
           </span>
+        )}
+        {disks && (
+          <div className="col-span-full flex min-w-0 flex-col gap-1 text-sm text-muted-foreground @3xl:col-span-1 @3xl:col-start-2 @3xl:row-start-1">
+            <DiskSummary disks={disks} />
+          </div>
         )}
       </div>
       <ChevronRightIcon

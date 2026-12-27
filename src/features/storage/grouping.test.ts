@@ -202,6 +202,81 @@ test("folders with no matching pool or file system are unmatched", () => {
   expect(groupStorage(machine, [], [shared], [scheduled])).toEqual({
     systems: [],
     pools: [],
+    unmatchedDisks: [],
     unmatched: { shares: [shared], snapshots: [scheduled] },
   });
+});
+
+test("an exact disk ID can back several mounts, with one destination for disk alerts", () => {
+  const machine = host("alpha", ["/", "/boot", "/data", "/legacy"]);
+  const system = machine.system!;
+  system.disks = ["a", "b", "c", "d"].map((id) => ({
+    id,
+    name: `sd${id}`,
+    sizeBytes: usage.totalBytes,
+    kind: "ssd",
+    condition: id === "b" ? "failing" : "healthy",
+  }));
+  system.fileSystems[0]!.diskIds = ["a"];
+  system.fileSystems[1]!.diskIds = ["a"];
+  system.fileSystems[2]!.diskIds = ["c", "b", "missing"];
+  const elsewhere = pool("beta", "remote");
+  elsewhere.disks = [
+    {
+      name: "sdd",
+      condition: "failed",
+      kind: "ssd",
+      sizeBytes: usage.totalBytes,
+    },
+  ];
+  const { systems, unmatchedDisks } = groupStorage(
+    machine,
+    [elsewhere],
+    [],
+    [],
+  );
+  expect(
+    systems.map(({ disks }) =>
+      disks.map(({ disk, primary, label }) => [disk.name, primary, label]),
+    ),
+  ).toEqual([
+    [["sda", true, "Healthy"]],
+    [["sda", false, "Healthy"]],
+    [
+      ["sdb", true, "Failing"],
+      ["sdc", true, "Healthy"],
+    ],
+    [],
+  ]);
+  expect(unmatchedDisks.map(({ disk }) => disk.name)).toEqual(["sdd"]);
+});
+
+test("a custom ZFS mount takes its own disks, shares and dataset snapshots", () => {
+  const machine = host("alpha");
+  const tank = pool("alpha", "tank");
+  tank.mountPath = "/srv/archive";
+  const sda = {
+    name: "sda",
+    sizeBytes: usage.totalBytes,
+    kind: "hdd" as const,
+  };
+  machine.system!.disks = [{ ...sda, id: "drive", condition: "healthy" }];
+  tank.disks = [
+    { ...sda, condition: "healthy" },
+    { ...sda, name: "lost", condition: "failed" },
+  ];
+  const local = nfs("alpha", "/srv/archive/photos");
+  const old = nfs("alpha", "/mnt/tank/old");
+  const schedule = snapshot("alpha", "tank/photos");
+  const groups = groupStorage(machine, [tank], [old, local], [schedule]);
+  expect(groups.unmatchedDisks).toEqual([]);
+  expect(
+    groups.pools[0]!.disks.map(({ disk, label }) => [disk.name, label]),
+  ).toEqual([
+    ["lost", "Failed"],
+    ["sda", "Healthy"],
+  ]);
+  expect(groups.pools[0]!.shares).toEqual([local]);
+  expect(groups.pools[0]!.snapshots).toEqual([schedule]);
+  expect(groups.unmatched.shares).toEqual([old]);
 });

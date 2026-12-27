@@ -1,6 +1,15 @@
-import type { Machine, Pool, Share, SnapshotSchedule } from "@/core/types.ts";
+import type {
+  Alert,
+  Disk,
+  Machine,
+  Pool,
+  Share,
+  SnapshotSchedule,
+  SystemDisk,
+} from "@/core/types.ts";
 import { poolLevel } from "@/web/find-problems.ts";
 import { fileSystemStorage } from "@/web/usage-parts.ts";
+import { describeDisk, problemsFirst } from "./disks.ts";
 
 export type Folders = {
   shares: Share[];
@@ -18,17 +27,51 @@ export function groupStorage(
   pools: Pool[],
   shares: Share[],
   snapshots: SnapshotSchedule[],
+  alerts: Alert[] = [],
 ) {
   const here = (item: { machineId: string }) => item.machineId === machine.id;
+  const disks = machine.system?.disks ?? [];
+  const localPools = pools.filter(here);
+  const warnings = alerts.filter(
+    (one) => one.machineId === machine.id && one.diskId,
+  );
+  const assigned = new Set<string>();
+  const attach = (disk: SystemDisk | Disk, pool?: Pool) => {
+    const primary = "id" in disk && !assigned.has(disk.id);
+    if ("id" in disk) assigned.add(disk.id);
+    return describeDisk(disk, primary, warnings, pool);
+  };
   const systems = (machine.system?.fileSystems ?? []).map((fs) => ({
     ...emptyFolders(),
     path: fs.path,
+    fsType: fs.fsType,
+    device: fs.device,
     system: fileSystemStorage(fs),
+    disks: disks
+      .filter(({ id }) => fs.diskIds?.includes(id))
+      .map((disk) => attach(disk))
+      .sort(problemsFirst),
   }));
-  const groups = pools
-    .filter(here)
+  const groups = localPools
     .toSorted((a, b) => Number(!poolLevel(a)) - Number(!poolLevel(b)))
-    .map((pool) => ({ ...emptyFolders(), path: `/mnt/${pool.name}`, pool }));
+    .map((pool) => ({
+      ...emptyFolders(),
+      // Older agents report dataset names without a mount path.
+      path: pool.mountPath ?? `/mnt/${pool.name}`,
+      pool,
+      disks: pool.disks
+        .map((member) =>
+          attach(
+            disks.find((disk) => disk.name === member.name) ?? member,
+            pool,
+          ),
+        )
+        .sort(problemsFirst),
+    }));
+  const unmatchedDisks = disks
+    .filter(({ id }) => !assigned.has(id))
+    .map((disk) => attach(disk))
+    .sort(problemsFirst);
   const unmatched = emptyFolders();
 
   // Match a complete path component. A nested mount takes precedence over its parent.
@@ -55,15 +98,15 @@ export function groupStorage(
   }
   for (const snapshot of snapshots.filter(here)) {
     // ZFS reports a dataset name such as tank/photos. Shares use absolute paths.
-    const path = snapshot.folder.startsWith("/")
-      ? snapshot.folder
-      : `/mnt/${snapshot.folder}`;
-    location(path).snapshots.push(snapshot);
+    const group = snapshot.folder.startsWith("/")
+      ? location(snapshot.folder)
+      : groups.find(({ pool }) => pool.name === snapshot.folder.split("/")[0]);
+    (group ?? unmatched).snapshots.push(snapshot);
   }
   for (const parent of [...roots, unmatched]) {
     parent.shares.sort((a, b) => Number(!a.problem) - Number(!b.problem));
     parent.snapshots.sort((a, b) => Number(!a.problem) - Number(!b.problem));
   }
-  return { systems, pools: groups, unmatched };
+  return { systems, pools: groups, unmatched, unmatchedDisks };
 }
 export type StorageGroups = ReturnType<typeof groupStorage>;

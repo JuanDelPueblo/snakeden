@@ -1,11 +1,11 @@
-import { ServerCogIcon } from "lucide-react";
+import { HardDriveIcon, ServerCogIcon } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { Redirect, useParams } from "wouter";
 import { PoolCard } from "@/features/storage/pool-card.tsx";
 import { AddShare, FolderDetails } from "@/features/storage/folders.tsx";
 import { groupStorage, hasFolders } from "@/features/storage/grouping.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
-import { LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
+import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { LastSeen } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { ProblemList } from "@/web/components/problem-list.tsx";
@@ -14,7 +14,8 @@ import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Tab, Tabs } from "@/web/components/tabs.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
-import { StorageBar } from "@/web/components/machine-usage.tsx";
+import { UsageBar } from "@/web/components/usage-bar.tsx";
+import { mountLabel } from "@/features/storage/words.ts";
 import { useIsHome } from "@/web/dens.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo, usePlace, useReturnToLink } from "@/web/navigation.ts";
@@ -27,7 +28,7 @@ import {
 import { type FoundProblem, useOutdated, useProblems } from "@/web/problems.ts";
 import { ChangedFilesCard } from "./changed-files-card.tsx";
 import { thrownOut } from "./changes.ts";
-import { DisksCard } from "./disks-card.tsx";
+import { DiskList } from "./disks-card.tsx";
 import { DnsCard } from "./dns-card.tsx";
 import { HomeDenCard } from "./home-den-card.tsx";
 import { InUseCard } from "./in-use-card.tsx";
@@ -97,7 +98,7 @@ export default function MachineScreen() {
   );
   const groups =
     machine && view === "storage" && storageReady
-      ? groupStorage(machine, pools, shares, snapshots)
+      ? groupStorage(machine, pools, shares, snapshots, outdated ? [] : alerts)
       : undefined;
   const news = alerts?.filter((one) => one.level === "info" && isHere(one));
   const isOffline = machine?.online === false;
@@ -223,42 +224,77 @@ export default function MachineScreen() {
           {!system && !groups.pools.length && !hasFolders(groups.unmatched) && (
             <p className="text-muted-foreground">No storage reported yet.</p>
           )}
-          <Columns>
-            {groups.systems.length > 0 && (
-              <SectionCard title="File systems" description={seen}>
-                <div className="flex flex-col gap-6">
-                  {groups.systems.map((group) => {
-                    const parent = fileSystemAnchor(group.system.name);
-                    return (
-                      <section
-                        id={parent}
-                        key={parent}
-                        aria-label={group.system.name}
-                        className="flex flex-col gap-4"
-                      >
-                        <StorageBar storage={group.system} withAmounts />
-                        <FolderDetails
-                          machine={machine}
-                          folders={group}
-                          parent={parent}
-                          name={group.system.name}
-                          place={place}
-                        />
-                      </section>
-                    );
-                  })}
-                </div>
-              </SectionCard>
-            )}
-            {system && (
-              <DisksCard
-                machine={machine}
-                disks={system.disks}
-                seen={seen}
-                place={place}
-              />
-            )}
-          </Columns>
+          {groups.systems.length > 0 && (
+            <SectionCard title="File systems" description={seen}>
+              <div className="divide-y divide-border/70">
+                {groups.systems.map((group) => {
+                  const { name, usage, level, parts } = group.system;
+                  const parent = fileSystemAnchor(name);
+                  const description = [
+                    mountLabel(
+                      group.fsType,
+                      group.path === "/" ? "/" : undefined,
+                    ),
+                    group.device && `/dev/${group.device}`,
+                    !parts && "Read-only",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <section
+                      id={parent}
+                      key={parent}
+                      aria-label={name}
+                      className="flex flex-col gap-4 py-5 first:pt-0 last:pb-0"
+                    >
+                      <div className="grid items-start gap-x-10 gap-y-2 @3xl:grid-cols-2">
+                        <div className="min-w-0">
+                          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 [overflow-wrap:anywhere]">
+                            <h3 className="text-lg font-semibold tracking-tight">
+                              {name}
+                            </h3>
+                            {description && (
+                              <span className="text-sm text-muted-foreground">
+                                {description}
+                              </span>
+                            )}
+                          </div>
+                          <UsageBar
+                            label="Space in use"
+                            usage={usage}
+                            level={level}
+                            parts={parts}
+                            withAmounts
+                          />
+                        </div>
+                        <div className="min-w-0 @3xl:self-center">
+                          {group.disks.length > 0 ? (
+                            <DiskList
+                              machine={machine}
+                              disks={group.disks}
+                              place={place}
+                            />
+                          ) : (
+                            <p className="text-sm text-muted-foreground">
+                              Backing disk unknown
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <FolderDetails
+                        machine={machine}
+                        folders={group}
+                        parent={parent}
+                        name={name}
+                        place={place}
+                        nested
+                      />
+                    </section>
+                  );
+                })}
+              </div>
+            </SectionCard>
+          )}
           {groups.pools.length > 0 && (
             <SectionCard title="Pools" description={seen}>
               <div className="flex flex-col divide-y divide-border/70 gap-6 [&>*+*]:pt-5">
@@ -267,6 +303,13 @@ export default function MachineScreen() {
                     key={group.pool.id}
                     pool={group.pool}
                     machine={machine}
+                    disks={
+                      <DiskList
+                        machine={machine}
+                        disks={group.disks}
+                        place={place}
+                      />
+                    }
                   >
                     <FolderDetails
                       machine={machine}
@@ -274,13 +317,31 @@ export default function MachineScreen() {
                       parent={group.pool.id}
                       name={group.pool.name}
                       place={place}
-                      inPool
+                      nested
                     />
                   </PoolCard>
                 ))}
               </div>
             </SectionCard>
           )}
+          {groups.unmatchedDisks.length > 0 && (
+            <SectionCard
+              title="Unmatched disks"
+              description={seen}
+              padded={false}
+            >
+              <DiskList
+                machine={machine}
+                disks={groups.unmatchedDisks}
+                place={place}
+              />
+            </SectionCard>
+          )}
+          {system &&
+            !system.disks.length &&
+            !groups.pools.some(({ disks }) => disks.length) && (
+              <EmptyState icon={<HardDriveIcon />} title="No disks found" />
+            )}
           {hasFolders(groups.unmatched) && (
             <SectionCard
               title="Unmatched folders"

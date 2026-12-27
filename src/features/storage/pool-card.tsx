@@ -11,9 +11,14 @@ import {
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { Link } from "wouter";
-import { completeContents, type Content, describeSafety } from "./words.ts";
+import {
+  completeContents,
+  type Content,
+  describeSafety,
+  mountLabel,
+} from "./words.ts";
 import { poolProblem } from "@/core/pool-problem.ts";
-import type { Disk, Machine, Pool } from "@/core/types.ts";
+import type { Machine, Pool } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
@@ -22,16 +27,18 @@ import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { poolParts } from "@/web/usage-parts.ts";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
-import { appPath, changeSharePath, diskPath, vmPath } from "@/web/paths.ts";
+import { appPath, changeSharePath, vmPath } from "@/web/paths.ts";
 import { poolLevel } from "@/web/problems.ts";
 
 export function PoolCard({
   pool,
   machine,
+  disks,
   children,
 }: {
   pool: Pool;
-  machine: Machine | undefined;
+  machine: Machine;
+  disks: ReactNode;
   children?: ReactNode;
 }) {
   const { id, name, problem, advice, usage, checkedAt } = pool;
@@ -43,19 +50,21 @@ export function PoolCard({
   return (
     <section id={id} className="@container min-w-0" aria-labelledby={heading}>
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
-        <h3
-          id={heading}
-          className="min-w-0 text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
-        >
-          {name}
-        </h3>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 [overflow-wrap:anywhere]">
+          <h3 id={heading} className="text-lg font-semibold tracking-tight">
+            {name}
+          </h3>
+          <span className="text-sm text-muted-foreground">
+            {mountLabel("zfs", pool.mountPath)}
+          </span>
+        </div>
         <PoolCondition pool={pool} />
       </div>
       <div className="flex flex-col gap-4">
         {problem && (
           <ProblemNote
             level={poolLevel(pool)}
-            title={poolProblem(pool, machine?.name ?? pool.machineId)}
+            title={poolProblem(pool, machine.name)}
           >
             {advice}
           </ProblemNote>
@@ -92,7 +101,12 @@ export function PoolCard({
         <div className="mt-1 grid empty:hidden gap-x-10 gap-y-6 @3xl:grid-cols-2">
           {isSizeKnown && <Contents pool={pool} />}
           {pool.disks.length > 0 && (
-            <Disks disks={pool.disks} machine={machine} />
+            <div className="min-w-0">
+              <PartTitle>
+                {pool.disks.length === 1 ? "Disk" : "Disks"}
+              </PartTitle>
+              {disks}
+            </div>
           )}
         </div>
         {children}
@@ -246,95 +260,6 @@ function ContentRow({ content, part }: { content: Content; part: number }) {
       <span className="w-16 shrink-0 text-right">
         {formatBytes(content.bytes)}
       </span>
-      <Arrow isLink={href !== undefined} />
-    </li>
-  );
-}
-
-const kinds: Record<Disk["kind"], string | undefined> = {
-  hdd: "Hard disk",
-  ssd: "SSD",
-  unknown: undefined,
-};
-
-function Disks({
-  disks,
-  machine,
-}: {
-  disks: Disk[];
-  machine: Machine | undefined;
-}) {
-  const known = machine?.system?.disks ?? [];
-  // The one that needs a hand must not hide behind "Show all".
-  const sorted = disks.toSorted(
-    (a, b) =>
-      Number(a.condition === "healthy") - Number(b.condition === "healthy"),
-  );
-  return (
-    <div className="min-w-0">
-      <PartTitle>
-        {disks.length} {disks.length === 1 ? "disk" : "disks"}
-      </PartTitle>
-      <ShowMore items={sorted} limit={8} what="disks">
-        {(shown) => (
-          <ul>
-            {shown.map((disk) => {
-              const id = known.find(({ name }) => name === disk.name)?.id;
-              return (
-                <DiskRow
-                  key={disk.name}
-                  disk={disk}
-                  href={machine && id && diskPath(machine.id, id)}
-                />
-              );
-            })}
-          </ul>
-        )}
-      </ShowMore>
-    </div>
-  );
-}
-
-function DiskRow({ disk, href }: { disk: Disk; href?: string }) {
-  const { name, model, sizeBytes, kind, condition, temperatureC } = disk;
-  const facts = [model, kinds[kind], sizeBytes > 0 && formatBytes(sizeBytes)];
-  return (
-    <li
-      className={cn(
-        "relative -mx-2 flex min-h-9 items-center gap-3 rounded-lg px-2 py-1.5",
-        href && "transition-colors hover:bg-muted/60 active:bg-muted",
-      )}
-    >
-      <div className="min-w-0 grow">
-        <p className="font-medium [overflow-wrap:anywhere]">
-          {href ? (
-            <Link href={href} className={linkLook}>
-              {name}
-            </Link>
-          ) : (
-            name
-          )}
-        </p>
-        <p className="text-[0.8125rem] text-muted-foreground [overflow-wrap:anywhere]">
-          {facts.filter(Boolean).join(", ")}
-        </p>
-      </div>
-      {condition === "healthy" ? (
-        <span className="shrink-0 text-muted-foreground">
-          {temperatureC !== undefined && `${temperatureC} °C`}
-          <span className="sr-only">, healthy</span>
-        </span>
-      ) : (
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 font-medium",
-            condition === "failed" ? "text-destructive" : "text-warning",
-          )}
-        >
-          <LevelIcon level={condition === "failed" ? "critical" : "warning"} />
-          {condition === "failed" ? "Failed" : "Has errors"}
-        </span>
-      )}
       <Arrow isLink={href !== undefined} />
     </li>
   );

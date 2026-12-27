@@ -346,3 +346,103 @@ test("a file system and a missing pool never exchange their shares or snapshots"
   await expect(details).toContainText("lost/shared");
   await expect(details).not.toContainText("Local");
 });
+
+test("a mount and its drive show separate health, with unrelated drives listed separately", async ({
+  page,
+  isMobile,
+}) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
+  await logIn(page, "/storage");
+  const garage = page.getByRole("region", {
+    name: "Garage server",
+    exact: true,
+  });
+  const backups = garage.getByRole("group", {
+    name: "/srv/backups on Garage server",
+  });
+  await expect(backups).toContainText("ext4");
+  await expect(backups).toContainText(/sda.*Failing/);
+  await expect(backups).toContainText("Almost full");
+  await expect(backups).not.toContainText("sdb");
+  await expect(
+    garage.getByRole("group", { name: "Unmatched disks on Garage server" }),
+  ).toContainText(/sdb.*Too hot/);
+  const fast = page.getByRole("group", { name: "Pool · fast on Home server" });
+  await expect(fast).toContainText(/ZFS.*\/mnt\/fast/);
+  await expect(fast).toContainText(/nvme1n1.*Failed/);
+  await expect(fast).toContainText("NFS · projects");
+  await expect(fast).toContainText("Snapshots");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+  await backups.getByRole("link", { name: "/srv/backups" }).click();
+  const mount = page.getByRole("region", { name: "/srv/backups", exact: true });
+  await expect(mount).toBeFocused();
+  await expect(mount).toContainText("ext4");
+  await expect(mount).toContainText("/dev/sda1");
+  await expect(mount).toContainText("99% full");
+  await mount.getByRole("button", { name: /^sda.*Failing/ }).click();
+  await expect(mount).toContainText("12 damaged sectors.");
+  await expect(mount.getByText("/dev/sda", { exact: true })).toBeVisible();
+  await expect(
+    mount.getByRole("button", { name: "Start short test of sda" }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Unmatched disks", exact: true })
+      .getByRole("button"),
+  ).toHaveText(/sdb.*Too hot/);
+  await expect(
+    page.getByRole("region", { name: "System disk", exact: true }),
+  ).toContainText(/XFS.*\/.*nvme0n1/);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+});
+
+test("two mounts on one drive have one destination for a disk alert", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/machines/home-server/storage#disk%20shared");
+  const drive = {
+    id: "shared",
+    name: "vda",
+    sizeBytes: 160e9,
+    kind: "ssd" as const,
+    condition: "healthy" as const,
+    canTest: true,
+  };
+  const storage = system([
+    ["/", 20, 80],
+    ["/srv", 30, 80],
+  ]);
+  storage.disks = [drive];
+  storage.fileSystems.forEach((fs) => {
+    fs.diskIds = [drive.id];
+    fs.fsType = "ext4";
+  });
+  await say("/api/events", "state", {
+    machines: [{ ...home, system: storage }],
+    pools: [],
+    shares: [],
+    snapshots: [],
+    alerts: [],
+  });
+  await expect(page.locator('[id="disk shared"]')).toHaveCount(1);
+  const button = page.getByRole("button", { name: /^vda/ });
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await button.click();
+  await page
+    .getByRole("region", { name: "/srv", exact: true })
+    .getByRole("link", { name: "vda" })
+    .click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page.getByRole("button", { name: "Start short test of vda" }),
+  ).toHaveCount(1);
+});

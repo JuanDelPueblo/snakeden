@@ -128,9 +128,13 @@ Use **Notifications** to check the ntfy connection. Select **Details** for a con
 
 Open **Machines** to check status and resource usage, then select a machine to see its overview.
 
-Open **Storage** to compare disk and pool usage across machines. Each machine shows the file systems it reports, including its system disk, even if it has no pools. Each pool or file system lists its SMB and NFS shares and the number of snapshot schedules. A share shows the space it uses only when the machine measured that folder. If a pool or drive is missing from the report, check **Unmatched folders**.
+Open **Storage** to compare usage across machines. Each file system or pool shows its mount path and type when available. Check the disk names and health next to the space in use. A file system can have several disks, and several file systems can use the same disk. If the machine hasn't reported which storage a disk belongs to, look under **Unmatched disks**.
 
-Select a machine heading to open its **Storage** tab. Select a row to open the corresponding detail on that tab. Select **Share a folder** at the top of the machine page to add a share. To change an existing share, find its pool or drive and select the folder under **Shares**. Check **Snapshots** under the same pool or drive for the schedule and the last result. Open **Backups** from the top of the Storage overview.
+Find SMB and NFS shares and snapshot schedules under their file system or pool. A share shows the space it uses only when the machine measured that folder. If a pool or drive is missing from the report, check **Unmatched folders**.
+
+Select a machine heading to open its **Storage** tab or select a row to jump to that item. The mounted device can be a partition such as `/dev/sda1` on the disk `/dev/sda`. Expand a disk under its file system or pool to see its details and available self-tests. If several mounts share the disk, the other rows link to the same controls.
+
+Select **Share a folder** at the top of the machine page to add a share. To change an existing share, find its pool or drive and select the folder under **Shares**. Check **Snapshots** under the same pool or drive for the schedule and the last result. Open **Backups** from the top of the Storage overview.
 
 ## Inbox and Activity
 
