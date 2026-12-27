@@ -25,42 +25,85 @@ import { useAreAppsOutdated } from "@/web/problems.ts";
 import { isOff, type Tile } from "@/web/tiles.ts";
 
 /**
- * Compact tiles in predictable columns. Every group takes the full width in the order of the page,
- * and its tiles follow the same order as the keyboard. Pictures have the same plate in every tile,
- * and names wrap instead of being cut off.
+ * Compact tiles in predictable columns. Full-width groups span all columns, and consecutive small
+ * groups (1-2 tiles) pair side-by-side to avoid wide empty rows while keeping page and keyboard
+ * order. Pictures have the same plate in every tile, and names wrap instead of being cut off.
  */
 const tileGrid =
   "grid grid-cols-3 gap-1.5 px-1 @md:grid-cols-4 @min-[40rem]:grid-cols-5 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
 
+const compactTileGrid =
+  "grid grid-cols-2 gap-1.5 px-1 @min-[40rem]:grid-cols-3 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
+
 const groupLook = "relative min-w-0";
+
+type GroupData = { name: string | undefined; tiles: Tile[] };
+
+function groupRuns(groups: GroupData[]): GroupData[][] {
+  const runs: GroupData[][] = [];
+  for (const group of groups) {
+    const previous = runs.at(-1);
+    if (group.tiles.length <= 2 && previous && previous[0]!.tiles.length <= 2) {
+      previous.push(group);
+    } else {
+      runs.push([group]);
+    }
+  }
+  return runs;
+}
 
 export function TileGroups({
   groups,
   hidden,
 }: {
-  groups: { name: string | undefined; tiles: Tile[] }[];
+  groups: GroupData[];
   /** Apps that nobody opens, because they have no page. */
   hidden: App[];
 }) {
   const machines = useDen("machines");
+  const runs = groupRuns(groups);
+  const groupName = (name: string | undefined) =>
+    name ?? (groups.length === 1 ? "Apps" : "Other");
   return (
     <div className="flex flex-col gap-6 @min-[40rem]:gap-7">
-      {groups.map(({ name, tiles }) => (
-        <Group
-          key={name ?? ""}
-          name={name ?? (groups.length === 1 ? "Apps" : "Other")}
-        >
-          <ul className={tileGrid}>
-            {tiles.map((tile) => (
-              <TileItem
-                key={tile.key}
-                tile={tile}
-                isOffline={isOffline(machines, tile.app)}
-              />
+      {runs.map((run) => {
+        if (run.length === 1) {
+          const { name, tiles } = run[0]!;
+          return (
+            <Group key={name ?? ""} name={groupName(name)}>
+              <ul className={tileGrid}>
+                {tiles.map((tile) => (
+                  <TileItem
+                    key={tile.key}
+                    tile={tile}
+                    isOffline={isOffline(machines, tile.app)}
+                  />
+                ))}
+              </ul>
+            </Group>
+          );
+        }
+        return (
+          <div
+            key={run.map(({ name }) => name ?? "").join("\0")}
+            className="grid items-start gap-6 @min-[34rem]:grid-cols-2 @min-[40rem]:gap-x-8"
+          >
+            {run.map(({ name, tiles }) => (
+              <Group key={name ?? ""} name={groupName(name)}>
+                <ul className={compactTileGrid}>
+                  {tiles.map((tile) => (
+                    <TileItem
+                      key={tile.key}
+                      tile={tile}
+                      isOffline={isOffline(machines, tile.app)}
+                    />
+                  ))}
+                </ul>
+              </Group>
             ))}
-          </ul>
-        </Group>
-      ))}
+          </div>
+        );
+      })}
       {hidden.length > 0 && (
         <section aria-labelledby="hidden-apps" className={groupLook}>
           <GroupName id="hidden-apps">In the background</GroupName>
@@ -184,7 +227,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           </a>
         )}
         {isShown && (
-          <span className="mt-0.5 block text-[0.6875rem] leading-tight text-muted-foreground [overflow-wrap:anywhere] @min-[40rem]:text-xs">
+          <span className="mt-0.5 block text-xs leading-tight text-muted-foreground [overflow-wrap:anywhere]">
             {operation && !isOffline
               ? doing(operation)
               : stateWord(state, isOffline, isOld)}
@@ -250,14 +293,24 @@ function HiddenState({ app, isOffline }: { app: App; isOffline: boolean }) {
 
 export function TileSkeleton() {
   return (
-    <div role="status" className="flex flex-col gap-2 @min-[40rem]:gap-3">
+    <div role="status" className="flex flex-col gap-6 @min-[40rem]:gap-7">
       <span className="sr-only">Loading</span>
       {[0, 1].map((group) => (
         <div key={group} className={groupLook}>
-          <Skeleton className="mx-3 mb-3 h-4 w-24" />
+          <div className="mb-2 border-b pb-2">
+            <Skeleton className="my-0.5 h-6 w-24" />
+          </div>
           <div className={tileGrid}>
             {Array.from({ length: 6 }, (_, index) => (
-              <Skeleton key={index} className="h-24 rounded-xl" />
+              <div
+                key={index}
+                className="flex min-w-0 flex-col items-center gap-2 px-2 py-2 @min-[40rem]:px-1.5 @min-[40rem]:py-2.5"
+              >
+                <Skeleton className="size-12 rounded-xl" />
+                <div className="flex min-h-8 w-full justify-center pt-0.5 @min-[40rem]:min-h-9.5">
+                  <Skeleton className="h-3 w-14 rounded-sm" />
+                </div>
+              </div>
             ))}
           </div>
         </div>

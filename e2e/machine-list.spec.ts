@@ -190,7 +190,7 @@ for (const path of ["/", "/machines"]) {
       }
       if (path === "/machines") {
         const offline = await positions("Workshop server");
-        expect(offline[0]?.center).toBe(centers[2]);
+        expect(offline[0]?.center).toBe(centers[0]);
         if (width >= 1200)
           expect(new Set(garage.map((ring) => ring.top)).size).toBe(1);
       }

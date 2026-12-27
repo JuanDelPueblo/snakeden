@@ -1,8 +1,12 @@
 import type { ReactNode } from "react";
 
-/** Names and values next to each other, as many as fit in a row. */
+/** Names and values aligned in a responsive grid. */
 export function Facts({ children }: { children: ReactNode }) {
-  return <dl className="flex flex-wrap gap-x-10 gap-y-3">{children}</dl>;
+  return (
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-x-6 gap-y-3">
+      {children}
+    </dl>
+  );
 }
 
 export function Fact({

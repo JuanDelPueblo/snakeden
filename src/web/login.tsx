@@ -189,7 +189,7 @@ export function LoginScreen() {
               required
               aria-invalid={problem?.ofPassword}
               aria-describedby="login-problem"
-              className="h-11 bg-card pr-12"
+              className="h-11 pr-12"
             />
             <Button
               variant="ghost"

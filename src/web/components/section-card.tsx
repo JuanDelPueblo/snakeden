@@ -21,7 +21,11 @@ export function Card({
   variant?: Variant;
   children: ReactNode;
 }) {
-  return <div className={cn(look(variant), className)}>{children}</div>;
+  return (
+    <div data-surface={variant} className={cn(look(variant), className)}>
+      {children}
+    </div>
+  );
 }
 
 /** One group of things on a screen, with its heading. `List` goes in it without padding. */
@@ -55,6 +59,7 @@ export function SectionCard({
   return (
     <section
       id={id}
+      data-surface={variant}
       aria-labelledby={heading}
       className={cn(look(variant), !panel && "pb-2", className)}
     >

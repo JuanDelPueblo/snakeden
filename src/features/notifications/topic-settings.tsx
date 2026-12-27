@@ -74,18 +74,19 @@ export function TopicSettings({
   return (
     <>
       {ntfy && (
-        <div
-          id="ntfy"
-          role="group"
-          aria-label="ntfy connection"
-          className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-t pt-3 text-sm"
-        >
-          <span className="font-medium">ntfy connection</span>
-          <ConnectionState connection={ntfy} />
-          <TextLink className="ml-auto" href={connectionPath(ntfy.id)}>
-            Details<span className="sr-only"> for the ntfy connection</span>
-          </TextLink>
-        </div>
+        <SectionCard title="Connection" id="ntfy">
+          <div
+            role="group"
+            aria-label="ntfy connection"
+            className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+          >
+            <span className="font-medium">ntfy connection</span>
+            <ConnectionState connection={ntfy} />
+            <TextLink className="ml-auto" href={connectionPath(ntfy.id)}>
+              Details<span className="sr-only"> for the ntfy connection</span>
+            </TextLink>
+          </div>
+        </SectionCard>
       )}
       <SectionCard
         title="Topics"
@@ -95,7 +96,7 @@ export function TopicSettings({
       >
         {!settings && <ListSkeleton rows={3} />}
         {settings && !settings.isSetUp && (
-          <p className="px-4 pb-4 text-muted-foreground">
+          <p className="pt-3 pb-4 text-muted-foreground">
             To get messages from other apps, set{" "}
             <code className="font-mono text-[0.8125rem]">NTFY_URL</code> and{" "}
             <code className="font-mono text-[0.8125rem]">NTFY_TOKEN</code> for
@@ -103,7 +104,7 @@ export function TopicSettings({
           </p>
         )}
         {settings?.problem && (
-          <div className="px-4 pb-4">
+          <div className="pt-3 pb-4">
             <ProblemNote>{settings.problem}</ProblemNote>
           </div>
         )}

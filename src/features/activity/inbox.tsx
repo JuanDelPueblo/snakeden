@@ -54,7 +54,7 @@ export function NotificationHistory() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-3">
         <SourceFilter source={source} onChange={setSource} />
         <Button
           variant="ghost"
@@ -139,9 +139,9 @@ export function NotificationRow({
             setOpen(!open);
           }}
           className={cn(
-            "flex min-w-0 grow items-center gap-3 pl-1 text-left outline-none focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:pl-4",
+            "flex min-w-0 grow items-center gap-3 pl-0 text-left outline-none focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             open ? "min-h-12 py-3" : "min-h-16 py-3.5",
-            onDismiss ? "pr-1" : "pr-4",
+            onDismiss ? "pr-1" : "pr-0",
           )}
         >
           <span className="shrink-0">
@@ -190,7 +190,7 @@ export function NotificationRow({
           />
         </button>
         {onDismiss && (
-          <div className="shrink-0 sm:pr-2">
+          <div className="shrink-0">
             <Button
               type="button"
               variant="ghost"
@@ -209,7 +209,7 @@ export function NotificationRow({
       </div>
       <div id={detailId} hidden={!open}>
         {open && (
-          <div className="pr-4 pb-4 pl-8 sm:pl-11">
+          <div className="pb-4 pl-7">
             <NotificationContent notification={notification} />
           </div>
         )}

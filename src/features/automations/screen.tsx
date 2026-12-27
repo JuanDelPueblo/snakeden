@@ -150,7 +150,7 @@ function AutomationRow({
     : undefined;
 
   return (
-    <li className="flex items-start gap-3 px-4 py-3">
+    <li className="flex items-start gap-3 px-0 py-3">
       <span className="grid h-5 shrink-0 place-items-center">
         {running ? (
           <Spinner className="text-primary" />

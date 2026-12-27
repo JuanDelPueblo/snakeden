@@ -7,7 +7,6 @@ import { FormProblem, SwitchField } from "@/web/components/form.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -114,7 +113,7 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
 
   return (
     <form noValidate onSubmit={ask} className="flex flex-col gap-4">
-      <Card className="flex flex-col gap-5 p-4">
+      <div className="@container flex flex-col gap-5">
         <Sizes
           {...{ cpus, memory, setCpus, setMemory, setSize }}
           {...(canGrow && { size })}
@@ -139,12 +138,12 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
             onChange={setHasIso}
           />
         )}
-      </Card>
+      </div>
       <FormProblem problem={problem} />
       {operation && (
-        <Card className="p-4">
+        <div className="border-t pt-4">
           <OperationProgress operation={operation} />
-        </Card>
+        </div>
       )}
       <Button
         type="submit"

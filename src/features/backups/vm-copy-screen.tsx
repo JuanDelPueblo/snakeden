@@ -121,7 +121,7 @@ function Disks({
 
   return (
     <>
-      <SectionCard variant="panel" title="Current disk">
+      <SectionCard title="Current disk">
         <Facts>
           <Fact name="Machine">{plan.machine}</Fact>
           <Fact name="Disk">{disk}</Fact>

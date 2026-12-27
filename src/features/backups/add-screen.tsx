@@ -9,7 +9,7 @@ import { Field, OptionCard, Select } from "@/web/components/form.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card, SectionCard } from "@/web/components/section-card.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -191,7 +191,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
       </SectionCard>
 
       {kind && (
-        <Card className="flex flex-col gap-5 p-4">
+        <div className="flex flex-col gap-5 border-t pt-4">
           {kind === "cloud" && (
             <>
               <Field
@@ -329,7 +329,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
               />
             )}
           </Field>
-        </Card>
+        </div>
       )}
 
       {kind && (kept.password || kept.signIn) && (
@@ -348,9 +348,9 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
         </div>
       )}
       {operation && (
-        <Card className="p-4">
+        <div className="border-t pt-4">
           <OperationProgress operation={operation} />
-        </Card>
+        </div>
       )}
       {kind && (
         <Button

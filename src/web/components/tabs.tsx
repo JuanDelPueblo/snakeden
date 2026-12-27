@@ -41,7 +41,7 @@ export function Tab({
       }}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "-mb-px flex h-12 items-center gap-1.5 border-b-2 text-base font-semibold transition-colors",
+        "-mb-px flex h-12 items-center gap-1.5 border-b-2 text-base font-semibold whitespace-nowrap transition-colors",
         current
           ? "border-primary"
           : "border-transparent text-muted-foreground hover:text-foreground",
@@ -49,5 +49,31 @@ export function Tab({
     >
       {children}
     </Link>
+  );
+}
+
+/** Pill counter inside a `Tab`, matching navigation and header badges. */
+export function TabCount({
+  tone = "default",
+  children,
+  className,
+}: {
+  tone?: "default" | "primary" | "warning" | "critical";
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-grid h-[1.125rem] min-w-[1.125rem] shrink-0 place-items-center rounded-full px-1.5 text-badge leading-none font-semibold tabular-nums",
+        tone === "default" && "bg-muted text-muted-foreground",
+        tone === "primary" && "bg-primary text-primary-foreground",
+        tone === "warning" && "bg-warning text-background",
+        tone === "critical" && "bg-destructive text-background",
+        className,
+      )}
+    >
+      {children}
+    </span>
   );
 }

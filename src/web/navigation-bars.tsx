@@ -66,10 +66,12 @@ export function Sidebar() {
           <Link
             href="/"
             aria-label="SnakeDen, go to Home"
-            className="flex h-9 min-w-0 items-center gap-2 rounded-lg px-1.5 text-base font-semibold tracking-tight pointer-coarse:h-11"
+            className="flex h-9 min-w-0 items-center overflow-hidden rounded-lg text-base font-semibold tracking-tight whitespace-nowrap pointer-coarse:h-11"
           >
-            <Mark className="size-6 shrink-0 text-primary" />
-            SnakeDen
+            <span className="flex items-center gap-2 px-1.5">
+              <Mark className="size-6 shrink-0 text-primary" />
+              SnakeDen
+            </span>
           </Link>
         )}
       </div>
@@ -109,6 +111,7 @@ function SidebarLink({
       aria-current={current ? "page" : undefined}
       className={cn(
         "group relative flex h-9 items-center gap-3 rounded-lg px-2.5 font-medium transition-colors pointer-coarse:h-11",
+        !narrow && "overflow-hidden",
         current
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -132,7 +135,10 @@ function SidebarLink({
 
 /** Next to the icon, or in a narrow sidebar as a label that shows on hover and focus. */
 function Label({ narrow, children }: { narrow: boolean; children: ReactNode }) {
-  if (!narrow) return <span className="truncate">{children}</span>;
+  if (!narrow)
+    return (
+      <span className="min-w-0 truncate whitespace-nowrap">{children}</span>
+    );
   return (
     <span className="pointer-events-none absolute left-full ml-3 rounded-md bg-foreground px-2.5 py-1 text-xs whitespace-nowrap text-background opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
       {children}
@@ -153,7 +159,7 @@ function AttentionCount({
   return (
     <span
       className={cn(
-        "grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full px-1 text-[0.6875rem] leading-none font-semibold text-background",
+        "grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full px-1 text-badge leading-none font-semibold text-background",
         critical ? "bg-destructive" : "bg-warning",
         className,
       )}

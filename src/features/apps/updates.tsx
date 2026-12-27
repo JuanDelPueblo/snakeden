@@ -105,7 +105,7 @@ export function UnfinishedSettings({ app }: { app: App }) {
 /** An update always installs the newest state of the files, so this is part of what a person agrees to. */
 export function OtherChangesNote({
   changes: { files },
-  className = "px-4 pt-1 pb-3",
+  className = "pt-3 pb-3",
 }: {
   changes: OtherChanges;
   className?: string;
@@ -161,11 +161,7 @@ function OutsideLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className={cn(
-        buttonVariants({ variant: "ghost", size: "sm" }),
-        // Without a button before it, its text stands below the others.
-        "first:-ml-[11px]",
-      )}
+      className={buttonVariants({ variant: "outline", size: "sm" })}
     >
       {children}
       <ArrowUpRightIcon aria-hidden />
@@ -190,7 +186,7 @@ function UpdateItem({
   const needsLook = major || unsure;
   const to = changes.map((one) => one.to).join(", ");
   return (
-    <li className="flex flex-col gap-3 px-4 py-3">
+    <li className="flex flex-col gap-3 px-0 py-3">
       <Versions update={update} />
       {accepted ? (
         <ProblemNote>

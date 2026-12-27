@@ -154,9 +154,9 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
         </ul>
       </fieldset>
       <Button
-        variant="ghost"
+        variant="destructive-outline"
         size="sm"
-        className="-ml-[11px] self-start"
+        className="self-start"
         onClick={() =>
           confirm({
             title: "Remove the home den?",

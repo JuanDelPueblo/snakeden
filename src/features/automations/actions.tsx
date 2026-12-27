@@ -1,7 +1,7 @@
 import {
   CirclePauseIcon,
   CirclePlayIcon,
-  EllipsisIcon,
+  EllipsisVerticalIcon,
   PencilIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -77,7 +77,7 @@ export function AutomationMenu({
           />
         }
       >
-        {isChanging ? <Spinner /> : <EllipsisIcon />}
+        {isChanging ? <Spinner /> : <EllipsisVerticalIcon />}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-44">
         <DropdownMenuItem onClick={change}>

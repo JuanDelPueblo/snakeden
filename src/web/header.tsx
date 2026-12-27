@@ -67,7 +67,7 @@ function InboxLink() {
       {unread > 0 && (
         <span
           aria-hidden
-          className="absolute top-0 right-0 grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-primary px-1 text-[0.6875rem] leading-none font-semibold text-primary-foreground ring-2 ring-background tabular-nums"
+          className="absolute top-0 right-0 grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-primary px-1 text-badge leading-none font-semibold text-primary-foreground ring-2 ring-background tabular-nums"
         >
           {unread > 99 ? "99+" : unread}
         </span>
@@ -87,7 +87,7 @@ function ConfigChip() {
   return (
     <Link
       href="/config"
-      className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-2 text-[0.8125rem] whitespace-nowrap transition-colors hover:border-input min-[28rem]:px-3 pointer-coarse:relative pointer-coarse:h-9 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-[5px] pointer-coarse:after:inset-x-0"
+      className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-2 text-compact whitespace-nowrap transition-colors hover:border-input min-[28rem]:px-3 pointer-coarse:relative pointer-coarse:h-9 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-[5px] pointer-coarse:after:inset-x-0"
     >
       <GitCompareArrowsIcon
         aria-hidden

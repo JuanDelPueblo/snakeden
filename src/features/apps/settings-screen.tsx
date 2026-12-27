@@ -521,7 +521,7 @@ function OtherFiles({
                 )
               }
             >
-              <div className="flex flex-col gap-3 px-4 pt-1 pb-4">
+              <div className="flex flex-col gap-3 pt-1 pb-4">
                 {latest && (
                   <ProblemNote
                     title={`${name} has changed in Git since you opened it`}

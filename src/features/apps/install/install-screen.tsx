@@ -634,7 +634,7 @@ function UpdatesItself({
   const label = useId();
   const about = useId();
   return (
-    <Card className="flex items-start justify-between gap-4 p-4">
+    <div className="flex items-start justify-between gap-4 border-t pt-4">
       <div className="min-w-0">
         <p id={label} className="font-medium">
           Automatic updates
@@ -651,7 +651,7 @@ function UpdatesItself({
         onCheckedChange={onChange}
         className="mt-0.5"
       />
-    </Card>
+    </div>
   );
 }
 
@@ -679,9 +679,9 @@ function Progress({
       tabIndex={-1}
       className="flex flex-col gap-4 outline-none"
     >
-      <Card className="p-4">
+      <div className="border-t pt-4">
         <OperationProgress operation={operation} />
-      </Card>
+      </div>
       {status === "succeeded" && firstStep && (
         <FirstStepNote step={firstStep} />
       )}

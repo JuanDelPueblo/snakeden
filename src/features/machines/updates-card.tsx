@@ -56,47 +56,45 @@ export function UpdatesSection({
     !wentBackFrom;
 
   return (
-    <section
-      id="updates"
-      aria-label="System updates"
-      className="flex flex-col gap-4 border-t px-4 pt-4 pb-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <div role="status" className="min-w-0">
-          {upToDate ? (
-            <State
-              icon={CircleCheckIcon}
-              title="Up to date"
-              detail={
-                updates.runs &&
-                `Version of ${describeVersion(updates.runs.name)}`
-              }
-            />
-          ) : (
-            canSayNotChecked && <p className="font-medium">Not checked yet</p>
-          )}
-          {checkedAt && (
-            <p className="text-muted-foreground">
-              Checked <RelativeTime at={checkedAt} />
-            </p>
-          )}
+    <section id="updates" aria-label="System updates" className="border-t">
+      <div className="flex flex-col gap-4 pt-4 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div role="status" className="min-w-0">
+            {upToDate ? (
+              <State
+                icon={CircleCheckIcon}
+                title="Up to date"
+                detail={
+                  updates.runs &&
+                  `Version of ${describeVersion(updates.runs.name)}`
+                }
+              />
+            ) : (
+              canSayNotChecked && <p className="font-medium">Not checked yet</p>
+            )}
+            {checkedAt && (
+              <p className="text-muted-foreground">
+                Checked <RelativeTime at={checkedAt} />
+              </p>
+            )}
+          </div>
+          <Button
+            variant="outline"
+            disabled={checkDisabled}
+            focusableWhenDisabled
+            onClick={onCheck}
+          >
+            {checkPending ? <Spinner /> : <RefreshCwIcon />}
+            Check for updates
+          </Button>
         </div>
-        <Button
-          variant="outline"
-          disabled={checkDisabled}
-          focusableWhenDisabled
-          onClick={onCheck}
-        >
-          {checkPending ? <Spinner /> : <RefreshCwIcon />}
-          Check for updates
-        </Button>
+        <UpdateNotes updates={updates} state={state} />
+        {operation && (
+          <div className="border-t pt-4">
+            <OperationProgress operation={operation} />
+          </div>
+        )}
       </div>
-      <UpdateNotes updates={updates} state={state} />
-      {operation && (
-        <div className="border-t pt-4">
-          <OperationProgress operation={operation} />
-        </div>
-      )}
       <OtherVersions machine={machine} system={system} disabled={disabled} />
     </section>
   );

@@ -14,6 +14,7 @@ import type { App, Bookmark, HomeLayout } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { confirm } from "@/web/components/confirm.tsx";
+import { ProblemNote } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -210,28 +211,28 @@ function Editor({
           </Button>
         </div>
         {changedElsewhere && !save.pending && (
-          <div
-            className="mt-2 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl bg-warning-surface p-3"
-            role="alert"
-          >
-            <p>
+          <div role="alert" className="mt-2 w-full">
+            <ProblemNote
+              action={
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (!dirty) return latest();
+                    confirm({
+                      title: "Discard your changes and reload Home?",
+                      action: "Reload layout",
+                      destructive: true,
+                      run: async () => latest(),
+                    });
+                  }}
+                >
+                  Reload layout
+                </Button>
+              }
+            >
               Home changed on another device. Reload the layout to edit the
               latest version.
-            </p>
-            <Button
-              variant="outline"
-              onClick={() => {
-                if (!dirty) return latest();
-                confirm({
-                  title: "Discard your changes and reload Home?",
-                  action: "Reload layout",
-                  destructive: true,
-                  run: async () => latest(),
-                });
-              }}
-            >
-              Reload layout
-            </Button>
+            </ProblemNote>
           </div>
         )}
       </div>

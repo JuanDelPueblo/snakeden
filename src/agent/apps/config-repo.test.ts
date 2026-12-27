@@ -27,7 +27,14 @@ test("the token only goes to the host of the repo, and to nobody who listens", a
 
   const ask = (host: string) =>
     Bun.spawnSync(["git", "credential", "fill"], {
-      env: { ...process.env, ...environment },
+      env: {
+        ...process.env,
+        ...environment,
+        // Keep desktop askpass helpers (for example ksshaskpass) from popping up when no helper matches.
+        GIT_ASKPASS: "",
+        SSH_ASKPASS: "",
+        SSH_ASKPASS_REQUIRE: "never",
+      },
       stdin: Buffer.from(`protocol=https\nhost=${host}\n\n`),
     }).stdout.toString();
   expect(ask("git.example.com")).toContain("password=secret-token\n");

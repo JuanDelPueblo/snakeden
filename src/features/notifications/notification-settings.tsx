@@ -111,7 +111,7 @@ export function NotificationSettings() {
     <>
       <SectionCard title="Notifications" id="notifications" padded={false}>
         {problem && (
-          <div className="px-4 pb-4">
+          <div className="pt-3 pb-4">
             <ProblemNote
               action={
                 <Button variant="outline" size="sm" onClick={reload}>
@@ -125,7 +125,7 @@ export function NotificationSettings() {
         )}
         {!sorted && !problem && <ListSkeleton rows={1} />}
         {sorted && (!own || own.ended) && !canTurnOnInRow && (
-          <div className="px-4 pb-4">
+          <div className="pt-3 pb-4">
             <TurnOn ability={ability} onChange={reload} />
           </div>
         )}
@@ -162,7 +162,7 @@ export function NotificationSettings() {
         padded={false}
       >
         {sorted && !sorted.some(({ push, ended }) => push && !ended) && (
-          <div className="px-4 py-2" role="status">
+          <div className="py-3" role="status">
             <ProblemNote
               level="warning"
               title="No devices are receiving notifications"
@@ -476,7 +476,7 @@ function SourceRow({
 
   return (
     <li>
-      <label className="flex min-h-14 cursor-pointer items-center gap-4 px-4 py-2.5 transition-colors hover:bg-muted/60">
+      <label className="flex min-h-14 cursor-pointer items-center gap-4 px-0 py-2.5 transition-colors hover:bg-muted/60">
         <span className="min-w-0 grow [overflow-wrap:anywhere]">
           <span className="block font-medium">{name}</span>
         </span>

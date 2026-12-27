@@ -6,7 +6,7 @@ import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { Card } from "@/web/components/section-card.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useIsHome } from "@/web/dens.ts";
@@ -63,7 +63,7 @@ export default function BackupsScreen() {
           />
         ))}
         {started.length > 0 && rest.length > 0 && (
-          <Card>
+          <SectionCard title="Not set up yet" padded={false}>
             <List label="Machines without backups">
               {rest.map(({ machine }) => (
                 <ListRow
@@ -80,7 +80,7 @@ export default function BackupsScreen() {
                 />
               ))}
             </List>
-          </Card>
+          </SectionCard>
         )}
       </div>
     </>

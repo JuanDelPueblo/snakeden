@@ -75,7 +75,7 @@ function MachineVms({
   return (
     <SectionCard title={name} padded={false}>
       {outdated && (
-        <div className="px-4 pb-2">
+        <div className="pt-3 pb-2">
           <OutdatedNote machine={name} outdated={outdated} />
         </div>
       )}

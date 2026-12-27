@@ -46,7 +46,7 @@ export function ItemsCard({
       {hasColumns && (
         <div
           aria-hidden
-          className="hidden items-center gap-4 border-b border-border/70 px-4 pb-2 pr-11 text-[0.8125rem] text-muted-foreground @3xl:flex"
+          className="hidden items-center gap-4 border-b border-border/70 pt-3 pr-7 pb-2 text-[0.8125rem] text-muted-foreground @3xl:flex"
         >
           <span className="grow" />
           {targets.map((target) => (

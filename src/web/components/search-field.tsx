@@ -27,7 +27,7 @@ export function SearchField({
   className?: string;
 }) {
   return (
-    <InputGroup className={cn("w-auto grow basis-36 bg-card", className)}>
+    <InputGroup className={cn("w-auto grow basis-36", className)}>
       <InputGroupInput
         aria-label={label}
         placeholder={placeholder}

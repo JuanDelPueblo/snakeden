@@ -51,7 +51,7 @@ export function RemoveCard({ machine }: { machine: Machine }) {
               : "Its apps and their data stay on the machine."}
           </p>
           <Button
-            variant="outline"
+            variant="destructive-outline"
             disabled={isBusy || isInUse}
             focusableWhenDisabled
             onClick={() =>
@@ -84,8 +84,8 @@ export function RemoveCard({ machine }: { machine: Machine }) {
         {canThrowOut && (
           <Button
             size="sm"
-            variant="ghost"
-            className="-ml-[11px] self-start"
+            variant="destructive-outline"
+            className="self-start"
             onClick={() =>
               confirm({
                 title: `Remove ${name} anyway?`,

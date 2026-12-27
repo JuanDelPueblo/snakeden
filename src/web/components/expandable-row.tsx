@@ -42,7 +42,7 @@ export function ExpandableRow({
           if (!open) onOpen?.();
           setOpen(!open);
         }}
-        className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left transition-colors outline-none hover:bg-muted/60 active:bg-muted focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="flex min-h-14 w-full items-center gap-3 px-0 py-2.5 text-left transition-colors outline-none hover:bg-muted/60 active:bg-muted focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset in-data-[surface=panel]:px-4"
       >
         {/* Next to the title, where a preview follows below it. */}
         {icon && (

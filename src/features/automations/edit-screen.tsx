@@ -183,8 +183,8 @@ function New({
     );
   }
   return (
-    <div className="flex flex-col gap-4">
-      {!isSaved && <Card className="p-4">{field}</Card>}
+    <div className="flex flex-col gap-5">
+      {!isSaved && field}
       {/* What was typed stays when somebody chooses another app. */}
       {app && <Options {...{ app, onSaved }} />}
     </div>
@@ -387,7 +387,7 @@ function Editor({
           Install them first.
         </ProblemNote>
       )}
-      <Card className="flex flex-col gap-5 p-4">
+      <div className="flex flex-col gap-5">
         <Field label="Name">
           {(props) => (
             <Input
@@ -480,7 +480,7 @@ function Editor({
               : "The command is in compose.yaml."}
           </ProblemNote>
         )}
-      </Card>
+      </div>
 
       <WhenCard
         app={app}
@@ -514,9 +514,9 @@ function Editor({
 
       <FormProblem problem={problem} />
       {operation && !isDone && (
-        <Card className="p-4">
+        <div className="border-t pt-4">
           <OperationProgress operation={operation} />
-        </Card>
+        </div>
       )}
       <div className="flex flex-wrap justify-between gap-3">
         <Button
@@ -581,7 +581,7 @@ function MoreOptions({
   onChange: (more: Partial<Draft>) => void;
 }) {
   return (
-    <div className="flex flex-col gap-5 px-4 pt-1 pb-4">
+    <div className="flex flex-col gap-5 pt-1 pb-4">
       {canSwitch && (
         <SwitchField
           label="Use another image"
@@ -661,7 +661,7 @@ function Preview({ body }: { body: Record<string, unknown> }) {
   }, [asked, isMissing]);
   const { files, problem } = state ?? {};
   return (
-    <div className="px-4 pt-1 pb-4">
+    <div className="pt-1 pb-4">
       {isMissing ? (
         <p className="text-muted-foreground">Fill in the fields above first.</p>
       ) : problem ? (

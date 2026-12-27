@@ -17,7 +17,7 @@ import { Command } from "@/web/components/command.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { useNow } from "@/web/components/relative-time.tsx";
-import { Card, SectionCard } from "@/web/components/section-card.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
@@ -85,7 +85,7 @@ function AddMachine() {
           }
         />
       ) : (
-        <Card className="p-4">
+        <div>
           <form onSubmit={submit} className="flex flex-col items-start gap-4">
             <div className="w-full">
               <label>
@@ -123,7 +123,7 @@ function AddMachine() {
               Get command
             </Button>
           </form>
-        </Card>
+        </div>
       )}
     </Page>
   );
@@ -160,7 +160,7 @@ function SetUpMachine({ id }: { id: string }) {
           pending={pending}
         />
       ) : (
-        <Card className="flex flex-col items-start gap-3 p-4">
+        <div className="flex flex-col items-start gap-3">
           <p>Run one command on the machine.</p>
           <Button
             disabled={pending}
@@ -175,7 +175,7 @@ function SetUpMachine({ id }: { id: string }) {
               <ProblemNote>{problem}</ProblemNote>
             </div>
           )}
-        </Card>
+        </div>
       )}
     </Page>
   );
@@ -311,7 +311,7 @@ function Done({
     if (document.activeElement === document.body) link.current?.focus();
   }, []);
   return (
-    <Card className="flex flex-col items-start gap-4 p-4">
+    <div className="flex flex-col items-start gap-4">
       <p role="status" className="flex items-start gap-2 font-medium">
         <CircleCheckIcon
           aria-hidden
@@ -322,6 +322,6 @@ function Done({
       <Link ref={link} href={machinePath(id)} className={buttonVariants()}>
         <span className="truncate">Open {name}</span>
       </Link>
-    </Card>
+    </div>
   );
 }
