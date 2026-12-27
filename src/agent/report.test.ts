@@ -63,6 +63,7 @@ function reporter(answers: Answers = {}, options: ReporterOptions = {}) {
     now: () => Date.parse("2026-05-01T12:00:00.250Z"),
     readText: async (path) => files[path]!,
     readMounts: async () => fixture("findmnt/vm.mountinfo"),
+    listDevices: async () => [],
     readLimit: async () => undefined,
     resolve: followLinks("zfs/links.out"),
     readMemory: async () => 2,
@@ -87,6 +88,14 @@ test("a report has everything that the den shows", async () => {
   });
   expect(report.disks).toHaveLength(18);
   expect(report.pools.map(({ name }) => name)).toEqual(["tank"]);
+  expect(report.pools[0]?.mountPath).toBe("/tank");
+  expect(
+    accept(report).fileSystems.find((fs) => fs.path === "/"),
+  ).toMatchObject({
+    fsType: "ext4",
+    device: "vda",
+    diskIds: [report.disks.find((disk) => disk.name === "vda")!.id],
+  });
   // The pool that is reported isn't there a second time.
   expect(report.fileSystems.map(({ path }) => path)).not.toContain("/tank");
 });
@@ -142,13 +151,16 @@ test("the disks stay when lsblk fails once", async () => {
   const machine = createReporter(updater, {
     run,
     readText: async (path) => files[path]!,
-    readMounts: async () => "",
+    readMounts: async () => "29 1 254:0 / / rw - ext4 /dev/vda rw",
+    resolve: followLinks("zfs/links.out"),
   });
   const before = await machine.read({ findUpdates: false });
+  expect(before.fileSystems[0]?.diskIds).toHaveLength(1);
   for (const answer of ["", "null", "{}"]) {
     answers.lsblk = answer;
     const after = await machine.read({ findUpdates: false });
     expect(after.disks).toEqual(before.disks);
+    expect(after.fileSystems[0]?.diskIds).toBeUndefined();
   }
 });
 
@@ -238,7 +250,12 @@ test("a huge machine still fits into one message", () => {
       condition: "failing" as const,
       problem: long,
     })),
-    fileSystems: [],
+    fileSystems: Array.from({ length: 200 }, (_, i) => ({
+      path: `/volumes/${i}`,
+      fsType: "xfs",
+      usage: { usedBytes: 1, totalBytes: 2 },
+      diskIds: Array.from({ length: 200 }, (_, disk) => `disk-${disk}`),
+    })),
     pools: Array.from({ length: 60 }, (_, i) => ({
       name: `${i}${long}`,
       condition: "healthy" as const,
@@ -249,6 +266,7 @@ test("a huge machine still fits into one message", () => {
     })),
   });
   expect(accept(report).disks).toHaveLength(200);
+  expect(report.fileSystems).toHaveLength(200);
   expect(report.pools).toHaveLength(50);
   expect(JSON.stringify(report).length).toBeLessThan(largestMessage);
 });

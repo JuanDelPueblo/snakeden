@@ -158,3 +158,47 @@ test("the list fits a small phone with a long machine name", async ({
   await expect(region.getByText("6 GB of 16 GB")).toBeVisible();
   await expect(region.getByText("97 GB of 100 GB")).toBeVisible();
 });
+
+for (const path of ["/", "/machines"]) {
+  test(`three, four and five readings use the same columns on ${path}`, async ({
+    page,
+    isMobile,
+  }) => {
+    await logIn(page, path);
+    const rings = (name: string) =>
+      page.getByRole("region", { name, exact: true }).getByRole("img");
+    await expect(rings("Garage server")).toHaveCount(5);
+    await expect(rings("Home server")).toHaveCount(4);
+    await expect(rings("Backup server")).toHaveCount(3);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of isMobile ? [390, 320] : [1440, 1200, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      const positions = (name: string) =>
+        rings(name).evaluateAll((elements) =>
+          elements.map((element) => {
+            const { x, y, width } = element.getBoundingClientRect();
+            return { center: Math.round(x + width / 2), top: Math.round(y) };
+          }),
+        );
+      const garage = await positions("Garage server");
+      const centers = garage.map((ring) => ring.center);
+      for (const other of ["Home server", "Backup server"]) {
+        const row = await positions(other);
+        expect(row.map((ring) => ring.center)).toEqual(
+          centers.slice(0, row.length),
+        );
+      }
+      if (path === "/machines") {
+        const offline = await positions("Workshop server");
+        expect(offline[0]?.center).toBe(centers[2]);
+        if (width >= 1200)
+          expect(new Set(garage.map((ring) => ring.top)).size).toBe(1);
+      }
+      const wrapped = garage.find((ring) => ring.top !== garage[0]!.top);
+      if (wrapped) expect(wrapped.center).toBe(centers[0]);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+    }
+  });
+}

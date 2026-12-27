@@ -47,19 +47,19 @@ export function FolderDetails({
   parent,
   name,
   place,
-  inPool,
+  nested,
 }: {
   machine: Machine;
   folders: Folders;
   parent: string;
   name: string;
   place: Place;
-  inPool?: boolean;
+  nested?: boolean;
 }) {
   const canEdit = useOutdated(machine.id) === undefined && machine.canChange;
   if (!hasFolders(folders)) return null;
   const { shares, snapshots } = folders;
-  const Heading = inPool ? "h4" : "h3";
+  const Heading = nested ? "h4" : "h3";
   const heading =
     "border-b pb-2 text-base font-semibold [overflow-wrap:anywhere]";
   const showShares =

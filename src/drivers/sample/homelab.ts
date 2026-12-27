@@ -440,6 +440,9 @@ function plainSystem(
       fileSystems: [
         {
           path: "/",
+          fsType: "xfs",
+          device: disk + (disk.startsWith("nvme") ? "p3" : "3"),
+          diskIds: [disk],
           usage: { usedBytes: used * GB, totalBytes: size * GB },
           appBytes: 0.6 * used * GB,
         },
@@ -493,6 +496,9 @@ function cloudSystem(): SampleSystem {
       fileSystems: [
         {
           path: "/",
+          fsType: "ext4",
+          device: "vda1",
+          diskIds: ["cloud-1"],
           usage: { usedBytes: 31 * GB, totalBytes: 80 * GB },
           appBytes: 19 * GB,
         },
@@ -609,16 +615,25 @@ function garageSystem(): SampleSystem {
       fileSystems: [
         {
           path: "/",
+          fsType: "xfs",
+          device: "nvme0n1p3",
+          diskIds: ["garage-4"],
           usage: { usedBytes: 41 * GB, totalBytes: 250 * GB },
           appBytes: 22 * GB,
         },
         {
           path: "/srv/backups",
+          fsType: "ext4",
+          device: "sda1",
+          diskIds: ["garage-1"],
           usage: { usedBytes: 3.96 * TB, totalBytes: 4 * TB },
           level: "warning",
         },
         {
           path: "/srv/recordings",
+          fsType: "xfs",
+          device: "sdc1",
+          diskIds: ["garage-3"],
           usage: { usedBytes: 5.1 * TB, totalBytes: 8 * TB },
         },
       ],
@@ -1083,6 +1098,7 @@ function pools(): Pool[] {
       id: `${home}/tank`,
       machineId: home,
       name: "tank",
+      mountPath: "/mnt/tank",
       condition: "healthy",
       usage: { usedBytes: 11.9 * TB, totalBytes: 21.8 * TB },
       toleratesFailures: 1,
@@ -1112,6 +1128,7 @@ function pools(): Pool[] {
       id: `${home}/fast`,
       machineId: home,
       name: "fast",
+      mountPath: "/mnt/fast",
       condition: "degraded",
       problem: "Disk nvme1n1 in pool fast has failed",
       advice: "Replace the disk.",

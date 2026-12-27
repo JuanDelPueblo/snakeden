@@ -252,7 +252,11 @@ export const poolsOf = (
       const vm = volume && own?.vms.find(({ disk }) => disk === volume);
       if (vm)
         return { ...entry, label: vm.name, vmId: `${machineId}/${vm.name}` };
-      const path = folder && `/mnt/${folder}`;
+      const path =
+        folder &&
+        (pool.mountPath && folder.startsWith(`${pool.name}/`)
+          ? pool.mountPath.replace(/\/$/, "") + folder.slice(pool.name.length)
+          : `/mnt/${folder}`);
       const share = path && own?.shares.find((one) => one.path === path);
       const nfs = path && own?.exports.find((one) => one.path === path);
       return {

@@ -467,6 +467,10 @@ const usage = object({ usedBytes: bytes, totalBytes: bytes });
 const fileSystem = object({
   /** Where it is mounted, for example "/". */
   path: text(300),
+  fsType: optional(text(32)),
+  /** Kernel name of the mounted device, which may be a partition or mapped volume. */
+  device: optional(text(100, /^[\w!.-]+$/)),
+  diskIds: optional(list(id, 200)),
   usage,
   readOnly: optional(flag),
 });
@@ -475,6 +479,7 @@ export type FileSystemReport = ReturnType<typeof fileSystem>;
 /** `Pool` in types.ts, without what only the den knows. */
 const pool = object({
   name: text(100),
+  mountPath: optional(text(300)),
   condition: oneOf("healthy", "degraded", "failed", "unknown"),
   problem: optional(words),
   advice: optional(words),

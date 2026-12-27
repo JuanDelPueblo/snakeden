@@ -406,7 +406,13 @@ function newSystem(): SampleSystem {
         },
       ],
       fileSystems: [
-        { path: "/", usage: { usedBytes: 6 * GB, totalBytes: 250 * GB } },
+        {
+          path: "/",
+          fsType: "xfs",
+          device: "nvme0n1p3",
+          diskIds: ["disk-1"],
+          usage: { usedBytes: 6 * GB, totalBytes: 250 * GB },
+        },
       ],
       updates: updatesOf(versionFrom(9), now(), {
         available: { since: now() },

@@ -26,7 +26,7 @@ export type ReporterOptions = {
   readMemory?: () => Promise<number | undefined>;
 } & Pick<DisksOptions, "readLimit"> &
   Pick<PoolsOptions, "resolve"> &
-  Pick<FileSystemsOptions, "readMounts">;
+  Pick<FileSystemsOptions, "readMounts" | "listDevices">;
 
 /** What the den takes in one message, with room for the jobs around it. */
 const largestReport = 400 * 1024;
@@ -82,18 +82,32 @@ export function createReporter(
 
   async function readStorage() {
     // Without a new list, the disks are still there.
-    blocks = (await part("the list of disks", () => readBlocks(run))) ?? blocks;
+    const current = await part("the list of disks", () => readBlocks(run));
+    blocks = current ?? blocks;
     const found = (await part("the disks", () => disks.read(blocks))) ?? [];
     const foundPools =
       (await part("the pools", () => pools.read(blocks, found))) ?? [];
-    const fileSystems =
-      (await part("the file systems", () =>
-        readFileSystems(
-          { run, readMounts: options.readMounts },
-          foundPools.map(({ name }) => name),
-        ),
-      )) ?? [];
-    return { disks: found, pools: foundPools, fileSystems };
+    // A device name may have been reused since the last successful inventory.
+    const mounts = await part("the file systems", () =>
+      readFileSystems(
+        {
+          run,
+          blocks: current,
+          readMounts: options.readMounts,
+          resolve: options.resolve,
+          listDevices: options.listDevices,
+        },
+        foundPools.map(({ name }) => name),
+      ),
+    );
+    return {
+      disks: found,
+      pools: foundPools.map((pool) => ({
+        ...pool,
+        mountPath: mounts?.poolMounts.get(pool.name),
+      })),
+      fileSystems: mounts?.fileSystems ?? [],
+    };
   }
 
   async function readSystem(findUpdates: boolean) {
@@ -215,6 +229,15 @@ export function fit(report: MachineReport): MachineReport {
     previous: check({ previous: whole.previous })?.previous,
     memoryErrors: check({ memoryErrors: whole.memoryErrors })?.memoryErrors,
   };
+  // Many volumes on the same array can repeat a long list of disk IDs.
+  if (
+    sizeOf(fitting) > largestReport &&
+    sizeOf(fitting.fileSystems) > largestReport / 2
+  ) {
+    fitting.fileSystems = fitting.fileSystems.map(
+      ({ diskIds: _, ...system }) => system,
+    );
+  }
   // Only a machine with thousands of folders in dozens of pools gets here. The disks matter more.
   if (sizeOf(fitting) > largestReport) {
     fitting.pools = fitting.pools.map((pool) => ({ ...pool, contents: [] }));
@@ -237,6 +260,7 @@ const longest: Record<string, number> = {
   name: 100,
   label: 200,
   path: 300,
+  mountPath: 300,
 };
 
 /** Shortens texts and lists, and rounds numbers, instead of losing what they belong to. */

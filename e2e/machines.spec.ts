@@ -61,7 +61,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await expect(page.getByText("No restart needed")).toHaveCount(0);
 
   await openTab(page, "Storage");
-  const disks = card(page, "Disks");
+  const disks = card(page, "System disk");
   await disks.getByRole("button", { name: /nvme0n1/ }).click();
   await disks
     .getByRole("button", { name: "Start short test of nvme0n1" })
@@ -441,7 +441,9 @@ test("while a machine is offline, its values stay and only removing works", asyn
     machines: [{ ...shed, online: false, offlineSince: ago(2) }],
   });
   await openTab(page, "Storage");
-  await expect(card(page, "Disks")).toContainText("Last seen 2 days ago");
+  await expect(card(page, "Unmatched disks")).toContainText(
+    "Last seen 2 days ago",
+  );
   await page.getByRole("button", { name: /^sda/ }).click();
   await expect(page.getByText("12 damaged sectors.")).toBeVisible();
   await expect(
@@ -631,13 +633,15 @@ test("a disk that its pool has given up is called the same as in the storage", a
     pools: [pool, other],
   });
   await openTab(page, "Storage");
-  const rows = card(page, "Disks").getByRole("button");
-  await expect(rows).toHaveText([/worn.*Failing/, /lost.*Failed/, /good/]);
-  await expect(rows.last()).not.toContainText("Fail");
-  await rows.nth(1).click();
-  await expect(card(page, "Disks")).toContainText(
-    "Pool tank has stopped using it.",
-  );
+  const tank = card(page, "tank");
+  await expect(tank.getByRole("button")).toHaveText([
+    /lost.*Failed/,
+    /worn.*Failing/,
+  ]);
+  const remaining = card(page, "Unmatched disks").getByRole("button");
+  await expect(remaining).toHaveText(/good.*Healthy/);
+  await tank.getByRole("button", { name: /^lost/ }).click();
+  await expect(tank).toContainText("Pool tank has stopped using it.");
 });
 
 test("a disk that is too hot is marked, and comes before healthy ones", async ({
@@ -667,13 +671,13 @@ test("a disk that is too hot is marked, and comes before healthy ones", async ({
     { machines: [machine], alerts: [alert] },
     "Storage",
   );
-  const rows = card(page, "Disks").getByRole("button");
+  const rows = card(page, "Unmatched disks").getByRole("button");
   await expect(rows).toHaveText([/disk-hot.*Too hot/, /disk-cool/]);
   await expect(rows.last()).not.toContainText("Too hot");
   // Nobody knows how hot it is in a machine that is off.
   await show({ machines: [{ ...machine, online: false }], alerts: [alert] });
   await expect(rows.first()).toContainText("disk-cool");
-  await expect(card(page, "Disks")).not.toContainText("Too hot");
+  await expect(card(page, "Unmatched disks")).not.toContainText("Too hot");
 });
 
 test("an update that waits says what it's good for and what went wrong", async ({

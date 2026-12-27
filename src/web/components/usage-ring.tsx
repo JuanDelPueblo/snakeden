@@ -225,7 +225,7 @@ export function UsageRing({
         {capacity && (
           <span className="max-w-full text-muted-foreground tabular-nums">
             <span className="whitespace-nowrap">{capacity.used}</span>{" "}
-            <span className="block whitespace-nowrap @[7.5rem]/ring:inline">
+            <span className="block whitespace-nowrap @[7rem]/ring:inline">
               of {capacity.total}
             </span>
           </span>

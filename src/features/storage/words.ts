@@ -2,6 +2,18 @@ import type { MachineBackups, Pool, Share } from "@/core/types.ts";
 
 const numbers = ["no", "one", "two", "three"];
 
+function fileSystemType(type?: string) {
+  if (type === "btrfs") return "Btrfs";
+  if (type === "exfat") return "exFAT";
+  return type?.startsWith("ext") ? type : type?.toUpperCase();
+}
+
+export function mountLabel(type?: string, path?: string) {
+  const label = fileSystemType(type);
+  if (!path) return label;
+  return label ? `${label} at ${path}` : `Mounted at ${path}`;
+}
+
 /** What happens to the data if a disk fails now. A pool that has failed already has no answer. */
 export function describeSafety(
   pool: Pick<Pool, "condition" | "toleratesFailures" | "disks">,

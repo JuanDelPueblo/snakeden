@@ -25,15 +25,13 @@ export function MachineRings({
   const busy = useBusy(machine);
   const storage = storageOf(machine, useDen("pools") ?? [], true);
   if (storage.length === 0 && !busy) return null;
-  const count = storage.length + (busy ? 2 : 0);
   return (
     <div className={cn("@container min-w-0 pointer-events-none", className)}>
       <div
         className={cn(
-          "grid grid-cols-2 items-start gap-x-1 gap-y-4",
-          count === 5 ? "@[35rem]:grid-cols-5" : "@[20rem]:grid-cols-4",
-          // On narrow screens, put four readings in two balanced rows.
-          count !== 4 && "@[15rem]:grid-cols-3",
+          "grid grid-cols-2 items-start gap-x-1 gap-y-4 @[16rem]:grid-cols-3 @[21rem]:grid-cols-4 @[30rem]:grid-cols-5",
+          // Leave room for the processor and memory columns when a machine is offline.
+          !busy && "@[16rem]:[&>:first-child]:col-start-3",
         )}
       >
         {busy && (
