@@ -37,6 +37,7 @@ export function SectionCard({
   id,
   padded = true,
   variant = "plain",
+  level = 2,
   className,
   children,
 }: {
@@ -51,11 +52,14 @@ export function SectionCard({
   /** Turn this off for a `List`, whose rows reach the edges. */
   padded?: boolean;
   variant?: Variant;
+  /** Use 3 when nested inside another section heading. */
+  level?: 2 | 3;
   className?: string;
   children: ReactNode;
 }) {
   const heading = useId();
   const panel = variant === "panel";
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <section
       id={id}
@@ -65,18 +69,21 @@ export function SectionCard({
     >
       <div
         className={cn(
-          "flex min-h-12 items-center justify-between gap-3",
-          panel ? "px-4 pt-3 pb-2" : "border-b pb-2",
+          "flex min-h-10 items-center justify-between gap-3 pointer-coarse:min-h-11",
+          panel ? "px-4 pt-3 pb-2" : "border-b border-border/60 pb-2",
         )}
       >
         <div className="min-w-0">
-          <h2
+          <Heading
             id={heading}
-            className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]"
+            className={cn(
+              "font-semibold tracking-tight [overflow-wrap:anywhere]",
+              level === 3 ? "text-base" : "text-lg",
+            )}
           >
             {title}
             {whose && <span className="sr-only"> of {whose}</span>}
-          </h2>
+          </Heading>
           {description && (
             <div className="mt-1 text-sm text-muted-foreground">
               {description}

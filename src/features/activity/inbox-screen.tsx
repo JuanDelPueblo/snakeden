@@ -97,17 +97,21 @@ export default function InboxScreen() {
           corner={
             <Link
               href="/activity"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
+              className={buttonVariants({
+                variant: "outline",
+                size: "sm",
+                className: "max-sm:min-w-11",
+              })}
             >
               <HistoryIcon aria-hidden />
-              Notification history
+              <span className="max-sm:sr-only">Notification history</span>
               <span className="sr-only"> in Activity</span>
             </Link>
           }
         />
       </div>
       <Card>
-        <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3">
+        <div className="flex items-center justify-between gap-3 border-b border-border/60 py-3">
           <span className="text-sm text-muted-foreground">
             Dismissed messages remain in Activity.
           </span>

@@ -71,7 +71,7 @@ export function ChangedFilesCard({
       {isCut && (
         <p className="border-t py-3 text-muted-foreground">
           The machine has more changed files. Run{" "}
-          <code className="font-mono text-[0.8125rem] text-foreground">
+          <code className="font-mono text-compact text-foreground">
             snakeden changes
           </code>{" "}
           on the machine to see all of them.

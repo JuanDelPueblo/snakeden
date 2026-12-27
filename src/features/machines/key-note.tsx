@@ -14,8 +14,7 @@ export function KeyNote({ machine }: { machine: Machine }) {
       <ProblemNote title={`Git has the secrets of ${name} for another key`}>
         <p className="[overflow-wrap:anywhere]">
           The machine can't open them. Give it its old key, or encrypt them
-          again for{" "}
-          <code className="font-mono text-[0.8125rem]">{publicKey}</code>.
+          again for <code className="font-mono text-compact">{publicKey}</code>.
         </p>
       </ProblemNote>
     );

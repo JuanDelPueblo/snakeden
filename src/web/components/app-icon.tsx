@@ -13,6 +13,21 @@ const plates = {
   lg: "bg-foreground/75 p-1.5",
 };
 
+const fallbackTones = [
+  "bg-[oklch(0.215_0.026_155)]",
+  "bg-[oklch(0.215_0.028_195)]",
+  "bg-[oklch(0.215_0.028_245)]",
+  "bg-[oklch(0.215_0.028_290)]",
+  "bg-[oklch(0.215_0.026_340)]",
+  "bg-[oklch(0.215_0.026_70)]",
+];
+
+function fallbackTone(name: string): string {
+  let sum = 0;
+  for (const char of name) sum += char.codePointAt(0)!;
+  return fallbackTones[sum % fallbackTones.length]!;
+}
+
 /** The same plate for each, so that wide, small and round pictures all stand in one line. */
 const frame =
   "grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-card ring-1 ring-inset ring-border/70";
@@ -99,7 +114,8 @@ export function AppIcon({
         framed
           ? cn(frame, "text-base", className)
           : cn(box, "ring-1 ring-inset ring-border/70"),
-        "grid place-items-center bg-secondary font-semibold text-foreground/85 before:content-[attr(data-initial)]",
+        "grid place-items-center font-semibold text-foreground/90 before:content-[attr(data-initial)]",
+        fallbackTone(name),
       )}
     />
   );

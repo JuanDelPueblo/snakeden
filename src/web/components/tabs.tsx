@@ -14,7 +14,13 @@ export function Tabs({
   children: ReactNode;
 }) {
   return (
-    <nav aria-label={label} className={cn("flex gap-5 border-b", className)}>
+    <nav
+      aria-label={label}
+      className={cn(
+        "no-scrollbar flex gap-4 overflow-x-auto border-b border-border/60 max-[24rem]:gap-3 sm:gap-5",
+        className,
+      )}
+    >
       {children}
     </nav>
   );
@@ -41,9 +47,9 @@ export function Tab({
       }}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "-mb-px flex h-12 items-center gap-1.5 border-b-2 text-base font-semibold whitespace-nowrap transition-colors",
+        "-mb-px flex h-12 shrink-0 items-center gap-1.5 border-b-2 text-[0.9375rem] font-medium whitespace-nowrap transition-colors max-[24rem]:gap-1 max-[24rem]:text-sm",
         current
-          ? "border-primary"
+          ? "border-primary font-semibold text-foreground"
           : "border-transparent text-muted-foreground hover:text-foreground",
       )}
     >
@@ -65,7 +71,7 @@ export function TabCount({
   return (
     <span
       className={cn(
-        "inline-grid h-[1.125rem] min-w-[1.125rem] shrink-0 place-items-center rounded-full px-1.5 text-badge leading-none font-semibold tabular-nums",
+        "inline-grid h-[1.125rem] min-w-[1.125rem] shrink-0 place-items-center rounded-full px-1.5 text-[0.6875rem] leading-none font-semibold max-[24rem]:px-1",
         tone === "default" && "bg-muted text-muted-foreground",
         tone === "primary" && "bg-primary text-primary-foreground",
         tone === "warning" && "bg-warning text-background",

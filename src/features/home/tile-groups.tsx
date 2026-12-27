@@ -30,10 +30,10 @@ import { isOff, type Tile } from "@/web/tiles.ts";
  * order. Pictures have the same plate in every tile, and names wrap instead of being cut off.
  */
 const tileGrid =
-  "grid grid-cols-3 gap-1.5 px-1 @md:grid-cols-4 @min-[40rem]:grid-cols-5 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
+  "grid grid-cols-3 gap-1 px-0 @xs:gap-1.5 @xs:px-1 @md:grid-cols-4 @min-[40rem]:grid-cols-5 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
 
 const compactTileGrid =
-  "grid grid-cols-2 gap-1.5 px-1 @min-[40rem]:grid-cols-3 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
+  "grid grid-cols-2 gap-1.5 px-0 @xs:px-1 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
 
 const groupLook = "relative min-w-0";
 
@@ -107,12 +107,12 @@ export function TileGroups({
       {hidden.length > 0 && (
         <section aria-labelledby="hidden-apps" className={groupLook}>
           <GroupName id="hidden-apps">In the background</GroupName>
-          <ul className="flex flex-wrap gap-x-1 px-1 @min-[40rem]:px-1.5">
+          <ul className="flex flex-wrap gap-2 pt-1">
             {hidden.map((app) => (
               <li key={app.id} className="max-w-full min-w-0">
                 <Link
                   href={appPath(app.id)}
-                  className="flex min-h-8 items-center gap-2 rounded-lg px-2 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground pointer-coarse:min-h-11"
+                  className="flex min-h-8 items-center gap-2 rounded-lg border border-border/50 bg-card/60 px-2.5 py-1 text-muted-foreground transition-colors hover:border-border hover:bg-hover hover:text-foreground pointer-coarse:min-h-11"
                 >
                   <AppIcon
                     name={app.name}
@@ -151,12 +151,14 @@ function Group({ name, children }: { name: string; children: ReactNode }) {
 
 function GroupName({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <h2
-      id={id}
-      className="mb-2 border-b pb-2 text-xl font-semibold tracking-tight [overflow-wrap:anywhere]"
-    >
-      {children}
-    </h2>
+    <div className="mb-2 flex min-h-10 items-center border-b border-border/60 pb-2 pointer-coarse:min-h-11">
+      <h2
+        id={id}
+        className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
+      >
+        {children}
+      </h2>
+    </div>
   );
 }
 
@@ -173,14 +175,14 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
   // A bookmark has nothing but its address, so the browser's own menu says more.
   const longPress = useLongPress(app && (() => setPressed(true)));
   const linkLook =
-    "block w-full text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-x-1 after:inset-y-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @min-[40rem]:text-sm @min-[40rem]:leading-5";
+    "block w-full text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-x-0.5 @xs:after:inset-x-1 after:inset-y-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @min-[40rem]:text-sm @min-[40rem]:leading-5";
   return (
     <li
       ref={item}
       {...longPress}
       className={cn(
-        "group/tile relative isolate flex min-w-0 flex-col items-center gap-2 px-2 py-2 text-center @min-[40rem]:px-1.5 @min-[40rem]:py-2.5",
-        "before:absolute before:inset-x-1 before:inset-y-0 before:-z-10 before:rounded-xl before:transition-colors has-[[data-opens]:hover]:before:bg-muted/60",
+        "group/tile relative isolate flex min-w-0 flex-col items-center gap-2 px-0.5 py-2 text-center @xs:px-2 @min-[40rem]:px-1.5 @min-[40rem]:py-2.5",
+        "before:absolute before:inset-x-0.5 @xs:before:inset-x-1 before:inset-y-0 before:-z-10 before:rounded-xl before:transition-colors has-[[data-opens]:hover]:before:bg-hover",
         app && "select-none [-webkit-touch-callout:none]",
       )}
     >
@@ -297,7 +299,7 @@ export function TileSkeleton() {
       <span className="sr-only">Loading</span>
       {[0, 1].map((group) => (
         <div key={group} className={groupLook}>
-          <div className="mb-2 border-b pb-2">
+          <div className="mb-2 flex min-h-10 items-center border-b border-border/60 pb-2 pointer-coarse:min-h-11">
             <Skeleton className="my-0.5 h-6 w-24" />
           </div>
           <div className={tileGrid}>

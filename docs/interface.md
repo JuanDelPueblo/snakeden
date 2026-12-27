@@ -98,7 +98,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 
 The app, installed app and demo use a dark background regardless of the device color scheme. Ignore saved theme preferences. Support the system high-contrast setting.
 
-Use a page heading and separate sections with space and dividers. `SectionCard` and `Card` have no border or background by default. Use `variant="panel"` for a distinct item, summary or action. Use the next heading level for each pool within a machine's **Pools** section.
+Use a page heading and separate sections with space and dividers. `SectionCard` and `Card` have no border or background by default. Use `variant="panel"` for a distinct item, summary or action. Use `level={3}` on `SectionCard` when it sits under another section heading so the outline and visual size step down cleanly. Use the next heading level for each pool within a machine's **Pools** section.
 
 - The colours are in [`src/web/styles.css`](../src/web/styles.css) and have names for their purpose. Use `text-muted-foreground`, never `text-gray-500`.
 - Green marks the main action, the current section and a good result. Amber and red are only for what needs attention, so a healthy homelab looks quiet.

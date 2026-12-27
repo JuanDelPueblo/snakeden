@@ -37,5 +37,7 @@ export type ConnectionPage = {
   /** When something couldn't be saved there, unless saving has worked since. */
   refusedAt?: string;
   day: Day;
+  /** 15-minute slices for the same 24 hours, oldest first. */
+  daySlices?: HourState[];
   events: PastEvent[];
 };

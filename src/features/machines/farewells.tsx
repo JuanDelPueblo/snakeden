@@ -123,7 +123,7 @@ export function Farewells() {
                   SnakeDen's program is still on it. To remove the program, run
                   this on the machine:
                 </p>
-                <code className="block rounded-lg bg-background px-3 py-2 font-mono text-[0.8125rem] [overflow-wrap:anywhere] select-all">
+                <code className="block rounded-lg bg-background px-3 py-2 font-mono text-compact [overflow-wrap:anywhere] select-all">
                   sudo snakeden leave
                 </code>
               </>

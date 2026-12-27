@@ -49,7 +49,7 @@ function Field({
       {hint && (
         <p
           id={`${id}-hint`}
-          className="text-[0.8125rem] text-muted-foreground [overflow-wrap:anywhere]"
+          className="text-compact text-muted-foreground [overflow-wrap:anywhere]"
         >
           {hint}
         </p>

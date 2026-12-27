@@ -72,7 +72,7 @@ function Columns({ lines, names }: { lines: DiffLine[]; names: string[] }) {
                   {line ? (
                     <Line line={line} />
                   ) : (
-                    <div className="bg-muted/60" />
+                    <div className="bg-surface-sunken/70" />
                   )}
                 </div>
               ))}

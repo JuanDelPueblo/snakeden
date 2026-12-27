@@ -481,5 +481,5 @@ function Keep({
 }
 
 const Code = ({ children }: { children: string }) => (
-  <code className="font-mono text-[0.8125rem] text-foreground">{children}</code>
+  <code className="font-mono text-compact text-foreground">{children}</code>
 );

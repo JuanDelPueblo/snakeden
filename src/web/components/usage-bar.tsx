@@ -6,6 +6,7 @@ import {
   formatCapacity,
   formatMemory,
   formatPercent,
+  needsCapacityPrecision,
   share,
 } from "@/web/format.ts";
 import {
@@ -116,10 +117,14 @@ export function PartsBar({
   const level = usageLevel(amount);
   const drawn = isPending ? [] : visibleParts(parts, usageValue(amount));
   const total = drawn.reduce((sum, one) => sum + one.amount, 0) || 1;
+  const bytes = amount.usage ?? amount.memory;
+  const precise = bytes
+    ? needsCapacityPrecision(bytes, Boolean(amount.memory))
+    : false;
   const format = amount.usage
-    ? formatBytes
+    ? (partAmount: number) => formatBytes(partAmount, precise)
     : amount.memory
-      ? formatMemory
+      ? (partAmount: number) => formatMemory(partAmount, precise)
       : formatPercent;
   return (
     <>
@@ -128,9 +133,8 @@ export function PartsBar({
         className={cn(
           "mt-1.5 overflow-hidden rounded-full bg-foreground/10 forced-colors:border",
           withAmounts ? "h-3" : "h-2",
-          level && "outline-2 outline-offset-2",
-          level === "warning" && "outline-warning",
-          level === "critical" && "outline-destructive",
+          level === "warning" && "ring-1 ring-warning/80",
+          level === "critical" && "ring-1 ring-destructive/80",
         )}
       >
         <div
@@ -161,7 +165,7 @@ export function PartsBar({
           className={
             // Columns of a fixed width, or a longer number would move the page.
             withAmounts
-              ? "mt-2 grid grid-cols-[repeat(auto-fill,10rem)] gap-x-4 gap-y-1 whitespace-nowrap"
+              ? "mt-2 grid grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-x-3 gap-y-1 whitespace-nowrap"
               : "sr-only forced-colors:not-sr-only forced-colors:mt-2 forced-colors:flex forced-colors:flex-wrap forced-colors:gap-x-4 forced-colors:gap-y-1"
           }
         >
@@ -184,7 +188,7 @@ const Swatch = ({ kind }: { kind: PartKind }) => (
   <span
     aria-hidden
     className={cn(
-      "size-2.5 shrink-0 rounded-[3px] forced-colors:hidden",
+      "size-2.5 shrink-0 rounded-xs forced-colors:hidden",
       partKinds[kind].color,
     )}
   />

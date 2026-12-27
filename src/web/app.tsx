@@ -3,6 +3,7 @@ import { Route, Switch } from "wouter";
 import { keepSubscribed } from "@/features/notifications/this-device.ts";
 import { ConfirmDialog } from "@/web/components/confirm.tsx";
 import { ScreenBoundary } from "@/web/components/screen-boundary.tsx";
+import { Skeleton } from "@/web/components/ui/skeleton.tsx";
 import { Toaster } from "@/web/components/ui/toast.tsx";
 import { ConnectionNote } from "@/web/connection-note.tsx";
 import { Header } from "@/web/header.tsx";
@@ -45,7 +46,19 @@ const isCovered = () =>
 function Shell() {
   const [searching, setSearching] = useState(false);
   const [paletteWanted, setPaletteWanted] = useState(false);
-  if (searching && !paletteWanted) setPaletteWanted(true);
+
+  function preloadPalette() {
+    if (paletteWanted) return;
+    void loadPalette().then(
+      () => setPaletteWanted(true),
+      () => {},
+    );
+  }
+
+  function openSearch() {
+    setPaletteWanted(true);
+    setSearching(true);
+  }
 
   // Whatever goes wrong here, Settings shows it.
   useEffect(() => void keepSubscribed().catch(() => {}), []);
@@ -68,7 +81,7 @@ function Shell() {
       if (event.key === "/" && !isTyping(event.target)) {
         if (isCovered()) return;
         event.preventDefault();
-        setSearching(true);
+        openSearch();
         return;
       }
       if (event.key.toLowerCase() !== "k" || event.altKey || event.shiftKey) {
@@ -76,25 +89,26 @@ function Shell() {
       }
       if (!event.metaKey && !event.ctrlKey) return;
       event.preventDefault();
-      setSearching((open) => !open && !isCovered());
+      if (searching) setSearching(false);
+      else if (!isCovered()) openSearch();
     }
     addEventListener("keydown", onKeyDown);
     return () => removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [searching]);
 
   return (
     <>
       <a
         href="#content"
-        className="fixed top-2 left-2 z-50 -translate-y-16 rounded-lg bg-primary px-4 py-2 font-medium text-primary-foreground focus:translate-y-0"
+        className="fixed top-[calc(var(--top-chrome)+0.5rem)] left-2 z-50 -translate-y-[calc(var(--top-chrome)+4rem)] rounded-lg bg-primary px-4 py-2 font-medium text-primary-foreground focus:translate-y-0"
       >
         Skip to content
       </a>
-      <div className="flex min-h-dvh">
+      <div className="flex min-h-[calc(100dvh-var(--top-chrome))]">
         <Sidebar />
         <div className="flex min-w-0 grow flex-col pr-(--docked-panel) pb-(--bottom-bar)">
-          <div className="sticky top-0 z-30 bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-            <Header onSearch={() => setSearching(true)} />
+          <div className="sticky top-(--top-chrome) z-30 border-b border-border/50 bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+            <Header onSearch={openSearch} onSearchIntent={preloadPalette} />
             <ConnectionNote />
           </div>
           <main
@@ -122,7 +136,26 @@ function Shell() {
       <BottomBar />
       <ConfirmDialog />
       {paletteWanted && (
-        <Suspense>
+        <Suspense
+          fallback={
+            searching ? (
+              <div
+                role="dialog"
+                aria-label="Search"
+                aria-busy="true"
+                className="fixed inset-0 z-50 bg-scrim"
+              >
+                <div className="fixed top-[max(calc(var(--top-chrome)+1rem),env(safe-area-inset-top))] left-1/2 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl border bg-popover p-3 shadow-md sm:max-w-xl md:top-[14vh]">
+                  <Skeleton className="h-11 w-full rounded-lg" aria-hidden />
+                  <div className="mt-3 space-y-2" aria-hidden>
+                    <Skeleton className="h-8 w-full rounded-lg" />
+                    <Skeleton className="h-8 w-3/4 rounded-lg" />
+                  </div>
+                </div>
+              </div>
+            ) : null
+          }
+        >
           <Palette open={searching} onOpenChange={setSearching} />
         </Suspense>
       )}

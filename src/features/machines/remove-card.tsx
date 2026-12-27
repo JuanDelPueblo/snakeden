@@ -45,7 +45,7 @@ export function RemoveCard({ machine }: { machine: Machine }) {
     <SectionCard title="Remove from SnakeDen">
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <p className="min-w-0 grow basis-60 text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="min-w-0 grow basis-48 text-muted-foreground [overflow-wrap:anywhere]">
             {isInUse
               ? whatToStop(apps)
               : "Its apps and their data stay on the machine."}
@@ -77,15 +77,15 @@ export function RemoveCard({ machine }: { machine: Machine }) {
           </Button>
         </div>
         {operation && (
-          <div className="border-t pt-4">
+          <div className="border-t border-border/60 pt-4">
             <OperationProgress operation={operation} />
           </div>
         )}
         {canThrowOut && (
           <Button
             size="sm"
-            variant="destructive-outline"
-            className="self-start"
+            variant="ghost"
+            className="-ml-2.5 self-start text-destructive hover:bg-destructive-surface/50 hover:text-destructive"
             onClick={() =>
               confirm({
                 title: `Remove ${name} anyway?`,

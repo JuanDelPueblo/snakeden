@@ -6,27 +6,32 @@ const locale = navigator.language?.startsWith("en") ? navigator.language : "en";
 const byteUnits = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
 
 /** Counts in thousands, like the label on a disk: 4_000_000_000_000 is "4 TB". */
-export function formatBytes(bytes: number): string {
-  return formatSize(bytes, 1000);
+export function formatBytes(bytes: number, precise = false): string {
+  return formatSize(bytes, 1000, precise);
 }
 
 /** Memory is sold in steps of 1024: a machine with 32 GB has 34_359_738_368 bytes. */
-export function formatMemory(bytes: number): string {
-  return formatSize(bytes, 1024);
+export function formatMemory(bytes: number, precise = false): string {
+  return formatSize(bytes, 1024, precise);
+}
+
+/** True when ordinary rounding would make a nearly full drive look full. */
+export function needsCapacityPrecision(
+  { usedBytes, totalBytes }: Usage,
+  memory = false,
+): boolean {
+  if (usedBytes === totalBytes) return false;
+  const base = memory ? 1024 : 1000;
+  return formatSize(usedBytes, base) === formatSize(totalBytes, base);
 }
 
 /** Add precision when ordinary rounding would make a nearly full drive look full. */
-export function formatCapacity(
-  { usedBytes, totalBytes }: Usage,
-  memory = false,
-) {
+export function formatCapacity(usage: Usage, memory = false) {
   const base = memory ? 1024 : 1000;
-  const used = formatSize(usedBytes, base);
-  const total = formatSize(totalBytes, base);
-  if (used !== total || usedBytes === totalBytes) return { used, total };
+  const precise = needsCapacityPrecision(usage, memory);
   return {
-    used: formatSize(usedBytes, base, true),
-    total: formatSize(totalBytes, base, true),
+    used: formatSize(usage.usedBytes, base, precise),
+    total: formatSize(usage.totalBytes, base, precise),
   };
 }
 

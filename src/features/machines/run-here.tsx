@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { BoxesIcon, PlusIcon } from "lucide-react";
+import { BoxesIcon, MonitorIcon, PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "wouter";
 import { doing } from "@/core/change-words.ts";
@@ -60,7 +60,7 @@ export function AppsHere({
       {apps.length > 0 && (
         <ShowMore items={sorted} limit={24} what="apps">
           {(shown) => (
-            <ul className="-mx-2 grid grid-cols-2 pt-2 pb-2">
+            <ul className="-mx-2 grid grid-cols-1 pt-2 pb-2 @[20rem]:grid-cols-2">
               {shown.map((app) => (
                 <Row
                   key={app.id}
@@ -110,6 +110,12 @@ export function VmsHere({
                 key={vm.id}
                 id={vm.id}
                 href={vmPath(vm.id)}
+                icon={
+                  <MonitorIcon
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                }
                 name={vm.name}
                 detail={formatVmSize(vm)}
                 state={vm.state}
@@ -157,19 +163,23 @@ function Row({
     <li className="min-w-0">
       <Link
         href={href}
-        className="flex min-h-9 items-center gap-2 rounded-lg px-2 py-1 transition-colors outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring active:bg-muted pointer-coarse:min-h-11"
+        className="flex min-h-9 items-center gap-2 rounded-lg px-2 py-1.5 transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-active pointer-coarse:min-h-11"
       >
         {icon}
-        <span className="flex min-w-0 grow flex-wrap gap-x-2">
-          <span className="min-w-0 truncate" title={name}>
-            {name}
-          </span>
-          {detail && (
-            <span className="min-w-0 truncate text-muted-foreground">
+        {detail ? (
+          <span className="min-w-0 grow">
+            <span className="block truncate font-medium" title={name}>
+              {name}
+            </span>
+            <span className="block truncate text-compact text-muted-foreground">
               {detail}
             </span>
-          )}
-        </span>
+          </span>
+        ) : (
+          <span className="min-w-0 grow truncate" title={name}>
+            {name}
+          </span>
+        )}
         {isChanging ? (
           <span className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground">
             <Spinner className="text-primary" />

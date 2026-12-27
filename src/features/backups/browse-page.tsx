@@ -107,7 +107,7 @@ export function BrowsePage({
       />
       <div className="flex flex-col gap-4">
         {operation && (
-          <SectionCard title={targetName(target)}>
+          <SectionCard variant="panel" title={targetName(target)}>
             <OperationProgress operation={operation} />
           </SectionCard>
         )}

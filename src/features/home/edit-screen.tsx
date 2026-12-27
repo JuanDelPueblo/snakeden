@@ -167,12 +167,12 @@ function Editor({
     leaveTo("/");
   }
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="max-w-3xl">
       <PageHeader
         title="Edit Home"
         description="Drag items to move them or select one to make changes. Saving updates Home on all devices."
       />
-      <div className="sticky top-[calc(var(--demo-bar,0rem)+3.5rem+env(safe-area-inset-top))] z-20 mb-3 flex flex-wrap items-center justify-between gap-x-1 gap-y-3 border-b bg-background py-2">
+      <div className="sticky top-[calc(var(--top-chrome)+var(--connection-note)+3.5rem+env(safe-area-inset-top))] short-landscape:top-[calc(var(--top-chrome)+var(--connection-note)+2.75rem+env(safe-area-inset-top))] z-20 mb-3 flex flex-wrap items-center justify-between gap-x-1 gap-y-2 border-b border-border/60 bg-background py-2 short-landscape:py-1.5">
         <div className="flex items-center gap-1.5 max-[30rem]:w-full max-[30rem]:[&>button]:flex-1">
           <Button
             size="sm"
@@ -275,7 +275,7 @@ function Editor({
                 <button
                   type="button"
                   aria-label={`Edit ${group.name} section`}
-                  className="group flex min-h-11 w-full scroll-mt-9 items-center gap-2 rounded-lg py-1 text-left text-xl font-semibold tracking-tight outline-none select-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                  className="group flex min-h-11 w-full scroll-mt-9 items-center gap-2 rounded-lg py-1 text-left text-xl font-semibold tracking-tight outline-none select-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
                   {...handle(place, () => setEditing(place))}
                 >
                   <span className="grid size-11 shrink-0 cursor-grab touch-none place-items-center text-muted-foreground active:cursor-grabbing">
@@ -292,10 +292,14 @@ function Editor({
               </h2>
               <ul
                 className={cn(
-                  "grid min-h-20 grid-cols-3 gap-2 rounded-xl border border-dashed p-2 @md:grid-cols-4 @min-[40rem]:grid-cols-5",
+                  "grid min-h-20 grid-cols-3 gap-2 rounded-xl border p-2 @md:grid-cols-4 @min-[40rem]:grid-cols-5",
                   over && !sectionDrag
-                    ? "border-primary bg-primary/5"
-                    : "border-input",
+                    ? "border-dashed border-primary bg-primary/5"
+                    : !tiles.length
+                      ? "border-dashed border-input"
+                      : drag !== undefined
+                        ? "border-dashed border-primary/60"
+                        : "border-border/60 bg-card/30",
                 )}
               >
                 {!tiles.length && (
@@ -331,7 +335,7 @@ function Editor({
                             : `Move ${item.name}`
                         }
                         className={cn(
-                          "flex w-full min-w-0 scroll-mt-9 flex-col items-center gap-2 rounded-xl p-1.5 text-center text-xs font-medium outline-none select-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring @min-[40rem]:text-sm",
+                          "flex w-full min-w-0 scroll-mt-9 flex-col items-center gap-2 rounded-xl p-1.5 text-center text-xs font-medium outline-none select-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring @min-[40rem]:text-sm",
                           selected && drag.from.tile === index && "opacity-35",
                         )}
                         {...handle(from, () => setEditing(from))}

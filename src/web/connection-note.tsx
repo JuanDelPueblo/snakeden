@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { CloudOffIcon, HouseWifiIcon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { inOtherDen } from "@/web/dens.ts";
 import { connect, useDen, useLive } from "@/web/live.ts";
@@ -32,13 +32,33 @@ const actionLook =
 
 /** Says that the connection is lost and how old everything on screen is, and where the other den is. */
 export function ConnectionNote() {
+  const ref = useRef<HTMLDivElement>(null);
   const heardAt = useLive("heardAt");
   const isLost = useIsLost();
   const isLong = useIsLost(otherMs);
   const dens = useDen("dens");
   const home = dens?.role === "main" ? dens.home : undefined;
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const { style } = document.documentElement;
+    const measure = () =>
+      style.setProperty(
+        "--connection-note",
+        `${Math.ceil(node.getBoundingClientRect().height)}px`,
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      style.removeProperty("--connection-note");
+    };
+  }, []);
+
   return (
-    <div role="status">
+    <div ref={ref} role="status">
       {isLost && (
         <Note icon={<CloudOffIcon aria-hidden className="text-warning" />}>
           <span>
@@ -95,7 +115,7 @@ function Note({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-center gap-x-2 border-y px-4 py-1 animate-in fade-in-0 [&_svg]:size-4 [&_svg]:shrink-0",
+        "flex flex-wrap items-center justify-center gap-x-2 border-t border-border/60 px-4 py-1 animate-in fade-in-0 [&_svg]:size-4 [&_svg]:shrink-0",
         isQuiet ? "bg-muted" : "bg-warning-surface",
       )}
     >

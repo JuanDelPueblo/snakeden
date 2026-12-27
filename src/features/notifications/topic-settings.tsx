@@ -15,9 +15,10 @@ import { Fact, Facts } from "@/web/components/facts.tsx";
 import { Field, FormProblem } from "@/web/components/form.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
-import { useConnections } from "@/features/connections/list-card.tsx";
-import { ConnectionState } from "@/features/connections/parts.tsx";
-import { connectionPath } from "@/web/paths.ts";
+import {
+  ConnectionRow,
+  useConnections,
+} from "@/features/connections/list-card.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
@@ -38,7 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
-import { TextButton, TextLink } from "@/web/components/text-link.tsx";
+import { TextButton } from "@/web/components/text-link.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useCloseOnBack } from "@/web/navigation.ts";
@@ -74,17 +75,11 @@ export function TopicSettings({
   return (
     <>
       {ntfy && (
-        <SectionCard title="Connection" id="ntfy">
-          <div
-            role="group"
-            aria-label="ntfy connection"
-            className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
-          >
-            <span className="font-medium">ntfy connection</span>
-            <ConnectionState connection={ntfy} />
-            <TextLink className="ml-auto" href={connectionPath(ntfy.id)}>
-              Details<span className="sr-only"> for the ntfy connection</span>
-            </TextLink>
+        <SectionCard title="Connection" id="ntfy" padded={false}>
+          <div role="group" aria-label="ntfy connection">
+            <List>
+              <ConnectionRow connection={ntfy} />
+            </List>
           </div>
         </SectionCard>
       )}
@@ -98,8 +93,8 @@ export function TopicSettings({
         {settings && !settings.isSetUp && (
           <p className="pt-3 pb-4 text-muted-foreground">
             To get messages from other apps, set{" "}
-            <code className="font-mono text-[0.8125rem]">NTFY_URL</code> and{" "}
-            <code className="font-mono text-[0.8125rem]">NTFY_TOKEN</code> for
+            <code className="font-mono text-compact">NTFY_URL</code> and{" "}
+            <code className="font-mono text-compact">NTFY_TOKEN</code> for
             SnakeDen.
           </p>
         )}

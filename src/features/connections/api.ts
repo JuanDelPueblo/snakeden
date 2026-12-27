@@ -126,6 +126,7 @@ export const connectionsApi =
       const app = details.tryTokens && findOwnApp();
       const since = history.since(one.id);
       const refusedAt = history.lastRefusal(one.id);
+      const now = Date.now();
       return {
         ...(since !== undefined && { since: new Date(since).toISOString() }),
         facts,
@@ -138,7 +139,8 @@ export const connectionsApi =
         ...(refusedAt !== undefined && {
           refusedAt: new Date(refusedAt).toISOString(),
         }),
-        day: history.day(one.id),
+        day: history.day(one.id, now),
+        daySlices: history.daySlices(one.id, now),
         events: history.events(one.id),
       };
     }

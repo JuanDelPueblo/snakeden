@@ -4,9 +4,15 @@ import { Mark } from "@/web/components/mark.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 
-export function Header({ onSearch }: { onSearch: () => void }) {
+export function Header({
+  onSearch,
+  onSearchIntent,
+}: {
+  onSearch: () => void;
+  onSearchIntent?: () => void;
+}) {
   return (
-    <header className="mx-auto flex h-14 w-full max-w-6xl items-center gap-2 px-4 md:px-8">
+    <header className="mx-auto flex h-14 w-full max-w-6xl items-center gap-2 px-4 short-landscape:h-11 md:px-8">
       <Link
         href="/"
         aria-label="SnakeDen, go to Home"
@@ -18,8 +24,10 @@ export function Header({ onSearch }: { onSearch: () => void }) {
       <button
         type="button"
         onClick={onSearch}
+        onMouseEnter={onSearchIntent}
+        onFocus={onSearchIntent}
         aria-keyshortcuts="/ Control+K Meta+K"
-        className="hidden h-9 w-72 items-center pointer-coarse:h-11 gap-2 rounded-lg border bg-card px-3 text-muted-foreground transition-colors hover:border-input sidebar:flex"
+        className="hidden h-9 w-72 items-center gap-2 rounded-lg border border-input/80 bg-card px-3 text-muted-foreground transition-colors pointer-coarse:h-11 hover:border-input hover:bg-popover sidebar:flex"
       >
         <SearchIcon aria-hidden className="size-4" />
         Search
@@ -38,7 +46,9 @@ export function Header({ onSearch }: { onSearch: () => void }) {
           size="icon"
           aria-label="Search"
           onClick={onSearch}
-          className="-mr-2 sidebar:hidden"
+          onMouseEnter={onSearchIntent}
+          onFocus={onSearchIntent}
+          className="-mr-1.5 size-9 pointer-coarse:size-11 sidebar:hidden"
         >
           <SearchIcon className="size-5" />
         </Button>
@@ -60,14 +70,14 @@ function InboxLink() {
         variant: "ghost",
         size: "icon",
         className:
-          "relative size-11 aria-current:bg-accent aria-current:text-accent-foreground",
+          "relative size-9 pointer-coarse:size-11 aria-current:bg-accent aria-current:text-accent-foreground",
       })}
     >
       <InboxIcon aria-hidden className="size-5" />
       {unread > 0 && (
         <span
           aria-hidden
-          className="absolute top-0 right-0 grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-primary px-1 text-badge leading-none font-semibold text-primary-foreground ring-2 ring-background tabular-nums"
+          className="absolute -top-1 -right-1 grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-primary px-1 text-[0.6875rem] leading-none font-semibold text-primary-foreground ring-2 ring-background pointer-coarse:top-0 pointer-coarse:right-0"
         >
           {unread > 99 ? "99+" : unread}
         </span>
@@ -87,7 +97,7 @@ function ConfigChip() {
   return (
     <Link
       href="/config"
-      className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-2 text-compact whitespace-nowrap transition-colors hover:border-input min-[28rem]:px-3 pointer-coarse:relative pointer-coarse:h-9 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-[5px] pointer-coarse:after:inset-x-0"
+      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-input/80 bg-card px-2.5 text-compact whitespace-nowrap transition-colors min-[28rem]:px-3 pointer-coarse:h-11 hover:border-input hover:bg-popover"
     >
       <GitCompareArrowsIcon
         aria-hidden

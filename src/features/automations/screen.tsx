@@ -173,7 +173,7 @@ function AutomationRow({
       <div className="min-w-0 grow">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1fr)_13rem_9rem_9rem] @3xl:gap-x-6">
           <div className="min-w-0">
-            <h2 className="font-medium [overflow-wrap:anywhere]">
+            <h2 className="text-sm font-medium [overflow-wrap:anywhere]">
               {shortName}
             </h2>
             <Whose automation={automation} />
@@ -210,7 +210,7 @@ function AutomationRow({
               disabled={running || isUnreachable}
             />
           </div>
-          <div className="col-span-2 flex flex-wrap gap-x-4 @3xl:contents">
+          <div className="col-span-2 flex flex-wrap gap-x-4 gap-y-1 @3xl:contents">
             <NextRunText automation={automation} />
             <div
               className={cn(
@@ -270,7 +270,7 @@ function AutomationRow({
               aria-controls={logId}
               aria-label={`${showsLog ? "Hide" : "Show"} log of ${name}`}
               onClick={() => setShowsLog(!showsLog)}
-              className="-ml-2.5"
+              className="-ml-2.5 text-muted-foreground hover:text-foreground"
             >
               <ChevronDownIcon
                 className={cn("transition-transform", showsLog && "rotate-180")}

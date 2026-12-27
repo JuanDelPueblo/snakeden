@@ -278,7 +278,7 @@ function JoinCommand({
             {isAgain ? (
               <>
                 If you have installed the machine anew, put{" "}
-                <code className="font-mono text-[0.8125rem]">--key</code> at the
+                <code className="font-mono text-compact">--key</code> at the
                 end. The command then asks for the key that you saved.
               </>
             ) : (

@@ -18,7 +18,7 @@ export function OperationList() {
   const isLost = useIsLost();
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 py-3">
         <FilterButton pressed={failedOnly} onChange={setFailedOnly}>
           Failed only
         </FilterButton>

@@ -241,7 +241,10 @@ function Change({
       )}
     </span>
   );
-  const look = cn(removes && "bg-destructive-surface/60");
+  const look = cn(
+    removes &&
+      "relative isolate before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-1 before:-z-20 before:rounded-r-lg before:border-l-2 before:border-l-destructive before:bg-destructive-surface/35",
+  );
 
   if (lines.length === 0) {
     return (
@@ -262,15 +265,15 @@ function Change({
       className={look}
       startsOpen={startsOpen}
       trailing={
-        <span className="flex gap-2 font-mono text-xs text-muted-foreground">
+        <span className="flex gap-2 font-mono text-xs">
           {added > 0 && (
-            <span>
+            <span className="text-primary">
               <span aria-hidden>+{added}</span>
               <span className="sr-only">{countLines(added)} added</span>
             </span>
           )}
           {removed > 0 && (
-            <span>
+            <span className="text-destructive">
               <span aria-hidden>−{removed}</span>
               <span className="sr-only">{countLines(removed)} removed</span>
             </span>

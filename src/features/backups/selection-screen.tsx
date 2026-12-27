@@ -172,7 +172,7 @@ function Selection({
             <TextLink href={addBackupPath(machine)}>Add place</TextLink>
           </p>
         ) : (
-          <div className="divide-y">
+          <div className="divide-y divide-border/70">
             {folders.map((folder) => (
               <fieldset key={folder.path} className="min-w-0 py-3 first:pt-1">
                 <legend className="sr-only">{folder.path}</legend>
@@ -251,7 +251,7 @@ function Selection({
             No VMs configured on this machine.
           </p>
         )}
-        <div className="divide-y">
+        <div className="divide-y divide-border/70">
           {vmDisks.map(({ name, disk }) => {
             const current = selected.vms.find((one) => one.name === name);
             const chosen = vms.find((one) => one.name === name)?.pool ?? "";

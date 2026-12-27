@@ -39,11 +39,12 @@
  */
 :root {
   color-scheme: dark;
+  --surface-sunken: oklch(0.145 0.006 160);
   --background: oklch(0.17 0.006 160);
   --foreground: oklch(0.94 0.006 155);
-  --card: oklch(0.208 0.007 160);
+  --card: oklch(0.205 0.007 160);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.235 0.008 160);
+  --popover: oklch(0.232 0.008 160);
   --popover-foreground: var(--foreground);
   --primary: oklch(0.8 0.17 151);
   --primary-foreground: oklch(0.2 0.045 155);
@@ -59,12 +60,18 @@
   --highlight: oklch(0.42 0.085 85);
   --destructive: oklch(0.75 0.14 24);
   --destructive-surface: oklch(0.275 0.055 22);
+  --destructive-fill: oklch(0.47 0.165 24);
+  --destructive-fill-hover: oklch(0.51 0.165 24);
+  --destructive-foreground: oklch(0.97 0.008 24);
+  --hover: oklch(0.94 0.006 155 / 0.06);
+  --active: oklch(0.94 0.006 155 / 0.1);
+  --surface-cutout: var(--background);
   --border: oklch(0.3 0.008 160);
   --input: oklch(0.42 0.012 160);
   --ring: oklch(0.72 0.15 151);
   --scrim: oklch(0 0 0 / 0.6);
   --radius: 0.75rem;
-  --chart: #5888fc;
+  --chart: #d1dbd5;
   /* What takes the space, see `partKinds`. usage-colors.test.ts checks them for people who see fewer colours. */
   --part-apps: #2b84fe;
   --part-vms: #cfa1fd;
@@ -75,6 +82,7 @@
 
 @theme inline {
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-surface-sunken: var(--surface-sunken);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -100,11 +108,15 @@
   --color-highlight: var(--highlight);
   --color-destructive: var(--destructive);
   --color-destructive-surface: var(--destructive-surface);
+  --color-destructive-fill: var(--destructive-fill);
+  --color-destructive-fill-hover: var(--destructive-fill-hover);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-scrim: var(--scrim);
-  --text-badge: 0.6875rem;
   --text-compact: 0.8125rem;
   --radius-sm: calc(var(--radius) * 0.5);
   --radius-md: calc(var(--radius) * 0.67);
@@ -131,19 +143,24 @@
 
   html {
     @apply bg-background;
+    --top-chrome: 0px;
+    --connection-note: 0px;
     /* Room for the phone's bottom bar. Side panels and toasts use it as well. */
     --bottom-bar: calc(3.75rem + env(safe-area-inset-bottom));
+    @variant short-landscape {
+      --bottom-bar: calc(3rem + env(safe-area-inset-bottom));
+    }
     @variant sidebar {
       --bottom-bar: 0px;
     }
     /* A panel that stays open next to the page sets this to its width. */
     --docked-panel: 0px;
-    scroll-padding: 5rem 0 calc(var(--bottom-bar) + 1rem);
+    scroll-padding: calc(var(--top-chrome) + var(--connection-note) + 5rem) 0
+      calc(var(--bottom-bar) + 1rem);
   }
 
   body {
     @apply bg-background font-sans text-sm text-foreground antialiased;
-    font-variant-numeric: tabular-nums;
     -webkit-tap-highlight-color: transparent;
     overflow-wrap: break-word;
   }
@@ -151,6 +168,10 @@
   button,
   summary {
     cursor: pointer;
+  }
+
+  [data-surface="panel"] {
+    --surface-cutout: var(--card);
   }
 
   @media (prefers-reduced-motion: reduce) {

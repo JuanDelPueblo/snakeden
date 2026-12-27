@@ -105,7 +105,7 @@ export default function HomeScreen() {
         </div>
         <div
           key="rail"
-          className="flex min-w-0 flex-col gap-6 @4xl:sticky @4xl:top-[calc(var(--demo-bar,0rem)+4.5rem)] @4xl:col-start-2 @4xl:row-start-1 @4xl:self-start"
+          className="flex min-w-0 flex-col gap-6 @4xl:col-start-2 @4xl:row-start-1"
         >
           {isWide && hasProblems && (
             <div key="problems" className="min-w-0">

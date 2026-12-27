@@ -1,5 +1,6 @@
 import { type SubmitEvent, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
+import { FormProblem } from "@/web/components/form.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import {
@@ -65,11 +66,7 @@ export function RenameDialog({
             maxLength={maxLength}
             required
           />
-          {problem && (
-            <p role="alert" className="text-destructive">
-              {problem}
-            </p>
-          )}
+          <FormProblem problem={problem} />
           <DialogFooter>
             <DialogClose render={<Button variant="outline" />}>
               Cancel

@@ -48,17 +48,17 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "sticky top-0 z-40 hidden h-dvh shrink-0 flex-col gap-1 border-r p-3 transition-[width] duration-200 sidebar:flex",
-        narrow ? "w-[3.75rem]" : "w-56",
+        "sticky top-(--top-chrome) z-40 hidden h-[calc(100dvh-var(--top-chrome))] shrink-0 flex-col border-r border-border/60 px-3 pb-3 sidebar:flex",
+        narrow ? "w-[3.75rem] pointer-coarse:w-[4.25rem]" : "w-56",
       )}
     >
-      <div className="mb-3 flex items-center gap-1">
+      <div className="mb-1 flex h-14 shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={toggle}
           aria-label={narrow ? "Show menu" : "Hide menu"}
           aria-expanded={!narrow}
-          className="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors pointer-coarse:h-11 hover:bg-foreground/5 hover:text-foreground"
+          className="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors pointer-coarse:size-11 hover:bg-hover hover:text-foreground"
         >
           <MenuIcon aria-hidden className="size-4" />
         </button>
@@ -110,11 +110,11 @@ function SidebarLink({
       }
       aria-current={current ? "page" : undefined}
       className={cn(
-        "group relative flex h-9 items-center gap-3 rounded-lg px-2.5 font-medium transition-colors pointer-coarse:h-11",
-        !narrow && "overflow-hidden",
+        "group relative flex h-9 w-full items-center gap-3 rounded-lg font-medium transition-colors pointer-coarse:h-11",
+        narrow ? "justify-center px-0" : "overflow-hidden px-2.5",
         current
           ? "bg-accent text-accent-foreground"
-          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+          : "text-muted-foreground hover:bg-hover hover:text-foreground",
       )}
     >
       <Icon aria-hidden className="size-4 shrink-0" />
@@ -140,7 +140,7 @@ function Label({ narrow, children }: { narrow: boolean; children: ReactNode }) {
       <span className="min-w-0 truncate whitespace-nowrap">{children}</span>
     );
   return (
-    <span className="pointer-events-none absolute left-full ml-3 rounded-md bg-foreground px-2.5 py-1 text-xs whitespace-nowrap text-background opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+    <span className="pointer-events-none absolute left-full z-50 ml-3 rounded-md bg-foreground px-2.5 py-1 text-xs whitespace-nowrap text-background opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
       {children}
     </span>
   );
@@ -159,7 +159,7 @@ function AttentionCount({
   return (
     <span
       className={cn(
-        "grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full px-1 text-badge leading-none font-semibold text-background",
+        "grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full px-1 text-[0.6875rem] leading-none font-semibold text-background",
         critical ? "bg-destructive" : "bg-warning",
         className,
       )}
@@ -184,8 +184,9 @@ export function BottomBar() {
     ...visible.filter(({ href }) => !phoneSections.includes(href)),
     settingsSection,
   ];
+  const moreCurrent = more.some((section) => isCurrent(section, path));
   const itemLook =
-    "relative flex grow basis-0 flex-col items-center justify-center gap-1 rounded-lg text-xs font-medium";
+    "relative flex grow basis-0 flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-medium short-landscape:flex-row short-landscape:gap-1.5";
 
   return (
     <>
@@ -206,15 +207,25 @@ export function BottomBar() {
               aria-current={current ? "page" : undefined}
               className={cn(
                 itemLook,
-                current ? "text-primary" : "text-muted-foreground",
+                current
+                  ? "text-foreground short-landscape:bg-accent short-landscape:text-accent-foreground"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <section.icon aria-hidden className="size-5" />
+              <span
+                className={cn(
+                  "grid place-items-center rounded-full px-3 py-0.5 transition-colors short-landscape:p-0",
+                  current &&
+                    "bg-accent text-accent-foreground short-landscape:bg-transparent",
+                )}
+              >
+                <section.icon aria-hidden className="size-5" />
+              </span>
               {section.label}
               {section.href === "/activity" && (
                 <AttentionCount
                   found={problems}
-                  className="absolute top-1 left-1/2 ml-1.5"
+                  className="absolute top-1 left-1/2 ml-1.5 ring-2 ring-card short-landscape:static short-landscape:ml-0 short-landscape:ring-0"
                 />
               )}
             </Link>
@@ -223,15 +234,24 @@ export function BottomBar() {
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-expanded={moreOpen}
           onClick={() => setMoreOpen(true)}
           className={cn(
             itemLook,
-            more.some((section) => isCurrent(section, path))
-              ? "text-primary"
-              : "text-muted-foreground",
+            moreCurrent
+              ? "text-foreground short-landscape:bg-accent short-landscape:text-accent-foreground"
+              : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <EllipsisIcon aria-hidden className="size-5" />
+          <span
+            className={cn(
+              "grid place-items-center rounded-full px-3 py-0.5 transition-colors short-landscape:p-0",
+              moreCurrent &&
+                "bg-accent text-accent-foreground short-landscape:bg-transparent",
+            )}
+          >
+            <EllipsisIcon aria-hidden className="size-5" />
+          </span>
           More
         </button>
       </nav>

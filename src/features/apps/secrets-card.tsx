@@ -109,9 +109,7 @@ export function SecretsCard({
                     className="size-4 shrink-0 text-muted-foreground"
                   />
                 }
-                title={
-                  <span className="font-mono text-[0.8125rem]">{name}</span>
-                }
+                title={<span className="font-mono text-compact">{name}</span>}
                 detail={
                   draft && <div className="pt-1.5">{fieldFor(draft)}</div>
                 }

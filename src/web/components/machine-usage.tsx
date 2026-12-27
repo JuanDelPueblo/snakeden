@@ -54,14 +54,17 @@ export function MachineRings({
 
 /** A pool or a file system. */
 export function StorageBar({
-  storage: { name, usage, level, parts },
+  storage: { name, usage, level, parts, isPool },
   withAmounts,
 }: {
   storage: Storage;
   withAmounts?: boolean;
 }) {
   return parts ? (
-    <UsageBar label={name} {...{ usage, level, parts, withAmounts }} />
+    <UsageBar
+      label={isPool ? `Pool · ${name}` : name}
+      {...{ usage, level, parts, withAmounts }}
+    />
   ) : (
     <UsageBar label={`${name} (read-only)`} value={share(usage)} />
   );
