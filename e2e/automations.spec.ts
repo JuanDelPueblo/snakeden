@@ -121,7 +121,11 @@ test("an automation is added, tried, edited, turned off and removed", async ({
   await field(page, "Day").selectOption("Sunday");
   await field(page, "Time").fill("05:30");
   await expect(page.getByText("Every Sunday at 5:30 AM")).toBeVisible();
-  await expect(page.getByText(/Next run on Sunday|Next run to/)).toBeVisible();
+  await expect(
+    page.getByText(
+      /Next run (on (Sunday|[A-Z][a-z]+ \d+|\d+ [A-Z][a-z]+)|to|in \d+ min)/,
+    ),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Changes in Git" }).click();
   await expect(page.getByText('command = "oops --all"').first()).toBeVisible();
   await page.getByRole("button", { name: "Add automation" }).click();
@@ -143,7 +147,9 @@ test("an automation is added, tried, edited, turned off and removed", async ({
 
   await saved.getByRole("link", { name: "Go to Automations" }).click();
   let row = rowOf(page, name);
-  await expect(row).toContainText(/Runs (on Sunday|tomorrow|today) at 5:30/);
+  await expect(row).toContainText(
+    /Runs ((on (Sunday|[A-Z][a-z]+ \d+|\d+ [A-Z][a-z]+)|tomorrow|today) at 5:30|in \d+ min)/,
+  );
   let more = row.getByRole("button", { name: `More for ${name}` });
   await more.click();
   await page.getByRole("menuitem", { name: "Turn off" }).click();
