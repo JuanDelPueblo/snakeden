@@ -337,8 +337,14 @@ function ownSpaces({ fileSystems }: Report): Report["fileSystems"] {
   return [...spaces.values()];
 }
 
-const spaceOf = ({ usage }: Report["fileSystems"][number]) =>
-  `${usage.usedBytes} ${usage.totalBytes}`;
+// Two different drives can report identical usage. Older agents send only the totals.
+const spaceOf = ({
+  device,
+  fsType,
+  path,
+  usage,
+}: Report["fileSystems"][number]) =>
+  device ?? (fsType ? path : `${usage.usedBytes} ${usage.totalBytes}`);
 
 function spaceLevel(
   { usedBytes, totalBytes }: Usage,

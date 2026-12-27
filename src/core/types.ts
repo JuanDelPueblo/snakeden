@@ -96,6 +96,11 @@ export type MachineSystem = {
   disks: SystemDisk[];
   fileSystems: {
     path: string;
+    fsType?: string;
+    /** The mounted device, for example "sda2" on disk "sda". */
+    device?: string;
+    /** Physical disks reported by the machine, including all parents of a volume. */
+    diskIds?: string[];
     usage: Usage;
     readOnly?: boolean;
     /** Set while there is an alert that it's almost full. */
@@ -430,6 +435,8 @@ export type Pool = {
   id: string;
   machineId: string;
   name: string;
+  /** Where the root dataset is mounted, when reported. */
+  mountPath?: string;
   condition: "healthy" | "degraded" | "failed" | "unknown";
   /** What is wrong, set when the condition isn't healthy. A title that also makes sense on other pages. */
   problem?: string;

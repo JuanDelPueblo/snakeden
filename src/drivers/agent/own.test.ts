@@ -394,6 +394,20 @@ test("what takes the space of a pool leads to its VM, app or share", () => {
     })),
   });
   const [found] = poolsOf("shed", reportOf({ pools: [pool] }), state);
+  const [custom] = poolsOf(
+    "shed",
+    reportOf({ pools: [{ ...pool, mountPath: "/archive" }] }),
+    {
+      ...state,
+      shares: [{ ...share, path: "/archive/photos", isWritable: true }],
+    },
+  );
+  expect(
+    custom!.contents.find(({ label }) => label === "Photos")?.shareId,
+  ).toBe("shed/share Photos");
+  expect(
+    custom!.contents.find(({ label }) => label === "Films")?.shareId,
+  ).toBeUndefined();
   expect(found!.contents).toEqual([
     { label: "dev", bytes: 1, kind: "vms", vmId: "shed/dev" },
     { label: "Disk of old", bytes: 1, kind: "vms" },

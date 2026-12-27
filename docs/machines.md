@@ -225,7 +225,11 @@ The agent also makes an average of each minute and keeps the last 60 in memory, 
 
 The den keeps the last values in memory and never in its database. In the live state they are in `loads`, and the last hour is in `pastLoads`, apart from machines and apps. The first numbers of a machine go to the browsers at once. After that, an open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 33 kB a minute, or 4 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs. All others say in their report that they tell more (`tellsUsage`), so the interface keeps room for numbers that are on their way.
 
-For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots, the system or space that is only reserved. The rest are files. An entry for an app, for the disk of a VM or for one dataset names it. The den compares that with the apps, VMs and shares of the machine, so the entry leads to the right page.
+The agent reads mount paths and file system types from Linux's mount table (`/proc/1/mountinfo`). It matches each device to the physical disks in the current block device tree from `lsblk`. For Btrfs, it also checks the list of member devices under `/sys/fs/btrfs`. The report includes the name of the mounted device and the IDs of the matching disks. If the inventory is unavailable, the den can still show disk health, but it can't establish which disks back a mount.
+
+For ZFS, the agent reports the mount path of the pool's root dataset when mounted. On the system image, `/mnt` links to `/var/mnt`. The agent checks that link before using the shorter path to match shares. The den uses the pool name to match snapshot schedules, even when a pool has a custom mount path.
+
+The ZFS report identifies the space used by apps, VMs, snapshots and the system, along with reserved space. The rest counts as files. The den matches entries to apps, VMs and shares on the same machine so you can open their details.
 
 For the disk of the system, the den adds up the data of the apps, which the agent measures once a day, and the files that are disks of VMs. The rest belongs to the system, also Docker's images and the earlier states of apps. Btrfs could only count those with quotas, which slow it down.
 

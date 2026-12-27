@@ -259,6 +259,24 @@ test("folders on the same disk count once, and one that can't be written never",
   ]);
 });
 
+test("identical readings on different drives produce independent space alerts", () => {
+  const usage = { totalBytes: 100e9, usedBytes: 99e9 };
+  const fileSystems = [
+    { path: "/archive", usage, device: "sda1", diskIds: ["a"] },
+    { path: "/videos", usage, device: "sdb1", diskIds: ["b"] },
+    { path: "/photos", usage, device: "sdb2", diskIds: ["b"] },
+  ];
+  const alerts = finder()({ fileSystems });
+  expect(alerts).toHaveLength(3);
+  const onlyVideos = alerts.filter(({ id }) => id.endsWith("/videos"));
+  const levels = withLevels({ ...reportOf(), fileSystems }, onlyVideos);
+  expect(levels.map(({ level }) => level)).toEqual([
+    undefined,
+    "critical",
+    undefined,
+  ]);
+});
+
 test("a restart becomes a problem after a week, under one title", () => {
   const find = finder();
   const ago = (days: number) =>
