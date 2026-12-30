@@ -28,7 +28,9 @@ The den sends something every few seconds, and a homelab can have hundreds of ap
 
 A long list can open with its first rows and add the others in a transition, as the list of apps does. After Back it needs all of them at once, or the browser can't return to the old place. `cameWithBack()` tells.
 
-A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are. Only what a screen loads by itself can be missing then, and `useIsLost()` tells when to say so.
+A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are. Only what a screen loads by itself can be missing then, and `useIsLost()` tells when to say so. Load it when the number from `useLoadRound()` changes and isn't 0, not when `connected` changes. A break then doesn't call off a request, and what is on screen stays until the next answer.
+
+One break heals as soon as the stream is open again. Three streams in a row that break within 10 seconds are another thing: the shell then says "Connection keeps dropping" and keeps saying it until a stream has lasted 10 seconds. Until then, the page also waits longer before each new try.
 
 `useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Show the unread count on the Inbox link in the header.
 

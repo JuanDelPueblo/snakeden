@@ -8,7 +8,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { useIsLost } from "@/web/connection-note.tsx";
-import { useDen, useLive, useRunningOperation } from "@/web/live.ts";
+import { useDen, useLoadRound, useRunningOperation } from "@/web/live.ts";
 
 const shownCount = 5;
 
@@ -56,26 +56,29 @@ export function RecentChanges({ kind, id }: { kind: TargetKind; id: string }) {
  */
 function useRecentOperations(kind: TargetKind, id: string) {
   const live = useDen("operations") ?? [];
-  const connected = useLive("connected");
+  const round = useLoadRound();
   const isLost = useIsLost();
   const [older, setOlder] = useState<Operation[]>();
   const [failed, setFailed] = useState(false);
   const isMissing = !older && (failed || isLost);
 
   useEffect(() => {
-    if (!connected) return;
-    setFailed(false);
+    if (round === 0) return;
     const leaving = new AbortController();
     load<{ operations: Operation[] }>(
       `/api/operations?${new URLSearchParams({ kind, target: id })}`,
       leaving.signal,
     )
-      .then(({ operations }) => setOlder(operations.slice(0, shownCount)))
+      .then(({ operations }) => {
+        setOlder(operations.slice(0, shownCount));
+        // Until here, what was said before stays, so that no skeleton comes back.
+        setFailed(false);
+      })
       .catch(() => {
         if (!leaving.signal.aborted) setFailed(true);
       });
     return () => leaving.abort();
-  }, [kind, id, connected]);
+  }, [kind, id, round]);
 
   const known = new Map<string, Operation>();
   // An operation that was running when the history came is finished in the live state.

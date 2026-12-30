@@ -49,3 +49,49 @@ test("changes that couldn't be loaded aren't passed off as none", async ({
   await expect(changes).toContainText("The changes couldn't be loaded");
   await expect(changes).not.toContainText("No changes yet");
 });
+
+test("a connection that keeps dropping doesn't flicker, and the changes still load", async ({
+  page,
+}) => {
+  test.slow();
+  await logIn(page, "/apps/cloud-server/miniflux");
+  // Each stream opens and ends right away, and the changes take longer than a stream lasts.
+  await page.route("**/api/events", (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: ": hello\n\n" }),
+  );
+  await page.route("**/api/operations?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.abort();
+  });
+  await page.reload();
+  const note = page.getByText(
+    "Connection keeps dropping. Reload the page or restart your browser.",
+  );
+  await expect(note).toBeVisible({ timeout: 20_000 });
+  const changes = page.getByRole("region", { name: "Recent changes" });
+  await expect(changes).toContainText("The changes couldn't be loaded");
+
+  // Whatever goes away or gets added here would be read out again.
+  const bar = page.getByRole("status").filter({ has: note });
+  await bar.evaluate((node) => {
+    Object.assign(globalThis, { barChanges: 0 });
+    new MutationObserver(() => {
+      (globalThis as unknown as { barChanges: number }).barChanges += 1;
+    }).observe(node, { subtree: true, childList: true, characterData: true });
+  });
+  await page.waitForTimeout(12_000);
+  expect(
+    await page.evaluate(
+      () => (globalThis as unknown as { barChanges: number }).barChanges,
+    ),
+  ).toBe(0);
+  await expect(note).toBeVisible();
+
+  // A stream that lasts brings the changes, and after a while takes the bar away.
+  await page.unroute("**/api/events");
+  await page.unroute("**/api/operations?*");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(note).toBeHidden({ timeout: 15_000 });
+  // Other tests change this app too, so only that they are there now counts.
+  await expect(changes).not.toContainText("The changes couldn't be loaded");
+});

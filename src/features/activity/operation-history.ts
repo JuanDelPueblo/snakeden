@@ -1,6 +1,6 @@
 import type { Operation } from "@/core/types.ts";
 import { load } from "@/web/api.ts";
-import { useDen, useLive } from "@/web/live.ts";
+import { useDen } from "@/web/live.ts";
 import { usePages } from "./pages.ts";
 
 type Page = { operations: Operation[]; more: boolean };
@@ -35,12 +35,10 @@ function loadPage(failedOnly: boolean, before?: string) {
  */
 export function useOperationHistory(failedOnly: boolean) {
   const live = useDen("operations");
-  const connected = useLive("connected");
   const pages = usePages<Operation, string>({
     version: String(failedOnly),
     // The live state soon drops an operation again, so the pages have to have it by then.
     revision: live?.[0]?.id,
-    enabled: connected,
     load: async (before) => {
       const { operations, more } = await loadPage(failedOnly, before);
       return {

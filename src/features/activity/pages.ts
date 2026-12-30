@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
+import { useLoadRound } from "@/web/live.ts";
 
 export type Page<T, Cursor> = {
   entries: T[];
@@ -15,12 +16,10 @@ export type Page<T, Cursor> = {
 export function usePages<T, Cursor>({
   version,
   revision,
-  enabled,
   load,
 }: {
   version: string;
   revision?: number | string;
-  enabled: boolean;
   load: (after?: Cursor) => Promise<Page<T, Cursor>>;
 }) {
   const [shown, setShown] = useState<{
@@ -32,6 +31,7 @@ export function usePages<T, Cursor>({
     message: string;
     retry: () => void;
   }>();
+  const round = useLoadRound();
   /** Counts the requests, because an answer that another request has overtaken is too late. */
   const newest = useRef(0);
   /** How many pages somebody has asked for, although a newer request may have overtaken the last one. */
@@ -39,11 +39,16 @@ export function usePages<T, Cursor>({
   const pages = shown?.version === version ? shown.pages : [];
   const next = pages.at(-1)?.next;
 
-  async function read(known: Page<T, Cursor>[], count: number) {
+  async function read(
+    known: Page<T, Cursor>[],
+    count: number,
+    /** What couldn't be loaded stays said until it can, so that no skeleton comes back. */
+    keepsProblem = false,
+  ) {
     const asked = ++newest.current;
     wanted.current = { version, count: known.length + count };
     setLoading(true);
-    setProblem(undefined);
+    if (!keepsProblem) setProblem(undefined);
     const loaded = [...known];
     try {
       do {
@@ -51,6 +56,7 @@ export function usePages<T, Cursor>({
         if (newest.current !== asked) return;
       } while (loaded.length < count && loaded.at(-1)?.next !== undefined);
       setShown({ version, pages: loaded });
+      setProblem(undefined);
     } catch (error) {
       if (newest.current !== asked) return;
       if (!(error instanceof Problem)) throw error;
@@ -66,11 +72,12 @@ export function usePages<T, Cursor>({
   reload.current = () => {
     const { count } = wanted.current;
     const isSame = wanted.current.version === version;
-    void read([], isSame ? Math.max(pages.length, count) : pages.length);
+    const most = isSame ? Math.max(pages.length, count) : pages.length;
+    void read([], most, isSame);
   };
   useEffect(() => {
-    if (enabled) reload.current();
-  }, [version, revision, enabled]);
+    if (round > 0) reload.current();
+  }, [version, revision, round]);
 
   return {
     entries:

@@ -16,20 +16,18 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useIsLost } from "@/web/connection-note.tsx";
-import { useDen, useLive } from "@/web/live.ts";
+import { useDen } from "@/web/live.ts";
 import { LoadMore } from "./days.tsx";
 import { NotificationRow } from "./inbox.tsx";
 import { usePages } from "./pages.ts";
 
 /** The messages that are still in the inbox, newest first. */
 export default function InboxScreen() {
-  const connected = useLive("connected");
   const isLost = useIsLost();
   const revision = useDen("notifications")?.revision;
   const pages = usePages<Notification, string>({
     version: "inbox",
     revision,
-    enabled: connected,
     async load(before) {
       const query = new URLSearchParams({ inbox: "1" });
       if (before) query.set("before", before);

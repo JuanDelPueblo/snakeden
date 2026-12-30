@@ -30,14 +30,12 @@ import { usePages } from "./pages.ts";
 /** Messages from ntfy, alerts and other news in one timeline. */
 export function NotificationHistory() {
   const [source, setSource] = useState("");
-  const connected = useLive("connected");
   const isLost = useIsLost();
   const count = useDen("notifications");
   const readAll = useAction("/api/notifications/read-all");
   const pages = usePages<Notification, string>({
     version: source,
     revision: count?.revision,
-    enabled: connected,
     async load(before) {
       const query = new URLSearchParams();
       if (source) query.set("source", source);

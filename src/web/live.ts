@@ -2,7 +2,7 @@
  * The state that every screen shows. One event stream fills it, and the last known state stays in
  * the browser, so that the app opens at once and also without a connection.
  */
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type {
   DenState,
   MachineLoad,
@@ -19,6 +19,10 @@ export type Live = {
   isExpired: boolean;
   /** Whether the stream is open now. */
   connected: boolean;
+  /** Whether the streams open and break again, one after the other. */
+  isDropping: boolean;
+  /** Goes up when what a screen loads by itself is worth loading again. See `useLoadRound`. */
+  loadRound: number;
   /** When the den last said anything. What is on screen is at least as new as this. */
   heardAt: number | undefined;
 };
@@ -27,6 +31,10 @@ const storageKey = "den";
 /** The den says something at least every 20 seconds, so a longer silence means that the line is dead. */
 export const silenceMs = 45_000;
 const longestWaitMs = 30_000;
+/** After a break, a connection is only back once it has lasted this long. */
+export const steadyMs = 10_000;
+/** This many short connections in a row aren't a restart or a change of the network anymore. */
+const mostShort = 3;
 /** How long the page may stay empty while nobody knows whether to show the login. */
 const emptyMs = 5000;
 
@@ -35,6 +43,8 @@ let live: Live = {
   session: stored ? "in" : "unknown",
   isExpired: false,
   connected: false,
+  isDropping: false,
+  loadRound: 0,
   heardAt: stored?.at,
 };
 /** What the den sent, and what screens see of it. */
@@ -46,6 +56,11 @@ const filled = new Set<string>();
 let stream: EventSource | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let failures = 0;
+/** When the stream that is open now opened, and what waits for it to last. */
+let openedAt: number | undefined;
+let steady: ReturnType<typeof setTimeout> | undefined;
+/** How many streams in a row have broken soon after they opened. */
+let shortOnes = 0;
 /** The last sign of life from the stream, or the moment of trying to open it. */
 let aliveAt = 0;
 
@@ -79,6 +94,21 @@ export function readLive(): Live {
   return live;
 }
 
+/**
+ * For what a screen loads by itself: load when this changes, unless it is 0. It changes when the
+ * connection is back, and not when it breaks, which would call off a request that is on its way.
+ */
+export function useLoadRound(): number {
+  const round = useLive("loadRound");
+  const connected = useLive("connected");
+  const isDropping = useLive("isDropping");
+  // While the stream keeps breaking, a single request can still get through.
+  const canLoad = connected || isDropping;
+  const [asked, setAsked] = useState(canLoad ? round : 0);
+  if (canLoad && asked !== round) setAsked(round);
+  return asked;
+}
+
 /** The change that is being made to an app, VM, automation or config source right now, if any. */
 export function useRunningOperation(targetId: string): Operation | undefined {
   return useSyncExternalStore(subscribe, () =>
@@ -96,6 +126,7 @@ export function readDen(): Partial<DenState> {
 export function connect() {
   clearTimeout(retry);
   stream?.close();
+  forgetOpening();
   if (live.connected) update({ connected: false });
   const current = new EventSource("/api/events");
   stream = current;
@@ -103,10 +134,7 @@ export function connect() {
   filled.clear();
   aliveAt = Date.now();
 
-  current.addEventListener("open", () => {
-    failures = 0;
-    heard();
-  });
+  current.addEventListener("open", heard);
   current.addEventListener("heartbeat", heard);
   current.addEventListener("state", (event: MessageEvent<string>) => {
     receive(JSON.parse(event.data) as StateMessage);
@@ -124,18 +152,46 @@ export function endSession(isExpired = false) {
   clearTimeout(retry);
   stream?.close();
   stream = undefined;
+  forgetOpening();
+  failures = 0;
+  shortOnes = 0;
   sent = {};
   shown = sent;
   // Other tabs only hear of a change, and there may be nothing stored yet.
   remember(storageKey, "");
   remember(storageKey);
   toast.close();
-  update({ session: "out", isExpired, connected: false, heardAt: undefined });
+  update({
+    ...{ session: "out", isExpired, connected: false, isDropping: false },
+    heardAt: undefined,
+  });
 }
 
 function heard() {
   aliveAt = Date.now();
-  update({ session: "in", connected: true, heardAt: aliveAt });
+  if (openedAt === undefined) {
+    openedAt = aliveAt;
+    steady = setTimeout(lasted, steadyMs);
+  }
+  const isBack = !live.connected && !live.isDropping;
+  update({
+    ...{ session: "in", connected: true, heardAt: aliveAt },
+    ...(isBack && { loadRound: live.loadRound + 1 }),
+  });
+}
+
+/** Only now does the next try come soon again, and is a break a single one again. */
+function lasted() {
+  failures = 0;
+  shortOnes = 0;
+  if (live.isDropping) {
+    update({ isDropping: false, loadRound: live.loadRound + 1 });
+  }
+}
+
+function forgetOpening() {
+  clearTimeout(steady);
+  openedAt = undefined;
 }
 
 function receive(message: StateMessage) {
@@ -224,7 +280,16 @@ export function keepKnown(
 async function lose() {
   stream?.close();
   stream = undefined;
-  update({ connected: false });
+  if (openedAt !== undefined && Date.now() - openedAt < steadyMs) {
+    shortOnes += 1;
+  }
+  forgetOpening();
+  const startsDropping = shortOnes >= mostShort && !live.isDropping;
+  update({
+    connected: false,
+    // Screens that were waiting for the connection load now.
+    ...(startsDropping && { isDropping: true, loadRound: live.loadRound + 1 }),
+  });
   // The browser doesn't say why a stream was refused, so ask whether it was the session.
   const answer = await fetch("/api/session", {
     signal: AbortSignal.timeout(10_000),

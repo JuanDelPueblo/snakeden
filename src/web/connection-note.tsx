@@ -34,6 +34,7 @@ const actionLook =
 export function ConnectionNote() {
   const ref = useRef<HTMLDivElement>(null);
   const heardAt = useLive("heardAt");
+  const isDropping = useLive("isDropping");
   const isLost = useIsLost();
   const isLong = useIsLost(otherMs);
   const dens = useDen("dens");
@@ -59,30 +60,39 @@ export function ConnectionNote() {
 
   return (
     <div ref={ref} role="status">
-      {isLost && (
+      {/* While it keeps dropping, nothing in here changes, so it is read out only once. */}
+      {(isDropping || isLost) && (
         <Note icon={<CloudOffIcon aria-hidden className="text-warning" />}>
-          <span>
-            Not connected.
-            {heardAt !== undefined && (
-              <>
-                {" "}
-                Last updated{" "}
-                <RelativeTime at={new Date(heardAt).toISOString()} />.
-              </>
-            )}
-          </span>
+          {isDropping ? (
+            // It stays next to the icon when it needs a second line.
+            <span className="max-w-[calc(100%-1.5rem)]">
+              Connection keeps dropping. Reload the page or restart your
+              browser.
+            </span>
+          ) : (
+            <span>
+              Not connected.
+              {heardAt !== undefined && (
+                <>
+                  {" "}
+                  Last updated{" "}
+                  <RelativeTime at={new Date(heardAt).toISOString()} />.
+                </>
+              )}
+            </span>
+          )}
           <button type="button" onClick={connect} className={actionLook}>
             Try again
           </button>
           {/* A page of its own, because a browser lets no page ask another den in the background. */}
-          {isLong && home && (
+          {(isDropping || isLong) && home && (
             <a href={inOtherDen(home.url)} className={actionLook}>
               Open home den
             </a>
           )}
         </Note>
       )}
-      {!isLost && dens?.role === "home" && (
+      {!isDropping && !isLost && dens?.role === "home" && (
         <Note
           isQuiet
           icon={<HouseWifiIcon aria-hidden className="text-muted-foreground" />}

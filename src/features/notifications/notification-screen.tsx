@@ -7,7 +7,7 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useIsLost } from "@/web/connection-note.tsx";
 import { formatDate } from "@/web/format.ts";
-import { useDen, useLive } from "@/web/live.ts";
+import { useDen, useLoadRound } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
   NotificationContent,
@@ -40,13 +40,13 @@ function isVisible(): Promise<void> {
 
 function NotificationPage({ id }: { id: string }) {
   const revision = useDen("notifications")?.revision;
-  const connected = useLive("connected");
+  const round = useLoadRound();
   const isLost = useIsLost();
   const [notification, setNotification] = useState<Notification>();
   const [problem, setProblem] = useState<Problem>();
 
   useEffect(() => {
-    if (!connected) return;
+    if (round === 0) return;
     let left = false;
     void (async () => {
       try {
@@ -69,7 +69,7 @@ function NotificationPage({ id }: { id: string }) {
     return () => {
       left = true;
     };
-  }, [id, connected, revision]);
+  }, [id, round, revision]);
 
   if (problem?.status === 404) {
     return (
