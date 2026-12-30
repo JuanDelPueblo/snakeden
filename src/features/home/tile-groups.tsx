@@ -30,10 +30,10 @@ import { isOff, type Tile } from "@/web/tiles.ts";
  * order. Pictures have the same plate in every tile, and names wrap instead of being cut off.
  */
 const tileGrid =
-  "grid grid-cols-3 gap-1 px-0 @xs:gap-1.5 @xs:px-1 @md:grid-cols-4 @min-[40rem]:grid-cols-5 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
+  "grid grid-cols-3 gap-1 px-0 @xs:gap-1.5 @xs:px-1 @md:grid-cols-4 @min-[40rem]:grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] @min-[40rem]:px-1.5";
 
 const compactTileGrid =
-  "grid grid-cols-2 gap-1.5 px-0 @xs:px-1 @min-[40rem]:gap-2 @min-[40rem]:px-1.5";
+  "grid grid-cols-2 gap-1 px-0 @xs:gap-1.5 @xs:px-1 @min-[40rem]:px-1.5";
 
 const groupLook = "relative min-w-0";
 
@@ -65,7 +65,7 @@ export function TileGroups({
   const groupName = (name: string | undefined) =>
     name ?? (groups.length === 1 ? "Apps" : "Other");
   return (
-    <div className="flex flex-col gap-6 @min-[40rem]:gap-7">
+    <div className="flex flex-col gap-2">
       {runs.map((run) => {
         if (run.length === 1) {
           const { name, tiles } = run[0]!;
@@ -86,7 +86,7 @@ export function TileGroups({
         return (
           <div
             key={run.map(({ name }) => name ?? "").join("\0")}
-            className="grid items-start gap-6 @min-[34rem]:grid-cols-2 @min-[40rem]:gap-x-8"
+            className="grid items-start gap-2 @min-[34rem]:grid-cols-2 @min-[34rem]:gap-x-6 @min-[40rem]:gap-x-8"
           >
             {run.map(({ name, tiles }) => (
               <Group key={name ?? ""} name={groupName(name)}>
@@ -151,7 +151,7 @@ function Group({ name, children }: { name: string; children: ReactNode }) {
 
 function GroupName({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <div className="mb-2 flex min-h-10 items-center border-b border-border/60 pb-2 pointer-coarse:min-h-11">
+    <div className="mb-1 flex min-h-9 items-center border-b border-border/60 pb-1">
       <h2
         id={id}
         className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
@@ -181,7 +181,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
       ref={item}
       {...longPress}
       className={cn(
-        "group/tile relative isolate flex min-w-0 flex-col items-center gap-2 px-0.5 py-2 text-center @xs:px-2 @min-[40rem]:px-1.5 @min-[40rem]:py-2.5",
+        "group/tile relative isolate flex min-w-0 flex-col items-center gap-1.5 px-0.5 py-1.5 text-center @xs:px-2 @min-[40rem]:px-1.5",
         "before:absolute before:inset-x-0.5 @xs:before:inset-x-1 before:inset-y-0 before:-z-10 before:rounded-xl before:transition-colors has-[[data-opens]:hover]:before:bg-hover",
         app && "select-none [-webkit-touch-callout:none]",
       )}
@@ -295,18 +295,18 @@ function HiddenState({ app, isOffline }: { app: App; isOffline: boolean }) {
 
 export function TileSkeleton() {
   return (
-    <div role="status" className="flex flex-col gap-6 @min-[40rem]:gap-7">
+    <div role="status" className="flex flex-col gap-2">
       <span className="sr-only">Loading</span>
       {[0, 1].map((group) => (
         <div key={group} className={groupLook}>
-          <div className="mb-2 flex min-h-10 items-center border-b border-border/60 pb-2 pointer-coarse:min-h-11">
+          <div className="mb-1 flex min-h-9 items-center border-b border-border/60 pb-1">
             <Skeleton className="my-0.5 h-6 w-24" />
           </div>
           <div className={tileGrid}>
             {Array.from({ length: 6 }, (_, index) => (
               <div
                 key={index}
-                className="flex min-w-0 flex-col items-center gap-2 px-2 py-2 @min-[40rem]:px-1.5 @min-[40rem]:py-2.5"
+                className="flex min-w-0 flex-col items-center gap-1.5 px-2 py-1.5 @min-[40rem]:px-1.5"
               >
                 <Skeleton className="size-12 rounded-xl" />
                 <div className="flex min-h-8 w-full justify-center pt-0.5 @min-[40rem]:min-h-9.5">

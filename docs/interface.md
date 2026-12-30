@@ -152,7 +152,7 @@ Use **Add link** to add a website or a local service. Enter a name and an HTTP o
 
 Select **Save layout** to share links and their positions across devices. If another device saved changes first, reload the editor. **Reset layout** restores the configured groups and moves saved links to **Links**. Reset discards unsaved edits.
 
-Render each section in order with three to five columns based on the available width. Use the same order for the keyboard. Wrap names and reserve the second line for state changes or problems. Use Apps to read descriptions.
+Render each section in order with three or more columns based on the available width. Use the same order for the keyboard. Wrap names and reserve the second line for state changes or problems. Use Apps to read descriptions.
 
 A tap or a click opens the app. `TileMenu` has everything else: the state of the app, the way to its page, and its actions.
 

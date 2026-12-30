@@ -292,7 +292,7 @@ function Editor({
               </h2>
               <ul
                 className={cn(
-                  "grid min-h-20 grid-cols-3 gap-2 rounded-xl border p-2 @md:grid-cols-4 @min-[40rem]:grid-cols-5",
+                  "grid min-h-20 grid-cols-3 gap-2 rounded-xl border p-2 @md:grid-cols-4 @min-[40rem]:grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))]",
                   over && !sectionDrag
                     ? "border-dashed border-primary bg-primary/5"
                     : !tiles.length
