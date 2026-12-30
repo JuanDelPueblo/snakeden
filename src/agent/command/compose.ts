@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { constants } from "node:os";
 import { isName } from "../../config/files.ts";
 import { layoutOf } from "../apps/layout.ts";
-import { renderGroupOf, timeZoneOf } from "../apps/machine.ts";
+import { variablesOf } from "../apps/machine.ts";
 import { projectOf } from "../apps/prepare.ts";
 import { composeByHand } from "../docker/by-hand.ts";
 import { AgentProblem } from "../system.ts";
@@ -19,7 +19,7 @@ const harmless = [
  * app was installed. It reads them itself, so it also works when nothing else does.
  */
 export function composeCommand(
-  { root, machine, environment }: ComposeOptions,
+  { root, machine, environment, etc }: ComposeOptions,
   app: string,
   command: string[],
 ): string[] {
@@ -28,12 +28,7 @@ export function composeCommand(
   if (!paths || !existsSync(paths.folder)) {
     throw new AgentProblem(`${app} isn't installed on this machine.`);
   }
-  const renderGroup = renderGroupOf();
-  const variables = {
-    TZ: timeZoneOf(),
-    MACHINE: machine,
-    ...(renderGroup !== undefined && { RENDER_GROUP: renderGroup }),
-  };
+  const variables = variablesOf(machine, etc);
   const project = projectOf(
     { layout, variables },
     ...([app, paths.folder, paths.secrets] as const),
@@ -48,6 +43,8 @@ type ComposeOptions = {
   root: string;
   machine: string;
   environment: Record<string, string | undefined>;
+  /** Where /etc of the machine is. */
+  etc?: string;
 };
 
 /** Runs Compose in this terminal, and answers with its exit code. */

@@ -68,7 +68,10 @@ export function agentDriver(
       parts?.snapshots.length;
     const { secretsKey, keyInGit } = link.apps ?? {};
     const mistakes = link.apps ? mistakesOfMachine(place, link.apps) : [];
-    const canChange = own && config.repo ? (true as const) : undefined;
+    // Another system looks after its disks, shares and VMs itself.
+    const canChange =
+      own && config.repo && !report.host ? (true as const) : undefined;
+    const release = findRelease(report)?.release;
     last = {
       id: machineId,
       ...(config.repo &&
@@ -94,7 +97,10 @@ export function agentDriver(
       ...(own && describeSelf(machineId, own)),
       system: {
         ...systemOf(report, {
-          agentUpdate: findRelease(report) && true,
+          ...(release &&
+            (report.host === "container"
+              ? { newerAgent: `0.1.${release.version}` }
+              : { agentUpdate: true })),
           problem: isCopied ? copiedProblem(name) : undefined,
         }),
         fileSystems: withParts(

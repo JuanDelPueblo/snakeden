@@ -575,6 +575,11 @@ export const parseReport = object({
   architecture: oneOf(...architectures),
   /** For example "AlmaLinux 10.3". */
   system: text(100),
+  /**
+   * Set when the system isn't SnakeDen's: the agent then runs as a service on Debian, or as a container on
+   * something like TrueNAS. It only looks after the apps there.
+   */
+  host: optional(oneOf("debian", "container")),
   disks: list(disk, 200),
   fileSystems: list(fileSystem, 200),
   pools: list(pool, 50),

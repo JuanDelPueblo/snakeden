@@ -20,6 +20,29 @@ export const isOpen = (ports: OpenPort[], { container }: PublishedPort) =>
       container.to <= open.to,
   );
 
+/** Ports of the machine that lead to an app without a word about it in app.toml. */
+export type Closing = Opening | { isRandom: true };
+
+/**
+ * What a firewall that lets in everything else has to keep closed for an app. Docker itself opens each
+ * published port to everybody.
+ */
+export function closingsOf({ settings, compose }: App): Closing[] {
+  return (compose?.services ?? [])
+    .flatMap(({ ports }) => ports)
+    .filter(
+      (one) => !isOpen(settings.ports, one) && !isOnlyForMachine(one.address),
+    )
+    .map(({ address, published, container }) =>
+      published
+        ? {
+            ...{ ...published, protocol: container.protocol },
+            ...(address && { address }),
+          }
+        : { isRandom: true },
+    );
+}
+
 /**
  * What the firewall has to let in for an app. `ports` in app.toml has the number in the container, and the
  * firewall gets the one that visitors use. The number in the container alone says nothing about the app:

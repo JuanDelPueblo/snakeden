@@ -51,7 +51,7 @@ import {
 import { type Layout, layoutOf } from "./layout.ts";
 import { endLeftovers, markOf, withMark } from "./leftovers.ts";
 import { KeptLogs, LastLines, readLogs } from "./logs.ts";
-import { isMountPoint, renderGroupOf, timeZoneOf } from "./machine.ts";
+import { isMountPoint, variablesOf } from "./machine.ts";
 import {
   clearPrepared,
   decryptSecrets,
@@ -100,6 +100,8 @@ export type EngineOptions = {
   traefik?: Traefik;
   /** The home folder in which Docker keeps its sign-ins. */
   home?: string;
+  /** Where /etc of the machine is. */
+  etc?: string;
   keepSnapshots?: { count: number; days: number };
   /** With less than this on the disk, nothing new is installed. */
   leastFreeBytes?: number;
@@ -185,6 +187,7 @@ class Engine implements AppEngine {
       socket = "/var/run/docker.sock",
       traefik = { host: "127.0.0.1", port: 443 },
       home = "/root",
+      etc = "/etc",
     } = options;
     if (!isName(options.machine)) throw new Error("A machine needs a name.");
     this.layout = layoutOf(root);
@@ -210,7 +213,6 @@ class Engine implements AppEngine {
     this.keptLogs = new KeptLogs(this.layout);
     const isMounted = options.isMounted ?? isMountPoint;
     this.atPoint = options.atPoint ?? (async () => {});
-    const renderGroup = renderGroupOf();
     const secrets = new Secrets({ run, keyFile: options.keyFile });
     const leastFreeBytes = options.leastFreeBytes ?? 1024 ** 3;
     const { machine } = options;
@@ -256,11 +258,7 @@ class Engine implements AppEngine {
       ...{ layout: this.layout, docker: this.docker, repo: this.repo },
       ...{ machine: options.machine, traefik, secrets },
       registries: new Registries({ layout: this.layout, secrets, home }),
-      variables: {
-        TZ: timeZoneOf(),
-        MACHINE: options.machine,
-        ...(renderGroup !== undefined && { RENDER_GROUP: renderGroup }),
-      },
+      variables: variablesOf(options.machine, etc),
       leastFreeBytes,
       ...{ builds: this.builds, standIns: this.standIns },
     };

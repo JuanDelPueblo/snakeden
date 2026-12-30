@@ -30,6 +30,12 @@ export function checkProject(
   const own = [paths.nextFolder, paths.nextSecrets, paths.data, paths.cache];
   const checkSource = (path: string, isReadOnly: boolean) => {
     const source = resolve(path);
+    // The checks before this one only know where the folder usually is.
+    if (isIn(source, root)) {
+      refuse(
+        `${source} has the folder of SnakeDen in it, with its keys and the data of all apps. Mount another folder.`,
+      );
+    }
     if (!isIn(root, source)) return;
     const isAddresses = isReadOnly && source === traefik;
     if (!isAddresses && !own.some((folder) => isIn(folder, source))) {

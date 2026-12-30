@@ -222,12 +222,13 @@ const possible = ({ usedBytes, totalBytes }: Pool["usage"]) => ({
 
 export function systemOf(
   report: Report,
-  extra: Pick<MachineSystem, "agentUpdate" | "problem">,
+  extra: Pick<MachineSystem, "agentUpdate" | "newerAgent" | "problem">,
 ): MachineSystem {
   const { bootId, fileSystems, updates, restartNeededSince, previous } = report;
-  const { changedFiles } = report;
+  const { changedFiles, host } = report;
   return {
     name: report.system,
+    ...(host && { host }),
     bootId,
     disks: report.disks.map(({ hottestC: _, ...disk }) => disk),
     fileSystems,

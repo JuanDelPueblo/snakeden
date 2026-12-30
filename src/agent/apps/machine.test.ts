@@ -26,6 +26,7 @@ test("lets in and out what an app may, and only asks the firewall when that chan
       { from: 53, to: 53, protocol: "udp" as const, address: "192.0.2.1" },
       { from: 5000, to: 5010, protocol: "tcp" as const },
     ],
+    closings: [],
     waysOut: ["br-0123456789ab", 'x" accept; #'],
   };
   await firewall.allow("dns", rights);
@@ -43,7 +44,7 @@ test("lets in and out what an app may, and only asks the firewall when that chan
     'add rule inet snakeden tailnet iifname "br-0123456789ab" accept',
   ]);
   expect(commands).toEqual(["systemctl reload snakeden-firewall.service"]);
-  const nothing = { openings: [], waysOut: [] };
+  const nothing = { openings: [], closings: [], waysOut: [] };
   await firewall.allow("dns", nothing);
   await firewall.allow("dns", nothing);
   expect(allIn(folder)).toEqual([]);

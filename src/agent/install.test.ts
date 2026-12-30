@@ -92,6 +92,6 @@ test("another system is refused in one sentence", async () => {
   expect(await run.exited).toBe(1);
   expect(await new Response(run.stdout).text()).toBe("");
   expect(await new Response(run.stderr).text()).toBe(
-    "This machine doesn't run SnakeDen's system. Install that first.\n",
+    "SnakeDen runs on Debian, on its own system, and on TrueNAS as a custom app. This is something else.\n",
   );
 });

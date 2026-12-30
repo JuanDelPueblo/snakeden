@@ -15,10 +15,10 @@ import { sleep } from "./connection.ts";
 import type { Architecture, SignedRelease } from "./protocol.ts";
 import { run } from "./run.ts";
 import { releaseText, verifyText } from "./seal.ts";
-import { syncFolder } from "./store.ts";
+import { syncFolder, usualFolder } from "./store.ts";
 import { AgentProblem, type Step } from "./system.ts";
 
-export const programPath = "/var/lib/snakeden/bin/snakeden";
+export const programPath = join(usualFolder, "bin/snakeden");
 /** Where the program before the last update stays. */
 export const programBefore = (path: string) => `${path}.before`;
 

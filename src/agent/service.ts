@@ -7,12 +7,14 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Access } from "./access.ts";
 import { layoutOf } from "./apps/layout.ts";
 import { Registries } from "./apps/registries.ts";
 import { sleep } from "./connection.ts";
+import type { HostKind } from "./host.ts";
 import {
   programBefore,
   programPath,
@@ -25,23 +27,32 @@ import { run } from "./run.ts";
 import { flag, object, optional, text, whole } from "./shape.ts";
 import { dataFolder, readJson, type Store, writeSafely } from "./store.ts";
 import { AgentProblem } from "./system.ts";
+import { agentUnit, portsUnit } from "./units.ts";
 
 /** The program that the image of the system brings. */
 const programOfSystem = "/usr/lib/snakeden/snakeden";
 const unitFolder = "/etc/systemd/system";
-/** Part of SnakeDen's system. It does nothing until the program is there. */
+/** Where the shell of a person looks for programs on Debian. */
+const link = "/usr/local/bin/snakeden";
+/** Part of SnakeDen's own system. It does nothing until the program is there. */
 const service = "snakeden-agent.service";
 const trialService = "snakeden-agent-trial.service";
+const portsService = "snakeden-ports.service";
 export const runtimeFolder = "/run/snakeden";
 const statusPath = join(runtimeFolder, "status.json");
 /** The service ends with it when starting it again can't help. */
 export const cannotRun = 78;
 
-/** The system is an image, and that image is the one of SnakeDen. */
-export const runsSnakeDen = () =>
-  ["/run/ostree-booted", "/usr/share/snakeden/release"].every((path) =>
-    existsSync(path),
-  );
+/** How to start and stop the agent on a machine. */
+export type ServiceControl = {
+  stop(): Promise<void>;
+  restart(): Promise<void>;
+  /** Puts the program in its place and starts it, now and after every start of the machine. */
+  install(): Promise<void>;
+  isRunning(): Promise<boolean>;
+  /** Afterwards, the machine is as it was before it joined, except for its apps. */
+  removeProgram(): Promise<void>;
+};
 
 /** It's enabled too, so that a restart of the machine doesn't end the trial. */
 const trialUnit = (version: number) => `[Unit]
@@ -77,14 +88,11 @@ async function isRunning(unit: string): Promise<boolean> {
 }
 
 export const restartMachine = async () => void (await systemctl("reboot"));
-export async function restartService(): Promise<void> {
+async function restartService(): Promise<void> {
   // What it says is about the process before.
   rmSync(statusPath, { force: true });
   await systemctl("restart", service);
 }
-export const stopService = async () =>
-  void (await systemctl("stop", service).catch(() => {}));
-export const serviceIsRunning = () => isRunning(service);
 
 const jobUnit = (id: string) => `snakeden-job-${id}.service`;
 export const jobRunner: JobRunner = {
@@ -125,15 +133,52 @@ async function endTrial(): Promise<void> {
   await systemctl("daemon-reload");
 }
 
-/** Starts this program as the service, now and after every start of the machine. */
-export async function installService(): Promise<void> {
-  placeProgram();
-  await endTrial();
-  await restartService();
+const writtenUnits = { [service]: agentUnit, [portsService]: portsUnit };
+
+/** Debian has none of what the image brings. */
+async function writeUnits(): Promise<void> {
+  for (const [name, text] of Object.entries(writtenUnits)) {
+    writeSafely(join(unitFolder, name), text, 0o644);
+  }
+  await systemctl("daemon-reload");
+  await systemctl("enable", "--quiet", ...Object.keys(writtenUnits));
+  rmSync(link, { force: true });
+  symlinkSync(programPath, link);
 }
 
+export const systemdService = (kind: HostKind | undefined): ServiceControl => ({
+  stop: async () => void (await systemctl("stop", service).catch(() => {})),
+  restart: restartService,
+  async install() {
+    placeProgram();
+    await endTrial();
+    if (kind === "debian") await writeUnits();
+    await restartService();
+  },
+  isRunning: () => isRunning(service),
+  async removeProgram() {
+    await endTrial();
+    // It came with the system then, and the machine needs it to join again.
+    if (existsSync(programOfSystem)) return;
+    if (kind === "debian") {
+      // The other one stays, because the apps go on and their ports have to stay closed.
+      await systemctl("disable", "--quiet", service);
+      rmSync(join(unitFolder, service), { force: true });
+      await systemctl("daemon-reload");
+      rmSync(link, { force: true });
+    }
+    // The folder belongs to the system, which has marked it as a place for programs.
+    const folder = dirname(programPath);
+    for (const name of readdirSync(folder)) rmSync(join(folder, name));
+  },
+});
+
 /** Ends the service, and deletes the program and the keys. Goes on when a part fails, and says whether all went well. */
-export async function leave(store: Store, access: Access): Promise<boolean> {
+export async function leave(
+  store: Store,
+  access: Access,
+  control: ServiceControl,
+): Promise<boolean> {
   let complete = true;
   const attempt = async (what: string, action: () => unknown) => {
     try {
@@ -143,15 +188,8 @@ export async function leave(store: Store, access: Access): Promise<boolean> {
       console.error(`Couldn't ${what}:`, error);
     }
   };
-  await attempt(`stop ${service}`, () => systemctl("stop", service));
-  await attempt("end the trial", endTrial);
-  await attempt("delete the program", () => {
-    // It came with the system then, and the machine needs it to join again.
-    if (existsSync(programOfSystem)) return;
-    // The folder belongs to the system, which has marked it as a place for programs.
-    const folder = dirname(programPath);
-    for (const name of readdirSync(folder)) rmSync(join(folder, name));
-  });
+  await attempt("stop the service", () => control.stop());
+  await attempt("delete the program", () => control.removeProgram());
   await attempt("delete the passwords", () => {
     access.forget();
     Registries.signOut({ layout: layoutOf(dataFolder), home: "/root" });

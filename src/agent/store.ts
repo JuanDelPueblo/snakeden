@@ -34,7 +34,9 @@ import {
 } from "./shape.ts";
 import { AgentProblem } from "./system.ts";
 
-export const dataFolder = "/var/lib/snakeden";
+export const usualFolder = "/var/lib/snakeden";
+/** A container on TrueNAS has it on a pool, because an update of TrueNAS replaces /var/lib. */
+export const dataFolder = process.env.SNAKEDEN_FOLDER || usualFolder;
 const keptJobs = 20;
 
 const keyPair: Shape<KeyPair> = (value) => {

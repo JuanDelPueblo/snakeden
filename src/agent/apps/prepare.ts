@@ -12,12 +12,12 @@ import type {
   Project,
   ResolvedProject,
 } from "../docker/types.ts";
-import { writeSafely } from "../store.ts";
+import { usualFolder, writeSafely } from "../store.ts";
 import type { Step } from "../system.ts";
 import { checkConflicts, checkProject } from "./check-project.ts";
 import type { Builds, Renewed } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
-import { type AppPaths, envFile, type Layout } from "./layout.ts";
+import { type AppPaths, envFile, type Layout, layoutOf } from "./layout.ts";
 import type { Traefik } from "./health.ts";
 import type { Registries } from "./registries.ts";
 import type { Secrets } from "./secrets.ts";
@@ -126,6 +126,7 @@ export async function prepare(
 
   await clearPrepared(paths);
   await repo.export(folder, paths.nextFolder);
+  moveTraefikFolder(paths.nextFolder, layout);
   const project = projectOf(options, app, paths.nextFolder, paths.nextSecrets);
   await secrets.decrypt(
     paths.nextFolder,
@@ -173,6 +174,22 @@ export async function prepare(
     ),
   };
   return { version, renewed };
+}
+
+/**
+ * Git names the usual folder with the addresses of all apps, so that the same files fit every machine. This
+ * one can have it somewhere else.
+ */
+function moveTraefikFolder(folder: string, { traefik }: Layout): void {
+  const usual = layoutOf(usualFolder).traefik;
+  const file = join(folder, composeFile);
+  if (traefik === usual || !existsSync(file)) return;
+  const text = readFileSync(file, "utf8");
+  const moved = text.replaceAll(
+    new RegExp(`${usual}(?=/?["':\\s]|$)`, "g"),
+    () => traefik,
+  );
+  if (moved !== text) writeSafely(file, moved, 0o644);
 }
 
 /** Changes the images in the Compose file of a folder on this machine. */
