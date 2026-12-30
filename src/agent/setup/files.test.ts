@@ -25,6 +25,10 @@ test("an empty repo gets everything, and then nothing is missing", async () => {
   expect(checkRepo(files)).toEqual([]);
   expect(missingIn(files, wanted)).toEqual([]);
   expect(await make(files)).toEqual({});
+  // The icon is the den's own picture, not a generic one from Homepage's set.
+  expect(files.get("attic/snakeden/compose.yaml")).toContain(
+    "homepage.icon: https://den.example.com/icons/icon.svg",
+  );
   expect(denOn(files, "attic")).toEqual({
     app: "snakeden",
     address: "https://den.example.com",

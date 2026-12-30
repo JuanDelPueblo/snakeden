@@ -21,6 +21,9 @@ test("the files are complete, and have no secret", () => {
       HOME_DEN_KEY: "${HOME_DEN_KEY}",
     },
   });
+  expect(files["compose.yaml"]).toContain(
+    "homepage.icon: https://home.den.example.com/icons/icon.svg",
+  );
   expect(Bun.TOML.parse(files["app.toml"]!)).toEqual({
     ...{ updates: "ask", owner: "1000:1000", tailscale: true },
   });

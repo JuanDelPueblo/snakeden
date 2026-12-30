@@ -226,7 +226,7 @@ services:
     labels:
       homepage.group: System
       homepage.name: SnakeDen
-      homepage.icon: mdi-snake
+      homepage.icon: https://${address}/icons/icon.svg
       homepage.href: https://${address}
       homepage.description: All machines and apps
 

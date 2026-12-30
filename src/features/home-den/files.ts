@@ -41,7 +41,7 @@ services:
     labels:
       homepage.group: System
       homepage.name: Home den
-      homepage.icon: mdi-snake
+      homepage.icon: ${url}/icons/icon.svg
       homepage.href: ${url}
       homepage.description: Works at home while the main den is away
 
