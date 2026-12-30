@@ -74,7 +74,8 @@ test("waits for a den, and lets a command stop and start the agent", async () =>
   expect(starts()).toBe(0);
   await service.install();
   await until(service.isRunning);
-  expect(starts()).toBe(1);
+  // The shell runs already, and writes this a moment later.
+  await until(() => starts() === 1);
 
   await service.restart();
   await until(() => starts() === 2);
