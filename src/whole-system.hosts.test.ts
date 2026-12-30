@@ -158,6 +158,24 @@ type Host = {
   remove(): Promise<unknown>;
 };
 
+/** A rented computer can have a program of its own there for a moment. */
+async function portIsFree(port: number) {
+  for (let i = 0; ; i++) {
+    try {
+      await Bun.serve({ port, fetch: () => new Response() }).stop(true);
+      return;
+    } catch (error) {
+      if (i === 30) {
+        const { out } = await start(["ss", "-ltnp", `sport = :${port}`]);
+        throw new Error(`Port ${port} stays in use:\n${out}`, {
+          cause: error,
+        });
+      }
+      await Bun.sleep(1000);
+    }
+  }
+}
+
 /** GitHub with a certificate, as Git on the machine wants it. SOPS comes from the real one. */
 async function serveGithub(folder: string, git: string) {
   const openssl = (...args: string[]) =>
@@ -177,6 +195,7 @@ async function serveGithub(folder: string, git: string) {
     ...["-CAkey", "@/ca.key", "-CAcreateserial", "-days", "2"],
     ...["-extfile", "@/names", "-out", "@/github.pem"],
   );
+  await portIsFree(443);
   return Bun.serve({
     ...{ port: 443, idleTimeout: 120 },
     tls: {
