@@ -569,9 +569,9 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
     expect(said).toContain(
       kind === "debian" ? "Updated." : "change the version of the image",
     );
-    await system.until(
-      ({ machines }) => machines[0]!.online,
-      "the machine after the update",
+    // The service has started a moment ago, and first looks after what runs already.
+    await host.run(
+      "for i in $(seq 30); do snakeden apps >/dev/null 2>&1 && exit; sleep 1; done; exit 1",
     );
   }, 100_000);
 
