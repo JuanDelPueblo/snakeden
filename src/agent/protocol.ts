@@ -234,6 +234,8 @@ const requests = {
     /** The `id` of the differences that the person agreed to. */
     seen: id,
   }),
+  /** Keeps the changes that the machine undoes otherwise. */
+  "keep-machine": object({ kind: oneOf("keep-machine") }),
   "control-vm": object({
     kind: oneOf("control-vm"),
     vm: vmName,
@@ -547,6 +549,29 @@ const updates = object({
   wentBackFrom: optional(text(100)),
   /** The versions that it can go to, newest first. */
   versions: optional(list(systemVersion, 100)),
+  /**
+   * What waits on a machine with its own Debian, by the list that Debian has fetched last. `checkedAt` is
+   * the age of that list. Missing when nobody knows.
+   */
+  debian: optional(
+    object({
+      /** Names exactly these versions. */
+      id,
+      waiting: list(
+        object({
+          ...{ name: text(100), from: text(100), to: text(100) },
+          isSecurity: optional(flag),
+        }),
+        300,
+      ),
+      /** How many there are, also when the list is cut off. */
+      count: whole(),
+      /** Packages that have a new version and stay as they are. */
+      held: optional(list(text(100), 100)),
+      /** The machine can install them when the den asks for it. */
+      canInstall: optional(flag),
+    }),
+  ),
 });
 export type UpdatesReport = ReturnType<typeof updates>;
 
@@ -849,8 +874,12 @@ const ownState = object({
       ),
       /** What a person has to do on the machine or in Git. */
       problems: list(text(1000), 50),
+      /** The machine can't make these changes. A person has to. */
+      isOnlyShown: optional(oneOfTrue),
     }),
   ),
+  /** Changes that the machine undoes unless somebody keeps them. */
+  trial: optional(object({ titles: list(text(300), 200), until: date })),
   /** What the last change of the machine couldn't do. */
   failed: optional(
     object({

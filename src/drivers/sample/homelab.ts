@@ -1,4 +1,5 @@
 import {
+  debianUpdates,
   newest,
   sampleChanges,
   updatesOf,
@@ -36,6 +37,7 @@ import { fileOf, filesOf } from "./files.ts";
 import {
   calmUps,
   folderAlerts,
+  debianChanges,
   machineChanges,
   sampleShares,
   sampleSnapshots,
@@ -107,6 +109,8 @@ export const cloud = "cloud-server";
 const workshop = "workshop-server";
 export const backup = "backup-server";
 export const garage = "garage-server";
+/** This one has a Debian of its own. */
+export const office = "office-server";
 
 /** This one ignores every request to shut down. */
 export const stubbornVm = "Old accounting";
@@ -182,6 +186,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
       [workshop, plainSystem(versionFrom(28), "sda", 120, 21, ago(28 * hour))],
       [backup, pausedSystem()],
       [garage, garageSystem()],
+      [office, officeSystem()],
     ]),
     apps: allApps,
     bookmarks: [
@@ -257,8 +262,10 @@ function calm(homelab: Homelab): Homelab {
       delete one.level;
       usage.usedBytes = Math.min(usage.usedBytes, 0.6 * usage.totalBytes);
     }
-    const { checkedAt = "" } = system.updates ?? {};
-    system.updates = updatesOf(newest(), checkedAt);
+    const { checkedAt = "", debian } = system.updates ?? {};
+    system.updates = debian
+      ? { checkedAt, debian: { ...debian, waiting: [], count: 0 } }
+      : updatesOf(newest(), checkedAt);
     system.changedFiles = { files: [] };
   }
   for (const app of homelab.apps) {
@@ -378,6 +385,14 @@ function machines(): Machine[] {
       capabilities: ["apps"],
       tellsLoad: true,
       startedAt: ago(18 * day),
+    },
+    {
+      id: office,
+      name: "Office server",
+      online: true,
+      capabilities: ["apps"],
+      tellsLoad: true,
+      startedAt: ago(33 * day),
     },
   ];
 }
@@ -510,6 +525,17 @@ function cloudSystem(): SampleSystem {
       agentUpdate: true,
     },
   };
+}
+
+/** Its owner has installed Debian. */
+function officeSystem(): SampleSystem {
+  const own = plainSystem(newest(), "nvme0n1", 250, 38);
+  delete own.system.changedFiles;
+  own.system.name = "Debian GNU/Linux 13 (trixie)";
+  own.system.host = "debian";
+  own.system.updates = { checkedAt: ago(7 * hour), debian: debianUpdates() };
+  own.system.restartNeededSince = ago(2 * day);
+  return own;
 }
 
 /** An old machine full of disks. */
@@ -1227,6 +1253,9 @@ const lastRuns: Automation[] = [
   },
 ];
 
+/** Sources whose changes of the machine could lock somebody out, so they wait to be kept. */
+export const canLockOut = (sourceId: string) => sourceId === `agent:${office}`;
+
 function configSources(): ConfigSource[] {
   const shared = {
     commit: {
@@ -1262,6 +1291,12 @@ function configSources(): ConfigSource[] {
 `,
         },
       ],
+    },
+    {
+      id: `agent:${office}`,
+      name: "Git for Office server",
+      ...shared,
+      changes: debianChanges(),
     },
     {
       id: `agent:${cloud}`,

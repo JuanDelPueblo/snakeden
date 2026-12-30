@@ -345,3 +345,18 @@ test("an invitation needs a name that people and addresses can use", async () =>
   await silent.post("invite", { id: "garage" });
   expect(silent.asked).toEqual([["invite", { id: "garage" }]]);
 });
+
+test("updates of Debian are installed only where some wait", async () => {
+  const { refused } = setUp();
+  const path = "updates/install";
+  expect(await refused(path, { seen: "a" })).toBe(
+    "409 Garage has no updates waiting.",
+  );
+  const waiting = [{ name: "bash", from: "1", to: "2" }];
+  const debian = { id: "a", waiting, count: 1, canInstall: true as const };
+  const { post, asked } = setUp({ system: { ...system, updates: { debian } } });
+  expect(await post(path, { id: "garage", seen: "a" })).toMatchObject({
+    title: "Install updates on Garage",
+  });
+  expect(asked).toEqual([["installUpdates", "garage", "a"]]);
+});

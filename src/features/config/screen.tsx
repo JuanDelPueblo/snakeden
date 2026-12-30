@@ -31,7 +31,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import { parseDiff } from "@/web/diff.ts";
-import { formatSchedule } from "@/web/format.ts";
+import { formatSchedule, formatTime } from "@/web/format.ts";
 import { DiffView } from "@/web/components/diff-view.tsx";
 
 /** What gets removed comes first, because nobody should have to look for it. */
@@ -71,8 +71,8 @@ const looks = {
 export default function ConfigScreen() {
   const sources = useDen("configSources");
   // The ones with something to do come first. Otherwise they keep the order of the den.
-  const urgency = ({ problem, changes, open }: ConfigSource) =>
-    problem ? 0 : changes.length > 0 || open ? 1 : 2;
+  const urgency = ({ problem, changes, open, trial }: ConfigSource) =>
+    problem || trial ? 0 : changes.length > 0 || open ? 1 : 2;
   return (
     <>
       <PageHeader title="Config changes" />
@@ -101,18 +101,20 @@ export default function ConfigScreen() {
 
 function Source({ source }: { source: ConfigSource }) {
   const { id, name, commit, changes, problem, open, checkedAt } = source;
+  const { trial } = source;
   const operation = useRunningOperation(id);
   const lastOne = useDen("operations")?.find(
     ({ target }) => target.kind === "config" && target.id === id,
   );
   const check = useAction("/api/config/check");
+  const keep = useAction("/api/config/keep");
   const isUnreachable = useAppsOutdated() !== undefined;
   const disabled = operation !== undefined || check.pending || isUnreachable;
   const sorted = kinds.flatMap((kind) =>
     changes.filter((change) => change.kind === kind),
   );
   // The changes can be incomplete then, so nobody could agree to them.
-  const canApply = changes.length > 0 && !problem;
+  const canApply = changes.some((one) => !one.isOnlyShown) && !problem;
 
   return (
     <SectionCard
@@ -131,6 +133,26 @@ function Source({ source }: { source: ConfigSource }) {
       }
     >
       <div className="flex flex-col gap-3 py-3">
+        {trial && (
+          <ProblemNote
+            title={trial.titles.join(", ")}
+            action={
+              <Button
+                size="sm"
+                // An operation that still runs is the one that waits for this.
+                disabled={keep.pending || isUnreachable}
+                focusableWhenDisabled
+                onClick={() => keep.run({ id })}
+              >
+                {keep.pending ? <Spinner /> : <CheckIcon />}
+                Keep changes
+              </Button>
+            }
+          >
+            Sign in over SSH in a new window, then keep the changes. Otherwise
+            they're undone at {formatTime(trial.until)}.
+          </ProblemNote>
+        )}
         {problem && <ProblemNote>{problem}</ProblemNote>}
         {!operation && lastOne?.problem && changes.length > 0 && (
           <ProblemNote title={describeChange(lastOne)}>
@@ -148,6 +170,12 @@ function Source({ source }: { source: ConfigSource }) {
                 ))}
               </ul>
             )}
+          </ProblemNote>
+        )}
+        {changes.some((one) => one.isOnlyShown) && (
+          <ProblemNote level="info">
+            SnakeDen only shows how Debian differs here. Change the machine, or
+            change machine.toml.
           </ProblemNote>
         )}
         {operation && <OperationProgress operation={operation} />}
@@ -297,7 +325,8 @@ function summary(changes: ConfigChange[]): string {
   return `${changes.length} ${changes.length === 1 ? "change" : "changes"}: ${parts.join(", ")}`;
 }
 
-function askToApply({ id, name, commit, changes }: ConfigSource) {
+function askToApply({ id, name, commit, ...source }: ConfigSource) {
+  const changes = source.changes.filter((one) => !one.isOnlyShown);
   confirm({
     title:
       changes.length === 1

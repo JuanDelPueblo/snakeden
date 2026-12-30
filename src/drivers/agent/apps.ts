@@ -470,6 +470,7 @@ function configSourceOf(
       ...apps.flatMap((app) => changeOf(place, app) ?? []),
     ],
     ...(open.length > 0 && { open }),
+    ...(own?.trial && { trial: own.trial }),
   };
 }
 

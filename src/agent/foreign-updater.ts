@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { AgentProblem, type SystemUpdater } from "./system.ts";
 
-/** For a machine whose own system installs its updates. It only says when that needs a restart. */
+/** For a machine whose own system looks after its updates. It only says when that needs a restart. */
 export function foreignUpdater(root = "/"): SystemUpdater {
   const refuse = async (): Promise<never> => {
     throw new AgentProblem(

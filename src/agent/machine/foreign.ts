@@ -1,7 +1,8 @@
 import { contentId } from "../../core/content-id.ts";
+import { strangeToDebian } from "./plan.ts";
 import { type MachineSettings, MachineProblem } from "./types.ts";
 
-const emptyLook = { id: "nothing", changes: [], problems: [] };
+const emptyLook = { id: "nothing", changes: [] };
 const nothing = { done: [], failed: [] };
 
 /**
@@ -23,7 +24,8 @@ export function foreignSettings(
   return {
     async look() {
       const { toml } = await readConfig();
-      return { ...emptyLook, file: contentId(toml) };
+      const problems = strangeToDebian(toml);
+      return { ...emptyLook, file: contentId(toml), problems };
     },
     recover: async () => nothing,
     repair: async () => nothing,

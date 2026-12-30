@@ -120,8 +120,8 @@ export type MachineSystem = {
   /** What somebody has changed in the files of the system by hand. Undefined when nobody knows. */
   changedFiles?: { files: ChangedFile[]; isCut?: boolean };
   /**
-   * Set when the system isn't SnakeDen's, which then only runs the apps. On Debian the agent is a service,
-   * and as a container it runs on something like TrueNAS.
+   * Set when the system isn't SnakeDen's. On Debian the agent is a service that also looks after what
+   * machine.toml names. As a container it only runs the apps, on something like TrueNAS.
    */
   host?: "debian" | "container";
   /** The den has a newer agent for it. */
@@ -168,6 +168,24 @@ export type SystemUpdates = {
   wentBackFrom?: string;
   /** The versions that it can go to, newest first. */
   versions?: string[];
+  /**
+   * The updates that wait on a machine with its own Debian. `checkedAt` is then when Debian has fetched its
+   * list. Missing when nobody knows.
+   */
+  debian?: DebianUpdates;
+};
+
+export type DebianUpdates = {
+  /** Names exactly these versions, so that nobody agrees to others. */
+  id: string;
+  /** Those for security come first. The end can be missing. */
+  waiting: { name: string; from: string; to: string; isSecurity?: boolean }[];
+  /** All of them. */
+  count: number;
+  /** Packages that have a new version and stay as they are. */
+  held?: string[];
+  /** The den can ask the machine to install them. */
+  canInstall?: boolean;
 };
 
 export type ChangedFile = {
@@ -757,6 +775,8 @@ export type ConfigChange = {
   diff?: string;
   /** What speaks against it, in words for people. */
   problem?: string;
+  /** Nobody can apply it here. It has to be changed on the machine, or in Git. */
+  isOnlyShown?: true;
 };
 
 /** Where the config comes from, and what it holds that the servers don't have yet. */
@@ -772,6 +792,8 @@ export type ConfigSource = {
   problem?: string;
   /** What a person has to do in Git or on the machine. Everything else can be applied without it. */
   open?: string[];
+  /** Changes that the machine undoes at `until`, an ISO date, unless somebody keeps them. */
+  trial?: { titles: string[]; until: string };
 };
 
 /** For example "ntfy" or "agent:<machine id>". */

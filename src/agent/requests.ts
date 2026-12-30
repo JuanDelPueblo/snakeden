@@ -55,7 +55,7 @@ export type Machine = {
   >;
   own: Pick<
     OwnMachine,
-    "change" | "changesNetwork" | "endingOf" | "findPlaces"
+    "change" | "changesNetwork" | "endingOf" | "findPlaces" | "keep"
   >;
   backups: Pick<
     MachineBackups,
@@ -211,6 +211,8 @@ const handlers: { [K in Handled]: Handler<K> } = {
     stopsApps: ({ seen }, { own }) => own.changesNetwork(seen),
     run: (request, { own }, step) => own.change(request, step),
   },
+  // A person has little time for it, so it waits for nothing.
+  "keep-machine": { how: "read", run: (_, { own }) => own.keep() },
   "control-vm": changesVm(),
   "delete-vm": changesVm(),
   "save-vm": changesVm(),

@@ -25,9 +25,14 @@ export type SystemState =
 export function systemState({
   updates = {},
   restartNeededSince,
-}: Pick<MachineSystem, "updates" | "restartNeededSince">): SystemState {
-  const { available, pausedAt, isRefused, wentBackFrom, problem, runs } =
-    updates;
+  host,
+}: Pick<
+  MachineSystem,
+  "updates" | "restartNeededSince" | "host"
+>): SystemState {
+  const { available, pausedAt, isRefused, wentBackFrom, runs } = updates;
+  // Debian has a place of its own for the rest, because it can be up to date and still need a restart.
+  const problem = host ? undefined : updates.problem;
   if (available?.isUrgent) {
     return {
       kind: "security-update",
@@ -57,6 +62,24 @@ export function systemState({
   if (wentBackFrom) return { kind: "updates-failed", version: wentBackFrom };
   if (problem) return { kind: "updates-problem", problem };
   return { kind: "current", runs: runs?.name };
+}
+
+/** "3 updates", or "1 security update" */
+export const countUpdates = (count: number, isSecurity = false) =>
+  `${count} ${isSecurity ? "security " : ""}${count === 1 ? "update" : "updates"}`;
+
+/** What the tab of a system says about its updates. */
+export function updatesNews(
+  updates: SystemUpdates | undefined,
+): string | undefined {
+  const { available, debian } = updates ?? {};
+  if (
+    available?.isUrgent ||
+    debian?.waiting.some(({ isSecurity }) => isSecurity)
+  ) {
+    return "Security update";
+  }
+  return available || debian?.count ? "Update" : undefined;
 }
 
 /**

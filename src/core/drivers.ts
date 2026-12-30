@@ -328,6 +328,8 @@ export interface AppsDriver extends Driver {
     commit: string | undefined,
     progress: Progress,
   ): Promise<void>;
+  /** Keeps the changes of `ConfigSource.trial`. */
+  keepConfig?(sourceId: string): Promise<void>;
 }
 
 /** What an update needs to know about a version that waits in Git. */

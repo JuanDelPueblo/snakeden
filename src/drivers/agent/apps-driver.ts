@@ -461,16 +461,29 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
 
     checkConfig: () => check(),
 
+    async keepConfig() {
+      requireSingle(link);
+      await link.request(
+        { kind: "keep-machine" },
+        quick(`${machine} hasn't answered. Try again now.`),
+      ).done;
+    },
+
     async applyConfig(sourceId, commit, progress) {
       if (sourceId !== sourceIdOf(place)) {
         throw new Problem("This config doesn't exist anymore.", 404);
       }
-      const agreed = link.own?.look?.id;
+      /** Without what the machine only shows, because a person has to change that. */
+      const ownLook = () => {
+        const look = link.own?.look;
+        return look?.isOnlyShown ? undefined : look;
+      };
+      const agreed = ownLook()?.id;
       progress.step("Looking for newer changes");
       await check();
       const { apps, commit: now } = state();
       if (now?.id !== commit) throw newerChanges();
-      const look = link.own?.look;
+      const look = ownLook();
       // The machine can also have changed without Git, for example because a pool is gone.
       if (look && look.changes.length > 0 && look.id !== agreed) {
         throw new Problem(

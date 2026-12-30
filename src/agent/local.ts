@@ -29,7 +29,7 @@ export const socketIn = (runtimeFolder: string) =>
 const allowed: RequestKind[] = [
   ...(["check-apps", "deploy", "app-action"] as const),
   ...(["undo-app", "remove-app", "run-job", "stop-job"] as const),
-  ...(["apply-machine", "control-vm"] as const),
+  ...(["apply-machine", "keep-machine", "control-vm"] as const),
   ...(["back-up", "stop-backup", "check-backups"] as const),
   ...(["test-restore", "restore-app", "restore-files"] as const),
   "restore-machine",

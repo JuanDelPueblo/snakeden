@@ -155,7 +155,9 @@ export function agentMachine(
     requireSingle(link);
 
     const before = await askGit();
-    if (before.look.changes.length > 0 && !isTakenBack) {
+    // On another system, what differs there has nothing to do with the settings that change here.
+    const isApplied = !link.report?.host;
+    if (isApplied && before.look.changes.length > 0 && !isTakenBack) {
       throw new Problem(
         `Other changes are waiting for ${machine}. Apply those first, under "Config changes".`,
         409,
@@ -177,7 +179,7 @@ export function agentMachine(
       }
       await Bun.sleep(pace.askMs);
     }
-    if (now.look.changes.length > 0) {
+    if (isApplied && now.look.changes.length > 0) {
       await applyToMachine(link, pace, now.look.id, progress, false);
     }
     const news = now.look.problems.filter(

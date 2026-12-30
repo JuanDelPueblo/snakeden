@@ -421,3 +421,33 @@ test("what takes the space of a pool leads to its VM, app or share", () => {
     { label: "Snapshots", bytes: 1, kind: "snapshots" },
   ]);
 });
+
+test("what only Debian can change isn't applied, and a change on trial can be kept", async () => {
+  await den.stop();
+  den = testDen({ repo: "sam/config" });
+  const cloud = await joinDen(den);
+  const agent = await agentOf(den, cloud);
+  const now = new Date().toISOString();
+  const until = new Date(Date.now() + 5 * 60_000).toISOString();
+  const trial = { titles: ["Close incoming ports"], until };
+  const look = {
+    ...{ id: "a", at: now, problems: [], isOnlyShown: true as const },
+    changes: [{ title: "Install the package restic" }],
+  };
+  agent.send({ type: "apps", apps: { now, nextRuns: [], apps: [] } });
+  agent.send({ type: "machine", machine: own({ now, look, trial }) });
+  await untilState(den, ({ configSources }) => !!configSources[0]?.trial);
+  const [source] = den.den.state.read().configSources;
+  expect(source).toMatchObject({
+    changes: [{ title: "Install the package restic", isOnlyShown: true }],
+    trial: { titles: trial.titles },
+  });
+  const { driver } = den.den.state.find("configSources", source!.id)!;
+  const kept = driver.keepConfig!(source!.id);
+  const request = await agent.request();
+  expect(request.request).toEqual({ kind: "keep-machine" });
+  agent.job(request, { status: "succeeded" });
+  await kept;
+  agent.send({ type: "machine", machine: own({ look }) });
+  await untilState(den, ({ configSources }) => !configSources[0]?.trial);
+});

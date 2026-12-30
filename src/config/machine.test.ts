@@ -426,3 +426,44 @@ keep = 7
     "is the copy of the VM other",
   );
 });
+
+test("reads what SnakeDen looks after on a machine with Debian", () => {
+  const { machine, problems } = read(`packages = ["restic", "g++", "python3.13"]
+[updates]
+automatic = "security"
+[ssh]
+password_login = false
+[firewall]
+incoming = "closed"
+`);
+  expect(problems).toEqual([]);
+  expect(machine).toMatchObject({
+    packages: ["restic", "g++", "python3.13"],
+    updates: { automatic: "security" },
+    ssh: { passwordLogin: false },
+    firewall: { incoming: "closed" },
+  });
+  // Nobody has decided about this one.
+  expect(machine.ssh).not.toHaveProperty("rootLogin");
+
+  const { packages, updates, ssh, firewall } = read("").machine;
+  expect([packages, updates, ssh, firewall]).toEqual(Array(4).fill(undefined));
+});
+
+test("a package is only a name, never an option or a version of apt", () => {
+  for (const name of [
+    ...["--reinstall", "restic=0.18", "restic/sid", "vim-", "Restic", "*"],
+    ...["vim nano", "./own.deb", "", "x"],
+  ]) {
+    const { problems } = read(`packages = [${JSON.stringify(name)}]\n`);
+    expect([name, problems.length]).toEqual([name, 1]);
+  }
+  for (const wrong of [
+    '[updates]\nautomatic = "all"\n',
+    '[firewall]\nincoming = "open"\n',
+    '[ssh]\npassword_login = "no"\n',
+    "[ssh]\nport = 22\n",
+  ]) {
+    expect([wrong, read(wrong).problems.length]).toEqual([wrong, 1]);
+  }
+});

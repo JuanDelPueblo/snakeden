@@ -375,19 +375,27 @@ export function findConfig(
 }
 
 export function describeConfig(source: ConfigSource): string {
-  const { name, checkedAt, changes, problem, open = [] } = source;
+  const { name, checkedAt, changes, problem, open = [], trial } = source;
   const asked = checkedAt ? `, asked ${timeWords(checkedAt)}` : "";
   return [
     `${name}${asked}`,
     ...(problem ? [`  ${problem}`] : []),
+    ...(trial
+      ? [
+          `  Undone ${timeWords(trial.until)}, unless you keep it: ${trial.titles.join(", ")}`,
+        ]
+      : []),
     ...(changes.length === 0 && !problem
       ? ["  Everything runs as Git has it."]
       : []),
-    ...changes.flatMap(({ kind, title, details = [], warning, problem }) => [
+    ...changes.flatMap(({ kind, title, details = [], ...more }) => [
       `  ${kind === "machine" ? "" : `${{ add: "Add", change: "Change", remove: "Remove" }[kind]} `}${title}`,
       ...details.map((line) => `    ${line}`),
-      ...(warning ? [`    Careful: ${warning}`] : []),
-      ...(problem ? [`    Problem: ${problem}`] : []),
+      ...(more.warning ? [`    Careful: ${more.warning}`] : []),
+      ...(more.problem ? [`    Problem: ${more.problem}`] : []),
+      ...(more.isOnlyShown
+        ? ["    SnakeDen only shows this. Change it there."]
+        : []),
     ]),
     ...open.map((line) => `  To do by hand: ${line}`),
   ].join("\n");

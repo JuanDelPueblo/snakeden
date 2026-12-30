@@ -78,14 +78,17 @@ function describeUsers({
 const section = (head: string[], rows: string[][]) =>
   rows.length > 0 ? table([head, ...rows]) : "";
 
-function describeLook({ look, problem, failed }: OwnState): string {
+function describeLook(machine: OwnState): string {
+  const { look, problem, failed, trial } = machine;
   if (!look) return problem ?? "The machine is still being looked at.";
   const { changes, problems } = look;
   const lines =
     changes.length === 0
       ? ["This machine is as Git has it."]
       : [
-          'Git has changes for this machine. "snakeden apply" makes them:',
+          look.isOnlyShown
+            ? "This machine differs from Git. Change it in Debian, or change machine.toml:"
+            : 'Git has changes for this machine. "snakeden apply" makes them:',
           ...changes.flatMap(({ title, details = [], warning }) => [
             `  ${title}`,
             ...details.map((line) => `    ${line}`),
@@ -96,8 +99,18 @@ function describeLook({ look, problem, failed }: OwnState): string {
     ({ title, problem }) =>
       `Failed ${timeWords(failed.at)}: ${title}. ${problem}`,
   );
-  return [...lines, ...problems, ...(before ?? [])].join("\n");
+  return [
+    ...(trial ? [describeTrial(trial)] : []),
+    ...[...lines, ...problems, ...(before ?? [])],
+  ].join("\n");
 }
+
+const describeTrial = ({ titles, until }: NonNullable<OwnState["trial"]>) =>
+  [
+    `Undone ${timeWords(until)}, unless you keep it:`,
+    ...titles.map((title) => `  ${title}`),
+    'Sign in over SSH in a new window. When that works, run "snakeden keep".',
+  ].join("\n");
 
 export function describeUps(ups: NonNullable<OwnState["ups"]>): string {
   const { name = "UPS", power, since, charge, runtimeSeconds, problem } = ups;
@@ -131,11 +144,27 @@ export async function applyMachine(options: Options): Promise<number> {
     else terminal.out(says);
     return 0;
   }
+  if (look.isOnlyShown) {
+    throw new AgentProblem(
+      `${describeLook(machine)}\nSnakeDen can't make these changes on this machine.`,
+    );
+  }
   if (!json) terminal.error(describeLook(machine));
   return await carryOut(
     options,
     { kind: "apply-machine", seen: look.id },
     "This machine is as Git has it now.",
+  );
+}
+
+/** Keeps changes that would be undone otherwise, because they could have locked somebody out. */
+export async function keepMachine(options: Options): Promise<number> {
+  const { trial } = (await options.client.requireState()).machine;
+  if (!trial) throw new AgentProblem("No changes are waiting to be kept.");
+  return await carryOut(
+    options,
+    { kind: "keep-machine" },
+    "The changes stay now.",
   );
 }
 

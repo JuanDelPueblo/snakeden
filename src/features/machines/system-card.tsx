@@ -23,6 +23,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { formatDate } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { useMachineChange } from "./changes.ts";
+import { DebianUpdatesSection } from "./debian-updates.tsx";
 import { type SystemState, systemState } from "./system-status.ts";
 import { UpdatesSection } from "./updates-card.tsx";
 import { useRestart } from "./use-restart.tsx";
@@ -74,6 +75,7 @@ export function SystemCard({
     "download-update",
     "go-back",
     "resume-updates",
+    "install-updates",
   );
   const hasNotes =
     available?.isUrgent !== undefined ||
@@ -220,11 +222,21 @@ export function SystemCard({
           </Facts>
           {host && (
             <p className="mt-2 text-muted-foreground">
-              SnakeDen only runs the apps on this machine.
+              {host === "debian"
+                ? "SnakeDen runs the apps and looks after what machine.toml names."
+                : "SnakeDen only runs the apps on this machine."}
             </p>
           )}
         </div>
       </div>
+      {host === "debian" && (updates.debian || updates.problem) && (
+        <DebianUpdatesSection
+          machine={machine}
+          updates={updates}
+          disabled={disabled}
+          operation={updateOperation}
+        />
+      )}
       {!host && (
         <UpdatesSection
           machine={machine}
