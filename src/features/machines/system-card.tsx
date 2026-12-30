@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import type { Machine, MachineSystem } from "@/core/types.ts";
 import { describeVersion } from "@/core/system-version.ts";
 import { useAction } from "@/web/api.ts";
+import { Command } from "@/web/components/command.tsx";
 import { Fact, Facts } from "@/web/components/facts.tsx";
 import { MistakesNote } from "@/web/components/mistakes-note.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
@@ -58,6 +59,7 @@ export function SystemCard({
   const resume = useAction("/api/machines/updates/resume");
   const askToRestart = useRestart(machine, system);
   const { restartNeededSince, problem, agentUpdate, updates = {} } = system;
+  const { host, newerAgent } = system;
   const { available, pausedAt } = updates;
   const state = systemState(system);
   const isWaiting =
@@ -79,12 +81,17 @@ export function SystemCard({
     outdated?.problem !== undefined ||
     (alerts && alerts.length > 0) ||
     problem !== undefined ||
+    newerAgent !== undefined ||
     agentUpdate === true;
 
   return (
     <SectionCard id="system" title="System" description={seen} padded={false}>
       <div className="flex flex-col gap-4 pt-3 pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        {/* Nobody in a container knows whether the machine needs a restart, or can restart it. */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3"
+          hidden={host === "container"}
+        >
           <div role="status" className="min-w-0">
             <SystemHeadline state={state} />
           </div>
@@ -167,6 +174,20 @@ export function SystemCard({
               </ProblemNote>
             ))}
             {problem && <ProblemNote>{problem}</ProblemNote>}
+            {newerAgent && host === "container" && (
+              <ProblemNote level="info">
+                SnakeDen's program on this machine has an update. Change its
+                version to {newerAgent} in the custom app.
+              </ProblemNote>
+            )}
+            {newerAgent && host === "debian" && (
+              <Command
+                command={`curl -fsSL ${location.origin}/agent/install.sh | sh -s -- ${location.origin} --update`}
+              >
+                SnakeDen's program on this machine has an update. Run this
+                command on the machine:
+              </Command>
+            )}
             {agentUpdate && (
               <ProblemNote
                 level="info"
@@ -193,22 +214,29 @@ export function SystemCard({
             <OperationProgress operation={operations} />
           </div>
         )}
-        <div className="border-t pt-3">
+        <div className={host === "container" ? "" : "border-t pt-3"}>
           <Facts>
             <Fact name="Operating system">{system.name}</Fact>
           </Facts>
+          {host && (
+            <p className="mt-2 text-muted-foreground">
+              SnakeDen only runs the apps on this machine.
+            </p>
+          )}
         </div>
       </div>
-      <UpdatesSection
-        machine={machine}
-        system={system}
-        state={state}
-        disabled={disabled}
-        checkDisabled={outdated !== undefined || isWaiting}
-        checkPending={check.pending}
-        onCheck={() => check.run({ id })}
-        operation={updateOperation}
-      />
+      {!host && (
+        <UpdatesSection
+          machine={machine}
+          system={system}
+          state={state}
+          disabled={disabled}
+          checkDisabled={outdated !== undefined || isWaiting}
+          checkPending={check.pending}
+          onCheck={() => check.run({ id })}
+          operation={updateOperation}
+        />
+      )}
     </SectionCard>
   );
 }

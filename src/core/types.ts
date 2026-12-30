@@ -119,8 +119,15 @@ export type MachineSystem = {
   previous?: { id: string; name: string };
   /** What somebody has changed in the files of the system by hand. Undefined when nobody knows. */
   changedFiles?: { files: ChangedFile[]; isCut?: boolean };
+  /**
+   * Set when the system isn't SnakeDen's, which then only runs the apps. On Debian the agent is a service,
+   * and as a container it runs on something like TrueNAS.
+   */
+  host?: "debian" | "container";
   /** The den has a newer agent for it. */
   agentUpdate?: true;
+  /** The same for an agent next to another system that somebody has to update by hand: the version to take. */
+  newerAgent?: string;
   /** Set while it can't be changed here, for example because two machines use its key. */
   problem?: string;
 };

@@ -11,6 +11,8 @@ import { AppProblem } from "./types.ts";
 export type NetworkRights = {
   /** Ports of the machine that lead to it. */
   openings: Opening[];
+  /** Published ports that app.toml doesn't open. */
+  closings: Opening[];
   /** Bridges from which its containers may reach other devices in Tailscale. */
   waysOut: string[];
 };
@@ -19,18 +21,24 @@ export type NetworkRights = {
 export interface Firewall {
   /** Gives the app exactly these rights, and takes its others. */
   allow(app: string, rights: NetworkRights): Promise<void>;
+  /** Brings back what it did before a restart of the machine. */
+  load?(): Promise<void>;
 }
 
 const table = "inet snakeden";
 
+/** The number and the address that the visitor used. Docker has put those of the container in their place by now. */
+export function visitorsOf({ from, to, protocol, address }: Opening): string {
+  const place = address
+    ? `ct original ${isIPv6(address) ? "ip6" : "ip"} daddr ${address} `
+    : "";
+  const port = from === to ? from : `${from}-${to}`;
+  return `${place}meta l4proto ${protocol} ct original proto-dst ${port}`;
+}
+
 function rulesFor({ openings, waysOut }: NetworkRights): string[] {
-  const rules = openings.flatMap(({ from, to, protocol, address }) => {
-    const place = address
-      ? `ct original ${isIPv6(address) ? "ip6" : "ip"} daddr ${address} `
-      : "";
-    const port = from === to ? from : `${from}-${to}`;
-    // The number that the visitor used. Docker has put the one of the container in its place by now.
-    const rule = `${place}meta l4proto ${protocol} ct original proto-dst ${port} accept`;
+  const rules = openings.flatMap((opening) => {
+    const rule = `${visitorsOf(opening)} accept`;
     // "allowed" is for what a program of the machine takes, which Docker can be for an IPv6 address.
     return [
       `add rule ${table} allowed ${rule}`,

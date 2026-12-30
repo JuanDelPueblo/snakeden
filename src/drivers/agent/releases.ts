@@ -15,6 +15,10 @@ export type FindRelease = (
   agent: Pick<Report, "agentVersion" | "architecture">,
 ) => SignedRelease | undefined;
 
+export type FindNewest = (
+  agent: Pick<Report, "agentVersion" | "architecture">,
+) => number | undefined;
+
 /** Leaves out programs without a valid signature, because an agent refuses those. */
 export function readReleases(
   folder: string,
@@ -43,6 +47,18 @@ export function readReleases(
   return ({ agentVersion, architecture }) => {
     const found = signed.get(architecture);
     return found && found.release.version > agentVersion ? found : undefined;
+  };
+}
+
+/** The version of the program that comes with this den, when it's newer. A person who installs it decides whether to trust it. */
+export function readNewest(folder: string): FindNewest {
+  const programs = readPrograms(folder);
+  return ({ agentVersion, architecture }) => {
+    const { release } = Object(programs[architecture]) as {
+      release?: { version?: unknown };
+    };
+    const version = Number(release?.version);
+    return version > agentVersion ? version : undefined;
   };
 }
 

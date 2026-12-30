@@ -1,12 +1,12 @@
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { writeSafely } from "../store.ts";
+import { dataFolder, writeSafely } from "../store.ts";
 import { MachineProblem } from "./types.ts";
 
 /** Where things are on the machine. Tests have their own places. */
 export const systemPaths = {
   /** What the agent keeps. */
-  data: "/var/lib/snakeden/machine",
+  data: join(dataFolder, "machine"),
   etc: "/etc",
   /** What the image had in /etc before anybody changed it. */
   untouched: "/usr/etc",

@@ -1,0 +1,35 @@
+# SnakeDen's agent as a custom app of TrueNAS. docs/truenas.md explains each step.
+#
+# 1. Make a dataset for it, such as tank/apps/snakeden. It gets the data of all apps.
+# 2. Write its path below, in all three places. It has to be the same everywhere, because Docker looks for
+#    the folders of the apps on the machine and not in this container.
+# 3. In TrueNAS, open Apps > Discover Apps, and choose "Install via YAML" in the menu. Name it snakeden.
+services:
+  agent:
+    # The version that your den has. Both come from the same build.
+    image: ghcr.io/juandelpueblo/snakeden-agent:0.1.0
+    restart: unless-stopped
+    # Whoever controls Docker controls the machine anyway. The agent also ends the automations of apps,
+    # asks Traefik on this machine for their addresses, and closes ports that no app.toml opens.
+    privileged: true
+    pid: host
+    network_mode: host
+    # A backup that runs gets the time to stop.
+    stop_grace_period: 1m
+    environment:
+      SNAKEDEN_FOLDER: /mnt/tank/apps/snakeden
+    volumes:
+      - type: bind
+        source: /mnt/tank/apps/snakeden
+        target: /mnt/tank/apps/snakeden
+        bind:
+          # Without the dataset, it doesn't start, instead of beginning anew in an empty folder.
+          create_host_path: false
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The time zone, the name of the system and the number of the group "render".
+      - /etc:/host/etc:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

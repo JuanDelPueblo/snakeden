@@ -5,6 +5,7 @@ import {
   type DisksOptions,
   readBlocks,
 } from "./disks.ts";
+import { readSpace } from "./disk-space.ts";
 import { type FileSystemsOptions, readFileSystems } from "./file-systems.ts";
 import { readMemoryErrors } from "./memory-errors.ts";
 import { parseReport, type Report } from "./protocol.ts";
@@ -24,6 +25,10 @@ export type ReporterOptions = {
   /** How long one part may keep the others waiting. */
   patienceMs?: number;
   readMemory?: () => Promise<number | undefined>;
+  /** What os-release says about the system. */
+  readRelease?: () => Promise<string>;
+  /** For a container, which sees no disks: the only folder whose space it can tell. */
+  onlyFolder?: string;
 } & Pick<DisksOptions, "readLimit"> &
   Pick<PoolsOptions, "resolve"> &
   Pick<FileSystemsOptions, "readMounts" | "listDevices">;
@@ -45,6 +50,8 @@ export function createReporter(
     readText = (path) => readFile(path, "utf8"),
     patienceMs = 60_000,
     readMemory = () => readMemoryErrors(),
+    readRelease = () => readText("/etc/os-release"),
+    onlyFolder,
   } = options;
   const disks = createDisks({
     run,
@@ -80,7 +87,18 @@ export function createReporter(
     }
   }
 
-  async function readStorage() {
+  async function readFolder(path: string) {
+    const usage = await part("the space", () => readSpace(run, path));
+    return {
+      ...{ disks: [], pools: [] },
+      fileSystems: usage ? [{ path, usage }] : [],
+    };
+  }
+
+  async function readStorage(): Promise<
+    Pick<MachineReport, "disks" | "pools" | "fileSystems">
+  > {
+    if (onlyFolder) return await readFolder(onlyFolder);
     // Without a new list, the disks are still there.
     const current = await part("the list of disks", () => readBlocks(run));
     blocks = current ?? blocks;
@@ -134,7 +152,7 @@ export function createReporter(
         await Promise.all([
           readText("/proc/sys/kernel/random/boot_id"),
           readText("/proc/uptime"),
-          part("the name of the system", () => readText("/etc/os-release")),
+          part("the name of the system", readRelease),
           readStorage(),
           readSystem(findUpdates),
           part("the errors of the memory", readMemory),

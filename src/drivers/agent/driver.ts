@@ -16,7 +16,7 @@ import { aboutGit, mistakesOfMachine } from "./git-alerts.ts";
 import type { Link } from "./link.ts";
 import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
-import type { FindRelease } from "./releases.ts";
+import type { FindNewest, FindRelease } from "./releases.ts";
 import { describeOwn, describeSelf, missingPools } from "./own.ts";
 import { loadsOf, poolsOf, systemOf, withParts } from "./report.ts";
 
@@ -27,7 +27,7 @@ export function agentDriver(
   link: Link,
   findRelease: FindRelease,
   pace: Pace,
-  config: { repo?: string; ownBootId?: string },
+  config: { repo?: string; ownBootId?: string; findNewest?: FindNewest },
   /** Called again with the same answer when it hasn't changed. */
   onAnswer: (answers: boolean) => void,
 ): AppsDriver & VmsDriver & BackupsDriver & MachinesDriver {
@@ -68,7 +68,14 @@ export function agentDriver(
       parts?.snapshots.length;
     const { secretsKey, keyInGit } = link.apps ?? {};
     const mistakes = link.apps ? mistakesOfMachine(place, link.apps) : [];
-    const canChange = own && config.repo ? (true as const) : undefined;
+    // Another system looks after its disks, shares and VMs itself.
+    const canChange =
+      own && config.repo && !report.host ? (true as const) : undefined;
+    // A container can't replace itself, and nobody can prove a program without a signature.
+    const canUpdateItself =
+      report.host !== "container" && findRelease(report) !== undefined;
+    const newest =
+      report.host && !canUpdateItself ? config.findNewest?.(report) : undefined;
     last = {
       id: machineId,
       ...(config.repo &&
@@ -94,7 +101,8 @@ export function agentDriver(
       ...(own && describeSelf(machineId, own)),
       system: {
         ...systemOf(report, {
-          agentUpdate: findRelease(report) && true,
+          ...(canUpdateItself && { agentUpdate: true }),
+          ...(newest !== undefined && { newerAgent: `0.1.${newest}` }),
           problem: isCopied ? copiedProblem(name) : undefined,
         }),
         fileSystems: withParts(

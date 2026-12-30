@@ -342,6 +342,7 @@ export default function MachineScreen() {
             </SectionCard>
           )}
           {system &&
+            system.host !== "container" &&
             !system.disks.length &&
             !groups.pools.some(({ disks }) => disks.length) && (
               <EmptyState icon={<HardDriveIcon />} title="No disks found" />

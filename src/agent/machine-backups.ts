@@ -86,7 +86,7 @@ export class MachineBackups {
   }
 
   async watch(signal: AbortSignal): Promise<void> {
-    void this.watchDisks(signal);
+    if (this.options.seesDisks !== false) void this.watchDisks(signal);
     await this.backups.watch((report) => {
       this.report = report;
       this.tell();
@@ -311,6 +311,8 @@ export type MachineBackupsOptions = {
   /** What sealing needs. Without a public key, this machine has none. */
   seal(): Omit<SealOptions, "publicKey"> & { publicKey?: string };
   tell(state: BackupsState): void;
+  /** In a container, a disk that the machine uses looks as if it were free. */
+  seesDisks?: boolean;
   /** How often to look for disks that somebody has plugged in. */
   disksMs?: number;
 };

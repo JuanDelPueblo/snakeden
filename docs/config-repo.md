@@ -248,7 +248,7 @@ It is a normal file for the [file provider](https://doc.traefik.io/traefik/provi
 - Leave out the templates of Traefik, such as `{{ env "NAME" }}`. The checks can't read them.
 - Leave out `sniStrict`. With it, no address answers until there is a certificate, and every new app looks broken until then.
 
-Traefik is an app too. It mounts `/var/lib/snakeden/traefik` read-only, which is the only folder of SnakeDen that an app may mount by its path.
+Traefik is an app too. It mounts `/var/lib/snakeden/traefik` read-only, which is the only folder of SnakeDen that an app may mount by its path. Write this path on [TrueNAS](truenas.md) too, where the folder is somewhere else. SnakeDen puts the right one in its place.
 
 ## Secrets
 

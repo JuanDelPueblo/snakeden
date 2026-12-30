@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Plan } from "../../config/plan.ts";
 import type { ContainerName, ResolvedProject } from "../docker/types.ts";
 import { type AppPaths, isIn, type Layout } from "./layout.ts";
+import { usualFolder } from "../store.ts";
 import { AppProblem } from "./types.ts";
 
 /**
@@ -30,6 +31,12 @@ export function checkProject(
   const own = [paths.nextFolder, paths.nextSecrets, paths.data, paths.cache];
   const checkSource = (path: string, isReadOnly: boolean) => {
     const source = resolve(path);
+    // The checks before this one only know the usual folder, and ask for a word in machine.toml there.
+    if (root !== usualFolder && source !== root && isIn(source, root)) {
+      refuse(
+        `${source} has the folder of SnakeDen in it, with its keys and the data of all apps. Mount another folder.`,
+      );
+    }
     if (!isIn(root, source)) return;
     const isAddresses = isReadOnly && source === traefik;
     if (!isAddresses && !own.some((folder) => isIn(folder, source))) {

@@ -493,6 +493,21 @@ type ApiEvent = {
   Actor?: { Attributes?: Labels };
 };
 
+/** Docker only has a sentence about it. Other programs of the machine use ports that Docker doesn't know. */
+export function readStartProblem(error = ""): Container["startProblem"] {
+  const [, at, why] =
+    /failed to bind host port (\S+)\/\w+: (address already in use|cannot assign requested address)/.exec(
+      error,
+    ) ?? [];
+  if (at) {
+    const is = why!.startsWith("address") ? "port-in-use" : "no-address";
+    return { is, at };
+  }
+  const [, device] =
+    /adding custom device "([^"]+)": no such file/.exec(error) ?? [];
+  return device ? { is: "no-device", at: device } : undefined;
+}
+
 function readContainer(one: ApiContainer): Container {
   const labels = one.Config.Labels ?? {};
   const project = labels[projectLabel];
@@ -504,6 +519,7 @@ function readContainer(one: ApiContainer): Container {
     : one.State.OOMKilled
       ? "memory"
       : undefined;
+  const startProblem = readStartProblem(one.State.Error);
   return {
     id: one.Id,
     name: one.Name.replace(/^\//, ""),
@@ -518,6 +534,7 @@ function readContainer(one: ApiContainer): Container {
       health === "unhealthy") && { health }),
     exitCode: one.State.ExitCode,
     ...(failure && { failure }),
+    ...(startProblem && { startProblem }),
     restarts: one.RestartCount ?? 0,
     restart: restartPolicy(one.HostConfig.RestartPolicy?.Name),
     // One that has never started has the year 1.

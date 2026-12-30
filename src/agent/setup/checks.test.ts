@@ -2,7 +2,12 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkInternet, checkPorts, listeners } from "./checks.ts";
+import {
+  checkInternet,
+  checkNetworks,
+  checkPorts,
+  listeners,
+} from "./checks.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "snakeden-checks-"));
 afterAll(() => rmSync(folder, { recursive: true }));
@@ -39,6 +44,24 @@ test("a program at a port of Traefik is in the way", async () => {
   expect(await checkPorts(folder)).toEqual([
     'Another program uses port 443, and SnakeDen needs it. Find it with "ss -ltnp" and stop it.',
   ]);
+});
+
+test("containers of somebody else can be in the way of the shared networks", async () => {
+  const check = (network: object | undefined) =>
+    checkNetworks(async (command) => ({
+      code: network && command.at(-1) === "proxy" ? 0 : 1,
+      ...{ out: JSON.stringify([network]), error: "" },
+    }));
+  const network = (Subnet: string, ...names: string[]) => ({
+    IPAM: { Config: [{ Subnet }] },
+    Containers: Object.fromEntries(names.map((Name) => [Name, { Name }])),
+  });
+  expect(await check(undefined)).toEqual([]);
+  expect(await check(network("172.18.0.0/16"))).toEqual([]);
+  expect(await check(network("172.30.255.0/24", "wiki"))).toEqual([]);
+  expect((await check(network("172.18.0.0/16", "wiki", "blog")))[0]).toContain(
+    "use it: blog, wiki.",
+  );
 });
 
 test("the clock, one place and the whole internet have different sentences", async () => {

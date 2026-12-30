@@ -841,6 +841,31 @@ test("a new program is offered only with a signature that fits", async () => {
   rmSync(folder, { recursive: true });
 });
 
+test("next to another system, a person hears of a program that they have to replace", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-newest-"));
+  mkdirSync(join(folder, "agent"));
+  const release = { version: 7, architecture: "x64", sha256: "a".repeat(64) };
+  writeFileSync(
+    join(folder, "agent/releases.json"),
+    JSON.stringify({ version: 7, programs: { x64: { release } } }),
+  );
+  const den = testDen({ folder });
+  const line = await agentOf(den, await joinDen(den));
+  const seen = () => den.machine(id)?.system;
+  // On its own image, nobody offers a program without a signature.
+  expect(seen()?.newerAgent).toBeUndefined();
+  for (const host of ["container", "debian"] as const) {
+    line.tell({ host });
+    await until(() => seen()?.host === host);
+    expect(seen()).toMatchObject({ newerAgent: "0.1.7" });
+    expect(seen()?.agentUpdate).toBeUndefined();
+    expect(den.machine(id)?.canChange).toBeUndefined();
+  }
+  line.tell({ host: "container", agentVersion: 7 });
+  await until(() => !seen()?.newerAgent);
+  await den.stop();
+});
+
 const running = {
   id: "made-up",
   kind: "download-update",

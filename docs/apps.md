@@ -22,7 +22,7 @@ Everything is in `/var/lib/snakeden`, which only root can open.
 | `builds`               | The code of projects whose images are built here, and the home folder of the builder                                    |
 | `removed/<app>-<id>`   | The data of a removed app                                                                                               |
 
-On btrfs, each folder in `apps` and `cache` is a subvolume, so a copy of it takes a moment and no space. On other file systems the agent copies every file. That is enough for development.
+On btrfs, each folder in `apps` and `cache` is a subvolume, so a copy of it takes a moment and no space. On other file systems the agent copies every file, as on [Debian](debian.md). ZFS on [TrueNAS](truenas.md) can share the blocks of such a copy with the original.
 
 You can move data to `apps/<app>` before the first deploy. The agent makes a subvolume of an ordinary folder and keeps everything in it as it is, with owners and rights. A new folder gets [what the image has at that place, and the owner that its service needs](config-repo.md#composeyaml). Docker itself copies the files, through a container that never starts. The copy happens under another name next to the folder, so a kill leaves no folder with only half of the files. The agent never changes the content or the owner of a folder that is there.
 

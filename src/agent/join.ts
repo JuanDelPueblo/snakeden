@@ -10,6 +10,8 @@ export type JoinOptions = {
   store: Store;
   /** Called when the den has accepted this machine, before the service starts. */
   beforeStart?(): void;
+  /** Where to look when the service doesn't connect. */
+  logCommand?: string;
   service: {
     stop(): Promise<void>;
     restart(): Promise<void>;
@@ -26,7 +28,12 @@ export type JoinOptions = {
 export async function join(
   address: string,
   secret: string,
-  { store, service, beforeStart }: JoinOptions,
+  {
+    store,
+    service,
+    beforeStart,
+    logCommand = '"journalctl -u snakeden-agent"',
+  }: JoinOptions,
 ): Promise<number> {
   const given = denAddress(address);
   if (!given) {
@@ -85,7 +92,7 @@ export async function join(
     return 0;
   }
   console.error(
-    'Joined, but the service hasn\'t connected yet. See "journalctl -u snakeden-agent".',
+    `Joined, but the service hasn't connected yet. See ${logCommand}.`,
   );
   return 1;
 }

@@ -62,6 +62,8 @@ export type BackupsOptions = {
   engine: Pick<AppEngine, "list" | "restoreData">;
   /** Where everything is. */
   root?: string;
+  /** Whether somebody else looks after the VMs. What machine.toml says about their copies is for later then. */
+  hasForeignVms?: boolean;
   /** Where disks get mounted that somebody plugs in. */
   disks?: string;
   /** Files below `root` without which this machine isn't the one that the den knows. Its keys by default. */
@@ -756,6 +758,7 @@ class Service implements Backups {
     const { machineToml = "" } = await this.options.files();
     if (this.known?.text !== machineToml) {
       const settings = readSettings(machineToml);
+      if (this.options.hasForeignVms) settings.vms = [];
       this.known = { text: machineToml, settings };
       // A broken machine.toml may have hidden a VM, so wait until it can be read again.
       if (!settings.problem) this.state.adoptLegacyVms(settings.vms);

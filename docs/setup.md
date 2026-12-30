@@ -12,7 +12,7 @@ At the end, you have:
 
 You need:
 
-1. **A machine with SnakeDen's system.** [System image](system-image.md#installing) explains how to install it. The installation deletes everything on the system disk.
+1. **A machine with SnakeDen's system.** [System image](system-image.md#installing) explains how to install it. The installation deletes everything on the system disk. To keep a server with Debian as it is, follow [SnakeDen on Debian](debian.md#make-it-the-first-machine) first, and come back here for step 1 and step 4.
 2. **An account at [Tailscale](https://tailscale.com).** It connects your devices as if they were in one network, wherever they are. The free plan is enough. Install its app on the computer and the phone with which you want to open SnakeDen.
 3. **A domain that Cloudflare manages.** If you have none, buy one [at Cloudflare](https://dash.cloudflare.com/?to=/:account/domains/register). If you have one elsewhere, [add it to Cloudflare](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/). The free plan is enough. Wait until Cloudflare shows the domain as "Active". That can take a day after you have entered Cloudflare's name servers.
 4. **An account at [GitHub](https://github.com).** The free plan is enough.

@@ -15,7 +15,7 @@ import {
   sharedNetwork,
   sharedNetworkRange,
 } from "../../config/compose.ts";
-import { openingsOf } from "../../config/openings.ts";
+import { closingsOf, openingsOf } from "../../config/openings.ts";
 import { type Docker, DockerError, type Project } from "../docker/types.ts";
 import { shorten, writeSafely } from "../store.ts";
 import type { Step } from "../system.ts";
@@ -128,6 +128,7 @@ export class Runner {
     const found = this.deployed(app);
     await firewall.allow(app, {
       openings: found ? openingsOf(found) : [],
+      closings: found ? closingsOf(found) : [],
       waysOut: found?.settings.tailscale ? await docker.bridges(app) : [],
     });
   }
@@ -274,7 +275,9 @@ export class Runner {
       await rm(traefik, { force: true });
     }
     if (version) await this.allow(app);
-    else await firewall.allow(app, { openings: [], waysOut: [] });
+    else {
+      await firewall.allow(app, { openings: [], closings: [], waysOut: [] });
+    }
   }
 
   missingMount(version: Version): string | undefined {

@@ -1,8 +1,9 @@
 import { readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 
-/** Where file systems are mounted. */
-export const mountPoints = (): string[] =>
-  readFileSync("/proc/self/mountinfo", "utf8")
+/** Where file systems are mounted, as a process sees it. */
+export const mountPoints = (process: number | "self" = "self"): string[] =>
+  readFileSync(`/proc/${process}/mountinfo`, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((line) =>
@@ -17,6 +18,10 @@ export const mountPoints = (): string[] =>
 /** Whether a file system is mounted exactly there. The path may lead over links, as /mnt does. */
 export const isMountPoint = (path: string) =>
   mountPoints().includes(realPathOf(path));
+
+/** The same for the machine around a container, which doesn't see these places itself. */
+export const isMountPointOfHost = (path: string) =>
+  mountPoints(1).includes(path);
 
 /** Without links. A path that leads to nothing stays as it is. */
 export function realPathOf(path: string): string {
@@ -39,6 +44,19 @@ export function renderGroupOf(...files: string[]): string | undefined {
     }
   }
   return undefined;
+}
+
+/** What every Compose file can use, besides the folders of its app. */
+export function variablesOf(
+  machine: string,
+  etc = "/etc",
+): Record<string, string> {
+  const renderGroup = renderGroupOf(join(etc, "group"), "/usr/lib/group");
+  return {
+    TZ: timeZoneOf(join(etc, "localtime")),
+    MACHINE: machine,
+    ...(renderGroup !== undefined && { RENDER_GROUP: renderGroup }),
+  };
 }
 
 /** For example "Europe/Vienna". */

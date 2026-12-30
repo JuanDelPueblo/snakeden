@@ -38,6 +38,7 @@ import {
   type HomeDen,
   type Job,
   parseReport,
+  type Report,
 } from "./protocol.ts";
 import { mistakeFinder } from "./mistakes.ts";
 import { readMain } from "./read-main.ts";
@@ -93,6 +94,7 @@ export async function runAgent(
       });
       return parseReport({
         ...found,
+        ...(options.host && { host: options.host }),
         ...(changed && { changedFiles: changed }),
         agentVersion,
         tellsUsage: true,
@@ -317,6 +319,7 @@ export async function runAgent(
         restoreData: (...given) => apps.requireEngine().restoreData(...given),
       }),
     tell: (state) => tell({ type: "backups", backups: state }),
+    seesDisks: options.host !== "container",
     disksMs: options.timing?.disksMs,
   });
   const comeback = new Comeback({
@@ -451,6 +454,7 @@ export async function runAgent(
     void comeback
       .watch(signal)
       .catch(report("see what came back after an outage"));
+    if (options.host) return;
     void careForSystem(
       {
         updater: machine.updater,
@@ -569,6 +573,8 @@ export type AgentOptions = {
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
   architecture: Architecture;
+  /** Set when the system of the machine isn't SnakeDen's. */
+  host?: Report["host"];
   makeEngine: (
     machine: string,
   ) => (repo: RepoAccess) => ReturnType<MachineAppsOptions["makeEngine"]>;

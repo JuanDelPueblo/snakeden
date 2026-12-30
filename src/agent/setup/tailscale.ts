@@ -15,7 +15,7 @@ export async function readTailscale(run: Run): Promise<Tailscale | undefined> {
     answer = await run(["tailscale", "status", "--json"]);
   } catch {
     throw new AgentProblem(
-      "Tailscale isn't on this machine. Install SnakeDen's system first.",
+      "Tailscale isn't on this machine. Install it as https://tailscale.com/download/linux says, and run this again.",
     );
   }
   let status: {

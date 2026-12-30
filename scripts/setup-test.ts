@@ -6,6 +6,8 @@
 // Small scripts stand in for systemd and Tailscale. The internet is setup-world.ts, so nothing reaches
 // GitHub, Cloudflare or Let's Encrypt. Only Docker downloads the image of Traefik from the real one.
 //
+// HOST=debian makes it a machine with Debian and an ext4 disk, instead of SnakeDen's own system.
+//
 // It deletes containers and folders, but only inside of that machine. Even so, run it on a computer that is
 // only for tests, such as a runner of GitHub Actions.
 //
@@ -26,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lostFile, world } from "./setup-world.ts";
 
+const isDebian = process.env.HOST === "debian";
 const domain = "example.org";
 const address = `den.${domain}`;
 const tailscaleAddress = "100.64.0.7";
@@ -165,6 +168,7 @@ case "$*" in
     setsid /var/lib/snakeden/bin/snakeden agent >>@/agent.log 2>&1 </dev/null &
     echo $! >@/agent.pid ;;
   "reload snakeden-firewall.service") ;;
+  daemon-reload | "enable --quiet snakeden-agent.service snakeden-ports.service") ;;
   *) echo "Unknown: $*" >&2; exit 1 ;;
 esac
 `,
@@ -265,8 +269,9 @@ async function startEverything() {
   const bundle = "/etc/ssl/certs/ca-certificates.crt";
   await $`cat ${bundle} ${place("trust.pem")} > ${place("trust-all.pem")}`;
   await $`truncate --size 4G ${place("disk")}`;
-  await $`mkfs.btrfs --quiet ${place("disk")}`.quiet();
-  for (const name of ["etc", "etc-work", "docker"]) {
+  const format = isDebian ? "mkfs.ext4" : "mkfs.btrfs";
+  await $`${format} -q ${place("disk")}`.quiet();
+  for (const name of ["etc", "etc-work", "local", "local-work", "docker"]) {
     mkdirSync(place(name), { recursive: true });
   }
   for (const path of ["/usr/share/snakeden", "/var/lib/snakeden"]) {
@@ -286,8 +291,15 @@ async function startEverything() {
     mkdir -p /etc/snakeden/firewall.d
     mount -t tmpfs tmpfs /run
     mount -t tmpfs tmpfs /usr/share/snakeden
-    touch /run/ostree-booted /usr/share/snakeden/release
+    ${
+      isDebian
+        ? // The program makes a link there.
+          `mkdir -p /run/systemd/system; echo 13 >/etc/debian_version
+    mount -t overlay overlay -o lowerdir=/usr/local/bin,upperdir=${place("local")},workdir=${place("local-work")} /usr/local/bin`
+        : "touch /run/ostree-booted /usr/share/snakeden/release"
+    }
     mount -o loop ${place("disk")} /var/lib/snakeden
+    rm -rf /var/lib/snakeden/lost+found
     mkdir -p /run/home
     mountpoint -q /run
     mountpoint -q /var/lib/snakeden
@@ -307,6 +319,8 @@ async function startEverything() {
       ...["--data-root", place("docker"), "--exec-root", "/run/docker"],
       ...["--add-runtime", `trusting=${place("bin/runc-trusting")}`],
       ...["--default-runtime", "trusting"],
+      // The folder that shows a systemd is there on Debian, but nothing in here answers for it.
+      ...["--exec-opt", "native.cgroupdriver=cgroupfs"],
       ...["--default-address-pool", "base=172.31.0.0/16,size=24"],
       ...(process.env.MIRROR ? ["--registry-mirror", process.env.MIRROR] : []),
     ],
@@ -604,15 +618,17 @@ async function testAll() {
 
   say("Who gets in");
   const status = (from: string, place: string) =>
-    $`${from.split(" ")} curl -s -o /dev/null -w %{http_code} --cacert ${"trust-all.pem"} --resolve ${`${address}:443:${place}`} https://${address}/`
+    $`${from.split(" ")} curl -s --max-time 3 -o /dev/null -w %{http_code} --cacert ${"trust-all.pem"} --resolve ${`${address}:443:${place}`} https://${address}/`
       .cwd(folder)
       .env({ PATH: process.env.PATH })
       .nothrow()
       .text();
   const other = `nsenter --target ${spaces.outside} --net`;
+  // Without the firewall of SnakeDen's own system in this test, Traefik answers there. On Debian, the
+  // agent has closed its port.
   expect(
     "a device outside of Tailscale is refused",
-    (await status(other, world.machine)) === "403",
+    (await status(other, world.machine)) === (isDebian ? "000" : "403"),
   );
 
   say("A second run");
@@ -714,7 +730,7 @@ async function reinstall(keep: string) {
     docker rm --force $(docker ps --all --quiet); docker network prune --force
     ${keep}
     cd /var/lib/snakeden
-    btrfs subvolume list . | awk '{print $NF}' | sort -r | while read -r one; do btrfs subvolume delete "$one"; done
+    ${isDebian ? "" : `btrfs subvolume list . | awk '{print $NF}' | sort -r | while read -r one; do btrfs subvolume delete "$one"; done`}
     find . -mindepth 1 -maxdepth 1 ! -name bin -exec rm -rf {} +
     rm -rf /etc/snakeden/firewall.d/*
     [ ! -e ${place("kept-apps")} ] || cp -a ${place("kept-apps")} apps`);

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isOwnCommand, runCommand } from "../command/index.ts";
 import { Logins } from "../command/logins.ts";
 import {
@@ -21,10 +22,19 @@ import { layoutOf } from "./apps/layout.ts";
 import { markOf } from "./apps/leftovers.ts";
 import { connectDocker } from "./docker/docker.ts";
 import { createFirewall } from "./apps/firewall.ts";
+import { createForeignFirewall } from "./apps/foreign-firewall.ts";
+import { isMountPointOfHost } from "./apps/machine.ts";
 import { Queue } from "./apps/queue.ts";
 import { createBackups } from "./backups/backups.ts";
 import { backupLayoutOf } from "./backups/layout.ts";
 import { bootcUpdater } from "./bootc.ts";
+import {
+  containerJobs,
+  containerService,
+  problemOfMount,
+  requireFolder,
+  supervise,
+} from "./container.ts";
 import { ChangedFiles } from "./changed-files.ts";
 import { countStates } from "./command/apps.ts";
 import { checkDisks } from "./command/check-disks.ts";
@@ -38,9 +48,12 @@ import {
   runServiceCommand,
 } from "./command/index.ts";
 import { denAddress } from "./address.ts";
+import { foreignUpdater } from "./foreign-updater.ts";
+import { etcOf, hostKind, releaseOf } from "./host.ts";
+import { foreignSettings } from "./machine/foreign.ts";
 import { systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
-import { join, Usage } from "./join.ts";
+import { join as joinDen, Usage } from "./join.ts";
 import {
   type Architecture,
   architectures,
@@ -59,18 +72,14 @@ import { type Machine, runJob } from "./requests.ts";
 import { run } from "./run.ts";
 import {
   cannotRun,
-  installService,
   jobRunner,
   leave,
   readStatus,
   restartMachine,
-  restartService,
-  runsSnakeDen,
   runtimeFolder,
   runTrial,
-  serviceIsRunning,
   type Status,
-  stopService,
+  systemdService,
   trial,
   waitForConnection,
   writeStatus,
@@ -143,7 +152,18 @@ const terminal = {
 const architecture = architectures.find((one) => one === process.arch) as
   Architecture | undefined;
 
-const updater = bootcUpdater();
+const kind = hostKind();
+/** Set when the system of this machine isn't SnakeDen's, and looks after itself. */
+const host = kind === "image" ? undefined : kind;
+const isContainer = kind === "container";
+const etc = etcOf(kind);
+const updater = host ? foreignUpdater() : bootcUpdater();
+const service = isContainer ? containerService() : systemdService(kind);
+const runner = isContainer ? containerJobs([process.execPath]) : jobRunner;
+/** Where to look when the agent doesn't connect. */
+const logCommand = isContainer
+  ? "the log of the app in TrueNAS"
+  : '"journalctl -u snakeden-agent"';
 
 function onlyInService(): never {
   throw new Error("Only the service does this.");
@@ -183,8 +203,20 @@ const machine: Machine = {
     ...{ change: onlyInService, changesNetwork: onlyInService },
     ...{ endingOf: onlyInService, findPlaces: onlyInService },
   },
-  restart: restartMachine,
+  async restart() {
+    if (isContainer) {
+      throw new AgentProblem(
+        "SnakeDen can't restart this machine. Restart it in its own system.",
+      );
+    }
+    await restartMachine();
+  },
   async replaceProgram(program, step) {
+    if (isContainer) {
+      throw new AgentProblem(
+        "SnakeDen's program is a container on this machine. Change the version of its image there.",
+      );
+    }
     const options = {
       path: programPath,
       addresses: addressesOf(requireJoined()),
@@ -196,7 +228,7 @@ const machine: Machine = {
     await updateProgram(program, options, step);
   },
   async leave() {
-    if (!(await leave(store, access))) {
+    if (!(await leave(store, access, service))) {
       throw new Error("Something is still here.");
     }
   },
@@ -221,7 +253,7 @@ function noteStatus(change: Partial<Status>): void {
 /** The dens that may look after this machine. */
 async function showDens(json: boolean): Promise<number> {
   const state = requireJoined();
-  const now = (await serviceIsRunning()) ? readStatus() : undefined;
+  const now = (await service.isRunning()) ? readStatus() : undefined;
   const dens = [
     {
       ...{ den: "main", address: addressesOf(state)[0]! },
@@ -257,10 +289,17 @@ async function runService(): Promise<number> {
     console.error("An error was not handled:", error),
   );
   const firewallChanges = new Queue();
+  const firewall = host
+    ? createForeignFirewall(run, dataFolder)
+    : createFirewall(run, undefined, firewallChanges);
+  await firewall
+    .load?.()
+    .catch((error) => console.error("Couldn't load the firewall:", error));
   try {
     await runAgent(
       {
-        ...{ store, jobs, access, machine, run, runner: jobRunner },
+        ...{ store, jobs, access, machine, run, runner },
+        ...(host && { host }),
         ...{ architecture: architecture!, folder: dataFolder, runtimeFolder },
         incusSocket: systemPaths.incus,
         docker: connectDocker({
@@ -269,22 +308,30 @@ async function runService(): Promise<number> {
           builderFolder: `${layoutOf(dataFolder).builds}/builder`,
           mark: markOf(dataFolder),
         }),
-        reporter: createReporter(updater),
-        makeChangedFiles: (options) => new ChangedFiles(options),
+        reporter: createReporter(updater, {
+          ...(host && { readRelease: async () => releaseOf(etc) }),
+          ...(isContainer && { onlyFolder: dataFolder }),
+        }),
+        makeChangedFiles: (options) =>
+          host ? noChangedFiles : new ChangedFiles(options),
         ageKey: () => readAgeKey(dataFolder),
         makeEngine: (machine) => (repo) =>
           createAppEngine({
             ...{ machine, repo, root: dataFolder },
             keyFile: keyFileIn(dataFolder),
-            firewall: createFirewall(run, undefined, firewallChanges),
+            ...{ etc, firewall },
+            ...(isContainer && { isMounted: isMountPointOfHost }),
           }),
         makeBackups: (machine, files, engine) =>
           createBackups({
             ...{ machine, files, engine, root: dataFolder },
             keyFile: keyFileIn(dataFolder),
+            ...(host && { hasForeignVms: true }),
           }),
         makeSettings: (readConfig, reachDen) =>
-          createMachineSettings({ readConfig, reachDen, firewallChanges }),
+          host
+            ? foreignSettings(readConfig)
+            : createMachineSettings({ readConfig, reachDen, firewallChanges }),
         changed(address) {
           noteStatus({ connected: address !== undefined, address });
         },
@@ -299,6 +346,36 @@ async function runService(): Promise<number> {
     console.error(error.message);
     return cannotRun;
   }
+}
+
+/** What a person changes in the files of another system is no business of SnakeDen. */
+const noChangedFiles = {
+  listSome: async () => undefined,
+  list: async () => [],
+  show: async (): Promise<never> => {
+    throw new AgentProblem("SnakeDen doesn't look after this file.");
+  },
+};
+
+/** The first process of the container. */
+async function runContainer(): Promise<number> {
+  if (!isContainer)
+    throw new Usage("Only the container of SnakeDen does this.");
+  requireFolder(dataFolder);
+  const stopping = new AbortController();
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => stopping.abort());
+  }
+  await supervise(
+    {
+      command: [process.execPath, "agent"],
+      hasJoined: () => existsSync(join(dataFolder, "state.json")),
+      findProblem: () => problemOfMount(run, dataFolder),
+      cannotRun,
+    },
+    stopping.signal,
+  );
+  return 0;
 }
 
 async function finishUpdate(version: number): Promise<number> {
@@ -321,9 +398,9 @@ async function joinHere(
   secret: string,
   asksForKey: boolean,
 ): Promise<number> {
-  requireSnakeDen();
+  requireHost();
   const given = asksForKey ? await askForKey() : undefined;
-  const code = await join(address, secret, {
+  const code = await joinDen(address, secret, {
     // The service needs it from its first moment on.
     beforeStart() {
       if (given) saveAgeKey(dataFolder, given);
@@ -334,10 +411,9 @@ async function joinHere(
       }
     },
     store,
+    logCommand,
     service: {
-      stop: stopService,
-      restart: restartService,
-      install: installService,
+      ...service,
       isConnected: async () => (await waitForConnection(30_000)) !== undefined,
     },
   });
@@ -349,7 +425,12 @@ async function setUpHere(given: {
   answers?: unknown;
   yes?: unknown;
 }): Promise<number> {
-  requireSnakeDen();
+  requireHost();
+  if (isContainer) {
+    throw new AgentProblem(
+      "Setup makes the first machine, and that can't be this one. Set up another one first, and add this one there.",
+    );
+  }
   let file: string | undefined;
   if (typeof given.answers === "string") {
     try {
@@ -358,18 +439,19 @@ async function setUpHere(given: {
       throw new AgentProblem(`The file ${given.answers} can't be read.`);
     }
   }
-  const service = {
-    ...{ stop: stopService, restart: restartService, install: installService },
+  const control = {
+    ...service,
     isConnected: async () =>
-      (await serviceIsRunning()) &&
+      (await service.isRunning()) &&
       (await waitForConnection(3_000)) !== undefined,
   };
   return await setUp({
     ...{ run, root: dataFolder, store, access, client },
     temporary: `${runtimeFolder}-setup`,
-    service: { ...service, isRunning: serviceIsRunning },
+    service: control,
+    ...(host && { isForeign: true }),
     async join(address, key) {
-      await join(address, key, { store, service });
+      await joinDen(address, key, { store, logCommand, service: control });
     },
     say: terminal.out,
     ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askInTerminal }),
@@ -378,10 +460,10 @@ async function setUpHere(given: {
   });
 }
 
-function requireSnakeDen(): void {
-  if (runsSnakeDen()) return;
+function requireHost(): void {
+  if (kind) return;
   throw new AgentProblem(
-    "This machine doesn't run SnakeDen's system. Install that first.",
+    "SnakeDen can't run on this system. Use Debian 13, TrueNAS with the custom app, or SnakeDen's own system.",
   );
 }
 
@@ -436,7 +518,7 @@ async function chooseRepo(address: string | undefined, json: boolean) {
     );
   }
   access.chooseRepo(address);
-  await restartService();
+  await service.restart();
   terminal.out(
     "Saved. SnakeDen uses it as soon as the settings of the den name the same one.",
   );
@@ -457,15 +539,13 @@ async function changeAddress(address: string): Promise<number> {
     given,
     addresses: before ? [given, before] : [given],
   });
-  await restartService();
+  await service.restart();
   const connected = await waitForConnection(40_000);
   if (connected) {
     console.log(`Connected to ${connected}`);
     return 0;
   }
-  console.error(
-    'Saved, but the den hasn\'t answered yet. See "journalctl -u snakeden-agent".',
-  );
+  console.error(`Saved, but the den hasn't answered yet. See ${logCommand}.`);
   return 1;
 }
 
@@ -476,7 +556,7 @@ async function showStatus(json: boolean): Promise<number> {
     else terminal.out("This machine hasn't joined a den.");
     return 1;
   }
-  const status = (await serviceIsRunning()) ? readStatus() : undefined;
+  const status = (await service.isRunning()) ? readStatus() : undefined;
   const connected = status?.connected ?? false;
   // The service can be too old, or in trouble. The rest is still true then.
   const local = await client.state().catch(() => undefined);
@@ -501,7 +581,7 @@ async function showStatus(json: boolean): Promise<number> {
       "Connection",
       connected
         ? `Connected to ${status!.address}`
-        : 'Not connected. See "journalctl -u snakeden-agent"',
+        : `Not connected. See ${logCommand}`,
     ],
     ["Version", `${version}`],
     ...(local ? [["Apps", countStates(local.apps)]] : []),
@@ -541,7 +621,7 @@ const flagsOf: Record<
 /** What only makes sense on the machine itself. */
 const localCommands = [
   ...["agent", "job", "trial", "join", "address", "repo", "key", "leave"],
-  ...["setup", "version", "compose", "machine", "check-disks"],
+  ...["container", "setup", "version", "compose", "machine", "check-disks"],
 ];
 
 /** Whether a command is for a den, and not for the service on this machine. */
@@ -553,7 +633,7 @@ function isForDen(args: string[]): boolean {
   if (command === "dens" && isRoot && new Store().read()) return false;
   if (isOwnCommand(command) || args.includes("--den")) return true;
   // A computer that isn't a machine of SnakeDen has no service to ask.
-  if (!existsSync(dataFolder) && !runsSnakeDen()) return true;
+  if (!existsSync(dataFolder) && kind !== "image") return true;
   return !isRoot && new Logins().list().length > 0;
 }
 
@@ -578,6 +658,7 @@ async function main(args: string[]): Promise<number> {
   }
   const expected: Record<string, string[]> = {
     agent: [],
+    container: [],
     join: ["address", "key"],
     setup: [],
     job: ["id"],
@@ -620,6 +701,8 @@ async function main(args: string[]): Promise<number> {
   switch (command) {
     case "agent":
       return await runService();
+    case "container":
+      return await runContainer();
     case "join":
       return await joinHere(first, second, given.key === true);
     case "setup":
@@ -645,7 +728,7 @@ async function main(args: string[]): Promise<number> {
       return await showDens(json);
     default: {
       // When this fails, everything stays, so that the same command can be run again.
-      const complete = await leave(store, access);
+      const complete = await leave(store, access, service);
       console.log(
         complete
           ? "This machine has left the den. If it's still in SnakeDen, remove it there as well."
@@ -663,7 +746,7 @@ function compose([app, ...command]: string[]): Promise<number> {
   const { machineId } = requireJoined();
   const environment = process.env;
   return runCompose(
-    { root: dataFolder, machine: machineId, environment },
+    { root: dataFolder, machine: machineId, environment, etc },
     ...([app, command] as const),
   );
 }

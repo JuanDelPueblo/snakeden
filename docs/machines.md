@@ -1,6 +1,6 @@
 # Machines
 
-Every server in SnakeDen runs [SnakeDen's system](system-image.md) and joins the den with one pasted command. After that, a program on it, the agent, reports the state of the machine to the den and does what needs rights on the machine, such as installing a system update. This page explains the protocol between the two, what an attacker could do, and why it was built this way.
+A server in SnakeDen runs [SnakeDen's system](system-image.md), [Debian](debian.md) or [TrueNAS](truenas.md), and joins the den with one pasted command. After that, a program on it, the agent, reports the state of the machine to the den and does what needs rights on the machine, such as installing a system update. This page explains the protocol between the two, what an attacker could do, and why it was built this way.
 
 ## The pieces
 
@@ -25,7 +25,7 @@ Every server in SnakeDen runs [SnakeDen's system](system-image.md) and joins the
 2. The command downloads `install.sh` from the den and runs it with the key. The script stops with one sentence if the machine runs another system. Otherwise it downloads the agent for the processor to `/var/lib/snakeden/bin/snakeden` and runs `snakeden join`. If the program that came with the system has the right version, it downloads nothing.
 3. The agent makes an Ed25519 key pair in `/var/lib/snakeden` and opens a WebSocket to the den. It sends the one-time key, its public key, and a signature that proves that it has the private half.
 4. The den compares the hash, marks the key as used, stores the public key, and answers with a signature of its own. The agent checks it with the public key from the command, and never accepts another den from then on.
-5. systemd starts the agent as `snakeden-agent.service`, now and after every start of the machine. The unit is part of the system image and does nothing until the machine has joined.
+5. systemd starts the agent as `snakeden-agent.service`, now and after every start of the machine. The unit is part of the system image and does nothing until the machine has joined. On Debian, the agent writes it at this point.
 
 If the answer in step 4 gets lost, the same command works again on the same machine: a used key still counts for the public key that used it, until its 30 minutes are over. It never works for another one.
 
@@ -64,10 +64,36 @@ A machine whose den runs elsewhere needs a new command from "Set up again", as f
 
 ### How the agent knows the system
 
-Joining works only where both of these exist:
+`hostKind` in `src/agent/host.ts` tells what the agent runs on. It joins nowhere else.
 
-- `/run/ostree-booted`, which Linux has while a system image runs
-- `/usr/share/snakeden/release`, which only the image of SnakeDen has
+| Kind        | How it's known                                                                                                                           | What the agent looks after |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `image`     | `/run/ostree-booted`, which Linux has while a system image runs, and `/usr/share/snakeden/release`, which only the image of SnakeDen has | The whole machine          |
+| `container` | `SNAKEDEN_HOST=container`, which the image from `agent/Containerfile` sets. It's the custom app for TrueNAS.                             | Apps                       |
+| `debian`    | systemd runs, `/etc/debian_version` exists, and it isn't TrueNAS                                                                         | Apps                       |
+
+### Next to another system
+
+On `debian` and `container`, the system that is there looks after everything but the apps. Everything that would touch it has a stand-in, and `src/agent/main.ts` chooses between them:
+
+| On the image                          | Elsewhere                                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine/settings.ts`                 | `machine/foreign.ts` never changes or misses anything in `machine.toml`                                                               |
+| `bootc.ts`                            | `foreign-updater.ts` only tells when Debian needs a restart                                                                           |
+| `apps/firewall.ts` opens listed ports | `apps/foreign-firewall.ts` closes the published ports of its own apps that no `app.toml` opens                                        |
+| The units in the image                | `units.ts` writes the same ones on Debian. `container.ts` starts and stops the agent in a container, where no systemd runs.           |
+| Everything in `/var/lib/snakeden`     | The same on Debian. In a container, `SNAKEDEN_FOLDER` names a dataset, and the agent writes its path into the Compose file of Traefik |
+
+The report has the kind in `host`, so the den offers no updates, shares or VMs there.
+
+These were the other ways, and why they were left out:
+
+- **Packages for Debian.** They would need a repository and a signature of their own, and the agent can already replace itself.
+- **The API of TrueNAS** for pools, alerts and VMs. All of that code would be thrown away once a server gets SnakeDen's own system.
+- **A variable for Traefik's folder** in the config repo. Every repo would have to change, and the agent knows the right path anyway.
+- **The whole firewall of the image.** It closes everything that it doesn't know, which would cut off the programs of the other system.
+
+`src/whole-system.hosts.test.ts` installs the real program with the command of the den on a Debian with systemd and in a container like that of TrueNAS. It then runs an app, updates it, breaks it, restarts the machine, goes back to the first version, and leaves the den. GitHub Actions runs both for every pull request.
 
 ### The command on a machine
 

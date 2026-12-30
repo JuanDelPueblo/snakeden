@@ -67,7 +67,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [btrfs, copies, kills, firewall, den, own-den, setup]
+        part:
+          [
+            btrfs,
+            copies,
+            kills,
+            firewall,
+            foreign-firewall,
+            den,
+            own-den,
+            setup,
+            setup-debian,
+          ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +105,9 @@ jobs:
       - name: Open and close the firewall of the system image
         if: matrix.part == 'firewall'
         run: sudo env "PATH=$PATH" CI=true DOCKER_TEST=firewall bun test src/agent/apps/firewall.test.ts
+      - name: Close ports next to another system
+        if: matrix.part == 'foreign-firewall'
+        run: sudo env "PATH=$PATH" CI=true DOCKER_TEST=foreign-firewall bun test src/agent/apps/firewall.test.ts
       - name: Fill a disk, and start the agent on it
         if: matrix.part == 'btrfs'
         run: sudo env "PATH=$PATH" DISK_TEST=1 bun test src/whole-system.full-disk.test.ts
@@ -109,6 +123,9 @@ jobs:
       - name: Set up a first machine
         if: matrix.part == 'setup'
         run: sudo env "PATH=$PATH" bun scripts/setup-test.ts
+      - name: Set up a first machine with Debian
+        if: matrix.part == 'setup-debian'
+        run: sudo env "PATH=$PATH" HOST=debian bun scripts/setup-test.ts
       - name: Use two dens
         if: matrix.part == 'den'
         run: sudo env "PATH=$PATH" bun test src/whole-system.home.test.ts
@@ -116,6 +133,34 @@ jobs:
         if: matrix.part == 'den'
         run: >
           bun test src/whole-system.install.test.ts src/whole-system.tokens.test.ts src/whole-system.backups.test.ts src/agent/seal src/agent/machine-files.test.ts
+
+  hosts:
+    name: Install on ${{ matrix.host }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [debian, truenas]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/build-agent.ts --only x64
+      - name: Build the custom app
+        if: matrix.host == 'truenas'
+        run: |
+          printf 'FROM busybox:1.37.0\nCOPY snakeden-x64.gz /app/dist/agent/\n' > /tmp/den.Dockerfile
+          docker build --quiet --file /tmp/den.Dockerfile --tag den-with-agent dist/agent
+          docker build --file agent/Containerfile --build-arg DEN=den-with-agent --tag snakeden-agent .
+      - name: Install with the command of the den, run apps, break one and restart
+        env:
+          HOST: ${{ matrix.host }}
+        run: sudo env "PATH=$PATH" "HOSTS_TEST=$HOST" bun test src/whole-system.hosts.test.ts
 
   settings:
     name: Settings of a real machine
@@ -249,7 +294,7 @@ jobs:
 
   image:
     name: Image
-    needs: [code, end-to-end, apps, settings, vms, backups, private]
+    needs: [code, end-to-end, apps, hosts, settings, vms, backups, private]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -257,6 +302,7 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/juandelpueblo/snakeden:${{ github.sha }}
+      AGENT_IMAGE: ghcr.io/juandelpueblo/snakeden-agent:0.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -271,6 +317,8 @@ jobs:
           docker build --tag "$IMAGE" --secret id=agent_release_key,env=AGENT_RELEASE_KEY \
             --build-arg "SNAKEDEN_RELEASE=$RELEASE" \
             --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}" .
+      - name: Build the custom app for TrueNAS with the same agent
+        run: docker build --tag "$AGENT_IMAGE" --file agent/Containerfile --build-arg "DEN=$IMAGE" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
@@ -300,3 +348,4 @@ jobs:
           # Goes up with every build, so that SnakeDen and people can tell which one is newer.
           docker tag "$IMAGE" "$VERSION"
           docker push "$VERSION"
+          docker push "$AGENT_IMAGE"
