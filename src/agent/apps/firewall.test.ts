@@ -93,13 +93,13 @@ describe.skipIf(!isWanted)(title, () => {
   };
 
   /** The page behind an address, or "closed". */
-  const visit = (from: string, address: string, port: number, path = "") => {
+  const visit = (from: string, address: string, port: number) => {
     const host = address.includes(":") ? `[${address}]` : address;
     const script = `import sys,urllib.request as u
 o=u.build_opener(u.ProxyHandler({}))
 try: print(o.open(sys.argv[1],timeout=2).read().decode().strip())
 except Exception: print("closed")`;
-    const url = `http://${host}:${port}/${path}`;
+    const url = `http://${host}:${port}/`;
     return inside(from, "python3", "-c", script, url);
   };
   /** The same from inside of an app. */
@@ -212,16 +212,19 @@ except Exception: print("closed")`;
       reload();
       return { code: 0, out: "", error: "" };
     };
+    const firewall = isForeign
+      ? createForeignFirewall(
+          (command, options) => run([...enter(machine), ...command], options),
+          join(folder, "snakeden"),
+        )
+      : createFirewall(reloading, rules());
+    // As the agent does it when it starts.
+    await firewall.load?.();
     engine = createAppEngine({
       ...{ machine: "home", repo: { url: repo.folder }, socket },
       ...{ keyFile: join(folder, "key"), root: join(folder, "snakeden") },
       ...{ home: join(folder, "root"), leastFreeBytes: 0 },
-      firewall: isForeign
-        ? createForeignFirewall(
-            (command, options) => run([...enter(machine), ...command], options),
-            join(folder, "snakeden"),
-          )
-        : createFirewall(reloading, rules()),
+      firewall,
       traefik: { host: "127.0.0.1", port: 9 },
       timing: { limitMs: 20_000, steadyMs: 500, everyMs: 100 },
     });
@@ -295,16 +298,26 @@ except Exception: print("closed")`;
       ...["-m", "mark", "--mark", mark, "-j", "MASQUERADE"],
     );
     const files = web("who", 'ports: ["8085:80"]', 'ports = ["80/tcp"]');
+    // It writes down the address of each visitor.
     files["compose.yaml"] = files["compose.yaml"]!.replace(
-      "echo who > /w/index.html",
-      () =>
-        String.raw`mkdir /w/cgi-bin && printf '#!/bin/sh\necho; echo $$REMOTE_ADDR\n' > /w/cgi-bin/index.cgi && chmod +x /w/cgi-bin/index.cgi`,
+      "httpd -f",
+      "httpd -f -vv",
     );
     await deploy("who", files);
-    const ask = (from: string, address: string) =>
-      visit(from, address, 8085, "cgi-bin/index.cgi");
-    expect(ask(home, at.onTailscale)).toContain(at.home);
-    expect(ask(visitor, at.machine)).toContain("203.0.113.99");
+    const isSeen = async (address: string) => {
+      for (let i = 0; i < 20; i++) {
+        const log = Bun.spawnSync([
+          ...["docker", "--host", `unix://${socket}`, "logs", "who-web-1"],
+        ]);
+        if (`${log.stdout}${log.stderr}`.includes(address)) return true;
+        await Bun.sleep(100);
+      }
+      return false;
+    };
+    expect(visit(home, at.onTailscale, 8085)).toBe("who");
+    expect(await isSeen(at.home)).toBeTrue();
+    expect(visit(visitor, at.machine, 8085)).toBe("who");
+    expect(await isSeen("203.0.113.99")).toBeTrue();
   }, 120_000);
 
   test.skipIf(!isForeign)(
