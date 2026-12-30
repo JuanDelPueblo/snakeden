@@ -131,7 +131,7 @@ test("never says that all is current when it doesn't know", async () => {
       "E: Malformed entry 1 in list file /etc/apt/sources.list (Suite)\nE: The list of sources could not be read.\n",
     ),
   ).toBe(
-    "Couldn't ask apt for updates. It says: Malformed entry 1 in list file /etc/apt/sources.list (Suite)",
+    "Couldn't ask apt for updates: Malformed entry 1 in list file /etc/apt/sources.list (Suite)",
   );
 
   // The next look asks again, although nothing else changed.

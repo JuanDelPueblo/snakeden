@@ -27,7 +27,7 @@ export function configApi({ state, operations }: Den): Api {
         const { entry: source, driver } = findSource(await readBody(request));
         if (!source.trial || !driver.keepConfig) {
           throw new Problem(
-            "These changes were undone already, or somebody has kept them.",
+            "No changes are waiting to be kept. Look at the changes again.",
             409,
           );
         }

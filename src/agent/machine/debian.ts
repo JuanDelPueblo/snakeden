@@ -123,7 +123,7 @@ export function debianSettings(
       const changer = requireChanger();
       if (!changer.trial()) {
         throw new MachineProblem(
-          "These changes were undone already, or somebody has kept them.",
+          "No changes are waiting to be kept. Look at the changes again.",
         );
       }
       await changer.keep();

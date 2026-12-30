@@ -39,7 +39,7 @@ function setUp(source: Partial<ConfigSource>) {
 
 test("changes are kept only while they're on trial", async () => {
   const late = setUp({});
-  expect(await late.post("keep")).toStartWith("409 These changes were undone");
+  expect(await late.post("keep")).toStartWith("409 No changes are waiting");
   const trial = {
     titles: ["Close incoming ports"],
     until: "2027-01-02T14:35:00.000Z",

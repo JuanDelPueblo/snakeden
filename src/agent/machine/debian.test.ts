@@ -429,7 +429,7 @@ test("never undoes automatically what somebody has changed", async () => {
 test("a change on trial is told until somebody keeps it", async () => {
   const changer = testChanger();
   const own = settings(changer);
-  await expect(own.keep()).rejects.toThrow("undone already");
+  await expect(own.keep()).rejects.toThrow("No changes are waiting");
   const trial = {
     titles: ["Close incoming ports"],
     until: "2027-01-02T14:35:00.000Z",

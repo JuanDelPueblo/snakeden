@@ -138,7 +138,7 @@ async function readWaiting(
     ?.slice(3, 300);
   throw new AgentProblem(
     reason
-      ? `Couldn't ask apt for updates. It says: ${reason}`
+      ? `Couldn't ask apt for updates: ${reason}`
       : "Couldn't ask apt for updates.",
   );
 }

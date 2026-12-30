@@ -8,7 +8,7 @@ test("config changes are looked at, agreed to and applied", async ({
   test.skip(isMobile, "Both sizes share one pretend homelab.");
   test.slow();
   await logIn(page);
-  await page.getByRole("link", { name: "6 config changes" }).click();
+  await page.getByRole("link", { name: "8 config changes" }).click();
   await expect(title(page, "Config changes")).toBeFocused();
 
   await page
@@ -31,7 +31,7 @@ test("config changes are looked at, agreed to and applied", async ({
   await expect(page.getByText("Checked just now").first()).toBeVisible();
   // What another machine has stays.
   await page.goto("/");
-  await page.getByRole("link", { name: "4 config changes" }).click();
+  await page.getByRole("link", { name: "6 config changes" }).click();
 
   // What Git has for the machine itself comes before its apps.
   await expect(page.getByText(/^Every day at 0?3:00.*The last/)).toBeVisible();
@@ -101,4 +101,56 @@ test("a long question can be answered in a very short window", async ({
     await part.scrollIntoViewIfNeeded();
     await expect(part).toBeInViewport({ ratio: 1 });
   }
+});
+
+test("changes that could lock somebody out can be kept until they're undone", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  const source: ConfigSource = {
+    ...{ id: "office", name: "Git for Office server", changes: [] },
+    trial: {
+      titles: ["Turn off SSH sign-in with a password"],
+      until: new Date(2027, 0, 2, 14, 35).toISOString(),
+    },
+  };
+  const asked: unknown[] = [];
+  await page.route("**/api/config/keep", (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  await logIn(page, "/config");
+  await say("/api/events", "state", { configSources: [source] });
+  await expect(page.getByText("Sign in over SSH in a new window")).toHaveText(
+    /Otherwise they're undone at 0?2:35 PM\./,
+  );
+  await page.getByRole("button", { name: "Keep changes" }).click();
+  await expect.poll(() => asked).toEqual([{ id: "office" }]);
+  const { trial: _, ...kept } = source;
+  await say("/api/events", "state", { configSources: [kept] });
+  await expect(page.getByRole("button", { name: "Keep changes" })).toBeHidden();
+});
+
+test("nothing offers to apply what only Debian can change", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/config");
+  const source: ConfigSource = {
+    ...{ id: "office", name: "Git for Office server" },
+    changes: [
+      {
+        ...{ id: "debian 0", kind: "machine", isOnlyShown: true },
+        title: "Install the package restic",
+      },
+    ],
+  };
+  await say("/api/events", "state", { configSources: [source] });
+  await expect(page.getByText("Install the package restic")).toBeVisible();
+  await expect(
+    page.getByText("SnakeDen only shows how Debian differs here."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Apply changes" }),
+  ).toBeHidden();
 });

@@ -2,7 +2,7 @@
 
 SnakeDen can run the apps of a server that has Debian already. Nothing is erased, and Debian stays in charge of its disks, its network, its users and its updates. Later you can move the same apps to a machine with [SnakeDen's own system](system-image.md), because both read the same config repo.
 
-On Debian, SnakeDen installs, updates, undoes and backs up apps, runs automations, and shows logs and how busy the machine is. It doesn't manage disks, shares, virtual machines or system updates.
+On Debian, SnakeDen installs, updates, undoes and backs up apps, runs automations, and shows logs and how busy the machine is. It also shows which updates of Debian wait, and where the machine differs from the [settings for Debian](#settings-for-debian) in your config repo. It doesn't manage disks, shares or virtual machines, and doesn't install updates of Debian.
 
 ## Before you begin
 
@@ -55,14 +55,50 @@ Setup needs the ports 80 and 443 for Traefik. If another program uses them, setu
 
 ## What is different from SnakeDen's own system
 
-| Part                           | On Debian                                                                                                                                                                                                                                              |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `machine.toml`                 | Pools, shares, snapshots, users, the UPS, the network and VMs in it are left alone, and nobody misses them. Registries, `docker_socket`, `system_access` and backups of apps work.                                                                     |
-| Ports of apps                  | A port that Docker publishes and that `ports` in `app.toml` doesn't name stays closed, except over Tailscale. SnakeDen only closes ports of its own apps, and never those of other programs. Apps with `network_mode: host` have all their ports open. |
-| The way from apps to Tailscale | Open for every app. `tailscale = true` in `app.toml` changes nothing.                                                                                                                                                                                  |
-| Data of an app before a change | Copied file by file, unless `/var/lib/snakeden` is on btrfs. The app is stopped meanwhile, and the copy takes as much space as the data.                                                                                                               |
-| Updates of the system          | Debian's own. To install security updates by themselves, use the package [unattended-upgrades](https://wiki.debian.org/UnattendedUpgrades). SnakeDen shows when that needs a restart.                                                                  |
-| SnakeDen's program             | The page of the machine shows a command when a newer version is ready. Run it on the machine. With [a release key](machines.md#updating-the-agent), the program updates itself instead.                                                                |
+| Part                           | On Debian                                                                                                                                                                                                                                                                              |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine.toml`                 | Pools, shares, snapshots, users, the UPS, the network and VMs in it have no effect, and SnakeDen doesn't report them as missing. The [settings for Debian](#settings-for-debian) are compared with the machine. Registries, `docker_socket`, `system_access` and backups of apps work. |
+| Ports of apps                  | A port that Docker publishes and that `ports` in `app.toml` doesn't name stays closed, except over Tailscale. SnakeDen only closes ports of its own apps, and never those of other programs. Apps with `network_mode: host` have all their ports open.                                 |
+| The way from apps to Tailscale | Open for every app. `tailscale = true` in `app.toml` changes nothing.                                                                                                                                                                                                                  |
+| Data of an app before a change | Copied file by file, unless `/var/lib/snakeden` is on btrfs. The app is stopped meanwhile, and the copy takes as much space as the data.                                                                                                                                               |
+| Updates of the system          | Debian's own. SnakeDen shows [which ones wait](#updates-of-debian) and when the machine needs a restart. To install security updates automatically, use the package [unattended-upgrades](https://wiki.debian.org/UnattendedUpgrades).                                                 |
+| SnakeDen's program             | The page of the machine shows a command when a newer version is ready. Run it on the machine. With [a release key](machines.md#updating-the-agent), the program updates itself instead.                                                                                                |
+
+## Settings for Debian
+
+Four settings in the `machine.toml` of the machine are for Debian. All of them are optional:
+
+```toml
+packages = ["restic", "htop"]
+ports = ["53/udp"]
+
+[updates]
+automatic = "security"
+
+[ssh]
+password_login = false
+root_login = false
+
+[firewall]
+incoming = "closed"
+```
+
+| Setting      | What SnakeDen compares                                                                                                                                                                                                                                                                  |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages`   | Whether each package is installed, or another one that provides it. Other packages on the machine aren't reported.                                                                                                                                                                      |
+| `[updates]`  | With `"security"`, whether Debian looks for security updates and installs them automatically. With `"off"`, whether it installs none.                                                                                                                                                   |
+| `[ssh]`      | Whether somebody can sign in with a password, and whether root can sign in. It counts what `sshd -T` says, whichever file has the setting. SnakeDen also reports a `Match` block that allows more than `machine.toml`.                                                                  |
+| `[firewall]` | Whether incoming connections are closed, except for SSH, Tailscale, the ports of apps and those in `ports`. The firewall counts as closed only with SnakeDen's own table `inet snakeden_host`, so the rules of another program don't count. `ports` has no effect without this setting. |
+
+Open "Config changes" to see the differences, or run `sudo snakeden machine` on the machine. A setting that `machine.toml` doesn't have is up to Debian, and SnakeDen doesn't report it.
+
+SnakeDen only shows the differences. To remove one, change the machine or change `machine.toml`. If somebody changes the machine manually, SnakeDen shows that and doesn't undo it.
+
+## Updates of Debian
+
+The page of the machine lists the updates under "System": the package, the installed version, the new version, and whether it's a security update. The list comes from the package list that Debian has fetched last, and the page shows how old that is. SnakeDen doesn't fetch a new one, so run `sudo apt update` when the list is too old. With `Update-Package-Lists` in the settings of apt, Debian fetches it every day.
+
+Packages that apt holds back are named too. "Restart needed" appears after an update that Debian marks this way, and after the installation of a newer kernel.
 
 ## Next to other containers
 
@@ -98,6 +134,9 @@ The apps go on as ordinary containers, and their data stays. The closed ports st
 | Another program uses port 443                              | Find it with `sudo ss -ltnp`, and stop it. Often it's another Traefik.                                     |
 | This machine already runs containers of a project called … | Remove that project where it came from, and install the app again.                                         |
 | The machine stays offline                                  | Look at `sudo journalctl -u snakeden-agent`. `sudo snakeden status` shows the address that it connects to. |
+| Another program is installing packages now                 | Wait until apt is done. The page shows the updates again within a minute.                                  |
+| An installation of packages was interrupted                | Run `sudo dpkg --configure -a`.                                                                            |
+| The SSH server is off, so its settings can't be compared   | Start it with `sudo systemctl start ssh`, or remove `[ssh]` from `machine.toml`.                           |
 
 ## Next steps
 
