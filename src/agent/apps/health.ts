@@ -86,6 +86,21 @@ export function judge(
   return waiting ?? { is: "good" };
 }
 
+function whyNoStart(name: string, { startProblem }: Container): string {
+  const { is, at = "" } = startProblem ?? {};
+  const [, address, port] = /^\[?(.*?)\]?:(\d+)$/.exec(at) ?? [];
+  switch (is) {
+    case "port-in-use":
+      return `Another program on this machine uses port ${port ?? at}, and ${name} needs it. Find it with "ss -ltnp" and stop it.`;
+    case "no-address":
+      return `This machine doesn't have the address ${address ?? at}, and ${name} listens on it. Correct "ports" in the Compose file.`;
+    case "no-device":
+      return `This machine has no ${at}, and ${name} needs it. Correct "devices" in the Compose file.`;
+    default:
+      return `Docker couldn't start ${name}. Check the service settings.`;
+  }
+}
+
 function judgeOne(
   name: string,
   role: "service" | "once",
@@ -96,7 +111,7 @@ function judgeOne(
   if (failedToStart(container)) {
     return {
       is: "bad",
-      why: `Docker couldn't start ${name}. Check the service settings.`,
+      why: whyNoStart(name, container),
     };
   }
   const { state, health, exitCode, restarts, restart, startedAt } = container;

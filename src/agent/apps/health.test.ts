@@ -88,6 +88,27 @@ test("a failed start needs repair even if Docker normally restarts the service",
   expect(says([restarting]).is).toBe("waiting");
 });
 
+test("a start that failed says what is in the way", () => {
+  const why = (startProblem?: Container["startProblem"]) => {
+    const failed = container({ state: "created", failure: "start" });
+    const verdict = says([
+      { ...failed, ...(startProblem && { startProblem }) },
+    ]);
+    return "why" in verdict ? verdict.why : "";
+  };
+  expect(why({ is: "port-in-use", at: "0.0.0.0:443" })).toStartWith(
+    "Another program on this machine uses port 443, and web needs it.",
+  );
+  expect(why({ is: "port-in-use", at: "[::]:443" })).toContain("port 443,");
+  expect(why({ is: "no-address", at: "192.0.2.7:53" })).toStartWith(
+    "This machine doesn't have the address 192.0.2.7, and web listens on it.",
+  );
+  expect(why({ is: "no-device", at: "/dev/dri" })).toStartWith(
+    "This machine has no /dev/dri, and web needs it.",
+  );
+  expect(why()).toStartWith("Docker couldn't start web.");
+});
+
 test("a service in its first seconds hasn't necessarily crashed", () => {
   const startedAt = new Date().toISOString();
   expect(says([container({ startedAt })])).toEqual({

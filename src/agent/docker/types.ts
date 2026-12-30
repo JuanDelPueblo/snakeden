@@ -198,6 +198,8 @@ export type Container = {
   exitCode: number;
   /** Docker won't retry a failed start. Its policy can retry a process killed for lack of memory. */
   failure?: "start" | "memory";
+  /** Why it couldn't start, where a person can do something about it. */
+  startProblem?: { is: "port-in-use" | "no-address" | "no-device"; at: string };
   restarts: number;
   /** Docker starts only "always" and "unless-stopped" services when the daemon starts. */
   restart: "always" | "unless-stopped" | "on-failure" | "no";

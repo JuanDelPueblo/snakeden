@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "bun";
 import { lastWords, readProject } from "./compose.ts";
-import { connectDocker } from "./docker.ts";
+import { connectDocker, readStartProblem } from "./docker.ts";
 import type { Docker } from "./types.ts";
 
 let folder: string;
@@ -292,4 +292,25 @@ Error response from daemon: Conflict. The name is taken
 `;
   expect(lastWords(error)).toBe("Conflict. The name is taken");
   expect(lastWords("")).toBe("");
+});
+
+test("finds in Docker's words what a person can do something about", () => {
+  const network =
+    "failed to set up container networking: driver failed programming external connectivity on endpoint web (27): ";
+  expect(
+    readStartProblem(
+      `${network}failed to bind host port 0.0.0.0:443/tcp: address already in use`,
+    ),
+  ).toEqual({ is: "port-in-use", at: "0.0.0.0:443" });
+  expect(
+    readStartProblem(
+      `${network}failed to bind host port 192.0.2.7:53/udp: cannot assign requested address`,
+    ),
+  ).toEqual({ is: "no-address", at: "192.0.2.7:53" });
+  expect(
+    readStartProblem(
+      'error gathering device information while adding custom device "/dev/dri": no such file or directory',
+    ),
+  ).toEqual({ is: "no-device", at: "/dev/dri" });
+  expect(readStartProblem("something else")).toBeUndefined();
 });
