@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import type { Machine, MachineSystem } from "@/core/types.ts";
 import { describeVersion } from "@/core/system-version.ts";
 import { useAction } from "@/web/api.ts";
+import { Command } from "@/web/components/command.tsx";
 import { Fact, Facts } from "@/web/components/facts.tsx";
 import { MistakesNote } from "@/web/components/mistakes-note.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
@@ -173,11 +174,19 @@ export function SystemCard({
               </ProblemNote>
             ))}
             {problem && <ProblemNote>{problem}</ProblemNote>}
-            {newerAgent && (
+            {newerAgent && host === "container" && (
               <ProblemNote level="info">
                 SnakeDen's program on this machine has an update. Change its
                 version to {newerAgent} in the custom app.
               </ProblemNote>
+            )}
+            {newerAgent && host === "debian" && (
+              <Command
+                command={`curl -fsSL ${location.origin}/agent/install.sh | sh -s -- ${location.origin} --update`}
+              >
+                SnakeDen's program on this machine has an update. Run this
+                command on the machine:
+              </Command>
             )}
             {agentUpdate && (
               <ProblemNote

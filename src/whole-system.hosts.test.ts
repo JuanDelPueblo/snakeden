@@ -458,6 +458,8 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
     rmSync(folder, { recursive: true, force: true });
   }, 60_000);
 
+  /** The key for secrets that the machine has shown when it joined. */
+  let savedKey = "";
   const read = (name: string) =>
     host.run(`cat ${host.data}/apps/${app}/db/${name}`);
   const isRunning = (name: string) =>
@@ -488,9 +490,10 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
       );
       expect(said).toContain("Installing SOPS");
       expect(said).toEndWith("Go on with: sudo snakeden setup");
-      expect(await host.run("snakeden setup 2>&1 || true")).toContain(
-        "Tailscale isn't on this machine.",
-      );
+      // It only gets as far as the check of the machine, because Tailscale isn't there.
+      const setup = await host.run("snakeden setup 2>&1 || true");
+      expect(setup).toContain("Checking this machine");
+      expect(setup).not.toContain("btrfs");
     },
     200_000,
   );
@@ -501,7 +504,7 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
     });
     const { command } = (await invited.json()) as { command: string };
     const said = await host.run(command);
-    expect(said).toContain("AGE-SECRET-KEY-1");
+    savedKey = /AGE-SECRET-KEY-1[A-Z0-9]+/.exec(said)![0];
     expect(said).toEndWith("Joined. This machine is connected.");
     const { machines } = await system.read();
     expect(machines[0]!.system!.name).toStartWith(
@@ -604,4 +607,24 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
       ).not.toContain("snakeden-agent");
     }
   }, 100_000);
+
+  test("joins again with the key that somebody has saved", async () => {
+    const publicKey = async () =>
+      (await system.read()).machines[0]!.missingKey?.publicKey;
+    const invited = await system.post("/api/machines/invite", {
+      id: machineId,
+    });
+    const { command } = (await invited.json()) as { command: string };
+    // The key is typed, so this needs a terminal.
+    const said = await host.run(
+      `(sleep 5; echo ${savedKey}; sleep 20) | script --quiet --return --command '${command} --key' /dev/null`,
+    );
+    expect(said).toContain("Joined. This machine is connected.");
+    expect(said).not.toContain(savedKey);
+    await isRunning(app);
+    // Git still knows this key.
+    expect(await publicKey()).toBeUndefined();
+    await host.run(`snakeden restart ${app}`);
+    expect(await host.visit(open)).toBe("wiki 1.0.0");
+  }, 200_000);
 });

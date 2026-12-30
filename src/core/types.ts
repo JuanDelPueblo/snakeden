@@ -126,7 +126,7 @@ export type MachineSystem = {
   host?: "debian" | "container";
   /** The den has a newer agent for it. */
   agentUpdate?: true;
-  /** The same for an agent that somebody has to update by hand: the version to take. */
+  /** The same for an agent next to another system that somebody has to update by hand: the version to take. */
   newerAgent?: string;
   /** Set while it can't be changed here, for example because two machines use its key. */
   problem?: string;

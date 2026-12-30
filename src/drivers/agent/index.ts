@@ -11,7 +11,7 @@ import { machineDoor } from "./door.ts";
 import { denKeys } from "./keys.ts";
 import { admitOwnMachine } from "./own-machine.ts";
 import { type Pace, realPace } from "./pace.ts";
-import { readReleases } from "./releases.ts";
+import { readNewest, readReleases } from "./releases.ts";
 import { MachineStore } from "./store.ts";
 
 type Options = {
@@ -54,6 +54,7 @@ export function machineCare(
     origin: url.origin,
     machines,
     findRelease: readReleases(agentFolder, forTests.releaseKey ?? releaseKey),
+    findNewest: readNewest(agentFolder),
     ownBootId: forTests.ownBootId ?? readBootId(),
     repo,
     access,

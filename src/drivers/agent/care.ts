@@ -25,7 +25,7 @@ import { agentDriver } from "./driver.ts";
 import { type Followed, Link } from "./link.ts";
 import { adoptJobs } from "./other-den.ts";
 import type { Pace } from "./pace.ts";
-import type { FindRelease } from "./releases.ts";
+import type { FindNewest, FindRelease } from "./releases.ts";
 import type { MachineStore, Refusal, Restarting } from "./store.ts";
 
 const minute = 60_000;
@@ -42,6 +42,7 @@ export type CareOptions = {
   origin: string;
   machines: MachineList;
   findRelease: FindRelease;
+  findNewest: FindNewest;
   /** Names this run of the machine that the den is on. */
   ownBootId?: string;
   /** The config repo on GitHub, as "owner/name". A home den only hears of it later. */
@@ -150,6 +151,8 @@ export function agentCare(options: CareOptions): {
           repo:
             typeof options.repo === "function" ? options.repo() : options.repo,
           ownBootId: options.ownBootId,
+          // A home den can be the older one of the two.
+          ...(!options.isHome && { findNewest: options.findNewest }),
         },
         (answers) => machines.setCanSetUpAgain(id, !answers),
       ),
