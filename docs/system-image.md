@@ -1,6 +1,8 @@
 # SnakeDen's system
 
-Every machine in SnakeDen runs the same system. It is an image made with [bootc](https://bootc.dev/): a whole Linux that is built, tested and downloaded like a container image. A machine downloads the next version while it runs, restarts into it, and keeps the version before. Nobody installs packages on a machine.
+Every machine that SnakeDen looks after as a whole runs the same system. It is an image made with [bootc](https://bootc.dev/): a whole Linux that is built, tested and downloaded like a container image. A machine downloads the next version while it runs, restarts into it, and keeps the version before. Nobody installs packages on a machine.
+
+A server can also keep [Debian](debian.md) or [TrueNAS](truenas.md), and SnakeDen then only runs its apps.
 
 This page explains what is in the system, how to install and update it, how it is built, and what was tested. The files are in `image/`, and `.github/workflows/image.yml` builds and tests them.
 

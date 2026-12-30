@@ -1,14 +1,14 @@
 # Architecture
 
-SnakeDen is an operating system for homelab servers. It has three parts:
+SnakeDen runs homelab servers, as their operating system or [next to the one that they have](machines.md#next-to-another-system). It has three parts:
 
-- The system image, which each server runs. [A system image for machines](system-image.md) explains it.
+- The system image, which a server can run. [A system image for machines](system-image.md) explains it.
 - The agent, a program on each server that knows and changes it. [Machines](machines.md) explains it, and [How the agent runs apps](apps.md) the part for apps.
 - The den, the server that the app talks to. It is one Bun process that hears from the agents, ntfy and GitHub, keeps what it heard in memory, and serves the PWA.
 
 This page explains the den, how the pieces fit together, and why.
 
-SnakeDen isn't ready to be installed yet. The agent makes a machine what its `machine.toml` says, updates its system, runs its apps and VMs, and backs them up. The sample system shows all of it without a machine.
+The system image isn't ready to be installed yet. On it, the agent makes a machine what its `machine.toml` says, updates its system, runs its apps and VMs, and backs them up. The sample system shows all of it without a machine.
 
 ## The path of a change on screen
 
