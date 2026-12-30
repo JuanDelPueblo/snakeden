@@ -44,6 +44,7 @@ beforeAll(async () => {
     settings,
     (_, receive) => sampleHomelab("homelab", 0.01, receive),
     await builtApp(join(folder, "web")),
+    { webVersion: "1abc" },
   );
   const login = await post("/api/login", { password });
   expect(login.status).toBe(200);
@@ -105,6 +106,16 @@ async function until(
   }
   throw new Error("The stream ended too early.");
 }
+
+test("a stream begins with the whole state, and then says which web app the den serves", async () => {
+  const names: string[] = [];
+  for await (const [name, change] of events("/api/events")) {
+    names.push(name);
+    if (name === "app") expect(change).toEqual({ version: "1abc" });
+    if (names.length === 2) break;
+  }
+  expect(names).toEqual(["state", "app"]);
+});
 
 test("nothing but the login and the app is there for strangers", async () => {
   for (const path of [

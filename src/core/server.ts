@@ -138,11 +138,13 @@ export function serveDen(
         eventStream(
           request,
           (send) => {
+            // The state comes first, because scripts read only the first event.
+            const leave = den.state.subscribe((json) => send("state", json));
             // A stream is new after each restart, which is when this can change.
             if (webVersion) {
               send("app", JSON.stringify({ version: webVersion }));
             }
-            return den.state.subscribe((json) => send("state", json));
+            return leave;
           },
           { zip: true },
         ),
