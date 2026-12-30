@@ -62,7 +62,7 @@ Setup needs the ports 80 and 443 for Traefik. If another program uses them, setu
 | The way from apps to Tailscale | Open for every app. `tailscale = true` in `app.toml` changes nothing.                                                                                                                                                                                  |
 | Data of an app before a change | Copied file by file, unless `/var/lib/snakeden` is on btrfs. The app is stopped meanwhile, and the copy takes as much space as the data.                                                                                                               |
 | Updates of the system          | Debian's own. To install security updates by themselves, use the package [unattended-upgrades](https://wiki.debian.org/UnattendedUpgrades). SnakeDen shows when that needs a restart.                                                                  |
-| SnakeDen's program             | It can update itself like anywhere else. By hand: `curl -fsSL https://den.example.com/agent/install.sh \| sudo sh -s -- https://den.example.com --update`                                                                                              |
+| SnakeDen's program             | The page of the machine shows a command when a newer version is ready. Run it on the machine. With [a release key](machines.md#updating-the-agent), the program updates itself instead.                                                                |
 
 ## Next to other containers
 

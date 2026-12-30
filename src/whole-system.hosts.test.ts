@@ -561,6 +561,20 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
     expect(await host.run("snakeden apply 2>&1 || true")).not.toContain("tank");
   });
 
+  test("the command that updates the program works", async () => {
+    const { origin } = system;
+    const said = await host.run(
+      `curl -fsSL ${origin}/agent/install.sh | sh -s -- ${origin} --update 2>&1 || true`,
+    );
+    expect(said).toContain(
+      kind === "debian" ? "Updated." : "change the version of the image",
+    );
+    await system.until(
+      ({ machines }) => machines[0]!.online,
+      "the machine after the update",
+    );
+  }, 100_000);
+
   test("updates, and takes a version back that doesn't work", async () => {
     await system.github.push("main", wiki("1.1.0"));
     await host.run(`snakeden update ${app}`);
@@ -611,6 +625,10 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
   test("joins again with the key that somebody has saved", async () => {
     const publicKey = async () =>
       (await system.read()).machines[0]!.missingKey?.publicKey;
+    await system.until(
+      ({ machines }) => machines[0]!.canSetUpAgain,
+      "the den to miss the machine",
+    );
     const invited = await system.post("/api/machines/invite", {
       id: machineId,
     });
