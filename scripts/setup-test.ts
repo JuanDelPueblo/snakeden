@@ -319,6 +319,8 @@ async function startEverything() {
       ...["--data-root", place("docker"), "--exec-root", "/run/docker"],
       ...["--add-runtime", `trusting=${place("bin/runc-trusting")}`],
       ...["--default-runtime", "trusting"],
+      // The folder that shows a systemd is there on Debian, but nothing in here answers for it.
+      ...["--exec-opt", "native.cgroupdriver=cgroupfs"],
       ...["--default-address-pool", "base=172.31.0.0/16,size=24"],
       ...(process.env.MIRROR ? ["--registry-mirror", process.env.MIRROR] : []),
     ],

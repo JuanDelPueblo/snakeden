@@ -506,7 +506,10 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
     const said = await host.run(command);
     savedKey = /AGE-SECRET-KEY-1[A-Z0-9]+/.exec(said)![0];
     expect(said).toEndWith("Joined. This machine is connected.");
-    const { machines } = await system.read();
+    const { machines } = await system.until(
+      (state) => state.machines[0]!.system && state,
+      "the first report",
+    );
     expect(machines[0]!.system!.name).toStartWith(
       kind === "debian" ? "Debian GNU/Linux 13" : "TrueNAS 25.10.8",
     );
