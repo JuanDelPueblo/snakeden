@@ -52,7 +52,7 @@ import { debianUpdater } from "./debian-updates.ts";
 import { foreignUpdater } from "./foreign-updater.ts";
 import { etcOf, hostKind, releaseOf } from "./host.ts";
 import { debianSettings } from "./machine/debian.ts";
-import type { DebianChanger } from "./machine/debian-types.ts";
+import { debianChanger } from "./machine/debian-change.ts";
 import { foreignSettings } from "./machine/foreign.ts";
 import { systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
@@ -162,11 +162,11 @@ const kind = hostKind();
 const host = kind === "image" ? undefined : kind;
 const isContainer = kind === "container";
 const etc = etcOf(kind);
-/** What changes a machine with its own Debian. Without it, SnakeDen only shows what differs there. */
-const debianChanger = ((): DebianChanger | undefined => undefined)();
+/** What changes a machine with its own Debian, once somebody has agreed to it. */
+const debian = host === "debian" ? debianChanger({ run }) : undefined;
 const updater =
   host === "debian"
-    ? debianUpdater({ run, changer: debianChanger })
+    ? debianUpdater({ run, changer: debian })
     : host
       ? foreignUpdater()
       : bootcUpdater();
@@ -222,7 +222,7 @@ const machine: Machine = {
         "SnakeDen can't restart this machine. Restart it in its own system.",
       );
     }
-    await (debianChanger ? debianChanger.restart() : restartMachine());
+    await (debian ? debian.restart() : restartMachine());
   },
   async replaceProgram(program, step) {
     if (isContainer) {
@@ -302,9 +302,13 @@ async function runService(): Promise<number> {
     console.error("An error was not handled:", error),
   );
   const firewallChanges = new Queue();
-  const firewall = host
+  const forApps = host
     ? createForeignFirewall(run, dataFolder)
     : createFirewall(run, undefined, firewallChanges);
+  const firewall = debian?.aroundApps(forApps) ?? forApps;
+  await debian
+    ?.recover()
+    .catch((error) => console.error("Couldn't undo a change:", error));
   await firewall
     .load?.()
     .catch((error) => console.error("Couldn't load the firewall:", error));
@@ -343,7 +347,7 @@ async function runService(): Promise<number> {
           }),
         makeSettings: (readConfig, reachDen) =>
           host === "debian"
-            ? debianSettings({ readConfig, run, changer: debianChanger })
+            ? debianSettings({ readConfig, run, changer: debian })
             : host
               ? foreignSettings(readConfig)
               : createMachineSettings({

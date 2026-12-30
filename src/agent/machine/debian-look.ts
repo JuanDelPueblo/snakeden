@@ -162,13 +162,24 @@ export async function lookAtFirewall(
 ): Promise<Found> {
   const { firewall, ports } = want;
   if (!firewall) {
+    // Debian loads it at each start, so it would go on without anybody knowing why.
+    const isLeft =
+      changer !== undefined &&
+      readOptional(hostFirewallFile(paths.etc)) !== undefined;
     const problems =
       ports.length > 0
         ? [
             "ports in machine.toml does nothing here without [firewall]. Add [firewall], or remove ports.",
           ]
         : [];
-    return { changes: [], problems };
+    const removal = {
+      title: "Remove the firewall rules of SnakeDen",
+      details: [
+        "machine.toml has no [firewall] any more, but its rules still close incoming ports.",
+      ],
+      warning: `Everything that listens on this machine can be reached from outside then. ${mustKeep}`,
+    };
+    return { changes: isLeft ? [removal] : [], problems };
   }
   const loaded = await readTable(run);
   const wanted = changer?.firewallRules(want);
@@ -190,6 +201,7 @@ export async function lookAtFirewall(
             : "Change the firewall rules",
         details: [
           "SSH, Tailscale and the ports of apps stay open.",
+          "Every other port closes, also those of containers that SnakeDen hasn't started.",
           ...ports.map((port) => `${portText(port)} stays open for everybody.`),
         ],
         ...(changer && { warning: mustKeep }),

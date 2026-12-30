@@ -368,11 +368,21 @@ test("ports without a closed firewall are a problem", async () => {
       {
         details: [
           "SSH, Tailscale and the ports of apps stay open.",
+          "Every other port closes, also those of containers that SnakeDen hasn't started.",
           "53/udp stays open for everybody.",
         ],
       },
     ],
   });
+});
+
+test("rules that machine.toml doesn't have any more are shown, and only a person removes them", async () => {
+  toml = "";
+  put("etc/nftables.d/snakeden-host.nft", "table inet snakeden_host {\n}\n");
+  expect((await look(testChanger())).titles).toEqual([
+    "Remove the firewall rules of SnakeDen",
+  ]);
+  expect((await look()).titles).toEqual([]);
 });
 
 test("one part that can't be read doesn't hide the others", async () => {
