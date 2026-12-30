@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Run } from "../run.ts";
 import { writeSafely } from "../store.ts";
 import { Queue } from "./queue.ts";
-import type { Closing, Opening } from "../../config/openings.ts";
+import type { Opening } from "../../config/openings.ts";
 import { AppProblem } from "./types.ts";
 
 /** What an app may do in the network. */
@@ -12,7 +12,7 @@ export type NetworkRights = {
   /** Ports of the machine that lead to it. */
   openings: Opening[];
   /** Published ports that app.toml doesn't open. */
-  closings: Closing[];
+  closings: Opening[];
   /** Bridges from which its containers may reach other devices in Tailscale. */
   waysOut: string[];
 };

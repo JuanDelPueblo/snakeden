@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Closing, Opening } from "../../config/openings.ts";
 import type { Run } from "../run.ts";
 import { writeSafely } from "../store.ts";
 import { type Firewall, visitorsOf } from "./firewall.ts";
@@ -50,8 +49,6 @@ table ${table} {
 /** The file that has all rules. On Debian, a service reads it before Docker starts. */
 export const firewallFile = (root: string) => join(root, "firewall.nft");
 
-const isKnown = (one: Closing): one is Opening => !("isRandom" in one);
-
 /** For a system that isn't SnakeDen's, with a file for each app in the folder of the agent. */
 export function createForeignFirewall(run: Run, root: string): Firewall {
   const folder = join(root, "firewall");
@@ -72,11 +69,6 @@ export function createForeignFirewall(run: Run, root: string): Firewall {
     load: () => changes.run(load),
     allow: (app, { closings }) =>
       changes.run(async () => {
-        if (!closings.every(isKnown)) {
-          throw new AppProblem(
-            'Docker would choose a port of this machine and open it to everybody. Write both numbers in the Compose file, such as "8080:80".',
-          );
-        }
         const rules = closings
           .flatMap((closing) => [
             `add rule ${table} listening ${visitorsOf(closing)} drop\n`,
