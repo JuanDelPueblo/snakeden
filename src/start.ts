@@ -67,9 +67,12 @@ export function start(
     whyClosed = settings.home && whyClosedAtHome(settings.home.mainUrl),
     // Next to the program, like the web app. `src` has only the script and no programs.
     programs = join(dirname(Bun.main), "agent"),
+    webVersion,
   }: {
     updates?: Parameters<typeof updateByItself>[2];
     programs?: string;
+    /** As `serveDen` takes it. */
+    webVersion?: string;
     /** For both sides of a home den. */
     home?: {
       main?: Partial<MainTiming>;
@@ -220,7 +223,7 @@ export function start(
     { ...app, ...commandPrograms(programs, settings.url) },
     door,
     {
-      ...{ keys, passkeys, sessions, whyClosed },
+      ...{ keys, passkeys, sessions, whyClosed, webVersion },
     },
   );
   homeSide?.start(

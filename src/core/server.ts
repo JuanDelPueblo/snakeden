@@ -62,6 +62,7 @@ export function serveDen(
     passkeys,
     sessions = new Sessions(settings.url, () => loginSecret(settings)),
     whyClosed = () => undefined,
+    webVersion,
   }: {
     /** For the command line. Without them, only browsers get in. */
     keys?: Keys;
@@ -69,6 +70,8 @@ export function serveDen(
     sessions?: Sessions;
     /** Says why this den doesn't do something, for whoever is logged in. */
     whyClosed?: (method: string, path: string) => string | undefined;
+    /** Of the web app that this den serves, which a page compares with its own. */
+    webVersion?: string;
   } = {},
 ): Server<undefined> {
   const limit = new LoginLimit();
@@ -134,7 +137,13 @@ export function serveDen(
       GET: (request) =>
         eventStream(
           request,
-          (send) => den.state.subscribe((json) => send("state", json)),
+          (send) => {
+            // A stream is new after each restart, which is when this can change.
+            if (webVersion) {
+              send("app", JSON.stringify({ version: webVersion }));
+            }
+            return den.state.subscribe((json) => send("state", json));
+          },
           { zip: true },
         ),
     },

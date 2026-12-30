@@ -65,6 +65,15 @@ let shortOnes = 0;
 let aliveAt = 0;
 
 const listeners = new Set<() => void>();
+/** The version of the web app that the den serves, once it has said so. */
+let servedVersion: string | undefined;
+let hearServed: ((version: string) => void) | undefined;
+
+/** Hears it each time that a stream opens, and at once when one has opened already. */
+export function onServedVersion(listener: (version: string) => void): void {
+  hearServed = listener;
+  if (servedVersion) listener(servedVersion);
+}
 
 export function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -136,6 +145,10 @@ export function connect() {
 
   current.addEventListener("open", heard);
   current.addEventListener("heartbeat", heard);
+  current.addEventListener("app", (event: MessageEvent<string>) => {
+    servedVersion = (JSON.parse(event.data) as { version: string }).version;
+    hearServed?.(servedVersion);
+  });
   current.addEventListener("state", (event: MessageEvent<string>) => {
     receive(JSON.parse(event.data) as StateMessage);
   });

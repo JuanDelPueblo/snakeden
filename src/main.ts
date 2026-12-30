@@ -7,7 +7,7 @@ import {
   secretsOf,
   SettingsError,
 } from "./core/settings.ts";
-import { appFromSource, builtApp } from "./core/web-files.ts";
+import { appFromSource, builtApp, webVersion } from "./core/web-files.ts";
 import { connectSystems } from "./drivers/index.ts";
 import { start } from "./start.ts";
 
@@ -29,6 +29,9 @@ try {
     settings,
     (database, receive) => connectSystems(settings, database, receive),
     app,
+    {
+      webVersion: settings.development ? undefined : await webVersion(web),
+    },
   );
   console.log(`SnakeDen is ready at ${settings.url.origin}`);
 

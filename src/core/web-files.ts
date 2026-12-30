@@ -13,6 +13,16 @@ export const serviceWorker = {
 };
 
 /**
+ * Which version of the web app is in this folder, as `scripts/build.ts` wrote it into the page. It
+ * comes from the files, so it is another one only when the app is.
+ */
+export async function webVersion(folder: string): Promise<string | undefined> {
+  const page = Bun.file(join(folder, "index.html"));
+  if (!(await page.exists())) return undefined;
+  return /data-version="(\w+)"/.exec(await page.text())?.[1];
+}
+
+/**
  * The app as `scripts/build.ts` wrote it, held in memory. Every address that isn't a file gets the
  * page, because the page itself decides what to show there.
  */

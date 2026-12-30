@@ -5,6 +5,7 @@ import {
   endSession,
   keepKnown,
   keepSame,
+  onServedVersion,
   readLive,
   steadyMs,
   wholeLists,
@@ -182,6 +183,20 @@ describe("a connection", () => {
       connect();
     }
     expect(readLive().isDropping).toBeFalse();
+  });
+
+  test("says which version of the app the den serves", () => {
+    const heard: string[] = [];
+    const say = (version: string) =>
+      streams
+        .at(-1)!
+        .dispatchEvent(
+          new MessageEvent("app", { data: JSON.stringify({ version }) }),
+        );
+    say("one");
+    onServedVersion((version) => heard.push(version));
+    say("two");
+    expect(heard).toEqual(["one", "two"]);
   });
 
   test("is forgotten with the session", async () => {

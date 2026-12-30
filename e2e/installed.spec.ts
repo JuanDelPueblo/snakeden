@@ -136,6 +136,8 @@ const updating = test.extend<{
     url: string;
     /** Replaces the app, as a deployment does. Every file gets a new name, so the old ones are gone. */
     release: (version: string) => Promise<void>;
+    /** Starts the den again with the same app. */
+    restart: () => Promise<void>;
   };
 }>({
   den: async ({ browserName: _ }, use, { parallelIndex, project }) => {
@@ -199,10 +201,15 @@ const updating = test.extend<{
       await start();
     };
 
+    const restart = async () => {
+      await stop();
+      await start();
+    };
+
     try {
       await cp("dist", folder, { recursive: true });
       await start();
-      await use({ url, release });
+      await use({ url, release, restart });
     } finally {
       await stop();
       await rm(folder, { recursive: true, force: true });
@@ -327,6 +334,45 @@ async function open(page: Page, section: string) {
     .getByRole("link", { name: section })
     .click();
 }
+
+/** Restarts the den with the same app, and then with another one, while the page stays as it is. */
+async function updateUnderThePage(
+  page: Page,
+  den: { release: (to: string) => Promise<void>; restart: () => Promise<void> },
+) {
+  const before = await page.locator("html").getAttribute("data-version");
+  const reconnected = page.waitForResponse(
+    (response) => response.url().endsWith("/api/events") && response.ok(),
+    { timeout: 20_000 },
+  );
+  await den.restart();
+  await reconnected;
+  // Long enough to have looked and offered.
+  await page.waitForTimeout(3000);
+  await expect(offer(page)).toHaveCount(0);
+
+  await den.release("second");
+  await expect(offer(page)).toBeVisible({ timeout: 30_000 });
+  await expect(offer(page)).toHaveCount(1);
+  // Nothing moves until the person says so.
+  await expectVersion(page, before!);
+  await reload(page);
+  await expectVersion(page, "second");
+  await expect(offer(page)).toBeHidden();
+}
+
+updating(
+  "a page that stays open hears of a new version after a restart of the den",
+  async ({ page, den }) => {
+    updating.slow();
+    await logIn(page, den.url);
+    await waitUntilKept(page);
+    await updateUnderThePage(page, den);
+    // Not the old page from the cache.
+    await page.reload();
+    await expectVersion(page, "second");
+  },
+);
 
 updating(
   "a new version waits for the person and then replaces everything",
@@ -453,6 +499,15 @@ updating(
 
 updating.describe("in a browser that keeps nothing", () => {
   updating.use({ serviceWorkers: "block" });
+
+  updating(
+    "a page hears of a new version and only has to load again",
+    async ({ page, den }) => {
+      updating.slow();
+      await logIn(page, den.url);
+      await updateUnderThePage(page, den);
+    },
+  );
 
   updating(
     "an old page moves on when a part of it is gone",

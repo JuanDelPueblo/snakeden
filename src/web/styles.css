@@ -1,10 +1,12 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@xterm/xterm/css/xterm.css";
 
-/* It has a style sheet of its own, which adds to this one. */
-@source not "../demo";
+/* Only what draws the app. Otherwise a word in the docs would make this a new version of the app. */
+@source "../core";
+@source "../features";
+@source ".";
 
 /* A landscape phone can be wide enough for a sidebar but too short to reach its last links. */
 @custom-variant sidebar (@media (width >= 48rem) and (height >= 33rem));
