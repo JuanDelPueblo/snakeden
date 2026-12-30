@@ -44,7 +44,7 @@ import {
   type Planned,
   type Problem,
   type Topic,
-  topics,
+  imageTopics,
   type UpsState,
 } from "./types.ts";
 import { lookAtUps, readUps } from "./ups.ts";
@@ -159,7 +159,10 @@ export function createMachineSettings(
     };
     // Each topic that needs it says so when it fails, and the others go on.
     storage.catch(() => {});
-    const looks: Record<Topic, () => Findings | Promise<Findings>> = {
+    const looks: Record<
+      (typeof imageTopics)[number],
+      () => Findings | Promise<Findings>
+    > = {
       accounts: () => lookAtAccounts(machine, run),
       pools: async () => {
         const { datasets } = await storage;
@@ -196,7 +199,7 @@ export function createMachineSettings(
       },
     };
     const found = await Promise.all(
-      topics.map(async (topic) => {
+      imageTopics.map(async (topic) => {
         try {
           return { topic, ...(await looks[topic]()) };
         } catch (error) {
@@ -497,6 +500,9 @@ export function createMachineSettings(
 
     repair: (step = quiet) => changes.run(() => repair(step)),
     tend: () => changes.run(tend),
+    async keep() {
+      throw new MachineProblem("No changes are waiting to be kept.");
+    },
     state,
 
     async watch(tell, signal) {

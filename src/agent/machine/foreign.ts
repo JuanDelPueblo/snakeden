@@ -32,6 +32,7 @@ export function foreignSettings(
     // Nothing ever changes here.
     watch: async (tell) => tell(await state()),
     apply: refuse,
+    keep: refuse,
     controlVm: refuse,
     saveVm: refuse,
     undoVm: refuse,

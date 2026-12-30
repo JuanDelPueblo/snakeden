@@ -318,7 +318,7 @@ mac = "02:00:00:12:34:56"
 `;
 
 test("a restored VM keeps its previous disk and backup, also without a selected backup", () => {
-  expect(machineFormat).toBe(4);
+  expect(machineFormat).toBe(5);
   const { machine, problems } = read(restored);
   expect(problems).toEqual([]);
   expect(machine.vms[0]).toMatchObject({

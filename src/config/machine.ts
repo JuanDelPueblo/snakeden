@@ -15,8 +15,9 @@ import { findRepeated, readToml, type Table } from "./toml.ts";
  * Goes up when a file can have something that an older agent refuses. The den then doesn't write one for it.
  * 2: sizes of disks in GB, and a list in "writable". 3: a list in "client".
  * 4: the previous disk and backup of a restored VM.
+ * 5: packages, updates, SSH and the firewall of a machine with Debian.
  */
-export const machineFormat = 4;
+export const machineFormat = 5;
 
 /** What machine.toml says. Whatever is missing stays as the system has it. */
 export type Machine = {
@@ -107,6 +108,16 @@ export type Machine = {
   }[];
   /** Missing without any backups besides the snapshots. */
   backup?: Backup;
+
+  // Only for a machine with its own Debian. What is missing is up to Debian.
+
+  /** Must be installed. Whatever else is installed is nobody's business. */
+  packages?: string[];
+  /** What Debian installs by itself. */
+  updates?: { automatic: "security" | "off" };
+  ssh?: { passwordLogin?: boolean; rootLogin?: boolean };
+  /** Closed except for apps, `ports`, SSH and Tailscale. */
+  firewall?: { incoming: "closed" };
 };
 
 const emptyMachine = (): Machine => ({
@@ -218,6 +229,11 @@ const ids = {
   is: (id: number) => id > 0 && id < 65534,
   hint: "Use a number from 1 to 65533.",
 };
+/** These become arguments of apt, which takes a "-" at the end of a name as the wish to remove it. */
+const packages = {
+  is: (name: string) => /^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+]$/.test(name),
+  hint: "Write the name of a Debian package, such as htop.",
+};
 const testDays = {
   is: (count: number) => count >= 0 && count <= 366,
   hint: "Write a number of days up to 366, or 0 for no tests of this kind.",
@@ -249,6 +265,8 @@ export function readMachine(text: string, report: Report): Machine {
     ups.finish();
     if (shutdownAfter) machine.ups = { shutdownAfter };
   }
+
+  readDebian(file, machine);
 
   const diskTests = file.table("disk_tests");
   if (diskTests) {
@@ -374,6 +392,48 @@ function readAll<T>(
     const entry = read(table);
     table.finish();
     if (entry) into.push(entry);
+  }
+}
+
+/** What SnakeDen looks after on a machine with its own Debian. */
+function readDebian(file: Table, machine: Machine) {
+  const wanted = file.texts("packages", packages);
+  if (file.has("packages")) machine.packages = wanted;
+  const updates = file.table("updates");
+  if (updates) {
+    const automatic = updates.need(
+      "automatic",
+      updates.text("automatic", {
+        is: (value) => value === "security" || value === "off",
+        hint: 'Write "security" or "off".',
+      }),
+    );
+    updates.finish();
+    if (automatic) {
+      machine.updates = { automatic: automatic as "security" | "off" };
+    }
+  }
+  const ssh = file.table("ssh");
+  if (ssh) {
+    const passwordLogin = ssh.boolean("password_login");
+    const rootLogin = ssh.boolean("root_login");
+    ssh.finish();
+    machine.ssh = {
+      ...(passwordLogin !== undefined && { passwordLogin }),
+      ...(rootLogin !== undefined && { rootLogin }),
+    };
+  }
+  const firewall = file.table("firewall");
+  if (firewall) {
+    const incoming = firewall.need(
+      "incoming",
+      firewall.text("incoming", {
+        is: (value) => value === "closed",
+        hint: 'Write "closed", or remove [firewall].',
+      }),
+    );
+    firewall.finish();
+    if (incoming) machine.firewall = { incoming: "closed" };
   }
 }
 

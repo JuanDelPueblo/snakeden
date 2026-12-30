@@ -5,11 +5,12 @@ export class MachineProblem extends AgentProblem {
   override name = "MachineProblem";
 }
 
-/** What a setting is about, in the order in which they are applied. */
 import type { Opened } from "../vm-console.ts";
+import type { DebianTrial } from "./debian-types.ts";
 import type { Places } from "./places.ts";
 
-export const topics = [
+/** What a setting is about on the image of SnakeDen, in the order in which they are applied. */
+export const imageTopics = [
   "accounts",
   "pools",
   "snapshots",
@@ -21,6 +22,10 @@ export const topics = [
   "network",
   "vms",
 ] as const;
+/** The same on a machine with its own Debian. */
+export const debianTopics = ["packages", "updates", "ssh", "firewall"] as const;
+/** They stay on the machine. The den only gets the titles and the texts. */
+export const topics = [...imageTopics, ...debianTopics] as const;
 export type Topic = (typeof topics)[number];
 
 /**
@@ -48,6 +53,8 @@ export interface MachineSettings {
   repair(step?: Step): Promise<MachineResult>;
   /** Takes the snapshots and starts the checks of pools that are due, and reads the news. */
   tend(): Promise<void>;
+  /** Keeps the changes of `MachineState.trial`, which would be undone otherwise. */
+  keep(): Promise<void>;
   /** What the machine does now. */
   state(): Promise<MachineState>;
   /**
@@ -92,6 +99,8 @@ export type MachineLook = {
   changes: Change[];
   /** What a person has to do. The rest works without it. */
   problems: Problem[];
+  /** `apply` can't make these changes here. A person has to. */
+  isOnlyShown?: true;
 };
 
 export type Change = {
@@ -139,6 +148,8 @@ export type MachineState = {
   vms: VmState[];
   /** What ZFS and the disks have said in the last day, newest first. */
   news: News[];
+  /** Changes that are undone unless somebody keeps them. */
+  trial?: DebianTrial;
 };
 
 export type SnapshotState = {
