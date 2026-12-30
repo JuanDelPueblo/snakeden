@@ -466,6 +466,35 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
       `${name} running`,
     );
 
+  test.skipIf(kind !== "debian")(
+    "gets everything for a first machine without a den",
+    async () => {
+      const image = "hosts-test-den";
+      await must(
+        [
+          ...["docker", "build", "--quiet", "--tag", image, "--file", "-"],
+          join(import.meta.dir, "../dist/agent"),
+        ],
+        "FROM busybox:1.37.0\nCOPY snakeden-x64.gz /app/dist/agent/\n",
+      );
+      const file = join(folder, "den.tar");
+      await must(["docker", "save", "--output", file, image]);
+      const name = "hosts-test-debian";
+      await must(["docker", "cp", file, `${name}:/root/den.tar`]);
+      const script = join(import.meta.dir, "agent/install.sh");
+      await must(["docker", "cp", script, `${name}:/root/install.sh`]);
+      const said = await host.run(
+        `docker load --input /root/den.tar && SNAKEDEN_IMAGE=${image} sh -s -- --setup < /root/install.sh`,
+      );
+      expect(said).toContain("Installing SOPS");
+      expect(said).toEndWith("Go on with: sudo snakeden setup");
+      expect(await host.run("snakeden setup 2>&1 || true")).toContain(
+        "Tailscale isn't on this machine.",
+      );
+    },
+    200_000,
+  );
+
   test("joins with the pasted command", async () => {
     const invited = await system.post("/api/machines/invite", {
       name: "Home server",

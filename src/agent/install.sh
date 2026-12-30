@@ -85,7 +85,7 @@ check_system() {
     [ "$(release_of VERSION_ID | cut -d . -f 1)" -ge 13 ] 2>/dev/null ||
       fail "SnakeDen needs Debian 13 or a later one."
   else
-    fail "SnakeDen runs on Debian, on its own system, and on TrueNAS as a custom app. This is something else."
+    fail "SnakeDen can't run on this system. Use Debian 13, TrueNAS with the custom app, or SnakeDen's own system."
   fi
   case $(uname -m) in
     x86_64) processor=x64 ;;

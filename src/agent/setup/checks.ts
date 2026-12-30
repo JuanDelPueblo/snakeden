@@ -2,6 +2,12 @@ import { existsSync, statfsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import {
+  denNetwork,
+  denNetworkRange,
+  sharedNetwork,
+  sharedNetworkRange,
+} from "../../config/compose.ts";
 import { isDockerThere } from "../docker/by-hand.ts";
 import type { Run } from "../run.ts";
 
@@ -61,6 +67,32 @@ export async function checkDocker(run: Run): Promise<string[]> {
   return (await isDockerThere(run))
     ? []
     : ["Docker isn't running. Start it with: systemctl start docker"];
+}
+
+/** Whether containers of somebody else keep the networks busy that all apps of SnakeDen share. */
+export async function checkNetworks(run: Run): Promise<string[]> {
+  const wanted = [
+    [sharedNetwork, sharedNetworkRange],
+    [denNetwork, denNetworkRange],
+  ] as const;
+  const problems = await Promise.all(
+    wanted.map(async ([name, { subnet }]) => {
+      const { code, out } = await run(["docker", "network", "inspect", name]);
+      if (code !== 0) return [];
+      const [network] = JSON.parse(out) as {
+        IPAM?: { Config?: { Subnet?: string }[] | null };
+        Containers?: Record<string, { Name: string }>;
+      }[];
+      const users = Object.values(network?.Containers ?? {});
+      const isRight = network?.IPAM?.Config?.[0]?.Subnet === subnet;
+      if (isRight || users.length === 0) return [];
+      const names = users.map((one) => one.Name).sort();
+      return [
+        `The Docker network ${name} has other addresses than SnakeDen needs (${subnet}), and these containers use it: ${names.join(", ")}. Take them out with "docker network disconnect ${name} NAME", and run this again. SnakeDen then makes it anew.`,
+      ];
+    }),
+  );
+  return problems.flat();
 }
 
 /** Whether some network of this machine has IPv4, besides those that it makes itself. */

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { dirname } from "node:path";
 import type { ResolvedProject, ResolvedService } from "../docker/types.ts";
 import { checkConflicts, checkProject } from "./check-project.ts";
 import { layoutOf } from "./layout.ts";
 
-const layout = layoutOf("/var/lib/snakeden");
+const layout = layoutOf("/mnt/tank/apps/snakeden");
 
 const project = (
   service: Partial<ResolvedService> = {},
@@ -40,6 +41,9 @@ test("whatever the checks have missed, some things are never done", () => {
   ]) {
     expect(() => check(mount(source)), source).toThrow("belongs to SnakeDen");
   }
+  expect(() => check(mount(dirname(root), true))).toThrow(
+    "has the folder of SnakeDen in it",
+  );
   expect(() => check(mount(`${root}/apps/wiki/more`))).toThrow("didn't see");
   expect(() => check(mount(`${root}/deployed/wiki.next/x`))).toThrow(
     "mounts ./x, but Git doesn't have it",

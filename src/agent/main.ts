@@ -463,7 +463,7 @@ async function setUpHere(given: {
 function requireHost(): void {
   if (kind) return;
   throw new AgentProblem(
-    "SnakeDen runs on Debian, on its own system, and on TrueNAS as a custom app. This is something else.",
+    "SnakeDen can't run on this system. Use Debian 13, TrueNAS with the custom app, or SnakeDen's own system.",
   );
 }
 

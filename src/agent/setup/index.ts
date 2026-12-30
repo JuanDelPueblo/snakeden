@@ -18,7 +18,13 @@ import { Answers, invitationIn } from "./answers.ts";
 import { appStep, installApp, readApp, restartApp } from "./apps.ts";
 import { lastLogOf } from "../docker/by-hand.ts";
 import { certificateStep, type IsTrusted } from "./certificate.ts";
-import { checkDisk, checkDocker, checkInternet, checkPorts } from "./checks.ts";
+import {
+  checkDisk,
+  checkDocker,
+  checkInternet,
+  checkNetworks,
+  checkPorts,
+} from "./checks.ts";
 import { Cloudflare } from "./cloudflare.ts";
 import { denImage } from "./build.ts";
 import { encryptValues } from "./encrypt.ts";
@@ -205,6 +211,7 @@ async function problemsOf(
     // Without btrfs, the agent copies the data of an app before each update.
     ...(isForeign ? [] : checkDisk(root)),
     ...(await checkDocker(run)),
+    ...(isForeign ? await checkNetworks(run) : []),
     // Traefik itself uses them later.
     ...(existsSync(layoutOf(root).app(proxyApp).state)
       ? []
