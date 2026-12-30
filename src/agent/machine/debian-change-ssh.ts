@@ -2,7 +2,14 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Run } from "../run.ts";
 import type { DebianWant } from "./debian-types.ts";
-import { header, isFree, type Paths, putFile, readOptional } from "./files.ts";
+import {
+  header,
+  isFree,
+  isOurs,
+  type Paths,
+  putFile,
+  readOptional,
+} from "./files.ts";
 import { ask, lines, must } from "./programs.ts";
 import { MachineProblem } from "./types.ts";
 
@@ -46,6 +53,18 @@ export function sshSettings(
           ],
         ] as const)),
   ].map(([name, value]) => [name, value]);
+}
+
+/** Lines that SnakeDen has written for a setting that machine.toml doesn't have any more. */
+export function leftSshLines(etc: string, want: Want = {}): string[] {
+  const text = readOptional(sshFile(etc)) ?? "";
+  if (!isOurs(text)) return [];
+  return lines(text).filter(
+    (line) =>
+      (want.passwordLogin === undefined &&
+        line.startsWith("PasswordAuthentication ")) ||
+      (want.rootLogin === undefined && line.startsWith("PermitRootLogin ")),
+  );
 }
 
 /** What stands in the way of the change. Nothing has changed yet. */

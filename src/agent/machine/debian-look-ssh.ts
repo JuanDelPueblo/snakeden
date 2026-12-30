@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isMissing } from "../disks.ts";
 import type { Run } from "../run.ts";
+import { leftSshLines } from "./debian-change-ssh.ts";
 import { mustKeep } from "./debian-look.ts";
 import type { DebianWant } from "./debian-types.ts";
 import { type Paths, readOptional } from "./files.ts";
@@ -23,6 +24,17 @@ export async function lookAtSsh(
 ): Promise<Found> {
   const found: Found = { changes: [], problems: [] };
   const { passwordLogin, rootLogin } = ssh ?? {};
+  const left = canChange ? leftSshLines(paths.etc, ssh) : [];
+  if (left.length > 0) {
+    found.changes.push({
+      title: "Remove SSH settings of SnakeDen",
+      details: [
+        `machine.toml doesn't have these any more: ${left.join(", ")}.`,
+        "The other SSH settings of this machine count again then.",
+      ],
+      warning: `They can let in passwords or root. ${mustKeep}`,
+    });
+  }
   if (passwordLogin === undefined && rootLogin === undefined) return found;
   const settings = await readSettings(run);
   if (!settings) {

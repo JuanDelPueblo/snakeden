@@ -2,8 +2,9 @@ import { join } from "node:path";
 import { portText } from "../../config/ports.ts";
 import { isMissing } from "../disks.ts";
 import type { Run } from "../run.ts";
+import { hasUpdatesFile } from "./debian-change-apt.ts";
 import type { DebianChanger, DebianWant } from "./debian-types.ts";
-import { type Paths, readOptional } from "./files.ts";
+import { isOurs, type Paths, readOptional } from "./files.ts";
 import type { Found } from "./plan.ts";
 import { must } from "./programs.ts";
 import { MachineProblem } from "./types.ts";
@@ -71,9 +72,21 @@ const timers = ["apt-daily.timer", "apt-daily-upgrade.timer"];
 export async function lookAtUpdates(
   { updates }: DebianWant,
   run: Run,
+  { etc }: Pick<Paths, "etc">,
+  canChange: boolean,
 ): Promise<Found> {
   const found: Found = { changes: [], problems: [] };
-  if (!updates) return found;
+  if (!updates) {
+    if (canChange && hasUpdatesFile(etc)) {
+      found.changes.push({
+        title: "Remove SnakeDen's settings for automatic updates",
+        details: [
+          "machine.toml has no [updates] any more. Debian's own settings count again then.",
+        ],
+      });
+    }
+    return found;
+  }
   const [settings, states, packages] = await Promise.all([
     must(
       run,
@@ -165,7 +178,7 @@ export async function lookAtFirewall(
     // Debian loads it at each start, so it would go on without anybody knowing why.
     const isLeft =
       changer !== undefined &&
-      readOptional(hostFirewallFile(paths.etc)) !== undefined;
+      isOurs(readOptional(hostFirewallFile(paths.etc)) ?? "");
     const problems =
       ports.length > 0
         ? [

@@ -6,6 +6,7 @@ import {
   header,
   isAsWanted,
   isFree,
+  isOurs,
   type Paths,
   putFile,
   readOptional,
@@ -246,6 +247,10 @@ function reasonOf(said: string, program: string): string {
 /** The letters put it after the files of Debian, and the last one counts. */
 export const updatesFile = (etc: string) =>
   join(etc, "apt/apt.conf.d/zz-snakeden");
+
+/** Whether SnakeDen's file is there, which goes on to count when machine.toml doesn't have [updates] any more. */
+export const hasUpdatesFile = (etc: string) =>
+  isOurs(readOptional(updatesFile(etc)) ?? "");
 
 const security = [
   "origin=Debian,codename=${distro_codename},label=Debian-Security",

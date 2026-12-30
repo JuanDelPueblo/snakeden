@@ -398,7 +398,9 @@ export function undoScript(
     nft delete table ${hostTable} || fail "Couldn't open the firewall again."
   fi`;
   const ssh = `mkdir -p /run/sshd
-  if ! /usr/sbin/sshd -t; then
+  if [ ! -e /usr/sbin/sshd ]; then
+    echo "The SSH server isn't installed any more."
+  elif ! /usr/sbin/sshd -t; then
     fail "The settings of SSH from before have a mistake."
   elif systemctl is-active --quiet ssh.service; then
     systemctl reload ssh.service || fail "Couldn't load the settings of SSH from before."

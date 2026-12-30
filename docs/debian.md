@@ -2,7 +2,7 @@
 
 SnakeDen can run the apps of a server that has Debian already. Nothing is erased, and Debian stays in charge of its disks, its network, its users and its updates. Later you can move the same apps to a machine with [SnakeDen's own system](system-image.md), because both read the same config repo.
 
-On Debian, SnakeDen installs, updates, undoes and backs up apps, runs automations, and shows logs and how busy the machine is. It also shows which updates of Debian wait, and where the machine differs from the [settings for Debian](#settings-for-debian) in your config repo. It doesn't manage disks, shares or virtual machines, and doesn't install updates of Debian.
+On Debian, SnakeDen installs, updates, undoes and backs up apps, runs automations, and shows logs and how busy the machine is. It also shows which updates of Debian wait, and installs them when you agree. The [settings for Debian](#settings-for-debian) in your config repo can name packages, automatic updates, SSH and a firewall. It doesn't manage disks, shares or virtual machines.
 
 ## Before you begin
 
@@ -92,7 +92,9 @@ incoming = "closed"
 
 Open "Config changes" to see the differences and apply them. On the machine, `sudo snakeden machine` shows them and `sudo snakeden apply` applies them.
 
-SnakeDen only changes Debian when somebody applies the differences. If you change the machine manually, SnakeDen shows that and doesn't undo it. A setting that `machine.toml` doesn't have is up to Debian, and SnakeDen doesn't report it. If you remove `[ssh]` or `[updates]` from `machine.toml`, SnakeDen's files for them stay as they are. Delete them to get Debian's settings back. [Where everything is](#where-everything-is) lists them.
+SnakeDen only changes Debian when somebody applies the differences. If you change the machine manually, SnakeDen shows that and doesn't undo it. A setting that `machine.toml` doesn't have is up to Debian, and SnakeDen doesn't report it.
+
+If you remove `[ssh]`, `[updates]` or `[firewall]` from `machine.toml`, SnakeDen's own files for it still count until you apply the change that removes them. After that, the other settings of the machine count again. For SSH, they can allow passwords or root, so check them first. Taking a name out of `packages` changes nothing on the machine.
 
 ### Keep a change of SSH or the firewall
 
@@ -121,7 +123,7 @@ Ports that Docker publishes for other containers close too, so add the ones that
 
 The rules are the nftables table `inet snakeden_host`. SnakeDen never changes the tables of Docker, Tailscale or other programs. If the ports of the SSH server change later, SnakeDen shows a difference. Apply it before you restart the SSH server, or the new port stays closed.
 
-To open the machine again, remove `[firewall]` from `machine.toml` and apply the change "Remove the firewall rules of SnakeDen".
+To open the machine again, remove `[firewall]` from `machine.toml` and apply the change "Remove the firewall rules of SnakeDen". You have to [keep this change](#keep-a-change-of-ssh-or-the-firewall) too, or the machine closes again after 5 minutes.
 
 ## Updates of Debian
 

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { Run } from "../run.ts";
 import { debianSettings } from "./debian.ts";
 import type { DebianChanger, DebianTrial } from "./debian-types.ts";
+import { header } from "./files.ts";
 
 let root: string;
 let toml: string;
@@ -378,11 +379,42 @@ test("ports without a closed firewall are a problem", async () => {
 
 test("rules that machine.toml doesn't have any more are shown, and only a person removes them", async () => {
   toml = "";
-  put("etc/nftables.d/snakeden-host.nft", "table inet snakeden_host {\n}\n");
+  const file = "etc/nftables.d/snakeden-host.nft";
+  put(file, "table inet snakeden_host {\n}\n");
+  // Somebody else has written it.
+  expect((await look(testChanger())).titles).toEqual([]);
+  put(file, `${header}table inet snakeden_host {\n}\n`);
   expect((await look(testChanger())).titles).toEqual([
     "Remove the firewall rules of SnakeDen",
   ]);
   expect((await look()).titles).toEqual([]);
+});
+
+test("the same goes for SnakeDen's settings of SSH and of updates", async () => {
+  const lines = "PasswordAuthentication no\nPermitRootLogin no\n";
+  put("etc/ssh/sshd_config.d/00-snakeden.conf", header + lines);
+  put("etc/apt/apt.conf.d/zz-snakeden", header);
+  expect((await look()).titles).toEqual([]);
+  const { titles, changes } = await look(testChanger());
+  expect(titles).toEqual([
+    "Remove SnakeDen's settings for automatic updates",
+    "Remove SSH settings of SnakeDen",
+  ]);
+  expect(changes[1]!.warning).toContain("keep the changes");
+
+  // One of the two is still wanted.
+  toml = "[ssh]\nroot_login = false\n";
+  answers["/usr/sbin/sshd -T"] = sshd.replace("without-password", "no");
+  expect((await look(testChanger())).changes.at(-1)!.details![0]).toBe(
+    "machine.toml doesn't have these any more: PasswordAuthentication no.",
+  );
+  toml = "[ssh]\npassword_login = false\nroot_login = false\n";
+  answers["/usr/sbin/sshd -T"] = sshd
+    .replace("without-password", "no")
+    .replace("passwordauthentication yes", "passwordauthentication no");
+  expect((await look(testChanger())).titles).not.toContain(
+    "Remove SSH settings of SnakeDen",
+  );
 });
 
 test("one part that can't be read doesn't hide the others", async () => {

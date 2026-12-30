@@ -20,8 +20,10 @@ import { machineId, wholeSystem, type WholeSystem } from "./whole-system.ts";
 // plug. A container can't show what happens at the start of a machine. It needs /dev/kvm, qemu-system-x86,
 // qemu-utils, mtools, dosfstools and 2 GB of memory:
 //
+//   bun scripts/build-agent.ts --only x64
 //   DEBIAN_VM_TEST=1 bun test src/debian-changes.hosts.test.ts
 //
+// Only one can run at a time, because the ports are always the same.
 // DEBIAN_VM_IMAGE is an image that is here already, and DEBIAN_VM_KEEP=1 leaves the folder for a look.
 
 const source =
@@ -42,6 +44,8 @@ const ports = {
 const outside = (port: number) => 20_000 + (port % 10_000);
 const monitorPort = 29_999;
 const password = "test-password";
+/** It listens to nobody for a few milliseconds, in which the next command would come. */
+const reloadSsh = "systemctl reload ssh; sleep 1";
 
 const toml = (more = "") => `packages = ["htop"]
 ports = ["${ports.own}/tcp"]
@@ -124,6 +128,9 @@ describe.skipIf(!process.env.DEBIAN_VM_TEST)("a Debian in a VM", () => {
   async function untilUp(ms = 2 * minute) {
     for (const end = performance.now() + ms; ;) {
       if ((await attempt("true")).code === 0) return;
+      if (vm.exitCode !== null) {
+        throw new Error("QEMU has ended. Maybe another one uses its ports.");
+      }
       if (performance.now() > end) {
         throw new Error(
           `The VM can't be reached.\n${readFileSync(join(folder, "serial.log"), "utf8").slice(-3000)}`,
@@ -431,7 +438,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
         await on(`rm /etc/nftables.d/* /etc/ssh/sshd_config.d/00-snakeden.conf
         rmdir /etc/nftables.d /etc/snakeden 2>/dev/null; systemctl disable -q snakeden-host-firewall
         rm /etc/systemd/system/snakeden-host-firewall.service; systemctl daemon-reload
-        nft delete table inet snakeden_host; systemctl reload ssh`);
+        nft delete table inet snakeden_host; ${reloadSsh}`);
       }
       for (const result of results) {
         expect(["kept, new", "too late, old"]).toContain(result);
@@ -566,7 +573,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       mv /home/admin/.ssh/authorized_keys /root/key; systemctl reload ssh
       child apply /root/machine.toml 2>&1
       mv /root/key /home/admin/.ssh/authorized_keys; rm /etc/ssh/sshd_config.d/10-test.conf
-      cp /root/ours /etc/ssh/sshd_config.d/00-snakeden.conf; systemctl reload ssh`,
+      cp /root/ours /etc/ssh/sshd_config.d/00-snakeden.conf; ${reloadSsh}`,
         toml(),
       );
       expect(answer).toContain("no account that may sign in has an SSH key");
@@ -579,7 +586,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     "another file of SSH that counts more is named, and nothing changes",
     async () => {
       await on(`mv /etc/ssh/sshd_config.d/00-snakeden.conf /root/ours
-      echo "PermitRootLogin yes" > /etc/ssh/sshd_config.d/00-a.conf; systemctl reload ssh`);
+      echo "PermitRootLogin yes" > /etc/ssh/sshd_config.d/00-a.conf; ${reloadSsh}`);
       const { failed } = await apply();
       expect(failed[0].problem).toContain(
         "/etc/ssh/sshd_config.d/00-a.conf sets PermitRootLogin before SnakeDen's file",
@@ -589,9 +596,29 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
         "00-snakeden",
       );
       await on(`rm /etc/ssh/sshd_config.d/00-a.conf
-      mv /root/ours /etc/ssh/sshd_config.d/00-snakeden.conf; systemctl reload ssh`);
+      mv /root/ours /etc/ssh/sshd_config.d/00-snakeden.conf; ${reloadSsh}`);
     },
     minute,
+  );
+
+  test(
+    "removing everything goes back too when nobody keeps it",
+    async () => {
+      const now = await traces();
+      const less = 'packages = ["htop"]\n';
+      expect(await titles(less)).toEqual([
+        "Remove SSH settings of SnakeDen",
+        "Remove the firewall rules of SnakeDen",
+      ]);
+      expect((await apply("", less)).failed).toEqual([]);
+      expect(await visitAll()).toEqual({ ...closed, other: "page" });
+      expect(await on("sshd -T")).toContain("passwordauthentication yes");
+      await Bun.sleep((trialSeconds + 4) * 1000);
+      expect(await traces()).toBe(now);
+      // With the ports of apps.
+      expect(await visitAll()).toEqual(closed);
+    },
+    2 * minute,
   );
 
   test(
@@ -639,7 +666,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       const more = toml().replace('"htop"', '"htop", "tree"');
       // Takes the lock in the way of apt.
       const hold = (seconds: number) =>
-        `systemd-run -q --collect perl -e 'use Fcntl qw(:DEFAULT :flock F_SETLK F_WRLCK SEEK_SET); open(F, ">", "/var/lib/dpkg/lock-frontend"); fcntl(F, F_SETLK, pack("s s l! l! i", F_WRLCK, SEEK_SET, 0, 0, 0)) or die; open(G, ">", "/var/lib/dpkg/lock"); fcntl(G, F_SETLK, pack("s s l! l! i", F_WRLCK, SEEK_SET, 0, 0, 0)) or die; sleep ${seconds}'; sleep 1;`;
+        `systemd-run -q --collect --expand-environment=no perl -e 'use Fcntl qw(F_SETLK F_WRLCK SEEK_SET); my $l = pack("s s x4 l! l! i x4", F_WRLCK, SEEK_SET, 0, 0, 0); open(F, ">", "/var/lib/dpkg/lock-frontend"); fcntl(F, F_SETLK, $l) or die; open(G, ">", "/var/lib/dpkg/lock"); fcntl(G, F_SETLK, $l) or die; sleep ${seconds}'; sleep 1;`;
       const { failed } = await apply(`${hold(15)} LOCK_MS=4000`, more);
       expect(failed[0].problem).toContain(
         "Another program is still installing",
@@ -774,6 +801,8 @@ echo "127.0.0.1 github.com" >> /etc/hosts`);
       await system.until(system.app("wiki"), "the app in Git");
       const said = await on("snakeden machine");
       expect(said).toContain("Remove the firewall rules of SnakeDen");
+      expect(said).toContain("Remove SSH settings of SnakeDen");
+      expect(said).toContain("Remove SnakeDen's settings for automatic");
       expect(await visitAll()).toEqual(closed);
       await on("snakeden apply");
       expect(await on("snakeden machine")).toContain("unless you keep it");
@@ -782,6 +811,11 @@ echo "127.0.0.1 github.com" >> /etc/hosts`);
       expect(await on("snakeden machine")).not.toContain("firewall");
       expect(await on("nft list tables")).not.toContain("snakeden_host");
       expect(await on("ls /etc/nftables.d")).toBe("");
+      expect(await on("sshd -T")).toContain("passwordauthentication yes");
+      expect(
+        await on("ls /etc/ssh/sshd_config.d /etc/apt/apt.conf.d"),
+      ).not.toContain("snakeden");
+      expect(await titles("")).toEqual([]);
     },
     6 * minute,
   );
@@ -789,10 +823,6 @@ echo "127.0.0.1 github.com" >> /etc/hosts`);
   test(
     "the real agent closes the machine from the den, also when it's killed on the way",
     async () => {
-      // Together with a reason to change SSH, as on a new machine.
-      await on(
-        "rm /etc/ssh/sshd_config.d/00-snakeden.conf; systemctl reload ssh",
-      );
       await on("snakeden update wiki");
       expect(await visit(ports.git)).not.toBe("closed");
       await system!.github.push("main", {

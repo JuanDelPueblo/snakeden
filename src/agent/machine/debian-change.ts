@@ -3,8 +3,19 @@ import { join } from "node:path";
 import { type Run, run as runProgram } from "../run.ts";
 import type { Step } from "../system.ts";
 import type { Firewall } from "../apps/firewall.ts";
-import { Apt, type AptOptions, changeUpdates } from "./debian-change-apt.ts";
-import { loadSsh, prepareSsh, sshFile } from "./debian-change-ssh.ts";
+import {
+  Apt,
+  type AptOptions,
+  changeUpdates,
+  hasUpdatesFile,
+  updatesFile,
+} from "./debian-change-apt.ts";
+import {
+  leftSshLines,
+  loadSsh,
+  prepareSsh,
+  sshFile,
+} from "./debian-change-ssh.ts";
 import {
   AppOpenings,
   checkHostRules,
@@ -65,10 +76,15 @@ export function debianChanger(
         )
       : "";
 
-  async function changeSsh(want: DebianWant, titles: string[]) {
-    if (!want.ssh) return;
-    const { write } = await prepareSsh(want.ssh, { run, paths, root });
-    await trial.change(titles, [sshFile(etc)], write, () => loadSsh(run));
+  async function changeSsh({ ssh = {} }: DebianWant, titles: string[]) {
+    const path = sshFile(etc);
+    const isEmpty =
+      ssh.passwordLogin === undefined && ssh.rootLogin === undefined;
+    if (isEmpty && leftSshLines(etc).length === 0) return;
+    const { write } = isEmpty
+      ? { write: async () => removeFile(path) }
+      : await prepareSsh(ssh, { run, paths, root });
+    await trial.change(titles, [path], write, () => loadSsh(run));
   }
 
   async function changeFirewall(want: DebianWant, titles: string[]) {
@@ -102,7 +118,12 @@ export function debianChanger(
         "Couldn't prepare the firewall for the next start.",
       );
     };
-    await trial.change(titles, files, work, load);
+    try {
+      await trial.change(titles, files, work, load);
+    } catch (error) {
+      if (!trial.current()) apps.tidy();
+      throw error;
+    }
   }
 
   return {
@@ -111,12 +132,17 @@ export function debianChanger(
       if (topic === "updates" && want.updates) {
         const { automatic } = want.updates;
         await changeUpdates(automatic, apt, { run, paths }, step);
+      } else if (topic === "updates" && hasUpdatesFile(etc)) {
+        removeFile(updatesFile(etc));
       }
       if (topic === "ssh") await changeSsh(want, titles);
       if (topic === "firewall") await changeFirewall(want, titles);
     },
     trial: () => trial.current(),
-    keep: () => trial.keep(),
+    async keep() {
+      await trial.keep();
+      apps.tidy();
+    },
     installUpdates: (step: Step) => apt.upgrade(step),
     async restart() {
       if (await apt.isBusy()) {

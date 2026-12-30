@@ -140,7 +140,6 @@ export async function loadHostRules(run: Run, etc: string): Promise<void> {
     // Somebody can have taken the change back in the same moment.
     if (existsSync(path)) return;
   }
-  removeFile(appRulesFile(etc));
   const table = hostTable.split(" ");
   const isThere = await ask(run, ["nft", "list", "table", ...table]);
   if (isThere === undefined) return;
@@ -238,6 +237,15 @@ export class AppOpenings {
     });
   }
 
+  /**
+   * Removes that file once the rules of the machine are gone for good. While that is on trial, the file
+   * stays and follows the apps, or an undo would close their ports.
+   */
+  tidy(): void {
+    const { etc } = this.paths;
+    if (!existsSync(hostRulesFile(etc))) removeFile(appRulesFile(etc));
+  }
+
   private read = () => readJson(this.path, isOpenApps) ?? {};
 
   private set(app: string, rules: string[]): Promise<void> {
@@ -249,10 +257,11 @@ export class AppOpenings {
         writeSafely(this.path, JSON.stringify(all));
       save(rules.length > 0 ? { ...others, [app]: rules } : others);
       const { etc } = this.paths;
-      if (!existsSync(hostRulesFile(etc))) return;
+      const isClosed = () => existsSync(hostRulesFile(etc));
+      if (!isClosed() && !existsSync(appRulesFile(etc))) return;
       try {
         this.write();
-        await loadHostRules(this.run, etc);
+        if (isClosed()) await loadHostRules(this.run, etc);
       } catch (error) {
         // The file must not say something that the firewall doesn't do.
         save(before);

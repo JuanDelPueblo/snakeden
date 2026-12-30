@@ -152,6 +152,15 @@ test("apps open the firewall of the machine only while there is one", async () =
   await firewall.allow("dns", rights());
   expect(calls.slice(4)).toEqual([load, "inner dns"]);
   expect(readFileSync(appRulesFile(paths.etc), "utf8")).not.toContain("dns");
+
+  // The rules of the machine are gone on trial. An undo needs what apps have open by then.
+  rmSync(hostRulesFile(paths.etc));
+  calls = [];
+  await firewall.allow("dns", rights(opening(53)));
+  expect(calls).toEqual(["inner dns"]);
+  expect(readFileSync(appRulesFile(paths.etc), "utf8")).toContain(rule(53));
+  apps.tidy();
+  expect(existsSync(appRulesFile(paths.etc))).toBe(false);
 });
 
 test("the file doesn't say what the firewall doesn't do", async () => {

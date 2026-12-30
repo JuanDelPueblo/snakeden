@@ -49,7 +49,7 @@ export function debianSettings(
     const want = wantOf(requireMachine(toml));
     const found = await lookAtTopics(debianTopics, {
       packages: () => lookAtPackages(want, run),
-      updates: () => lookAtUpdates(want, run),
+      updates: () => lookAtUpdates(want, run, paths, changer !== undefined),
       ssh: () => lookAtSsh(want, run, paths, changer !== undefined),
       firewall: () => lookAtFirewall(want, run, paths, changer),
     });

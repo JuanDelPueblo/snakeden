@@ -14,6 +14,7 @@ import type { Run } from "../run.ts";
 import { strangeSetting, updatesFile } from "./debian-change-apt.ts";
 import { isUsableKey, sshFile } from "./debian-change-ssh.ts";
 import { debianChanger } from "./debian-change.ts";
+import { appRulesFile } from "./debian-firewall.ts";
 import type { DebianWant } from "./debian-types.ts";
 
 let root: string;
@@ -233,6 +234,12 @@ Unattended-Upgrade::Origins-Pattern:: "origin=Debian,codename=\${distro_codename
     );
   });
 
+  test("go back to Debian's settings when machine.toml doesn't have them any more", async () => {
+    await change("security");
+    await changer().change("updates", want({}), ["Remove"], nobody);
+    expect(existsSync(updatesFile(at("etc")))).toBe(false);
+  });
+
   test("other settings that count more are named, and the file goes again", async () => {
     answers[1]![1].out += `Unattended-Upgrade::Allowed-Origins:: "Other:stable";\n`;
     await expect(change("security")).rejects.toThrow(
@@ -276,6 +283,27 @@ describe("SSH", () => {
       "PasswordAuthentication yes",
       "PermitRootLogin yes",
     ]);
+  });
+
+  test("goes away on trial when machine.toml doesn't have it any more", async () => {
+    await change({ passwordLogin: false, rootLogin: false });
+    await changer().keep();
+    await change({ rootLogin: false });
+    expect(own()).toEqual(["PermitRootLogin no"]);
+    await changer().keep();
+    calls = [];
+    await changer().change("ssh", want({}), ["Remove"], nobody);
+    expect(existsSync(sshFile(at("etc")))).toBe(false);
+    expect(calls).toContain("systemctl reload ssh.service");
+    expect(changer().trial()?.titles).toEqual(["Remove"]);
+  });
+
+  test("what somebody else has written stays", async () => {
+    const file = "etc/ssh/sshd_config.d/00-snakeden.conf";
+    write(file, "PermitRootLogin no\n");
+    await changer().change("ssh", want({}), ["Remove"], nobody);
+    expect(existsSync(at(file))).toBe(true);
+    expect(changer().trial()).toBeUndefined();
   });
 
   const refused = async (ssh: NonNullable<DebianWant["ssh"]>) => {
@@ -392,15 +420,20 @@ describe("the firewall", () => {
     );
     await changer().change("firewall", want({}), ["Remove"], nobody);
     expect(existsSync(at(file))).toBe(false);
+    // An undo loads the rules again, and they read this one.
+    expect(existsSync(appRulesFile(at("etc")))).toBe(true);
     expect(existsSync(link)).toBe(false);
     expect(calls).toContain("nft delete table inet snakeden_host");
     expect(changer().trial()?.titles).toEqual(["Remove"]);
+    await changer().keep();
+    expect(existsSync(appRulesFile(at("etc")))).toBe(false);
   });
 
   test("goes away again when the kernel doesn't take it", async () => {
     answers = [[/^nft --file/, { code: 1, error: "Error: no" }]];
     await expect(change()).rejects.toThrow("doesn't take the new rules");
     expect(existsSync(at(file))).toBe(false);
+    expect(existsSync(appRulesFile(at("etc")))).toBe(false);
     expect(calls).toContain("nft delete table inet snakeden_host");
     expect(changer().trial()).toBeUndefined();
   });
