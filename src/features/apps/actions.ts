@@ -112,5 +112,7 @@ export function useAppChange(app: App) {
   const busy = plain.pending || operation !== undefined;
   // The page says why nothing can be done while the system behind the apps can't be reached.
   const disabled = useAreAppsOutdated() || busy;
-  return { change, operation, busy, disabled };
+  /** Whether something is being done with the app. A machine says so also when the den knows of none. */
+  const isChanging = operation !== undefined || app.isBusy === true;
+  return { change, operation, busy, disabled, isChanging };
 }

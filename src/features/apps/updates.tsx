@@ -80,9 +80,9 @@ export function UpdatesCard({ app }: { app: App }) {
 
 /** Settings that Git has and the app doesn't use, because its start failed or was cut off. */
 export function UnfinishedSettings({ app }: { app: App }) {
-  const { change, operation, disabled } = useAppChange(app);
+  const { change, disabled, isChanging } = useAppChange(app);
   const update = app.updates?.find(({ settings }) => settings);
-  if (!update || operation) return null;
+  if (!update || isChanging) return null;
   return (
     <ProblemNote
       action={
@@ -179,7 +179,7 @@ function UpdateItem({
   update: AppUpdate;
   hasButton: boolean;
 }) {
-  const { change, disabled } = useAppChange(app);
+  const { change, disabled, isChanging } = useAppChange(app);
   const [open, setOpen] = useState(false);
   const { changes, major, unsure, why, highest, accepted } = update;
   const { problem, hasNotes, url } = update;
@@ -189,9 +189,14 @@ function UpdateItem({
     <li className="flex flex-col gap-3 px-0 py-3">
       <Versions update={update} />
       {accepted ? (
-        <ProblemNote>
-          Git has this version, but {app.name} doesn't run it yet.
-        </ProblemNote>
+        // Git has a version from the first steps of its update on, so it only waits once that is over.
+        !isChanging && (
+          <ProblemNote>
+            {app.name} isn't using this version yet.
+            {app.actions.includes("update") &&
+              " Select Update app to install it."}
+          </ProblemNote>
+        )
       ) : problem ? (
         <ProblemNote>{problem}</ProblemNote>
       ) : (

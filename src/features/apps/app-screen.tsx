@@ -340,7 +340,7 @@ function AppState({
   /** Set when the result is shown above this card. */
   hideResult?: boolean;
 }) {
-  const { change, operation, busy, disabled } = useAppChange(app);
+  const { change, operation, busy, disabled, isChanging } = useAppChange(app);
   const offered = actionsOf(app);
   const actions = useSteadyActions(
     // The note below this card has a button for new settings, which would do the same.
@@ -364,22 +364,24 @@ function AppState({
       state={
         <>
           <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
-          {(app.updateAvailable || app.updates) && (
-            <span className="inline-flex items-center gap-1.5">
-              <CircleArrowUpIcon
-                aria-hidden
-                className={cn(
-                  "size-4",
-                  nextUpdate(app)?.failedBefore
-                    ? "text-warning"
-                    : app.updateAvailable
-                      ? "text-primary"
-                      : "text-muted-foreground",
-                )}
-              />
-              {updateLabel(app)}
-            </span>
-          )}
+          {(app.updateAvailable || app.updates) &&
+            // Not "unfinished" while it is being done.
+            !(isChanging && nextUpdate(app)?.accepted) && (
+              <span className="inline-flex items-center gap-1.5">
+                <CircleArrowUpIcon
+                  aria-hidden
+                  className={cn(
+                    "size-4",
+                    nextUpdate(app)?.failedBefore
+                      ? "text-warning"
+                      : app.updateAvailable
+                        ? "text-primary"
+                        : "text-muted-foreground",
+                  )}
+                />
+                {updateLabel(app)}
+              </span>
+            )}
         </>
       }
       actions={

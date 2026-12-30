@@ -216,10 +216,78 @@ test("release notes are text, and a try that got stuck says where it stands", as
     apps: [{ ...app, updates: [{ ...update, accepted: true }] }],
   });
   await expect(page.getByText("Update unfinished")).toBeVisible();
-  await expect(
-    page.getByText("Git has this version, but Wiki doesn't run it yet."),
-  ).toBeVisible();
+  await expect(page.getByText(waits)).toBeVisible();
   await expect(page.getByRole("button", { name: "Update app" })).toBeEnabled();
+});
+
+const waits =
+  "Wiki isn't using this version yet. Select Update app to install it.";
+
+test("an update that runs isn't called unfinished, also across a restart of the den", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  const app: App = {
+    id: "home-server/wiki",
+    machineId: "home-server",
+    name: "Wiki",
+    state: "running",
+    services: [{ name: "app", image: "wiki:1.9", state: "running" }],
+    links: [],
+    updateAvailable: true,
+    updates: [
+      {
+        id: "example/homelab#7",
+        commit: "abc",
+        url: "https://github.com/example/homelab/pull/7",
+        changes: [{ service: "app", from: "1.9", to: "2.0" }],
+        major: false,
+        hasNotes: false,
+        // Git has it from the first steps of the update on.
+        accepted: true,
+      },
+    ],
+    actions: ["restart", "update"],
+  };
+  const running: Operation = {
+    id: "01",
+    action: "update",
+    title: "Update Wiki to 2.0",
+    target: { kind: "app", id: app.id, name: app.name },
+    status: "running",
+    startedAt: new Date().toISOString(),
+    steps: [
+      { title: "Waiting until the new version arrives", status: "running" },
+    ],
+  };
+  await logIn(page, "/apps/home-server/wiki");
+  await say("/api/events", "state", { apps: [app], operations: [running] });
+  const versions = page.getByRole("region", { name: "New version" });
+  await expect(versions).toContainText("2.0");
+  await expect(
+    page.getByText("Waiting until the new version arrives"),
+  ).toBeVisible();
+  const expectNoWarning = async () => {
+    await expect(page.getByText(waits)).toHaveCount(0);
+    await expect(page.getByText("Update unfinished")).toHaveCount(0);
+  };
+  await expectNoWarning();
+
+  // The den restarts, and the next one doesn't know the change anymore while the machine still works.
+  await say("/api/events", "error");
+  // By now the page has opened the next stream.
+  await expect(page.getByText("Not connected.")).toBeVisible();
+  await expectNoWarning();
+  await say("/api/events", "state", {
+    apps: [{ ...app, isBusy: true }],
+    operations: [],
+  });
+  await expect(page.getByRole("button", { name: "Update app" })).toBeVisible();
+  await expectNoWarning();
+
+  // Now nothing is being installed, and the version still waits.
+  await say("/api/events", "state", { apps: [app] });
+  await expect(page.getByText(waits)).toBeVisible();
 });
 
 test("other changes in Git show before an update that installs them", async ({

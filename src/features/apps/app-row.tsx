@@ -52,7 +52,7 @@ export const AppRow = memo(function AppRow({
   /** Also say why an update is on hold. */
   explainsUpdate?: boolean;
 }) {
-  const { change, operation, busy, disabled } = useAppChange(app);
+  const { change, operation, busy, disabled, isChanging } = useAppChange(app);
   const parts = partsOf(app);
   const links = parts.length > 0 ? parts : app.links.slice(0, 1);
   const description = describeApp(app);
@@ -64,6 +64,8 @@ export const AppRow = memo(function AppRow({
   const update = nextUpdate(app) ?? app.updates?.[0];
 
   const hasUpdate = !!(app.updateAvailable || app.updates);
+  // New settings and a version that Git has already aren't waiting while they are being installed.
+  const isArriving = isChanging && update?.accepted === true;
   const canUpdate = (app.updateAvailable && actions.includes("update")) || busy;
   const isOld = useAreAppsOutdated();
   const isQuiet = app.state === "running" && !operation && !isOffline && !isOld;
@@ -126,8 +128,12 @@ export const AppRow = memo(function AppRow({
             )}
             <span className="min-w-0">{machineName}</span>
           </div>
-          {update && <Versions update={update} />}
-          {hasUpdate && !canUpdate && <div>{updateLabel(app)}</div>}
+          {update && !(isArriving && update.settings) && (
+            <Versions update={update} />
+          )}
+          {hasUpdate && !canUpdate && !isArriving && (
+            <div>{updateLabel(app)}</div>
+          )}
           {explainsUpdate && update?.problem && <div>{update.problem}</div>}
           {updateButton && (
             <div className="relative z-10 mt-2 min-[26rem]:hidden">
