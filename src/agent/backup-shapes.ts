@@ -115,6 +115,13 @@ export const backupsState = object({
           target: targetName,
           at: optional(date),
           bytes: optional(bytes),
+          /** Missing while nothing runs there, and from agents that don't tell it. */
+          run: optional(
+            object({
+              state: oneOf("waiting", "uploading", "uploaded", "failed"),
+              percent: optional(whole(0, 100)),
+            }),
+          ),
         }),
         20,
       ),

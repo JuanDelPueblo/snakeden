@@ -307,20 +307,44 @@ export function backupsDriver(
     }
     throw new Problem("Backups don't go there anymore.", 404);
   }
+  /** Where each item of a run is: those before the step are up, the others wait. */
+  function showRun(
+    name: string,
+    items: BackupItem[],
+    step: number,
+    percent?: number,
+  ): void {
+    items.forEach((item, index) => {
+      const copy = item.copies.find((one) => one.target === name);
+      if (!copy) return;
+      const state =
+        index < step ? "uploaded" : index > step ? "waiting" : "uploading";
+      copy.run = {
+        state,
+        ...(state === "uploading" && percent !== undefined && { percent }),
+      };
+    });
+  }
   /** Says what it does, and can be stopped between two steps. */
   const stopped = new Set<string>();
   async function work(
     { id }: BackupTarget,
     progress: Progress,
     steps: string[],
+    onTick?: (step: number, tick: number) => void,
   ): Promise<void> {
     stopped.delete(id);
     try {
-      for (const step of steps) {
+      for (const [index, step] of steps.entries()) {
         progress.step(step);
         find(id).target.busy = { step, startedAt: new Date().toISOString() };
+        onTick?.(index, 0);
         publish();
         for (let i = 0; i < 6; i++) {
+          if (onTick && i > 0) {
+            onTick(index, i);
+            publish();
+          }
           await wait(250);
           if (!stopped.has(id)) continue;
           throw new Problem("Somebody stopped it.");
@@ -382,13 +406,31 @@ export function backupsDriver(
 
     async backUp(id, progress) {
       const { target, own } = find(id);
-      const names = own.items
-        .filter(({ copies }) =>
-          copies.some((one) => one.target === target.name),
-        )
-        .slice(0, 3)
-        .map(({ name }) => `Backing up ${name}`);
-      await work(target, progress, [...names, "Removing old backups"]);
+      const items = own.items.filter(({ copies }) =>
+        copies.some((one) => one.target === target.name),
+      );
+      const names = items.slice(0, 3).map(({ name }) => `Backing up ${name}`);
+      try {
+        await work(
+          target,
+          progress,
+          [...names, "Removing old backups"],
+          (step, tick) =>
+            showRun(
+              target.name,
+              items,
+              // The others are too small to be seen.
+              step < names.length ? step : items.length,
+              tick * 16,
+            ),
+        );
+      } finally {
+        for (const { copies } of items) {
+          for (const copy of copies)
+            if (copy.target === target.name) delete copy.run;
+        }
+        publish();
+      }
       const at = new Date().toISOString();
       Object.assign(target, { goodAt: at, last: { at, succeeded: true } });
       target.problems = [];

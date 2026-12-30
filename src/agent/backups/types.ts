@@ -172,11 +172,18 @@ export type BackupAlert = {
   backups?: string[];
 };
 
+/** Where an item is in the backup that runs to one target. "uploaded" isn't good yet. */
+export type ItemRun = {
+  state: "waiting" | "uploading" | "uploaded" | "failed";
+  /** Only while it's uploaded, from the moment on when restic says it. */
+  percent?: number;
+};
+
 export type ItemReport = {
   item: Item;
   name: string;
-  /** The newest good backup in each target that it goes to. */
-  backups: { target: string; at?: string; bytes?: number }[];
+  /** The newest good backup in each target that it goes to, and what runs there now. */
+  backups: { target: string; at?: string; bytes?: number; run?: ItemRun }[];
   /** Its app.toml says that it needs none. */
   isLeftOut?: true;
   /** Why it can't be saved now. */

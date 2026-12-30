@@ -232,6 +232,7 @@ function OneMachine({
         machineId={machine.id}
         whose={isOnly ? undefined : machine.name}
         items={items}
+        isOutdated={outdated !== undefined}
       />
     </section>
   );

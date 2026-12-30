@@ -2,21 +2,25 @@ import { cn } from "cn";
 import { ArchiveRestoreIcon } from "lucide-react";
 import { Link } from "wouter";
 import type { App } from "@/core/types.ts";
+import { CopyState, withoutRuns } from "@/web/components/copy-state.tsx";
 import { List, ListRow, RowTime } from "@/web/components/list.tsx";
-import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 import { addBackupPath, backupsPath, restorePath } from "@/web/paths.ts";
+import { useOutdated } from "@/web/problems.ts";
 
 /** Where the data of an app is copied to, and the way back from there. */
 export function BackupsCard({ app }: { app: App }) {
   const own = useDen("backups")?.find(
     ({ machineId }) => machineId === app.machineId,
   );
-  const item = own?.items.find(({ appId }) => appId === app.id);
-  if (!own || !item) return null;
+  const found = own?.items.find(({ appId }) => appId === app.id);
+  const isOutdated = useOutdated(app.machineId) !== undefined;
+  if (!own || !found) return null;
+  // What ran when the machine was last heard from may be over by now.
+  const item = isOutdated ? withoutRuns(found) : found;
   const { copies, isLeftOut } = item;
   const hasCopy = copies.some(({ at }) => at);
   return (
@@ -37,13 +41,13 @@ export function BackupsCard({ app }: { app: App }) {
     >
       {copies.length > 0 ? (
         <List>
-          {copies.map(({ target, at }) => (
+          {copies.map((copy) => (
             <ListRow
-              key={target}
-              title={target}
+              key={copy.target}
+              title={copy.target}
               trailing={
                 <RowTime>
-                  {at ? <RelativeTime at={at} /> : "No backup yet"}
+                  <CopyState copy={copy} />
                 </RowTime>
               }
             />

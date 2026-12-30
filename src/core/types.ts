@@ -600,6 +600,13 @@ export type BackupProblem = {
   backups?: string[];
 };
 
+/** Where an item is in the backup that runs to one place. "uploaded" isn't a good copy yet. */
+export type BackupRun = {
+  state: "waiting" | "uploading" | "uploaded" | "failed";
+  /** How much of it is uploaded, when that is known. */
+  percent?: number;
+};
+
 /** What is copied and restored as one. */
 export type BackupItem = {
   /** "app:wiki", "folder:/mnt/tank/photos", "vm:dev" or "machine" */
@@ -608,8 +615,8 @@ export type BackupItem = {
   name: string;
   /** Set for an app that is on the machine. */
   appId?: string;
-  /** The newest good copy in each place that it goes to. */
-  copies: { target: string; at?: string; bytes?: number }[];
+  /** The newest good copy in each place that it goes to, and what runs there now. */
+  copies: { target: string; at?: string; bytes?: number; run?: BackupRun }[];
   /** Somebody has decided that it needs none. */
   isLeftOut?: true;
   /** Why it can't be copied now. */

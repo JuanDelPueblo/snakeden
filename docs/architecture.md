@@ -28,6 +28,8 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
+While a backup runs, the machine's report of its backups has a `run` for each item and target, with its `state` and, during the upload, its `percent`. The agent keeps this in memory, so it's gone after a restart. The field is optional: a den drops fields that it doesn't know (`src/agent/shape.ts`), and an agent from before doesn't send it. A new value of `state` would not be dropped. A den that doesn't know it refuses the whole message.
+
 A change of an app, a VM, a backup or the machine itself goes on without the den. Its driver calls `progress.continues` with the id of the request, and the den that starts next asks the machine for the result under that id. It shows the same operation until then. This is also how an update of SnakeDen itself ends with its real result. When config changes are applied, SnakeDen comes last, and only if everything before has worked. A den that starts again in the middle of them waits for the one that runs, and then asks the person to apply the rest.
 
 All other operations are interrupted when the den restarts, and it does not resume them. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as a restart of its machine. The driver marks it with `restartsDen`, and the next den takes it as done.

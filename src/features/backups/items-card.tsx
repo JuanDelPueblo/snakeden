@@ -7,9 +7,9 @@ import {
 } from "lucide-react";
 import type { BackupItem } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
+import { CopyState, withoutRuns } from "@/web/components/copy-state.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
-import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { formatBytes } from "@/web/format.ts";
@@ -23,11 +23,14 @@ export function ItemsCard({
   machineId,
   whose,
   items,
+  isOutdated,
 }: {
   machineId: string;
   /** The machine, when there are several. */
   whose?: string;
   items: BackupItem[];
+  /** What ran when it was last heard from may be over by now. */
+  isOutdated: boolean;
 }) {
   // What has no copy comes first, and what needs none last.
   const rank = (item: BackupItem) =>
@@ -69,7 +72,7 @@ export function ItemsCard({
               <Row
                 key={item.id}
                 machineId={machineId}
-                item={item}
+                item={isOutdated ? withoutRuns(item) : item}
                 columns={hasColumns ? targets : []}
               />
             ))}
@@ -93,6 +96,7 @@ function Row({
   const { id, kind, name, copies, isLeftOut, problem, note } = item;
   const app = useDen("apps")?.find((one) => one.id === item.appId);
   const hasCopy = copies.some(({ at }) => at);
+  const isRunning = copies.some(({ run }) => run);
   const places = useDen("backups")?.find(
     (one) => one.machineId === machineId,
   )?.targets;
@@ -136,13 +140,13 @@ function Row({
       title={vm?.name ?? name}
       detail={
         <>
-          {hasCopy &&
-            copies.map(({ target, at }) => (
+          {(hasCopy || isRunning) &&
+            copies.map((copy) => (
               <span
-                key={target}
+                key={copy.target}
                 className={cn("block", columns.length > 0 && "@3xl:hidden")}
               >
-                {target}: {at ? <RelativeTime at={at} /> : "No backup yet"}
+                {copy.target}: <CopyState copy={copy} />
               </span>
             ))}
           {note && <span className="block">{note}</span>}
@@ -155,7 +159,7 @@ function Row({
         <div className="flex items-center gap-4 text-muted-foreground">
           {isLeftOut ? (
             "Left out"
-          ) : !hasCopy ? (
+          ) : !hasCopy && !isRunning ? (
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-warning [overflow-wrap:anywhere]">
               <TriangleAlertIcon aria-hidden className="size-4 shrink-0" />
               {missing}
@@ -166,13 +170,7 @@ function Row({
               return (
                 <span key={target} className="hidden w-32 @3xl:block">
                   <span className="sr-only">{target}: </span>
-                  {copy?.at ? (
-                    <RelativeTime at={copy.at} />
-                  ) : copy ? (
-                    "No backup yet"
-                  ) : (
-                    "Not included"
-                  )}
+                  {copy ? <CopyState copy={copy} isStacked /> : "Not included"}
                 </span>
               );
             })

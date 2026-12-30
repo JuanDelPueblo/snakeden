@@ -122,3 +122,17 @@ test("VM copy requests and answers are checked", () => {
     }),
   ).toMatchObject({ type: "job", job: { kind: "restore-vm-copy" } });
 });
+
+test("a report says where an item is in a run, and may leave that out", () => {
+  const item = { kind: "machine" as const };
+  const backups = [
+    { target: "Drive", run: { state: "uploading" as const, percent: 42 } },
+    { target: "Disk", at },
+  ];
+  const state = fitBackups(
+    report({ items: [{ item, name: "Home", backups }] }),
+    rest,
+  );
+  // An agent from before says nothing about runs.
+  expect(state.items[0]!.backups).toEqual(backups);
+});

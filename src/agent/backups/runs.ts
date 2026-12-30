@@ -14,7 +14,12 @@ import {
 } from "./restic.ts";
 import { isOld, partsFor } from "./schedule.ts";
 import type { BackupState, TargetState } from "./state.ts";
-import { BackupProblem, type BackupResult, type Item } from "./types.ts";
+import {
+  BackupProblem,
+  type BackupResult,
+  type Item,
+  type ItemRun,
+} from "./types.ts";
 
 const week = 7 * 24 * 3_600_000;
 
@@ -30,6 +35,8 @@ type RunOptions = {
   /** Set when it was ended early. */
   stopped: () => Stopped | undefined;
   step: Step;
+  /** Where each item is, by its tag. It's empty again when the run is over. */
+  progress: Map<string, ItemRun>;
 };
 /** The machine goes down, somebody has asked for it, or the disk was pulled out. */
 export type Stopped = "hold" | "person" | "pulled";
@@ -40,11 +47,14 @@ type ResultItem = BackupResult["items"][number];
  * all that it should have: restic itself doesn't notice when files that it wrote earlier are gone.
  */
 export async function runBackup(options: RunOptions): Promise<BackupResult> {
-  const { target, state, step, signal } = options;
+  const { target, state, step, signal, progress } = options;
   const { name } = target;
   const startedAt = new Date().toISOString();
   const id = crypto.randomUUID();
   state.updateTarget(name, { startedAt });
+  for (const item of options.items) {
+    progress.set(tagOf(item), { state: "waiting" });
+  }
   const items: ResultItem[] = [];
   const notes: string[] = [];
   let failure: unknown;
@@ -60,7 +70,11 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
       await saveAll(options, restic, known, items, saved);
       await confirm(options, restic);
       // A kill must not hide what is good, except on a disk, which can still lose it.
-      if (target.kind !== "disk") rememberGood(state, name, saved);
+      if (target.kind !== "disk") {
+        rememberGood(state, name, saved);
+        // Looking after the target can take long, and these are done.
+        for (const { item } of saved) progress.delete(tagOf(item));
+      }
       await lookAfter(options, opened, known, notes);
       isSure = items.every(({ problem }) => !problem) && notes.length === 0;
     } finally {
@@ -89,6 +103,7 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
     items: items.slice(0, 1000),
   };
   if (!failure) rememberGood(state, name, saved);
+  progress.clear();
   const before = state.target(name);
   state.updateTarget(name, {
     endedAt,
@@ -122,26 +137,36 @@ async function saveAll(
   /** Gets the ones that are whole. */
   good: TargetState["good"],
 ): Promise<void> {
-  const { items, step, target } = options;
+  const { items, step, target, signal, progress } = options;
   let hasMadeSpace = false;
   const again: Item[] = [];
   const save = async (item: Item, isLast: boolean) => {
+    const tag = tagOf(item);
     try {
+      progress.set(tag, { state: "uploading" });
       const saved = await saveOne(options, restic, item, known);
-      if (!saved) return;
+      if (!saved) {
+        progress.delete(tag);
+        return;
+      }
       const { at, ...result } = saved;
       results.push(result);
       const { bytes = 0, problem, note } = result;
       if (!problem) good.push({ item, at, bytes, ...(note && { note }) });
+      progress.set(tag, { state: problem ? "failed" : "uploaded" });
     } catch (error) {
       if (error instanceof TargetProblem && error.kind !== "other") {
         if (error.kind !== "full" || hasMadeSpace) throw error;
         hasMadeSpace = true;
+        progress.set(tag, { state: "waiting" });
         step("Making space");
         if (!(await makeSpace(target.keep, restic, known, items))) throw error;
         await save(item, isLast);
         return;
       }
+      // Ending a run makes every item after it fail, and that says nothing about them.
+      const isFinal = isLast && !signal.aborted;
+      progress.set(tag, { state: isFinal ? "failed" : "waiting" });
       // One app must not keep the others from their backup. It gets a second chance at the end.
       if (!isLast) again.push(item);
       else results.push({ item, problem: explain(error, options) });
@@ -152,7 +177,7 @@ async function saveAll(
 }
 
 async function saveOne(
-  { freezer, slot, signal, step }: RunOptions,
+  { freezer, slot, signal, step, progress }: RunOptions,
   restic: Restic,
   item: Item,
   known: Backup[],
@@ -172,7 +197,11 @@ async function saveOne(
       [dataFolder, manifestFile],
       tagOf(item),
       last?.id,
-      (part) => step(`${title}, ${Math.floor(part * 100)} %`),
+      (part) => {
+        const percent = Math.floor(part * 100);
+        progress.set(tagOf(item), { state: "uploading", percent });
+        step(`${title}, ${percent} %`);
+      },
     );
     const { bytes, addedBytes, files, problems } = saved;
     const { at } = manifest;

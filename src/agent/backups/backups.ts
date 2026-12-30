@@ -11,7 +11,7 @@ import type { Step } from "../system.ts";
 import { freeBytesOf } from "./access.ts";
 import { Disks } from "./disks.ts";
 import { type FolderSnapshots, Freezer, ZfsFolders } from "./frozen.ts";
-import { type BackupLayout, backupLayoutOf, isSame } from "./layout.ts";
+import { type BackupLayout, backupLayoutOf, isSame, tagOf } from "./layout.ts";
 import { type OpenRepository, Repositories } from "./repositories.ts";
 import { isFromFuture, TargetProblem } from "./restic.ts";
 import { Restores } from "./restores.ts";
@@ -42,6 +42,7 @@ import {
   type BackupsReport,
   type Item,
   type ItemReport,
+  type ItemRun,
   type MachineRestore,
   type TargetBackups,
   type TargetReport,
@@ -86,6 +87,8 @@ type Busy = {
   startedAt: string;
   controller: AbortController;
   why?: Stopped;
+  /** Where each item of a backup that runs is, by its tag. It's only in memory. */
+  items: Map<string, ItemRun>;
   done: Promise<unknown>;
   /** A restore can't be ended safely halfway through, so a hold waits for it instead of stopping it. */
   canStop: boolean;
@@ -188,13 +191,15 @@ class Service implements Backups {
           last: this.state
             .target(name)
             .good.find((one) => isSame(one.item, item)),
+          run: this.busy.get(name)?.items.get(tagOf(item)),
         }));
       const note = good.find(({ last }) => last?.note)?.last?.note;
       return {
         ...{ item, name },
-        backups: good.map(({ target, last }) => ({
+        backups: good.map(({ target, last, run }) => ({
           target,
           ...(last && { at: last.at, bytes: last.bytes }),
+          ...(run && { run }),
         })),
         ...(note && { note }),
       };
@@ -551,6 +556,7 @@ class Service implements Backups {
         signal: busy.controller.signal,
         stopped: () => busy.why,
         step,
+        progress: busy.items,
       });
     });
   }
@@ -626,6 +632,7 @@ class Service implements Backups {
     const busy: Busy = {
       ...{ step: "", startedAt: new Date().toISOString(), done },
       controller: new AbortController(),
+      items: new Map(),
       canStop: options.canStop ?? true,
     };
     this.busy.set(key, busy);
