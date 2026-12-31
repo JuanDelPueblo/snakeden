@@ -114,7 +114,7 @@ async function openPools(vm: DebianVm, toml: string) {
 }
 /** Whether the program that stands for an app writes now. */
 const writes = (file: string) =>
-  `a=$(wc -l < ${file}); sleep 3; [ $(wc -l < ${file}) -gt $a ]`;
+  `{ a=$(wc -l < ${file}) && sleep 3 && [ "$(wc -l < ${file})" -gt "$a" ]; } || exit 1`;
 
 describe.skipIf(part !== "storage")("disks, shares, network and UPS", () => {
   const vm = new DebianVm({
@@ -312,7 +312,10 @@ describe.skipIf(part !== "storage")("disks, shares, network and UPS", () => {
 
       // The agent opens it as soon as the key is there. Whatever began without it has to begin again.
       await vm.on(`mv /root/private.key ${key}`);
-      await vm.child("recover");
+      expect(await vm.child<Applied>("care")).toMatchObject({
+        done: ["Unlock the folder safe/private"],
+        failed: [],
+      });
       await vm.on(`docker restart private >/dev/null; ${writes(log)}`);
       expect(Number(await vm.on(`wc -l < ${log}`))).toBeGreaterThan(lines);
       await vm.on("docker rm -f private");
@@ -507,11 +510,19 @@ snapshots = 3
         "systemd-run -q --unit=writer sh -c 'exec 3>>/srv/log; while :; do date >&3; sleep 1; done'",
       );
       await refused("The program sh is writing into /srv.");
+      expect(
+        await vm.on(
+          "for i in 1 2 3 4; do /usr/local/lib/snakeden/system prepare >/dev/null 2>&1 && echo moved; done; systemctl is-active docker",
+        ),
+      ).toBe("active");
       await vm.on(
         `systemctl stop writer; echo '{"live-restore": true}' > /etc/docker/daemon.json; systemctl reload docker; sleep 2`,
       );
       await refused("Containers go on without Docker here");
-      await vm.on("rm /etc/docker/daemon.json; systemctl restart docker");
+      // Docker keeps containers off for good when it finds this setting gone after a restart.
+      await vm.on(
+        `echo '{"live-restore": false}' > /etc/docker/daemon.json; systemctl reload docker; sleep 2; rm /etc/docker/daemon.json`,
+      );
       await vm.on(writes(notes));
 
       // Another Linux on this disk.
@@ -788,7 +799,8 @@ END
       const done = await applied(vm, toml, { DEN: router });
       // The shares have waited for the pools.
       expect(done).toEqual([
-        ...["Install Incus", "Change the shares for computers"],
+        ...["Install Incus", "Unlock the folder safe/private"],
+        "Change the shares for computers",
         ...["Change the folders for NFS", "Add the VM dev"],
       ]);
       await untilGuest();

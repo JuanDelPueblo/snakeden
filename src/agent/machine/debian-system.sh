@@ -77,8 +77,13 @@ in_tailscale() {
   command -v tailscale >/dev/null && tailscale status --json --peers=false 2>/dev/null | grep -q '"BackendState": *"Running"'
 }
 close() {
-  # shellcheck disable=SC2086 # These are several words.
-  [ -z "$stopped" ] || systemctl start $stopped
+  if [ "$stopped" ]; then
+    # Docker may start only three times in a minute, and somebody can try this again and again.
+    # shellcheck disable=SC2086 # These are several words.
+    systemctl reset-failed $stopped 2>/dev/null || true
+    # shellcheck disable=SC2086
+    systemctl start $stopped
+  fi
   # It needs some seconds, and the den can be an address that only Tailscale reaches.
   if [ "$connected" ]; then
     for _ in $(seq 30); do
