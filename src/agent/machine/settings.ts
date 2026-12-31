@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Newest } from "../newest.ts";
 import {
@@ -8,11 +7,6 @@ import {
   writersOf,
 } from "../../config/machine.ts";
 import { shorten } from "../store.ts";
-import {
-  hasErrors,
-  type Problem as Mistake,
-  reportTo,
-} from "../../config/problem.ts";
 import { Queue } from "../apps/queue.ts";
 import { type Run, run as runProgram } from "../run.ts";
 import type { Step } from "../system.ts";
@@ -28,12 +22,19 @@ import {
   recoverNetwork,
 } from "./network.ts";
 import { keepNews, rememberedNews } from "./news.ts";
+import {
+  type Differences,
+  exactly,
+  lookAtTopics,
+  requireMachine,
+  strangeToDebian,
+  toChange,
+} from "./plan.ts";
 import { lookAtPools, startScrubs, unlockAll } from "./pools.ts";
 import { lookAtPorts } from "./ports.ts";
 import { lookAtShares } from "./shares.ts";
 import { lookAtSnapshots, snapshotStates, takeSnapshots } from "./snapshots.ts";
 import {
-  type Change,
   type Findings,
   type MachineLook,
   MachineProblem,
@@ -42,9 +43,7 @@ import {
   type MachineState,
   type News,
   type Planned,
-  type Problem,
-  type Topic,
-  topics,
+  imageTopics,
   type UpsState,
 } from "./types.ts";
 import { lookAtUps, readUps } from "./ups.ts";
@@ -90,11 +89,8 @@ export type MachineSettingsOptions = NetworkOptions & {
 };
 
 /** Everything that differs, with how to change it. */
-type Plan = {
-  id: string;
+type Plan = Differences<(typeof imageTopics)[number], Planned> & {
   toml: string;
-  steps: { topic: Topic; planned: Planned }[];
-  problems: Problem[];
 };
 
 export function createMachineSettings(
@@ -138,15 +134,7 @@ export function createMachineSettings(
     secrets: Record<string, string>,
     isThorough = true,
   ): Promise<Plan> {
-    const mistakes: Mistake[] = [];
-    const machine = readMachine(toml, reportTo(mistakes, "machine.toml"));
-    if (hasErrors(mistakes)) {
-      const { line, text } = mistakes[0]!;
-      const where = line === undefined ? "" : ` in line ${line}`;
-      throw new MachineProblem(
-        `machine.toml has a mistake${where}, so nothing can change: ${text}`,
-      );
-    }
+    const machine = requireMachine(toml);
     const agreed = agreedMachine();
     const storage = readStorage(machine);
     /** For the shares, a folder that is made before them counts as there. */
@@ -159,7 +147,10 @@ export function createMachineSettings(
     };
     // Each topic that needs it says so when it fails, and the others go on.
     storage.catch(() => {});
-    const looks: Record<Topic, () => Findings | Promise<Findings>> = {
+    const looks: Record<
+      (typeof imageTopics)[number],
+      () => Findings | Promise<Findings>
+    > = {
       accounts: () => lookAtAccounts(machine, run),
       pools: async () => {
         const { datasets } = await storage;
@@ -195,39 +186,7 @@ export function createMachineSettings(
         return await lookAtVms(machine, datasets, broken, tools, memory);
       },
     };
-    const found = await Promise.all(
-      topics.map(async (topic) => {
-        try {
-          return { topic, ...(await looks[topic]()) };
-        } catch (error) {
-          if (!(error instanceof MachineProblem)) {
-            console.error(`Couldn't look at the ${topic}:`, error);
-          }
-          const text =
-            error instanceof MachineProblem
-              ? error.message
-              : `Couldn't find out what differs in the ${topic} of this machine.`;
-          return { topic, changes: [], problems: [text] };
-        }
-      }),
-    );
-    const steps = found.flatMap(({ topic, changes }) =>
-      changes.map((planned) => ({ topic, planned })),
-    );
-    return {
-      id: createHash("sha256").update(steps.map(exactly).join()).digest("hex"),
-      toml,
-      steps,
-      problems: found
-        .flatMap(({ topic, problems }) =>
-          problems.map((text) => ({ topic, text })),
-        )
-        // When ZFS doesn't answer, several topics say so.
-        .filter(
-          ({ text }, index, all) =>
-            all.findIndex((one) => one.text === text) === index,
-        ),
-    };
+    return { toml, ...(await lookAtTopics(imageTopics, looks)) };
   }
 
   async function make(
@@ -419,7 +378,10 @@ export function createMachineSettings(
         // The machine is like that already, so there is nothing that somebody could agree to.
         if (memory.agreed() !== toml) memory.agree(toml);
       }
-      return { id, file, changes: steps.map(toChange), problems };
+      return {
+        ...{ id, file, changes: steps.map(toChange) },
+        problems: [...problems, ...strangeToDebian(toml)],
+      };
     },
 
     apply: async (seen, step = quiet) => {
@@ -497,6 +459,9 @@ export function createMachineSettings(
 
     repair: (step = quiet) => changes.run(() => repair(step)),
     tend: () => changes.run(tend),
+    async keep() {
+      throw new MachineProblem("No changes are waiting to be kept.");
+    },
     state,
 
     async watch(tell, signal) {
@@ -572,20 +537,4 @@ const emptyState: MachineState = {
     vms: [],
     news: [],
   },
-};
-
-/** Everything that somebody agrees to with a change. */
-const exactly = ({ topic, planned }: Plan["steps"][number]) => {
-  const { make: _, ...rest } = planned;
-  return JSON.stringify({ topic, ...rest });
-};
-
-const toChange = ({ topic, planned }: Plan["steps"][number]): Change => {
-  const { title, details, warning } = planned;
-  return {
-    topic,
-    title,
-    ...(details && { details }),
-    ...(warning && { warning }),
-  };
 };

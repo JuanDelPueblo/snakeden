@@ -62,10 +62,12 @@ export type TestDen = ReturnType<typeof testDen>;
 export function testDen({
   folder = mkdtempSync(join(tmpdir(), "snakeden-agent-")),
   pace,
+  repo,
   ...forTests
 }: {
   folder?: string;
   pace?: Partial<Pace>;
+  repo?: string;
   now?: () => number;
   ownBootId?: string;
   releaseKey?: string;
@@ -80,6 +82,7 @@ export function testDen({
       url: new URL(origin),
       machines,
       agentFolder: join(folder, "agent"),
+      repo,
     },
     { ownBootId: "none", ...forTests, pace: { ...quickPace, ...pace } },
   );

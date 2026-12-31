@@ -2,7 +2,13 @@ import { parseArgs, type ParseArgsConfig } from "node:util";
 import { Usage } from "../join.ts";
 import { backUpNow, restoreAll, restoreApp, showBackups } from "./backups.ts";
 import { showChanges } from "./changes.ts";
-import { applyMachine, changeVm, showMachine, showVms } from "./machine.ts";
+import {
+  applyMachine,
+  changeVm,
+  keepMachine,
+  showMachine,
+  showVms,
+} from "./machine.ts";
 import {
   changeApp,
   checkGit,
@@ -86,6 +92,7 @@ const commands: Record<string, Command> = {
   changes: { takes: [], run: showChanges },
   machine: { takes: [], run: showMachine },
   apply: { takes: [], run: applyMachine },
+  keep: { takes: [], run: keepMachine },
   vms: { takes: [], run: showVms },
   // An app and a VM can have the same name, so a VM never answers to "snakeden start".
   vm: {

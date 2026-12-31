@@ -90,11 +90,12 @@ function clockOf(date: string) {
 
 /** The same for what the machine says about itself. */
 export function tidyOwn(state: OwnState): OwnState {
-  const { look, failed, ups, comeback } = state;
+  const { look, failed, ups, comeback, trial } = state;
   const { move, moveNext } = clockOf(state.now);
   return {
     ...state,
     look: look && { ...look, at: move(look.at) },
+    trial: trial && { ...trial, until: moveNext(trial.until) },
     comeback: comeback && { ...comeback, at: move(comeback.at) },
     failed: failed && { ...failed, at: move(failed.at) },
     ups: ups && { ...ups, since: ups.since && move(ups.since) },

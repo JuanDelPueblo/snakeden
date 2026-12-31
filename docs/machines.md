@@ -66,25 +66,35 @@ A machine whose den runs elsewhere needs a new command from "Set up again", as f
 
 `hostKind` in `src/agent/host.ts` tells what the agent runs on. It joins nowhere else.
 
-| Kind        | How it's known                                                                                                                           | What the agent looks after |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `image`     | `/run/ostree-booted`, which Linux has while a system image runs, and `/usr/share/snakeden/release`, which only the image of SnakeDen has | The whole machine          |
-| `container` | `SNAKEDEN_HOST=container`, which the image from `agent/Containerfile` sets. It's the custom app for TrueNAS.                             | Apps                       |
-| `debian`    | systemd runs, `/etc/debian_version` exists, and it isn't TrueNAS                                                                         | Apps                       |
+| Kind        | How it's known                                                                                                                           | What the agent looks after                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `image`     | `/run/ostree-booted`, which Linux has while a system image runs, and `/usr/share/snakeden/release`, which only the image of SnakeDen has | The whole machine                             |
+| `container` | `SNAKEDEN_HOST=container`, which the image from `agent/Containerfile` sets. It's the custom app for TrueNAS.                             | Apps                                          |
+| `debian`    | systemd runs, `/etc/debian_version` exists, and it isn't TrueNAS                                                                         | Apps, and what `machine.toml` names of Debian |
 
 ### Next to another system
 
-On `debian` and `container`, the system that is there looks after everything but the apps. Everything that would touch it has a stand-in, and `src/agent/main.ts` chooses between them:
+On `debian` and `container`, the system that is there looks after everything but the apps. The one exception is what `machine.toml` names on `debian`, which the agent compares with the machine. Everything that would touch the system has a stand-in, and `src/agent/main.ts` chooses between them:
 
-| On the image                          | Elsewhere                                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine/settings.ts`                 | `machine/foreign.ts` never changes or misses anything in `machine.toml`                                                               |
-| `bootc.ts`                            | `foreign-updater.ts` only tells when Debian needs a restart                                                                           |
-| `apps/firewall.ts` opens listed ports | `apps/foreign-firewall.ts` closes the published ports of its own apps that no `app.toml` opens                                        |
-| The units in the image                | `units.ts` writes the same ones on Debian. `container.ts` starts and stops the agent in a container, where no systemd runs.           |
-| Everything in `/var/lib/snakeden`     | The same on Debian. In a container, `SNAKEDEN_FOLDER` names a dataset, and the agent writes its path into the Compose file of Traefik |
+| On the image                          | Elsewhere                                                                                                                                                                                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `machine/settings.ts`                 | In a container, `machine/foreign.ts` never changes or misses anything in `machine.toml`. On Debian, `machine/debian.ts` compares the packages, automatic updates, SSH and the firewall, and `machine/debian-change.ts` changes them. |
+| `bootc.ts`                            | `foreign-updater.ts` only tells when the system needs a restart. On Debian, `debian-updates.ts` also lists what `apt-get --simulate` would install, and installs it when somebody agrees.                                            |
+| `apps/firewall.ts` opens listed ports | `apps/foreign-firewall.ts` closes the published ports of its own apps that no `app.toml` opens                                                                                                                                       |
+| The units in the image                | `units.ts` writes the same ones on Debian. `container.ts` starts and stops the agent in a container, where no systemd runs.                                                                                                          |
+| Everything in `/var/lib/snakeden`     | The same on Debian. In a container, `SNAKEDEN_FOLDER` names a dataset, and the agent writes its path into the Compose file of Traefik                                                                                                |
 
-The report has the kind in `host`, so the den offers no updates, shares or VMs there.
+The report has the kind in `host`, so the den offers no system images, shares or VMs there.
+
+On Debian, a look must never change the machine. That is why it runs no `apt-get update` and turns off the cache files that apt would write. To compare the firewall, it loads the wanted rules into an empty network that ends with the command (`unshare --net`), because nft lists rules in other words than those of a file. The other table, of the machine, is only listed.
+
+What a person changes on Debian stays: `repair` and `recover` do nothing there. SnakeDen's own system does the opposite, because its image is the only source of its settings. `machine/debian-change.ts` applies the differences, only after a person has agreed to them. Without this changer, `look` says `isOnlyShown`, and the app and the command line offer nothing to apply.
+
+Everything that uses apt runs as `snakeden-apt.service`, which `systemd-run` starts. An update can restart the agent or Docker, and as a child of the agent dpkg would end halfway. Its output goes to a file, because a pipe would break when the agent ends. Before each installation, `dpkg --configure -a` finishes one that was interrupted.
+
+A change of SSH or the firewall is on trial (`machine/debian-trial.ts`). Before anything changes, `/etc/snakeden/debian-trial` gets a copy of each file and a shell script that restores them. That is the same disk as the files themselves, and it needs neither the agent nor `/var/lib/snakeden`. A systemd timer runs the script after 5 minutes. After a restart, `snakeden-debian-undo-boot.service` runs it before the network and SSH start. The script and `keep` both begin by renaming the file `pending`, and Linux lets only one of them succeed. A script that fails is run again until everything is restored. A second change during a trial restarts the 5 minutes, and still goes back to the state before the first one.
+
+The firewall for Debian (`machine/debian-firewall.ts`) filters at two hooks. Programs of the machine, containers with `network_mode: host` and Docker's own proxy receive visitors at `input`. For other published ports, Docker first replaces the address, and the visitor arrives at `forward`. Both compare the port that the visitor used (`ct original proto-dst`). The rules depend only on `machine.toml`, on the ports where SSH listens, and on Tailscale's port, so the same machine always gets the same text. What apps open is in a second file that the first one includes. When the firewall is removed on trial, that file stays and still follows the apps until somebody keeps the change, because an undo loads both again. The engine tells the firewall the ports of every app at each start of the agent.
 
 These were the other ways, and why they were left out:
 
@@ -94,6 +104,8 @@ These were the other ways, and why they were left out:
 - **The whole firewall of the image.** It closes everything that it doesn't know, which would cut off the programs of the other system.
 
 `src/whole-system.hosts.test.ts` installs the real program with the command of the den on a Debian with systemd and in a container like that of TrueNAS. It then runs an app, updates it, breaks it, restarts the machine, goes back to the first version, and leaves the den. GitHub Actions runs both for every pull request.
+
+`src/debian-changes.hosts.test.ts` changes a real Debian in a VM: it locks itself out, kills the agent, cuts the power in the middle, and installs updates. A container can't show what happens at the start of a machine.
 
 ### The command on a machine
 
@@ -186,6 +198,7 @@ These are about the machine itself:
 | Request           | Arguments                                       | What the agent does                                                                                                                                           |
 | ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                                                  |
+| `keep-machine`    | Nothing                                         | Keeps changes that it would undo otherwise. The den sends this only to a machine that has reported such changes.                                              |
 | `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                                       |
 | `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                                     |
 | `undo-vm`         | The name of a VM, one of its snapshots          | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                                                 |

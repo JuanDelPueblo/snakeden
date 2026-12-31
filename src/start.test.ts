@@ -613,7 +613,9 @@ test("virtual machines, automations and config changes reach their driver", asyn
   expect(automation).toMatchObject({ status: "failed" });
   expect(automation!.problem).toContain("Exit code 1");
   expect(config!.status).toBe("succeeded");
-  expect(state.configSources[1]?.changes).toEqual([]);
+  expect(
+    state.configSources.find(({ id }) => id === "agent:cloud-server")?.changes,
+  ).toEqual([]);
   expect(state.vms.find(({ name }) => name === "Linux test")?.state).toBe(
     "running",
   );

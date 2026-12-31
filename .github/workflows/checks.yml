@@ -162,6 +162,24 @@ jobs:
           HOST: ${{ matrix.host }}
         run: sudo env "PATH=$PATH" "HOSTS_TEST=$HOST" bun test src/whole-system.hosts.test.ts
 
+  debian:
+    name: Change a real Debian
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/build-agent.ts --only x64
+      - name: Get QEMU
+        run: bash scripts/get-packages.sh dosfstools mtools qemu-system-x86 qemu-utils
+      - name: Lock SSH and the firewall in a VM, restart it in the middle, and install updates
+        run: sudo env "PATH=$PATH" DEBIAN_VM_TEST=1 bun test src/debian-changes.hosts.test.ts
+
   settings:
     name: Settings of a real machine
     # The programs of NUT are elsewhere in newer versions.
@@ -294,7 +312,8 @@ jobs:
 
   image:
     name: Image
-    needs: [code, end-to-end, apps, hosts, settings, vms, backups, private]
+    needs:
+      [code, end-to-end, apps, hosts, debian, settings, vms, backups, private]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

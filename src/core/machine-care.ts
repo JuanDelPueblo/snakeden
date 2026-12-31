@@ -37,6 +37,8 @@ export interface MachineCare {
   goBack(id: string, seen: string, progress: Progress): Promise<void>;
   /** To one of `SystemUpdates.versions`. */
   switchTo(id: string, version: string, progress: Progress): Promise<void>;
+  /** `seen` is `DebianUpdates.id`. Only for a machine with its own Debian. It never restarts. */
+  installUpdates(id: string, seen: string, progress: Progress): Promise<void>;
   resumeUpdates(id: string, progress: Progress): Promise<void>;
   /** How a file of `MachineSystem.changedFiles` differs, as a unified diff without its head. */
   showFile(id: string, file: string): Promise<string>;

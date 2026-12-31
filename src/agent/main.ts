@@ -48,8 +48,11 @@ import {
   runServiceCommand,
 } from "./command/index.ts";
 import { denAddress } from "./address.ts";
+import { debianUpdater } from "./debian-updates.ts";
 import { foreignUpdater } from "./foreign-updater.ts";
 import { etcOf, hostKind, releaseOf } from "./host.ts";
+import { debianSettings } from "./machine/debian.ts";
+import { debianChanger } from "./machine/debian-change.ts";
 import { foreignSettings } from "./machine/foreign.ts";
 import { systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
@@ -126,6 +129,8 @@ Machine
   machine                    Show what differs from its machine.toml, and its
                              shares, snapshots and UPS
   apply                      Make this machine what its machine.toml says
+  keep                       Keep a change of SSH or the firewall on Debian, which
+                             is undone otherwise
   vms                        List the VMs
   vm <start|stop|restart> <vm>
                              Start, shut down or restart a VM
@@ -157,7 +162,14 @@ const kind = hostKind();
 const host = kind === "image" ? undefined : kind;
 const isContainer = kind === "container";
 const etc = etcOf(kind);
-const updater = host ? foreignUpdater() : bootcUpdater();
+/** What changes a machine with its own Debian, once somebody has agreed to it. */
+const debian = host === "debian" ? debianChanger({ run }) : undefined;
+const updater =
+  host === "debian"
+    ? debianUpdater({ run, changer: debian })
+    : host
+      ? foreignUpdater()
+      : bootcUpdater();
 const service = isContainer ? containerService() : systemdService(kind);
 const runner = isContainer ? containerJobs([process.execPath]) : jobRunner;
 /** Where to look when the agent doesn't connect. */
@@ -202,6 +214,7 @@ const machine: Machine = {
   own: {
     ...{ change: onlyInService, changesNetwork: onlyInService },
     ...{ endingOf: onlyInService, findPlaces: onlyInService },
+    keep: onlyInService,
   },
   async restart() {
     if (isContainer) {
@@ -209,7 +222,7 @@ const machine: Machine = {
         "SnakeDen can't restart this machine. Restart it in its own system.",
       );
     }
-    await restartMachine();
+    await (debian ? debian.restart() : restartMachine());
   },
   async replaceProgram(program, step) {
     if (isContainer) {
@@ -289,9 +302,13 @@ async function runService(): Promise<number> {
     console.error("An error was not handled:", error),
   );
   const firewallChanges = new Queue();
-  const firewall = host
+  const forApps = host
     ? createForeignFirewall(run, dataFolder)
     : createFirewall(run, undefined, firewallChanges);
+  const firewall = debian?.aroundApps(forApps) ?? forApps;
+  await debian
+    ?.recover()
+    .catch((error) => console.error("Couldn't undo a change:", error));
   await firewall
     .load?.()
     .catch((error) => console.error("Couldn't load the firewall:", error));
@@ -329,9 +346,15 @@ async function runService(): Promise<number> {
             ...(host && { hasForeignVms: true }),
           }),
         makeSettings: (readConfig, reachDen) =>
-          host
-            ? foreignSettings(readConfig)
-            : createMachineSettings({ readConfig, reachDen, firewallChanges }),
+          host === "debian"
+            ? debianSettings({ readConfig, run, changer: debian })
+            : host
+              ? foreignSettings(readConfig)
+              : createMachineSettings({
+                  readConfig,
+                  reachDen,
+                  firewallChanges,
+                }),
         changed(address) {
           noteStatus({ connected: address !== undefined, address });
         },
@@ -622,6 +645,7 @@ const flagsOf: Record<
 const localCommands = [
   ...["agent", "job", "trial", "join", "address", "repo", "key", "leave"],
   ...["container", "setup", "version", "compose", "machine", "check-disks"],
+  "keep",
 ];
 
 /** Whether a command is for a den, and not for the service on this machine. */

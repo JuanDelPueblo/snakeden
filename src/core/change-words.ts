@@ -33,6 +33,13 @@ const parts: Record<
     what: "the update",
     at: "on",
   },
+  "install-updates": {
+    plain: "install",
+    doing: "Installing",
+    done: "Installed",
+    what: "updates",
+    at: "on",
+  },
   "download-update": {
     plain: "download",
     doing: "Downloading",

@@ -37,6 +37,7 @@ import { RemoveCard } from "./remove-card.tsx";
 import { AppsHere, VmsHere } from "./run-here.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
 import { SystemCard } from "./system-card.tsx";
+import { updatesNews } from "./system-status.ts";
 import { UpsCard } from "./ups-card.tsx";
 
 export default function MachineScreen() {
@@ -160,13 +161,8 @@ export default function MachineScreen() {
                   href.startsWith(`${machinePath(id, "system")}#`),
                 )}
                 news={
-                  system?.updates?.available
-                    ? system.updates.available.isUrgent
-                      ? "Security update"
-                      : "Update"
-                    : system?.restartNeededSince
-                      ? "Restart needed"
-                      : undefined
+                  updatesNews(system?.updates) ??
+                  (system?.restartNeededSince ? "Restart needed" : undefined)
                 }
               />
             </Tab>

@@ -266,6 +266,37 @@ test("looking for updates and testing a disk end with the answer", async () => {
   await tested;
 });
 
+test("installs the updates of Debian that the person saw, when the machine can", async () => {
+  const den = start();
+  const waiting = [
+    {
+      name: "bash",
+      from: "5.2.37-2",
+      to: "5.2.37-3",
+      isSecurity: true as const,
+    },
+  ];
+  const debian = { id: "seen", waiting, count: 1 };
+  const line = await agentOf(den, await joinDen(den), { updates: { debian } });
+  const install = (seen: string, progress = nobody) =>
+    den.care.installUpdates(id, seen, progress);
+  expect(await problemOf(install("seen"))).toBe(
+    "SnakeDen can't install the updates of Cloud server.",
+  );
+  line.tell({ updates: { debian: { ...debian, canInstall: true } } });
+  await untilState(
+    den,
+    ({ machines }) => !!machines[0]?.system?.updates?.debian?.canInstall,
+  );
+  expect(await problemOf(install("other"))).toContain("other updates by now");
+  expect(line.requests).toEqual([]);
+  const done = install("seen");
+  const request = await line.request();
+  expect(request.request).toEqual({ kind: "install-update", seen: "seen" });
+  line.job(request, { status: "succeeded" });
+  await done;
+});
+
 async function restarting(den: TestDen, ...apps: ReturnType<typeof appOn>[]) {
   const identity = await joinDen(den);
   const line = await agentOf(den, identity);

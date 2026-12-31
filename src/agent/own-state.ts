@@ -51,12 +51,16 @@ export function fitOwnState(state: OwnState): OwnState {
 
 /** What is only sometimes there. Something strange in one of them must not cost the whole report. */
 function withoutStrange(state: OwnState): OwnState {
-  const { dns, tokens, comeback, failed, untestedDisks } = state;
+  const { dns, tokens, comeback, failed, untestedDisks, trial } = state;
   const short = (all: string[]) => all.map((one) => shorten(one, 300));
   const all = {
     ...{ dns, failed },
     tokens: tokens?.slice(0, 20),
     untestedDisks: untestedDisks?.slice(0, 200).map(withShortProblem),
+    trial: trial && {
+      ...trial,
+      titles: trial.titles.slice(0, 200).map((one) => shorten(one, 300)),
+    },
     comeback: comeback && {
       ...comeback,
       missingApps: short(comeback.missingApps).slice(0, 20),

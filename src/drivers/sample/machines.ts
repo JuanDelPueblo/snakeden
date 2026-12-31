@@ -318,6 +318,21 @@ export function sampleCare(
       leaveFor(id, versionOf(version));
     },
 
+    async installUpdates(id, seen, progress) {
+      const { system } = find(id);
+      const { debian } = system.updates ?? {};
+      if (debian?.id !== seen) throw anotherUpdate();
+      progress.step("Downloading packages");
+      await wait(2000);
+      progress.step("Installing packages");
+      await wait(3000);
+      system.updates = {
+        checkedAt: now(),
+        debian: { id: "installed", waiting: [], count: 0, canInstall: true },
+      };
+      running.get(id)?.report();
+    },
+
     async resumeUpdates(id, progress) {
       const { system, known } = find(id);
       progress.step("Downloading the newest version");

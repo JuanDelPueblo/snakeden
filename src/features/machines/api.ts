@@ -15,6 +15,8 @@ const patience = {
   // A whole system over a slow line.
   "download-update": 45 * minute,
   "resume-updates": 45 * minute,
+  // Services restart in between, and packages can be large.
+  "install-updates": 60 * minute,
   // The apps alone have ten minutes to come back.
   restart: 20 * minute,
   // One by date has to be downloaded first.
@@ -209,6 +211,24 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
             "download-update",
             `Download the update for ${machine.name}`,
             (progress) => care.downloadUpdate(machine.id, seen, progress),
+          );
+        },
+      },
+
+      /** Those of a machine with its own Debian. */
+      "/api/machines/updates/install": {
+        async POST(request) {
+          const body = await readBody(request);
+          const machine = findMachine(body);
+          const seen = textField(body, "seen");
+          if (!open(machine).updates?.debian?.count) {
+            throw new Problem(`${machine.name} has no updates waiting.`, 409);
+          }
+          return start(
+            machine,
+            "install-updates",
+            `Install updates on ${machine.name}`,
+            (progress) => care.installUpdates(machine.id, seen, progress),
           );
         },
       },

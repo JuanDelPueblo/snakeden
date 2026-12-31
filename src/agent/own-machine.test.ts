@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { TestMachine } from "./machine/test-machine.ts";
+import { MachineProblem } from "./machine/types.ts";
 import { OwnMachine } from "./own-machine.ts";
 import { fitOwnState } from "./own-state.ts";
 import type { OwnState } from "./protocol.ts";
@@ -256,4 +257,38 @@ test("a VM that says something strange about its network can still be seen", () 
   const state = { ...start().current(), vms: [{ ...vm, network }] };
   expect(fitOwnState(state).vms).toEqual([vm]);
   error.mockRestore();
+});
+
+test("changes on trial are told, and gone once somebody has kept them", async () => {
+  const trial = {
+    titles: ["Close incoming ports"],
+    until: "2027-01-02T14:35:00.000Z",
+  };
+  let current: typeof trial | undefined = trial;
+  const own = new OwnMachine({
+    folder: machine.folder,
+    readFiles: async () => ({ toml: "", secrets: {} }),
+    makeSettings: (readConfig) => {
+      const settings = machine.settings({ readConfig });
+      return {
+        ...settings,
+        look: async () => ({ ...(await settings.look()), isOnlyShown: true }),
+        state: async () => ({
+          ...(await settings.state()),
+          ...(current && { trial: current }),
+        }),
+        keep: async () => {
+          if (!current) throw new MachineProblem("Undone already.");
+          current = undefined;
+        },
+      };
+    },
+    tell: (one) => told.push(one),
+  });
+  await own.look();
+  await own.tellNow();
+  expect(told.at(-1)).toMatchObject({ trial, look: { isOnlyShown: true } });
+  await own.keep();
+  expect(told.at(-1)?.trial).toBeUndefined();
+  await expect(own.keep()).rejects.toThrow("Undone already.");
 });

@@ -280,7 +280,13 @@ export async function applyConfig(
 ): Promise<number> {
   const { terminal, json } = options;
   const source = findConfig(await readState(options), name);
-  const { id, commit, changes } = source;
+  const { id, commit } = source;
+  const changes = source.changes.filter((one) => !one.isOnlyShown);
+  if (changes.length < source.changes.length && changes.length === 0) {
+    throw new CommandProblem(
+      `${describeConfig(source)}\nSnakeDen can't make these changes.`,
+    );
+  }
   if (changes.length === 0) {
     if (source.problem) throw new CommandProblem(source.problem);
     const says = `Everything runs as Git has it. (${source.name})`;

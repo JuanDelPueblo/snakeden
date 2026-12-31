@@ -17,6 +17,7 @@ import { run } from "../run.ts";
 import { JobStore } from "../store.ts";
 import { Client } from "./client.ts";
 import { composeCommand } from "./compose.ts";
+import type { MachineLook, MachineState } from "../machine/types.ts";
 import { runServiceCommand } from "./index.ts";
 
 const job = `name = "Wiki"
@@ -40,11 +41,14 @@ let home: TestMachine;
 let machine: PretendMachine;
 let runtimeFolder: string;
 let stops: (() => unknown)[];
+/** What a machine with Debian says more than others. */
+let debian: Pick<MachineState, "trial"> & Pick<MachineLook, "isOnlyShown">;
 beforeEach(() => {
   home = new TestMachine();
   machine = new PretendMachine();
   runtimeFolder = join(home.folder, "run");
   stops = [];
+  debian = {};
 });
 afterEach(async () => {
   for (const stop of stops.reverse()) await stop();
@@ -75,7 +79,22 @@ async function startService() {
   const own = new OwnMachine({
     folder: home.root,
     readFiles: async () => ({ toml: machine.toml, secrets: machine.secrets }),
-    makeSettings: (readConfig) => machine.settings({ readConfig }),
+    makeSettings: (readConfig) => {
+      const settings = machine.settings({ readConfig });
+      const { isOnlyShown } = debian;
+      return {
+        ...settings,
+        look: async () => ({
+          ...(await settings.look()),
+          ...(isOnlyShown && { isOnlyShown }),
+        }),
+        state: async () => ({
+          ...(await settings.state()),
+          ...(debian.trial && { trial: debian.trial }),
+        }),
+        keep: async () => void (debian = {}),
+      };
+    },
     tell() {},
   });
   await own.recover();
@@ -333,6 +352,25 @@ mac = "02:00:00:12:34:56"
   expect((await snakeden("vm start wiki")).out).toBe("wiki runs.");
   await expect(snakeden("vm start other")).rejects.toThrow("no VM called");
   await expect(snakeden("vm delete wiki")).rejects.toThrow(Usage);
+});
+
+test("shows what differs on Debian, and keeps changes that are on trial", async () => {
+  debian = {
+    isOnlyShown: true,
+    trial: {
+      titles: ["Turn off SSH sign-in with a password"],
+      until: new Date(Date.now() + 5 * 60_000).toISOString(),
+    },
+  };
+  machine.addPool("tank", {});
+  machine.toml = 'pools = ["tank", "other"]\n';
+  await startService();
+  const { out } = await snakeden("machine");
+  expect(out).toContain("Turn off SSH sign-in with a password");
+  expect(out).toContain('run "snakeden keep"');
+  expect((await snakeden("keep")).code).toBe(0);
+  expect((await snakeden("machine")).out).not.toContain("snakeden keep");
+  await expect(snakeden("keep")).rejects.toThrow("No changes are waiting");
 });
 
 test("a machine that can't be changed says why", async () => {

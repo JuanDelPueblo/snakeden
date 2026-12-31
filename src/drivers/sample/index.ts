@@ -32,6 +32,7 @@ import { backupsDriver, syncSampleBackups } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
+  canLockOut,
   forgetTrouble,
   home,
   type Homelab,
@@ -109,6 +110,9 @@ export function sampleHomelab(
     trouble: sampleTrouble(homelab, apps.publish, wait),
   };
 }
+
+/** How long risky changes of the machine work before they're undone. */
+const trialMs = 5 * 60 * 1000;
 
 export type Wait = (ms: number) => Promise<void>;
 
@@ -551,6 +555,9 @@ function appsDriver(
       await wait(1000);
       if (source.commit?.id !== commit) throw newerChanges();
       source.checkedAt = new Date().toISOString();
+      const risky = canLockOut(sourceId)
+        ? source.changes.filter(({ warning }) => warning)
+        : [];
       for (const change of [...source.changes]) {
         const { kind, title } = change;
         const verb = { add: "Adding", change: "Changing", remove: "Removing" };
@@ -559,6 +566,26 @@ function appsDriver(
         source.changes = source.changes.filter((one) => one !== change);
         reportConfig();
       }
+      if (risky.length === 0) return;
+      const trial = {
+        titles: risky.map(({ title }) => title),
+        until: new Date(Date.now() + trialMs).toISOString(),
+      };
+      source.trial = trial;
+      reportConfig();
+      void wait(trialMs).then(() => {
+        if (source.trial !== trial) return;
+        delete source.trial;
+        source.changes = [...risky, ...source.changes];
+        reportConfig();
+      });
+    },
+
+    async keepConfig(sourceId) {
+      await wait(400);
+      const source = homelab.configSources.find((one) => one.id === sourceId);
+      if (source) delete source.trial;
+      reportConfig();
     },
   };
 }

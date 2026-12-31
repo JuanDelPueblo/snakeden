@@ -113,9 +113,8 @@ export class OwnMachine {
     this.lookedAt = performance.now();
     const keep = this.looks.begin();
     try {
-      const { id, file, changes, problems } = await this.settings.look();
-      const at = new Date().toISOString();
-      keep({ found: { id, file, changes, problems, at } });
+      const found = await this.settings.look();
+      keep({ found: { ...found, at: new Date().toISOString() } });
     } catch (error) {
       if (!(error instanceof AgentProblem)) throw error;
       keep({ problem: error.message });
@@ -134,6 +133,19 @@ export class OwnMachine {
   findPlaces = () => this.settings.findPlaces();
   openConsole: MachineSettings["openConsole"] = (name, size) =>
     this.settings.openConsole(name, size);
+
+  /** Keeps the changes that would be undone otherwise. */
+  async keep(): Promise<void> {
+    try {
+      await this.settings.keep();
+    } finally {
+      // Also when it was too late, so that the den doesn't offer it any more.
+      await this.look().catch((error) =>
+        console.error("Couldn't look at the machine again:", error),
+      );
+      await this.tellNow();
+    }
+  }
 
   /** Whether the network changes, which takes the connection away for a moment. */
   changesNetwork(seen: string): boolean {
@@ -233,6 +245,7 @@ export class OwnMachine {
             ...(secretsProblem ? [secretsProblem] : []),
             ...found.problems.map(({ text }) => text),
           ],
+          ...(found.isOnlyShown && { isOnlyShown: true }),
         },
       }),
       ...(failed &&

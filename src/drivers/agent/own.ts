@@ -141,6 +141,7 @@ export function ownChanges({ look, failed }: OwnState): ConfigChange[] {
       title,
       ...(details && { details }),
       ...(warning && { warning }),
+      ...(look.isOnlyShown && { isOnlyShown: true }),
       ...(before && { problem: `Went wrong before. ${before.problem}` }),
     };
   });

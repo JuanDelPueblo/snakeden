@@ -97,6 +97,21 @@ export const folderAlerts = (machineId: string, source: string): Alert[] => [
   },
 ];
 
+/** The same for a machine with Debian. */
+export const debianChanges = (): ConfigChange[] => [
+  {
+    ...{ id: "debian 0", kind: "machine" },
+    title: "Install the package restic",
+  },
+  {
+    ...{ id: "debian 1", kind: "machine" },
+    title: "Turn off SSH sign-in with a password",
+    details: ["Only keys work then."],
+    warning:
+      "Sign in again after this and keep the changes, or they're undone.",
+  },
+];
+
 /** What Git has for the machine itself. */
 export const machineChanges = (): ConfigChange[] => [
   {

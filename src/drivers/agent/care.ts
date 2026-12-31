@@ -89,6 +89,11 @@ const jobs: Partial<
     title: "Download the update for",
     timeoutMs: 45 * minute,
   },
+  // On SnakeDen's own system, it's a part of a restart.
+  "install-update": {
+    ...{ action: "install-updates", title: "Install updates on" },
+    timeoutMs: 60 * minute,
+  },
   "go-back": {
     title: "Go back to an older system on",
     timeoutMs: 15 * minute,
@@ -648,6 +653,27 @@ export function agentCare(options: CareOptions): {
       }
       const step = `Looking for the version of ${describeVersion(version)}`;
       await send(link, progress, step, { kind: "switch-system", version });
+    }),
+
+    installUpdates: change(async (id, seen: string, progress: Progress) => {
+      const { link, report } = open(id);
+      const { debian } = report.updates ?? {};
+      if (!debian?.canInstall) {
+        throw new Problem(
+          `SnakeDen can't install the updates of ${link.name}.`,
+          409,
+        );
+      }
+      if (debian.id !== seen) {
+        throw new Problem(
+          `${link.name} has other updates by now. Look at them and try again.`,
+          409,
+        );
+      }
+      await send(link, progress, "Looking for updates", {
+        kind: "install-update",
+        seen,
+      });
     }),
 
     resumeUpdates: change(async (id, progress: Progress) => {

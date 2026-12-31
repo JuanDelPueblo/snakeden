@@ -145,6 +145,7 @@ beforeEach(() => {
         disks: [],
         owners: [],
       }),
+      keep: async () => void done.push("keep"),
       changesNetwork: (seen) => seen === "network",
       endingOf: async ({ kind }) =>
         kind === "apply-machine"
@@ -732,4 +733,16 @@ test("a download goes on next to apps, and ends when the machine is needed", asy
   expect(service_.last("download")).toMatchObject({
     ...{ status: "failed", problem: "Stopped." },
   });
+});
+
+test("changes are kept at once, also while the machine changes", async () => {
+  const { requests, last } = service();
+  changing.machine = Promise.withResolvers();
+  await requests.receive("apply", apply(), fresh);
+  await requests.receive("keep", { kind: "keep-machine" }, fresh);
+  await until(() => last("keep")?.status === "succeeded");
+  expect(done).toContain("keep");
+  expect(last("apply")?.status).toBe("running");
+  changing.machine.resolve();
+  await until(() => last("apply")?.status === "succeeded");
 });

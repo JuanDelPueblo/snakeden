@@ -22,12 +22,27 @@ export function configApi({ state, operations }: Den): Api {
       },
     },
 
+    "/api/config/keep": {
+      async POST(request) {
+        const { entry: source, driver } = findSource(await readBody(request));
+        if (!source.trial || !driver.keepConfig) {
+          throw new Problem(
+            "No changes are waiting to be kept. Look at the changes again.",
+            409,
+          );
+        }
+        await driver.keepConfig(source.id);
+        return new Response(null, { status: 204 });
+      },
+    },
+
     "/api/config/apply": {
       async POST(request) {
         const body = await readBody(request);
         const { entry: source, driver } = findSource(body);
         const commit = "commit" in body ? textField(body, "commit") : undefined;
-        if (source.changes.length === 0) {
+        const changes = source.changes.filter((one) => !one.isOnlyShown);
+        if (changes.length === 0) {
           throw new Problem(
             `${source.name} has no changes to apply. Check for new ones first.`,
             409,
@@ -39,9 +54,7 @@ export function configApi({ state, operations }: Den): Api {
             (change) => `${change?.kind} ${change?.id}`,
           ),
         );
-        if (
-          !source.changes.every(({ id, kind }) => seen.has(`${kind} ${id}`))
-        ) {
+        if (!changes.every(({ id, kind }) => seen.has(`${kind} ${id}`))) {
           throw new Problem(
             "Git has other changes by now. Look at them and apply again.",
             409,
