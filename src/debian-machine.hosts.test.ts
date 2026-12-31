@@ -616,7 +616,7 @@ keep = 7
       await applied(vm, home(), { DEN: router });
       await vm.child("keep");
       await vm.on(
-        `${makePools}; apt-get install -yq --no-install-recommends qemu-utils >/dev/null`,
+        `${makePools}; apt-get install -yq --no-install-recommends curl ca-certificates qemu-utils >/dev/null`,
       );
       await openPools(vm, home());
       const { DEBIAN_VM_IMAGE } = process.env;
