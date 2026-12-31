@@ -56,9 +56,20 @@ require_ready() {
 }
 
 stopped=''
+connected=''
+in_tailscale() {
+  command -v tailscale >/dev/null && tailscale status --json --peers=false 2>/dev/null | grep -q '"BackendState": *"Running"'
+}
 close() {
   # shellcheck disable=SC2086 # These are several words.
   [ -z "$stopped" ] || systemctl start $stopped
+  # It needs some seconds, and the den can be an address that only Tailscale reaches.
+  if [ "$connected" ]; then
+    for _ in $(seq 30); do
+      ! in_tailscale || break
+      sleep 1
+    done
+  fi
   umount "$top" 2>/dev/null || true
 }
 # Shows the whole disk below $top for as long as this script runs. One at a time.
@@ -145,6 +156,7 @@ prepare() {
   [ "$missing" ] || return 0
   # A session that ends in the middle must not leave the services off.
   trap '' HUP PIPE
+  ! in_tailscale || connected=yes
   # One after the other: without containerd, Docker can't stop its containers, and they go on writing.
   for unit in snakeden-agent.service docker.socket docker.service containerd.service incus-startup.service incus.socket incus.service tailscaled.service; do
     systemctl is-active --quiet "$unit" || continue

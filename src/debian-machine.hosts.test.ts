@@ -421,7 +421,26 @@ snapshots = 3
   test(
     "puts the data of apps apart from the system, without losing any",
     async () => {
+      // Like Tailscale, this needs some seconds after each start. Joining the den comes next, and the den can
+      // be an address that only Tailscale reaches.
+      await vm.on(`cat > /usr/local/bin/tailscale <<'SH'
+#!/bin/sh
+state=Starting
+[ $(($(date +%s) - $(stat -c %Y /run/pretend-tailscale))) -lt 4 ] || state=Running
+echo "$state" >> /var/tmp/tailscale-asked
+printf '{\\n  "BackendState": "%s"\\n}\\n' "$state"
+SH
+        chmod +x /usr/local/bin/tailscale
+        printf '[Service]\\nType=oneshot\\nRemainAfterExit=yes\\nExecStart=touch /run/pretend-tailscale\\n' > /etc/systemd/system/tailscaled.service
+        systemctl daemon-reload; systemctl start tailscaled; sleep 5`);
       await applied(vm, toml);
+      const asked = await vm.on(
+        `cat /var/tmp/tailscale-asked; systemctl stop tailscaled; rm /usr/local/bin/tailscale /etc/systemd/system/tailscaled.service /var/tmp/tailscale-asked; systemctl daemon-reload`,
+      );
+      expect([...new Set(asked.split("\n").slice(1))]).toEqual([
+        "Starting",
+        "Running",
+      ]);
       expect(
         await vm.on(
           "findmnt --noheadings --output FSROOT /var/lib/snakeden /var/lib/docker /home | sort",
@@ -595,12 +614,12 @@ keep = 7
     ]);
     return code === 0 ? out : undefined;
   };
-  const untilGuest = async (ms = 8 * minute) => {
+  const untilGuest = async (ms = 12 * minute) => {
     for (const end = performance.now() + ms; ; await Bun.sleep(2_000)) {
       if ((await inGuest("true")) !== undefined) return;
       if (performance.now() > end) {
         throw new Error(
-          `The VM doesn't answer.\n${await vm.on("incus list; incus info dev --show-log | tail -30; bridge link; nft list ruleset | grep -A9 DOCKER-USER")}`,
+          `The VM doesn't answer.\n${await vm.on("incus list; incus info dev --show-log | tail -30; incus console dev --show-log | tail -c 2000; top -b -n 1 | head -12; bridge link; nft list ruleset | grep -A9 DOCKER-USER")}`,
         );
       }
     }
@@ -643,7 +662,8 @@ ethernets:
     addresses: [ ${guest}/24 ]
     routes: [ { to: default, via: ${router} } ]
 END
-        sed -i -E "/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g" /run/guest/boot/grub/grub.cfg
+        # Three machines deep, each letter on a console stops all of them for a moment.
+        sed -i -E "/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g; /vmlinuz/ s/$/ quiet/" /run/guest/boot/grub/grub.cfg
         echo "from TrueNAS" > /run/guest/root/file
         umount /run/guest; zfs snapshot fast/dev-abc123@move`,
         "",
