@@ -1,8 +1,16 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { updateHistory } from "./debian-history.ts";
 import { foreignUpdater } from "./foreign-updater.ts";
+import {
+  keptSystems,
+  type NextKernel,
+  nextKernel,
+  startOlder,
+  systemProgram,
+} from "./machine/debian-keeper.ts";
+import { debianPaths } from "./machine/files.ts";
 import type { DebianChanger } from "./machine/debian-types.ts";
 import type { UpdatesReport } from "./protocol.ts";
 import type { Run } from "./run.ts";
@@ -44,6 +52,11 @@ export function debianUpdater({
   now?: () => number;
 }): SystemUpdater {
   const readHistory = updateHistory(root, now);
+  const paths = { helpers: join(root, debianPaths.helpers) };
+  /** Only a machine with ZFS or with older systems has the script that knows more about kernels. */
+  const isKept = () => existsSync(systemProgram(paths));
+  const readKernel = async () =>
+    isKept() ? await nextKernel(run, paths) : undefined;
   let latest: { of: string; at: number; found: UpdatesReport } | undefined;
 
   async function look(): Promise<UpdatesReport> {
@@ -99,13 +112,34 @@ export function debianUpdater({
   const system = foreignUpdater(root);
   return {
     ...system,
-    restartNeededSince: async () =>
-      (await system.restartNeededSince()) ?? newKernelSince(root),
+    async restartNeededSince() {
+      const since = await system.restartNeededSince();
+      const kernel = await readKernel();
+      // The machine would start the same kernel again.
+      if (kernel?.lacks) return isOnlyKernel(root) ? undefined : since;
+      return since ?? newKernelSince(root);
+    },
+    async previous() {
+      if (!isKept()) return undefined;
+      const [newest] = await keptSystems(run, paths);
+      return newest && { id: newest.id, name: `Debian of ${newest.at}` };
+    },
+    async goBack(seen, step) {
+      step("Going back to the system before");
+      await startOlder(seen, run, paths);
+    },
     /** Debian fetches the list itself. With `refresh`, only what it has now is read again. */
     async findUpdates(refresh) {
-      const found = await findWaiting(refresh);
+      const [found, kernel] = await Promise.all([
+        findWaiting(refresh),
+        readKernel(),
+      ]);
       const history = readHistory();
-      return { ...found, ...(history.length > 0 && { history }) };
+      return {
+        ...found,
+        ...(kernel?.lacks && { problem: describeKernel(kernel) }),
+        ...(history.length > 0 && { history }),
+      };
     },
     async install(seen, step) {
       if (!changer) {
@@ -123,6 +157,29 @@ export function debianUpdater({
       await changer.installUpdates(step);
     },
   };
+}
+
+const describeKernel = ({ version, lacks, instead }: NextKernel) => {
+  const what =
+    lacks === "zfs"
+      ? `ZFS couldn't be built for the new kernel ${version}.`
+      : `The new kernel ${version} isn't complete.`;
+  return instead
+    ? `${what} The machine starts ${instead} until that works.`
+    : `${what} Don't restart the machine, because no other kernel is there.`;
+};
+
+/** Whether only new kernels want a restart. Each package that wants one is in this list. */
+function isOnlyKernel(root: string): boolean {
+  try {
+    const list = readFileSync(join(root, "run/reboot-required.pkgs"), "utf8");
+    return list
+      .split("\n")
+      .every((name) => name === "" || name.startsWith("linux-"));
+  } catch {
+    // Going back to an older system wants one too, and writes no list.
+    return false;
+  }
 }
 
 async function readWaiting(

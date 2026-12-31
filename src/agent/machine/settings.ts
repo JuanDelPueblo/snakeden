@@ -13,7 +13,12 @@ import type { Step } from "../system.ts";
 import { lookAtAccounts } from "./accounts.ts";
 import { brokenFolders, missingFolder, readDatasets } from "./datasets.ts";
 import { lookAtExports } from "./exports.ts";
-import { type Paths, systemPaths } from "./files.ts";
+import type { DebianMachine } from "./debian-change.ts";
+import { lookAtDebianNetwork } from "./debian-network.ts";
+import { lookAtParts } from "./debian-parts.ts";
+import { debianLooks } from "./debian.ts";
+import type { DebianChanger } from "./debian-types.ts";
+import { debianPaths, type Paths, systemPaths } from "./files.ts";
 import { Memory } from "./memory.ts";
 import {
   lookAtNetwork,
@@ -35,6 +40,7 @@ import { lookAtPorts } from "./ports.ts";
 import { lookAtShares } from "./shares.ts";
 import { lookAtSnapshots, snapshotStates, takeSnapshots } from "./snapshots.ts";
 import {
+  debianTopics,
   type Findings,
   type MachineLook,
   MachineProblem,
@@ -44,6 +50,7 @@ import {
   type News,
   type Planned,
   imageTopics,
+  type Topic,
   type UpsState,
 } from "./types.ts";
 import { lookAtUps, readUps } from "./ups.ts";
@@ -64,6 +71,16 @@ import {
   startWaiting,
 } from "./vms.ts";
 
+type ImageTopic = (typeof imageTopics)[number];
+type DebianTopic = (typeof debianTopics)[number];
+const topicsOnDebian = [...debianTopics, ...imageTopics] as const;
+const isDebianTopic = (topic: Topic): topic is DebianTopic =>
+  debianTopics.some((one) => one === topic);
+/** These changes go back unless somebody keeps them. */
+const isOnTrial = (topic: Topic) =>
+  ["ssh", "firewall", "network"].includes(topic);
+const nothing: Findings = { changes: [], problems: [] };
+
 /** How many rounds lie between two looks at everything. */
 const roundsToRepair = 5;
 const scrubPauseMs = 60 * 60_000;
@@ -81,6 +98,8 @@ export type MachineSettingsOptions = NetworkOptions & {
   getImage?: DiskTools["getImage"];
   /** How often `watch` looks at everything. */
   roundMs?: number;
+  /** Set on a machine with its own Debian. */
+  debian?: DebianTools;
   /**
    * For everybody who changes the files of the firewall. systemd takes a second wish to read them again
    * for the first one while that is still being carried out, and would miss a file that came in between.
@@ -88,8 +107,20 @@ export type MachineSettingsOptions = NetworkOptions & {
   firewallChanges?: Queue;
 };
 
+/**
+ * What a machine has whose system is its own Debian. SnakeDen only looks after what machine.toml names
+ * there. What somebody changes manually in packages, updates, SSH, the firewall and the network is shown and
+ * stays, until a person applies machine.toml.
+ */
+export type DebianTools = {
+  /** Makes the changes. Without one, they are only shown. */
+  changer?: DebianChanger & Partial<Pick<DebianMachine, "apt" | "pending">>;
+  /** Where the homes of the accounts are. */
+  root?: string;
+};
+
 /** Everything that differs, with how to change it. */
-type Plan = Differences<(typeof imageTopics)[number], Planned> & {
+type Plan = Differences<Topic, Planned> & {
   toml: string;
 };
 
@@ -97,8 +128,13 @@ export function createMachineSettings(
   options: MachineSettingsOptions,
 ): MachineSettings {
   const { readConfig, run = runProgram, now = () => new Date() } = options;
-  const { roundMs = 60_000, firewallChanges = new Queue() } = options;
-  const paths: Paths = { ...systemPaths, ...options.paths };
+  const { roundMs = 60_000, firewallChanges = new Queue(), debian } = options;
+  const paths: Paths = {
+    ...systemPaths,
+    ...(debian && debianPaths),
+    ...options.paths,
+  };
+  const topicsHere = debian ? topicsOnDebian : imageTopics;
   const memory = new Memory(paths.data);
   const changes = new Queue();
   /** Undefined until the first look after the start. */
@@ -110,6 +146,13 @@ export function createMachineSettings(
   const prepared = new Map<string, Promise<string>>();
   let given: { what: string; at: number } | undefined;
   let scrubsLookedAt = -Infinity;
+
+  function requireChanger(): void {
+    if (debian?.changer) return;
+    throw new MachineProblem(
+      "SnakeDen only shows what differs on this machine. Change it in Debian.",
+    );
+  }
 
   /** Undefined when nobody has agreed to anything yet. */
   function agreedMachine(): Machine | undefined {
@@ -147,10 +190,7 @@ export function createMachineSettings(
     };
     // Each topic that needs it says so when it fails, and the others go on.
     storage.catch(() => {});
-    const looks: Record<
-      (typeof imageTopics)[number],
-      () => Findings | Promise<Findings>
-    > = {
+    const looks: Record<ImageTopic, () => Findings | Promise<Findings>> = {
       accounts: () => lookAtAccounts(machine, run),
       pools: async () => {
         const { datasets } = await storage;
@@ -186,7 +226,41 @@ export function createMachineSettings(
         return await lookAtVms(machine, datasets, broken, tools, memory);
       },
     };
-    return { toml, ...(await lookAtTopics(imageTopics, looks)) };
+    if (!debian) return { toml, ...(await lookAtTopics(imageTopics, looks)) };
+
+    const { changer, root = "/" } = debian;
+    const looksHere = debianLooks(machine, { run, paths, root, changer });
+    const { apt, pending: trial } = changer ?? {};
+    const parts = lookAtParts(machine, { run, paths, apt });
+    parts.catch(() => {});
+    const tools = { run, paths, memory, options, apt, trial };
+    const all = Object.fromEntries(
+      topicsHere.map((topic) => [
+        topic,
+        async (): Promise<Findings> => {
+          if (isDebianTopic(topic)) {
+            // Nobody repairs these, so only a person wants to know.
+            return isThorough ? await looksHere[topic]() : nothing;
+          }
+          // The firewall has the ports there.
+          if (topic === "ports") return nothing;
+          if (topic === "network") {
+            return isThorough
+              ? await lookAtDebianNetwork(machine, tools)
+              : nothing;
+          }
+          const { found, waiting } = await parts;
+          const own = found.get(topic) ?? nothing;
+          if (waiting.has(topic)) return own;
+          const { changes, problems } = await looks[topic]();
+          return {
+            changes: [...own.changes, ...changes],
+            problems: [...own.problems, ...problems],
+          };
+        },
+      ]),
+    ) as Record<Topic, () => Promise<Findings>>;
+    return { toml, ...(await lookAtTopics(topicsHere, all)) };
   }
 
   async function make(
@@ -251,6 +325,51 @@ export function createMachineSettings(
     );
   }
 
+  /**
+   * Makes the changes of a Debian in an order that suits a person. Installing programs can take many minutes,
+   * and what only shows afterwards belongs to the same agreement, such as the shares after Samba. What goes
+   * back unless somebody keeps it comes after that, or its time would be over before anybody can. VMs need
+   * the new network, so they are last.
+   */
+  async function makeInStages(
+    steps: Plan["steps"],
+    toml: string,
+    secrets: Record<string, string>,
+    step: Step,
+  ): Promise<MachineResult> {
+    const result: MachineResult = { done: [], failed: [] };
+    const agreed = new Set(steps.map(exactly));
+    const tried = new Set<string>();
+    const opensMore = steps.some(({ planned }) => planned.opens);
+    const stageOf = ({ topic, planned }: Plan["steps"][number]) => {
+      // With a warning, it stops everything on the machine for a moment, and this program with it.
+      if (topic === "updates") return planned.warning ? 5 : 0;
+      if (planned.opens) return 1;
+      return topic === "vms" ? 4 : isOnTrial(topic) ? 3 : 2;
+    };
+    let left = steps;
+    for (let pass = 0; left.length > 0 && pass < 10; pass++) {
+      const stage = Math.min(...left.map(stageOf));
+      const next = left.filter((one) => stageOf(one) === stage);
+      // Those of the first look were prepared before anything else had to wait.
+      if (pass > 0) {
+        for (const { planned } of next) await planned.prepare?.(step);
+      }
+      const { done, failed } = await make(next, step);
+      result.done.push(...done);
+      result.failed.push(...failed);
+      next.forEach((one) => tried.add(exactly(one)));
+      left = (await plan(toml, secrets)).steps.filter(
+        (one) =>
+          (opensMore || agreed.has(exactly(one))) &&
+          // One that is still there after its turn has failed, or didn't help.
+          !tried.has(exactly(one)) &&
+          !result.failed.some(({ topic }) => topic === one.topic),
+      );
+    }
+    return result;
+  }
+
   async function repair(step: Step): Promise<MachineResult> {
     const result: MachineResult = { done: [], failed: [] };
     for (const { name, problem } of await startWaiting(memory, paths)) {
@@ -286,6 +405,8 @@ export function createMachineSettings(
         await startScrubs(machine, run, memory, now());
       }
     }
+    // Without pools, the log of another system is no business of SnakeDen.
+    if (debian && !machine?.pools.length) return;
     latest = await keepNews(run, memory, now()).catch((error: unknown) => {
       console.error("Couldn't read the journal:", error);
       return latest;
@@ -308,7 +429,9 @@ export function createMachineSettings(
   }
   async function readState(): Promise<MachineState> {
     const machine = agreedMachine();
-    if (!machine) return { ...emptyState, news: news() };
+    const pending = debian?.changer?.trial();
+    const trial = pending ? { trial: pending } : {};
+    if (!machine) return { ...emptyState, news: news(), ...trial };
     const [storage, ups, vms] = await Promise.all([
       readStorage(machine).catch((error: unknown) => {
         if (!(error instanceof MachineProblem)) throw error;
@@ -354,7 +477,20 @@ export function createMachineSettings(
       ...(ups && { ups }),
       vms,
       news: news(),
+      ...trial,
     };
+  }
+
+  /** Until the next round, or until a change begins to wait for a person or doesn't any more. */
+  async function pause(signal: AbortSignal): Promise<void> {
+    const trial = () => debian?.changer?.trial()?.until;
+    const before = trial();
+    const end = performance.now() + roundMs;
+    while (!signal.aborted && performance.now() < end) {
+      const rest = Math.min(end - performance.now(), longestSilenceMs);
+      await sleep(rest, undefined, { signal }).catch(() => {});
+      if (trial() !== before) return;
+    }
   }
 
   const quiet: Step = () => {};
@@ -380,11 +516,13 @@ export function createMachineSettings(
       }
       return {
         ...{ id, file, changes: steps.map(toChange) },
-        problems: [...problems, ...strangeToDebian(toml)],
+        problems: debian ? problems : [...problems, ...strangeToDebian(toml)],
+        ...(debian && !debian.changer && { isOnlyShown: true as const }),
       };
     },
 
     apply: async (seen, step = quiet) => {
+      if (debian) requireChanger();
       const other = () =>
         new MachineProblem(
           "Something else differs now. Look at the changes again.",
@@ -411,7 +549,9 @@ export function createMachineSettings(
         // First, so that a kill in between leaves something that can go on.
         memory.agree(toml);
         given = undefined;
-        const result = await make(steps, step);
+        const result = debian
+          ? await makeInStages(steps, toml, secrets, step)
+          : await make(steps, step);
         if (result.failed.length > 0) return result;
         // For example the share on a dataset that was just unlocked.
         const { done, failed } = await repair(step);
@@ -460,7 +600,14 @@ export function createMachineSettings(
     repair: (step = quiet) => changes.run(() => repair(step)),
     tend: () => changes.run(tend),
     async keep() {
-      throw new MachineProblem("No changes are waiting to be kept.");
+      if (debian) requireChanger();
+      const changer = debian?.changer;
+      if (!changer?.trial()) {
+        throw new MachineProblem(
+          "No changes are waiting to be kept. Look at the changes again.",
+        );
+      }
+      await changer.keep();
     },
     state,
 
@@ -494,7 +641,7 @@ export function createMachineSettings(
         } catch (error) {
           console.error("Couldn't look after the machine:", error);
         }
-        await sleep(roundMs, undefined, { signal }).catch(() => {});
+        await pause(signal);
       }
     },
 

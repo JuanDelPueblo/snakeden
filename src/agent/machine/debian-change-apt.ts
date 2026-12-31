@@ -48,10 +48,15 @@ const isLocked = (said: string) =>
   );
 
 export class Apt {
+  private refreshedAt = -Infinity;
+
   constructor(private readonly options: AptOptions) {}
 
-  /** Installs what is missing. Whatever is there stays as it is. */
-  async install(names: string[], step: Step): Promise<void> {
+  /**
+   * Installs what is missing. Whatever is there stays as it is. For its own parts, SnakeDen takes only what
+   * they can't do without.
+   */
+  async install(names: string[], step: Step, isOwn = false): Promise<void> {
     // A "-" at the end would remove the package.
     const strange = names.find((name) => !/^[a-z0-9][a-z0-9+.-]*$/.test(name));
     if (strange !== undefined || names.some((name) => name.endsWith("-"))) {
@@ -60,10 +65,8 @@ export class Apt {
     const missing = await this.missing(names);
     if (missing.length === 0) return;
     await this.finishEarlier(step);
-    step("Getting the list of packages");
-    const fresh = await this.call(["apt-get", "update"], step);
-    // One source that doesn't answer shouldn't be in the way of all others.
-    if (fresh.code !== 0) console.error("apt-get update failed:", fresh.said);
+    const isFresh = performance.now() - this.refreshedAt < 60_000;
+    const fresh = isFresh ? undefined : await this.refresh(step);
     const { run } = this.options;
     const known = await ask(run, ["apt-cache", "policy", "--", ...missing]);
     const unknown = missing.filter(
@@ -71,15 +74,19 @@ export class Apt {
     );
     if (unknown.length > 0) {
       // apt would take the name for a pattern, and install everything that fits.
-      const reason = fresh.code === 0 ? "" : reasonOf(fresh.said, "apt-get");
+      const reason = fresh?.code ? reasonOf(fresh.said, "apt-get") : "";
       throw new MachineProblem(
-        `Debian has no package called ${unknown.join(" or ")}. Check the name in machine.toml.${reason}`,
+        `Debian has no package called ${unknown.join(" or ")}. ${isOwn ? "Check the package sources of this machine." : "Check the name in machine.toml."}${reason}`,
       );
     }
     step(`Installing ${missing.join(", ")}`);
     const sentence = `Couldn't install ${missing.join(", ")}.`;
     const { code, said } = await this.call(
-      [...aptGet, "install", "--", ...missing],
+      [
+        ...aptGet,
+        ...(isOwn ? ["--no-install-recommends"] : []),
+        ...["install", "--", ...missing],
+      ],
       step,
     );
     if (code === 0) return;
@@ -117,27 +124,23 @@ export class Apt {
     return /^ActiveState=(active|activating|deactivating)$/m.test(out ?? "");
   }
 
-  async missing(names: string[]): Promise<string[]> {
-    const out = await must(
-      this.options.run,
-      [
-        ...["dpkg-query", "--show", "--showformat"],
-        "${Package}\\t${db:Status-Status}\\t${Provides}\\n",
-      ],
-      "Couldn't find out which packages are installed.",
-    );
-    const there = new Set(
-      out.split("\n").flatMap((line) => {
-        const [name = "", status, provides = ""] = line.split("\t");
-        if (status !== "installed") return [];
-        const others = provides
-          .split(",")
-          .map((one) => one.trim().split(/[\s:]/)[0]!);
-        return [name, ...others];
-      }),
-    );
-    return [...new Set(names)].filter((name) => !there.has(name));
+  /** Asks the sources what they have. One that doesn't answer shouldn't be in the way of all others. */
+  async refresh(step: Step): Promise<{ code: number; said: string }> {
+    step("Getting the list of packages");
+    const result = await this.call(["apt-get", "update"], step);
+    if (result.code === 0) this.refreshedAt = performance.now();
+    else console.error("apt-get update failed:", result.said);
+    return result;
   }
+
+  /** Whether one of the sources had a package at the last look. */
+  async has(name: string): Promise<boolean> {
+    const command = ["apt-cache", "policy", "--", name];
+    const policy = await ask(this.options.run, command);
+    return /^ {2}Candidate: (?!\(none\))/m.test(policy ?? "");
+  }
+
+  missing = (names: string[]) => missingPackages(names, this.options.run);
 
   /** A power failure or a kill can have ended dpkg in the middle. Without this, apt refuses to work. */
   private async finishEarlier(step: Step): Promise<void> {
@@ -231,6 +234,32 @@ export class Apt {
   }
 }
 
+/** Those of these packages that aren't installed. What a package stands in for counts too. */
+export async function missingPackages(
+  names: string[],
+  run: Run,
+): Promise<string[]> {
+  const out = await must(
+    run,
+    [
+      ...["dpkg-query", "--show", "--showformat"],
+      "${Package}\\t${db:Status-Status}\\t${Provides}\\n",
+    ],
+    "Couldn't find out which packages are installed.",
+  );
+  const there = new Set(
+    out.split("\n").flatMap((line) => {
+      const [name = "", status, provides = ""] = line.split("\t");
+      if (status !== "installed") return [];
+      const others = provides
+        .split(",")
+        .map((one) => one.trim().split(/[\s:]/)[0]!);
+      return [name, ...others];
+    }),
+  );
+  return [...new Set(names)].filter((name) => !there.has(name));
+}
+
 const removesSome = (said: string) =>
   /remove is disabled|need to be removed/i.test(said);
 
@@ -248,9 +277,16 @@ function reasonOf(said: string, program: string): string {
 export const updatesFile = (etc: string) =>
   join(etc, "apt/apt.conf.d/zz-snakeden");
 
-/** Whether SnakeDen's file is there, which goes on to count when machine.toml doesn't have [updates] any more. */
+/** Is there when an older system was started. debian-system.sh writes it, so that updates wait for a person. */
+export const pausedFile = (etc: string) => `${updatesFile(etc)}-paused`;
+
+/** Whether files of SnakeDen are there, which go on to count when machine.toml doesn't have [updates] any more. */
 export const hasUpdatesFile = (etc: string) =>
-  isOurs(readOptional(updatesFile(etc)) ?? "");
+  [updatesFile(etc), pausedFile(etc)].some((path) =>
+    isOurs(readOptional(path) ?? ""),
+  );
+export const removeUpdatesFiles = (etc: string) =>
+  [updatesFile(etc), pausedFile(etc)].forEach(removeFile);
 
 const security = [
   "origin=Debian,codename=${distro_codename},label=Debian-Security",
@@ -309,6 +345,7 @@ export async function changeUpdates(
   if (automatic === "security") {
     await apt.install(["unattended-upgrades"], step);
   }
+  removeFile(pausedFile(paths.etc));
   const before = readOptional(path);
   putFile(wanted);
   const settings = await must(

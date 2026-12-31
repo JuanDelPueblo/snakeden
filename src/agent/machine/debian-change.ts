@@ -8,8 +8,9 @@ import {
   type AptOptions,
   changeUpdates,
   hasUpdatesFile,
-  updatesFile,
+  removeUpdatesFiles,
 } from "./debian-change-apt.ts";
+import { changeSystems, systemProgram } from "./debian-keeper.ts";
 import {
   leftSshLines,
   loadSsh,
@@ -30,7 +31,13 @@ import {
 } from "./debian-firewall.ts";
 import { Trial, type TrialOptions } from "./debian-trial.ts";
 import type { DebianChanger, DebianWant } from "./debian-types.ts";
-import { type Paths, putFile, removeFile, systemPaths } from "./files.ts";
+import {
+  debianPaths,
+  type Paths,
+  putFile,
+  removeFile,
+  systemPaths,
+} from "./files.ts";
 import { must } from "./programs.ts";
 import { MachineProblem } from "./types.ts";
 
@@ -49,31 +56,36 @@ export type DebianChangeOptions = {
 export type DebianMachine = DebianChanger & {
   /** To call once at the start of the agent, before the apps. */
   recover(): Promise<void>;
+  apt: Apt;
+  /** For the network, which goes back too unless somebody keeps it. */
+  pending: Trial;
   /** Lets in what apps open while the firewall of the machine is closed. */
   aroundApps(firewall: Firewall): Firewall;
 };
 
 /**
  * Changes the Debian of this machine, and only what somebody has agreed to. Nothing here starts to work
- * without being called, except that a change of SSH or the firewall goes back when nobody keeps it.
+ * without being called, except that a change of SSH, the firewall or the network goes back when
+ * nobody keeps it.
  */
 export function debianChanger(
   options: DebianChangeOptions = {},
 ): DebianMachine {
   const { run = runProgram, root, trialSeconds } = options;
-  const paths: Paths = { ...systemPaths, ...options.paths };
+  const paths: Paths = { ...systemPaths, ...debianPaths, ...options.paths };
   const { etc } = paths;
   const sshPorts = options.sshPorts ?? readUsualSshPorts;
   const apt = new Apt({ ...options, run, paths });
   const trial = new Trial({ run, etc, seconds: trialSeconds });
   const apps = new AppOpenings(run, paths);
 
-  const firewallRules = ({ firewall, ports }: DebianWant): string =>
-    firewall
-      ? hostRules(
-          { ports },
-          { sshPorts: sshPorts(), tailscalePort: readTailscalePort(etc), etc },
-        )
+  const firewallRules = (want: DebianWant): string =>
+    want.firewall
+      ? hostRules(want, {
+          sshPorts: sshPorts(),
+          tailscalePort: readTailscalePort(etc),
+          etc,
+        })
       : "";
 
   async function changeSsh({ ssh = {} }: DebianWant, titles: string[]) {
@@ -127,14 +139,17 @@ export function debianChanger(
   }
 
   return {
+    apt,
+    pending: trial,
     async change(topic, want, titles, step) {
       if (topic === "packages") await apt.install(want.packages ?? [], step);
       if (topic === "updates" && want.updates) {
         const { automatic } = want.updates;
         await changeUpdates(automatic, apt, { run, paths }, step);
       } else if (topic === "updates" && hasUpdatesFile(etc)) {
-        removeFile(updatesFile(etc));
+        removeUpdatesFiles(etc);
       }
+      if (topic === "updates") await changeSystems(want, run, paths);
       if (topic === "ssh") await changeSsh(want, titles);
       if (topic === "firewall") await changeFirewall(want, titles);
     },
@@ -149,6 +164,12 @@ export function debianChanger(
         throw new MachineProblem(
           "Debian is installing packages now. Restart the machine when that's done.",
         );
+      }
+      const program = systemProgram(paths);
+      if (existsSync(program)) {
+        const sentence =
+          "The machine stays on, because its next start could fail.";
+        await must(run, [program, "may-restart"], sentence);
       }
       await must(run, ["systemctl", "reboot"], "Couldn't restart the machine.");
     },

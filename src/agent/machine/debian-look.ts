@@ -2,10 +2,11 @@ import { join } from "node:path";
 import { portText } from "../../config/ports.ts";
 import { isMissing } from "../disks.ts";
 import type { Run } from "../run.ts";
-import { hasUpdatesFile } from "./debian-change-apt.ts";
+import { hasUpdatesFile, pausedFile } from "./debian-change-apt.ts";
 import type { DebianChanger, DebianWant } from "./debian-types.ts";
 import { isOurs, type Paths, readOptional } from "./files.ts";
 import type { Found } from "./plan.ts";
+import { openShares } from "./ports.ts";
 import { must } from "./programs.ts";
 import { MachineProblem } from "./types.ts";
 
@@ -131,6 +132,8 @@ export async function lookAtUpdates(
     return found;
   }
   const missing = [
+    readOptional(pausedFile(etc)) !== undefined &&
+      "They're paused, because an older system was started.",
     packages.get("unattended-upgrades") !== "installed" &&
       "The package unattended-upgrades isn't installed.",
     !(isOn("Update-Package-Lists") && valueOf("APT::Periodic::Enable") !== "0")
@@ -216,6 +219,7 @@ export async function lookAtFirewall(
           "SSH, Tailscale and the ports of apps stay open.",
           "Every other port closes, also those of containers that SnakeDen hasn't started.",
           ...ports.map((port) => `${portText(port)} stays open for everybody.`),
+          ...openShares(want).map(({ text }) => `Also open: ${text}`),
         ],
         ...(changer && { warning: mustKeep }),
         ...(wanted !== undefined && { exact: wanted }),

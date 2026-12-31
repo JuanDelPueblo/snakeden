@@ -16,8 +16,9 @@ import { findRepeated, readToml, type Table } from "./toml.ts";
  * 2: sizes of disks in GB, and a list in "writable". 3: a list in "client".
  * 4: the previous disk and backup of a restored VM.
  * 5: packages, updates, SSH and the firewall of a machine with Debian.
+ * 6: older systems of a machine with Debian. Its pools, shares and VMs count now too.
  */
-export const machineFormat = 5;
+export const machineFormat = 6;
 
 /** What machine.toml says. Whatever is missing stays as the system has it. */
 export type Machine = {
@@ -114,7 +115,11 @@ export type Machine = {
   /** Must be installed. Whatever else is installed is nobody's business. */
   packages?: string[];
   /** What Debian installs by itself. */
-  updates?: { automatic: "security" | "off" };
+  updates?: {
+    automatic: "security" | "off";
+    /** How many systems from before an update are kept. Only on Btrfs. */
+    snapshots?: number;
+  };
   ssh?: { passwordLogin?: boolean; rootLogin?: boolean };
   /** Closed except for apps, `ports`, SSH and Tailscale. */
   firewall?: { incoming: "closed" };
@@ -408,9 +413,16 @@ function readDebian(file: Table, machine: Machine) {
         hint: 'Write "security" or "off".',
       }),
     );
+    const snapshots = updates.number("snapshots", {
+      is: (value) => Number.isInteger(value) && value >= 1 && value <= 50,
+      hint: "Write how many systems are kept, from 1 to 50.",
+    });
     updates.finish();
     if (automatic) {
-      machine.updates = { automatic: automatic as "security" | "off" };
+      machine.updates = {
+        automatic: automatic as "security" | "off",
+        ...(snapshots !== undefined && { snapshots }),
+      };
     }
   }
   const ssh = file.table("ssh");

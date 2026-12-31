@@ -318,7 +318,7 @@ mac = "02:00:00:12:34:56"
 `;
 
 test("a restored VM keeps its previous disk and backup, also without a selected backup", () => {
-  expect(machineFormat).toBe(5);
+  expect(machineFormat).toBe(6);
   const { machine, problems } = read(restored);
   expect(problems).toEqual([]);
   expect(machine.vms[0]).toMatchObject({
@@ -458,8 +458,12 @@ test("a package is only a name, never an option or a version of apt", () => {
     const { problems } = read(`packages = [${JSON.stringify(name)}]\n`);
     expect([name, problems.length]).toEqual([name, 1]);
   }
+  expect(
+    read('[updates]\nautomatic = "off"\nsnapshots = 3\n').machine.updates,
+  ).toEqual({ automatic: "off", snapshots: 3 });
   for (const wrong of [
     '[updates]\nautomatic = "all"\n',
+    '[updates]\nautomatic = "off"\nsnapshots = 0\n',
     '[firewall]\nincoming = "open"\n',
     '[ssh]\npassword_login = "no"\n',
     "[ssh]\nport = 22\n",

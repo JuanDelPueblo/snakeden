@@ -441,7 +441,7 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
     expect(machines[0]!.system!.name).toStartWith(
       kind === "debian" ? "Debian GNU/Linux 13" : "TrueNAS 25.10.8",
     );
-    expect(machines[0]!.canChange).toBeUndefined();
+    expect(machines[0]!.canChange).toBe(kind === "debian" ? true : undefined);
   }, 200_000);
 
   test("gets a secret, and runs the apps of the config repo", async () => {

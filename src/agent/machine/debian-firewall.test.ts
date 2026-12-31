@@ -44,10 +44,13 @@ const run: Run = async (command) => {
   return { code: 0, out: command[0] === "ip" ? routes : "", error: "" };
 };
 const ports = (...texts: string[]) => texts.map((one) => readOpenPort(one)!);
+const want = (open: ReturnType<typeof ports>) => ({
+  ...{ ports: open, shares: [], exports: [] },
+});
 const values = { sshPorts: [22], tailscalePort: 41641 };
 
 test("the same settings always make the same rules", () => {
-  const rules = hostRules({ ports: ports("53/udp", "8000-8010/tcp") }, values);
+  const rules = hostRules(want(ports("53/udp", "8000-8010/tcp")), values);
   expect(rules).toContain(
     "    meta l4proto udp ct original proto-dst 53 accept\n    meta l4proto tcp ct original proto-dst 8000-8010 accept\n    jump apps\n",
   );
@@ -59,12 +62,46 @@ test("the same settings always make the same rules", () => {
     "delete table inet snakeden_host",
   ]);
   const swapped = { ...values, sshPorts: [2222, 22, 2222] };
-  expect(hostRules({ ports: [] }, swapped)).toBe(
-    hostRules({ ports: [] }, { ...values, sshPorts: [22, 2222] }),
+  expect(hostRules(want([]), swapped)).toBe(
+    hostRules(want([]), { ...values, sshPorts: [22, 2222] }),
   );
-  expect(hostRules({ ports: [] }, { ...values, sshPorts: [] })).not.toContain(
+  expect(hostRules(want([]), { ...values, sshPorts: [] })).not.toContain(
     "tcp dport",
   );
+});
+
+test("shares and NFS are open for their clients, and only there", () => {
+  const share = {
+    ...{ name: "Photos", path: "/mnt/tank/photos", users: ["sam"] },
+    writable: true as const,
+  };
+  const rules = hostRules(
+    {
+      ports: [],
+      shares: [
+        { ...share, clients: [] },
+        { ...share, clients: ["2001:db8::/64"] },
+      ],
+      exports: [
+        {
+          ...{ path: "/mnt/tank/code", client: "198.51.100.7" },
+          user: "sam",
+        },
+      ],
+      network: {
+        ...{ address: "192.0.2.10/24", gateway: "192.0.2.1", dns: [] },
+        nicOffload: true,
+      },
+    },
+    values,
+  );
+  const [, input = "", forward = ""] =
+    /chain input \{(.*?)\n {2}\}.*chain forward \{(.*?)\n {2}\}/s.exec(rules)!;
+  expect(input).toContain(`    ip saddr 192.0.2.0/24 tcp dport 445 accept
+    ip6 saddr 2001:db8::/64 tcp dport 445 accept
+    ip saddr 198.51.100.7 tcp dport 2049 accept
+    jump open`);
+  expect(forward).not.toContain("saddr");
 });
 
 test("Tailscale's port is the one that it uses", () => {

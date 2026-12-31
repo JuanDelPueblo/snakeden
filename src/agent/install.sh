@@ -57,6 +57,7 @@ main() {
 
   if [ "$setup" ]; then
     install_program
+    separate_data
     echo "Everything is here. Go on with: sudo snakeden setup"
     return
   fi
@@ -70,6 +71,7 @@ main() {
   fi
 
   install_program
+  separate_data
   # shellcheck disable=SC2086 # Nothing is not an empty word here.
   exec "$program" join "$address" "$key" $old_key
 }
@@ -206,6 +208,13 @@ install_program() {
   mv -f "$new" "$program"
   rm -f "$new.gz"
   trap - EXIT HUP INT TERM
+}
+
+# On Btrfs, the data of apps gets places of its own. Then the system can go back without it.
+separate_data() {
+  [ "$system" = debian ] && [ "$(stat -f -c %T /)" = btrfs ] && [ ! -e /var/lib/snakeden/state.json ] || return 0
+  echo "Separating the data of apps from the system. Docker stops for a moment."
+  "$program" separate-data </dev/null
 }
 
 # Whoever owns one of these folders could put another program there, which then runs as root.

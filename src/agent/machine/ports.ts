@@ -21,19 +21,17 @@ import { must } from "./programs.ts";
 import { clientsOf } from "./shares.ts";
 import type { Findings } from "./types.ts";
 
-/** Which ports of the machine are open for whom. Everything is open over Tailscale anyway. */
-function openPorts(machine: Machine) {
+/** What shares and exports open for their clients. */
+export function openShares(
+  machine: Pick<Machine, "shares" | "exports" | "network">,
+) {
   const forShares = new Set(
     machine.shares.flatMap((share) => clientsOf(share, machine)),
   );
   const forExports = new Set(
     machine.exports.flatMap(exportClients).map(networkOf),
   );
-  const rows = [
-    ...machine.ports.map((port) => ({
-      rule: `${port.protocol} dport ${portText(port).split("/")[0]}`,
-      text: `${portText(port)} for everybody`,
-    })),
+  return [
     ...[...forShares].map((client) => ({
       rule: `${from(client)} tcp dport 445`,
       text: `445/tcp, the shares, for ${client}`,
@@ -43,8 +41,16 @@ function openPorts(machine: Machine) {
       text: `2049/tcp, NFS, for ${client}`,
     })),
   ];
-  return rows;
 }
+
+/** Which ports of the machine are open for whom. Everything is open over Tailscale anyway. */
+const openPorts = (machine: Machine) => [
+  ...machine.ports.map((port) => ({
+    rule: `${port.protocol} dport ${portText(port).split("/")[0]}`,
+    text: `${portText(port)} for everybody`,
+  })),
+  ...openShares(machine),
+];
 
 const from = (client: string) =>
   `${isVersion6(client) ? "ip6" : "ip"} saddr ${client}`;

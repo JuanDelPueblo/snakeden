@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Run } from "../run.ts";
-import type { Paths } from "./files.ts";
+import { type Paths, systemPaths } from "./files.ts";
 import type { Instance } from "./incus.ts";
 import {
   createMachineSettings,
@@ -119,6 +119,7 @@ export class TestMachine {
 
   constructor(readonly folder = mkdtempSync(join(tmpdir(), "machine-"))) {
     this.paths = {
+      ...systemPaths,
       data: join(folder, "data"),
       etc: join(folder, "etc"),
       untouched: join(folder, "untouched"),

@@ -155,8 +155,8 @@ export function agentMachine(
     requireSingle(link);
 
     const before = await askGit();
-    // On another system, what differs there has nothing to do with the settings that change here.
-    const isApplied = !link.report?.host;
+    // Next to a container, nothing applies the settings that change here.
+    const isApplied = link.report?.host !== "container";
     if (isApplied && before.look.changes.length > 0 && !isTakenBack) {
       throw new Problem(
         `Other changes are waiting for ${machine}. Apply those first, under "Config changes".`,

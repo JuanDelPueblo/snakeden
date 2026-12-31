@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -230,4 +231,22 @@ test("a new agent finishes a change that was kept", async () => {
   await trial().recover();
   expect(existsSync(at(folder))).toBe(false);
   expect(read("one")).toBe("new");
+});
+
+test("half a file of an agent that was killed doesn't stay", async () => {
+  const units = "systemd/system";
+  // Killed before anything changed, so a new agent only cleans up.
+  mkdirSync(at(units), { recursive: true });
+  mkdirSync(at(folder), { recursive: true });
+  writeFileSync(at(`${units}/${service}.123.tmp`), "[Un");
+  writeFileSync(at(`${units}/other.service.123.tmp`), "Not SnakeDen's");
+  await trial().recover();
+  expect(readdirSync(at(units))).toEqual(["other.service.123.tmp"]);
+  // Killed while it changed a file, so the script does.
+  writeFileSync(at("it's one"), "old");
+  await change("it's one", "new");
+  writeFileSync(at("it's one.123.tmp"), "ne");
+  expect((await undoAtStart()).code).toBe(0);
+  expect(read("it's one")).toBe("old");
+  expect(existsSync(at("it's one.123.tmp"))).toBe(false);
 });

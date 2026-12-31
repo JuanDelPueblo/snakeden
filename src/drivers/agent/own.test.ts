@@ -451,3 +451,26 @@ test("what only Debian can change isn't applied, and a change on trial can be ke
   agent.send({ type: "machine", machine: own({ look }) });
   await untilState(den, ({ configSources }) => !configSources[0]?.trial);
 });
+
+test("a machine with Debian can be changed, and one in a container can't", async () => {
+  await den.stop();
+  den = testDen({ repo: "sam/config" });
+  const cloud = await joinDen(den);
+  const agent = await agentOf(den, cloud);
+  const seen = () => den.machine(cloud.machineId);
+  agent.send({
+    ...{
+      type: "apps",
+      apps: { now: new Date().toISOString(), nextRuns: [], apps: [] },
+    },
+  });
+  agent.send({ type: "machine", machine: own() });
+  for (const [host, canChange] of [
+    ["debian", true],
+    ["container", undefined],
+  ] as const) {
+    agent.tell({ host });
+    await untilState(den, () => seen()?.system?.host === host);
+    await untilState(den, () => seen()?.canChange === canChange);
+  }
+});

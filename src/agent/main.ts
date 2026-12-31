@@ -51,10 +51,14 @@ import { denAddress } from "./address.ts";
 import { debianUpdater } from "./debian-updates.ts";
 import { foreignUpdater } from "./foreign-updater.ts";
 import { etcOf, hostKind, releaseOf } from "./host.ts";
-import { debianSettings } from "./machine/debian.ts";
 import { debianChanger } from "./machine/debian-change.ts";
 import { foreignSettings } from "./machine/foreign.ts";
-import { systemPaths } from "./machine/files.ts";
+import {
+  keptSystems,
+  separateData,
+  startOlder,
+} from "./machine/debian-keeper.ts";
+import { debianPaths, systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
 import { join as joinDen, Usage } from "./join.ts";
 import {
@@ -129,8 +133,10 @@ Machine
   machine                    Show what differs from its machine.toml, and its
                              shares, snapshots and UPS
   apply                      Make this machine what its machine.toml says
-  keep                       Keep a change of SSH or the firewall on Debian, which
-                             is undone otherwise
+  keep                       Keep a change of SSH, the firewall or the network on
+                             Debian, which is undone otherwise
+  systems [id]               List the systems from before updates of Debian, or go
+                             back to one
   vms                        List the VMs
   vm <start|stop|restart> <vm>
                              Start, shut down or restart a VM
@@ -292,6 +298,30 @@ async function showDens(json: boolean): Promise<number> {
   return 0;
 }
 
+/** Without the service, because somebody who needs an older system may not have a working one. */
+async function showSystems(id: string | undefined, json: boolean) {
+  const paths = { helpers: debianPaths.helpers };
+  if (id !== undefined) {
+    await startOlder(id, run, paths);
+    if (json) terminal.out(JSON.stringify({ id }));
+    else terminal.out("The older system starts with the next restart.");
+    return 0;
+  }
+  const systems = await keptSystems(run, paths);
+  if (json) terminal.out(JSON.stringify(systems));
+  else if (systems.length === 0) {
+    terminal.out(
+      "No older systems are kept here. Set snapshots in [updates] of machine.toml for that.",
+    );
+  } else {
+    const rows = systems.map(({ id, at, kernel, why }) => [
+      ...[id, new Date(at).toLocaleString(), kernel, why],
+    ]);
+    terminal.out(table(rows));
+  }
+  return 0;
+}
+
 async function runService(): Promise<number> {
   const stopping = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -318,7 +348,7 @@ async function runService(): Promise<number> {
         ...{ store, jobs, access, machine, run, runner },
         ...(host && { host }),
         ...{ architecture: architecture!, folder: dataFolder, runtimeFolder },
-        incusSocket: systemPaths.incus,
+        incusSocket: (debian ? debianPaths : systemPaths).incus,
         docker: connectDocker({
           ...{ run, socket: "/var/run/docker.sock", home: "/root" },
           emptyFolder: layoutOf(dataFolder).empty,
@@ -343,18 +373,17 @@ async function runService(): Promise<number> {
           createBackups({
             ...{ machine, files, engine, root: dataFolder },
             keyFile: keyFileIn(dataFolder),
-            ...(host && { hasForeignVms: true }),
+            ...(isContainer && { hasForeignVms: true }),
           }),
         makeSettings: (readConfig, reachDen) =>
-          host === "debian"
-            ? debianSettings({ readConfig, run, changer: debian })
-            : host
-              ? foreignSettings(readConfig)
-              : createMachineSettings({
-                  readConfig,
-                  reachDen,
-                  firewallChanges,
-                }),
+          isContainer
+            ? foreignSettings(readConfig)
+            : createMachineSettings({
+                readConfig,
+                reachDen,
+                firewallChanges,
+                ...(debian && { debian: { changer: debian } }),
+              }),
         changed(address) {
           noteStatus({ connected: address !== undefined, address });
         },
@@ -645,7 +674,7 @@ const flagsOf: Record<
 const localCommands = [
   ...["agent", "job", "trial", "join", "address", "repo", "key", "leave"],
   ...["container", "setup", "version", "compose", "machine", "check-disks"],
-  "keep",
+  ...["keep", "systems", "separate-data"],
 ];
 
 /** Whether a command is for a den, and not for the service on this machine. */
@@ -693,6 +722,9 @@ async function main(args: string[]): Promise<number> {
     leave: [],
     status: [],
     "check-disks": [],
+    systems: ["[id]"],
+    // Only the installation calls it, so the help doesn't have it.
+    "separate-data": [],
     dens: [],
     version: [],
   };
@@ -748,6 +780,11 @@ async function main(args: string[]): Promise<number> {
         ...{ run, terminal, json },
         temporary: backupLayoutOf(dataFolder).temporary,
       });
+    case "systems":
+      return await showSystems(names[0], json);
+    case "separate-data":
+      await separateData(run, debianPaths);
+      return 0;
     case "dens":
       return await showDens(json);
     default: {

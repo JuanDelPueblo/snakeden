@@ -20,7 +20,7 @@ import type { Memory } from "./memory.ts";
 import { ask, lines, must } from "./programs.ts";
 import { type Findings, MachineProblem } from "./types.ts";
 
-type Network = NonNullable<Machine["network"]>;
+export type Network = NonNullable<Machine["network"]>;
 
 export type NetworkOptions = {
   /**
@@ -131,17 +131,17 @@ const folderOf = (base: string) =>
   join(base, "NetworkManager/system-connections");
 /** Everything there is gone after a restart, and counts more than /etc until then. */
 const trialFolder = ({ run }: Paths) => folderOf(run);
-const lastingFolder = ({ etc }: Paths) => folderOf(etc);
+export const lastingFolder = ({ etc }: Paths) => folderOf(etc);
 /** Other settings are other files, so the old ones stay complete until the new ones are. */
-const fileName = ({ name, uuid }: Profile) =>
+export const fileName = ({ name, uuid }: Profile) =>
   `${name}-${uuid.slice(0, 8)}${extension}`;
-const fileOf = (folder: string, profile: Profile) => ({
+export const fileOf = (folder: string, profile: Profile) => ({
   path: join(folder, fileName(profile)),
   content: profile.content,
   // NetworkManager ignores a file that others can read.
   mode: 0o600,
 });
-const ownFiles = (folder: string) =>
+export const ownFiles = (folder: string) =>
   (existsSync(folder) ? readdirSync(folder) : []).filter(
     (file) =>
       file.endsWith(extension) &&
@@ -171,7 +171,7 @@ const readLinks = (run: Run) =>
   readJson<Link>(run, ["ip", "-json", "-details", "link", "show"]);
 
 /** The way out of the network of the machine that is used now. */
-async function readRoute({ address }: Network, run: Run) {
+export async function readRoute({ address }: Network, run: Run) {
   const family = isVersion6(address) ? "-6" : "-4";
   const routes = await readJson<{
     dev: string;
@@ -182,12 +182,12 @@ async function readRoute({ address }: Network, run: Run) {
 }
 
 /** The card that the machine is connected with now: the remembered one, else that of the route out. */
-async function findCard(
+export async function findCard(
   network: Network,
   remembered: string | undefined,
   run: Run,
   paths: Paths,
-): Promise<string | undefined> {
+): Promise<{ address: string; name: string } | undefined> {
   const cards = (await readLinks(run)).filter(
     (link) =>
       link.link_type === "ether" &&
@@ -195,13 +195,18 @@ async function findCard(
       !link.linkinfo?.info_kind &&
       !existsSync(join(paths.sys, "class/net", link.ifname, "wireless")),
   );
-  if (cards.some((card) => addressOf(card) === remembered)) return remembered;
+  const found = (card: Link) => ({
+    address: addressOf(card),
+    name: card.ifname,
+  });
+  const known = cards.find((card) => addressOf(card) === remembered);
+  if (known) return found(known);
   const route = await readRoute(network, run);
   const behind = cards.filter(
     ({ ifname, master }) => ifname === route?.dev || master === route?.dev,
   );
   const [card, second] = behind;
-  return card && !second ? addressOf(card) : undefined;
+  return card && !second ? found(card) : undefined;
 }
 
 type Port = { name: string; bridge: string };
@@ -247,7 +252,7 @@ async function connectPorts(
 
 // Comparing
 
-const isActive = async (profiles: Profile[], run: Run) => {
+export const isActive = async (profiles: Profile[], run: Run) => {
   const command = ["nmcli", "--terse", "--get-values", "UUID"];
   const out = await ask(run, [...command, "connection", "show", "--active"]);
   const active = lines(out);
@@ -255,6 +260,18 @@ const isActive = async (profiles: Profile[], run: Run) => {
 };
 
 export const networkTitle = "Change the network";
+export const networkDetails = ({
+  address,
+  gateway,
+  dns,
+  bridge,
+  nicOffload,
+}: Network) => [
+  `The address is ${address}, and the router ${gateway}.`,
+  ...(dns.length > 0 ? [`Names are looked up at ${dns.join(", ")}.`] : []),
+  ...(bridge ? [`VMs connect to the bridge ${bridge}.`] : []),
+  ...(nicOffload ? [] : ["The network card leaves packets as they are."]),
+];
 
 export async function lookAtNetwork(
   { network }: Pick<Machine, "network">,
@@ -265,7 +282,8 @@ export async function lookAtNetwork(
 ): Promise<Findings> {
   const found: Findings = { changes: [], problems: [] };
   if (!network) return found;
-  const card = await findCard(network, memory.read().card, run, paths);
+  const card = (await findCard(network, memory.read().card, run, paths))
+    ?.address;
   if (!card) {
     found.problems.push(
       "Couldn't find the network card that leads to the router, so the network stays as it is.",
@@ -278,15 +296,9 @@ export async function lookAtNetwork(
     ownFiles(folder).length === profiles.length &&
     profiles.every((one) => isAsWanted(fileOf(folder, one)));
   if (isWritten && (await isActive(profiles, run))) return found;
-  const { address, gateway, dns, bridge, nicOffload } = network;
   found.changes.push({
     title: networkTitle,
-    details: [
-      `The address is ${address}, and the router ${gateway}.`,
-      ...(dns.length > 0 ? [`Names are looked up at ${dns.join(", ")}.`] : []),
-      ...(bridge ? [`VMs connect to the bridge ${bridge}.`] : []),
-      ...(nicOffload ? [] : ["The network card leaves packets as they are."]),
-    ],
+    details: networkDetails(network),
     warning:
       "The machine is away for a moment. If it can't reach SnakeDen afterwards, the old settings come back by themselves.",
     exact: profiles,
@@ -376,7 +388,7 @@ async function tryNetwork(
       await connectPorts(moved, run, pauseMs);
     }
     // Docker drops the packets of VMs on a bridge that it hasn't been told about.
-    await ask(run, ["/usr/libexec/snakeden/let-bridge-through"]);
+    await ask(run, paths.letBridgeThrough);
     step("Waiting until SnakeDen answers");
     const deadline = performance.now() + patienceMs;
     for (;;) {
@@ -427,7 +439,7 @@ async function activate(profiles: Profile[], run: Run, sentence: string) {
   }
 }
 
-async function doesAnswer(address: string, run: Run): Promise<boolean> {
+export async function doesAnswer(address: string, run: Run): Promise<boolean> {
   const command = ["ping", "-c", "1", "-W", "2", address];
   return (await ask(run, command)) !== undefined;
 }
