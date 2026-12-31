@@ -94,6 +94,7 @@ const settings = (changer?: DebianChanger) =>
     paths: {
       ...{ etc: join(root, "etc"), data: join(root, "data") },
       ...{ sys: join(root, "sys"), helpers: join(root, "helpers") },
+      modules: join(root, "modules"),
     },
     debian: { root, ...(changer && { changer }) },
   });
@@ -374,6 +375,31 @@ test("a kernel without ZFS is named, with the one that starts instead", async ()
   answers[`${program} kernel`] = "6.12.75\tzfs\t6.12.74\n";
   expect(await nextKernel(run, paths)).toEqual({
     ...{ version: "6.12.75", lacks: "zfs", instead: "6.12.74" },
+  });
+});
+
+test("a computer with Secure Boot can't load ZFS, and hears what to do", async () => {
+  toml = 'pools = ["tank"]\n';
+  answers["dpkg-query --show"] = [
+    ...["linux-image-amd64", "linux-headers-amd64"],
+    ...["zfs-dkms", "zfsutils-linux", "zfs-zed"],
+  ]
+    .map((name) => `${name}\tinstalled\t\n`)
+    .join("");
+  answers["uname -r"] = "6.12.74\n";
+  put("modules/6.12.74/updates/dkms/zfs.ko.xz", "");
+  answers["modprobe zfs"] = {
+    code: 1,
+    error:
+      "modprobe: ERROR: could not insert 'zfs': Key was rejected by service\n",
+  };
+  const { id } = await settings(testChanger()).look();
+  const { failed } = await settings(testChanger()).apply(id);
+  expect(failed).toContainEqual({
+    topic: "pools",
+    title: "Start ZFS",
+    problem:
+      "ZFS can't load while Secure Boot is on. Turn off Secure Boot in the firmware of this machine, and apply again.",
   });
 });
 

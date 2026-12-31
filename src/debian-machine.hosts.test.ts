@@ -8,7 +8,7 @@ import { addresses, DebianVm, start } from "./debian-vm.ts";
 //
 //   DEBIAN_MACHINE_TEST=storage bun test src/debian-machine.hosts.test.ts
 //
-// The parts are "storage", "system", "vm" and "secure-boot". Without KVM, or with less than 4 GB of free memory, it can't work.
+// The parts are "storage", "system" and "vm". Without KVM, or with less than 4 GB of free memory, it can't work.
 
 const part = process.env.DEBIAN_MACHINE_TEST;
 const minute = 60_000;
@@ -862,60 +862,5 @@ END
       expect(await inGuest("cat /root/file")).toBe("newest");
     },
     15 * minute,
-  );
-});
-
-describe.skipIf(part !== "secure-boot")("ZFS with Secure Boot", () => {
-  const vm = new DebianVm({
-    firstPort: 21_300,
-    disks: { fast: 6 },
-    hasSecureBoot: true,
-  });
-  const toml = 'pools = ["fast"]\n';
-  beforeAll(async () => {
-    await vm.create();
-    await vm.powerOn();
-    await Promise.all([installDocker(vm), vm.bringChild()]);
-  }, 45 * minute);
-  afterAll(() => vm.remove());
-
-  test(
-    "says how to register the key of the machine, and ZFS works after that",
-    async () => {
-      expect(await vm.on("mokutil --sb-state")).toBe("SecureBoot enabled");
-      const { failed } = await vm.child<Applied>("apply", {
-        toml,
-        ms: 25 * minute,
-      });
-      const [{ problem = "" } = {}] = failed;
-      expect(problem).toContain("Secure Boot doesn't know the key");
-      const command = /Run "sudo (mokutil [^"]+)"/.exec(problem)![1]!;
-      await vm.on(`printf 'apassword\\napassword\\n' | ${command}`);
-
-      await vm.restart(async () => {
-        const start = vm.serial().length;
-        await vm.attempt("systemctl reboot");
-        await vm.untilSaid(/Press any key to perform MOK/, start, 2 * minute);
-        await vm.press("ret");
-        // Each menu begins with its first line, which is not the one that is wanted.
-        for (const choice of ["Enroll MOK", "Continue", "Yes"]) {
-          await vm.untilSaid(new RegExp(`${choice}\\s`), start);
-          await Bun.sleep(1_000);
-          await vm.press("down", "ret");
-        }
-        await vm.untilSaid(/Password:/, start);
-        await vm.press(..."apassword", "ret");
-        await vm.untilSaid(/Reboot/, start);
-        await Bun.sleep(1_000);
-        await vm.press("ret");
-      });
-
-      expect(await vm.on("mokutil --sb-state")).toBe("SecureBoot enabled");
-      await vm.on(
-        "zpool create -o cachefile=/etc/zfs/zpool.cache -O mountpoint=/fast -R /mnt fast /dev/disk/by-id/virtio-fast",
-      );
-      expect(await look(vm, toml)).toMatchObject({ changes: [], problems: [] });
-    },
-    45 * minute,
   );
 });

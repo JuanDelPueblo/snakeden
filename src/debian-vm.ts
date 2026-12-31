@@ -59,8 +59,6 @@ export type VmOptions = {
   disks?: Record<string, number>;
   /** What the other computers of the network reach: a name, the address in the VM and the port there. */
   reach?: Record<string, [address: string, port: number]>;
-  /** Linux then only loads modules with a signature that the machine knows. */
-  hasSecureBoot?: boolean;
 };
 
 /** The addresses in the network of QEMU. Its router is 10.0.2.2, which is also the computer of the test. */
@@ -119,13 +117,7 @@ export class DebianVm {
     for (const [name, size] of Object.entries(this.options.disks ?? {})) {
       await must("truncate", "-s", `${size}G`, this.at(`${name}.raw`));
     }
-    copyFileSync(this.firmware("VARS"), this.at("vars.fd"));
-  }
-
-  /** With the keys of Microsoft, as computers have them, or without any. */
-  private firmware(what: "CODE" | "VARS"): string {
-    const kind = this.options.hasSecureBoot ? ".ms" : "";
-    return `/usr/share/OVMF/OVMF_${what}_4M${kind}.fd`;
+    copyFileSync("/usr/share/OVMF/OVMF_VARS_4M.fd", this.at("vars.fd"));
   }
 
   /** Switches it on. `without` are disks whose cable is out. */
@@ -151,11 +143,10 @@ export class DebianVm {
         ...["qemu-system-x86_64", "-machine", "q35,smm=on,accel=kvm"],
         ...["-cpu", "host", "-smp", `${cpus}`, "-m", `${memory}`],
         ...["-display", "none", "-vga", "std"],
-        // Secure Boot needs a chip that only the firmware can write to.
-        ...(this.options.hasSecureBoot
-          ? ["-global", "driver=cfi.pflash01,property=secure,value=on"]
-          : []),
-        ...["-drive", `${flash},readonly=on,file=${this.firmware("CODE")}`],
+        ...[
+          "-drive",
+          `${flash},readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd`,
+        ],
         ...["-drive", `${flash},file=${this.at("vars.fd")}`],
         ...disk("system", this.at("system.qcow2"), "qcow2"),
         ...Object.keys(disks)

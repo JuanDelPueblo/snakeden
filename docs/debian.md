@@ -165,23 +165,9 @@ ZFS may use a quarter of the memory as its cache. Another number of MiB goes int
 
 Each new kernel needs a ZFS module of its own, which Debian builds during the update. If that fails, or if a new kernel is incomplete for another reason, the machine continues to start the last one that works. The page of the machine then says so, for example "ZFS couldn't be built for the new kernel 6.12.90". SnakeDen also doesn't ask for a restart while the machine would start the same kernel again. To try once more, run `sudo dkms autoinstall -k` with the version of the kernel after it, and then `sudo update-grub`.
 
+ZFS can't load while Secure Boot is on, so turn off Secure Boot in the firmware of a machine with pools.
+
 SnakeDen takes ZFS only from the version of Debian that is installed, never from `backports`. A newer ZFS could write pools that an older one can't read.
-
-### Secure Boot
-
-With Secure Boot, Linux only loads modules with a signature that the machine knows. Debian signs ZFS with a key that it has made on the machine, and you have to register this key once. If you turn off Secure Boot instead, you can skip this.
-
-1. Install ZFS as above. SnakeDen then says that Secure Boot doesn't know the key yet.
-2. Register the key, and choose a password that you need only once:
-
-   ```bash
-   sudo mokutil --import /var/lib/dkms/mok.pub
-   ```
-
-3. Restart the machine. It shows a blue screen for ten seconds, where you press a key. If you miss it, go back to step 2.
-4. Choose "Enroll MOK", "Continue" and "Yes". Type the password, and choose "Reboot".
-
-Later kernels need nothing more, because they use the same key.
 
 ### The network
 
@@ -340,7 +326,7 @@ The settings of Debian, pools, shares, the network and VMs stay as well. If the 
 | Another file of SSH or apt counts more                       | Remove the setting from the file that the message names.                                                           |
 | A pool isn't open                                            | Check its disks and cables. Then run the command that SnakeDen shows for it.                                       |
 | ZFS couldn't be built for a new kernel                       | Nothing right away: the machine starts the kernel from before. [Try once more](#zfs-and-new-kernels) later.        |
-| Secure Boot doesn't know the key of this machine yet         | [Register the key](#secure-boot), or turn off Secure Boot.                                                         |
+| ZFS can't load while Secure Boot is on                       | Turn off Secure Boot in the firmware, and apply again.                                                             |
 | A change of SSH, the firewall or the network was undone      | Nobody kept it within 5 minutes. Apply it again, and [keep it](#keep-a-change-of-ssh-the-firewall-or-the-network). |
 | The SSH server is off, so its settings can't be compared     | Start it with `sudo systemctl start ssh`, or remove `[ssh]` from `machine.toml`.                                   |
 

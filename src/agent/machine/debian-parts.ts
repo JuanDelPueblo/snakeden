@@ -493,7 +493,7 @@ async function loadModule(run: Run): Promise<void> {
   console.error("Couldn't load ZFS:", error);
   throw new MachineProblem(
     /key was rejected|required key/i.test(error)
-      ? 'Secure Boot doesn\'t know the key of this machine yet, so ZFS can\'t start. Run "sudo mokutil --import /var/lib/dkms/mok.pub" and restart the machine. Choose "Enroll MOK" on its screen. You can also turn off Secure Boot.'
+      ? "ZFS can't load while Secure Boot is on. Turn off Secure Boot in the firmware of this machine, and apply again."
       : loadProblem,
   );
 }
