@@ -2,7 +2,7 @@ import type { Machine } from "../../config/machine.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
 import { copyProperty } from "../backups/vm-copies.ts";
 import type { Run } from "../run.ts";
-import type { Dataset } from "./datasets.ts";
+import { type Dataset, readDatasets } from "./datasets.ts";
 import type { Memory } from "./memory.ts";
 import { lines, must } from "./programs.ts";
 import { type Findings, MachineProblem, type SnapshotState } from "./types.ts";
@@ -84,6 +84,7 @@ const nextAfter = ({ schedule }: Entry, at: Date) =>
 /**
  * Takes the snapshots that are due, and deletes the old ones of the same schedule. One that was missed
  * because the machine was off is taken once. The first one is taken at once, which shows that it works.
+ * One whose pool isn't open waits for it. As a failure, it would be shown until the next one is due.
  */
 export async function takeSnapshots(
   entries: Entry[],
@@ -91,6 +92,7 @@ export async function takeSnapshots(
   memory: Memory,
   now: () => Date,
 ): Promise<void> {
+  let datasets: Dataset[] | undefined;
   for (const entry of entries) {
     const at = now();
     const last = memory.task(keyOf(entry));
@@ -101,6 +103,8 @@ export async function takeSnapshots(
       if (!next || next > at) continue;
     }
     try {
+      datasets ??= await readDatasets(run);
+      if (!datasets.some(({ name }) => name === entry.dataset)) continue;
       await take(entry, run, at);
       await deleteOld(entry, run, at);
       memory.finishTask(keyOf(entry), at);
