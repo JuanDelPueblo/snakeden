@@ -134,8 +134,14 @@ export async function changeApp(
 }
 
 /** Asks Git, and answers with what it has now. */
-export async function askGit({ client }: Options): Promise<LocalState> {
-  const { status, problem } = await client.request({ kind: "check-apps" });
+export async function askGit(
+  { client }: Options,
+  { looksAtMachine = false } = {},
+): Promise<LocalState> {
+  const { status, problem } = await client.request({
+    kind: "check-apps",
+    ...(looksAtMachine && { looksAtMachine }),
+  });
   if (status !== "succeeded") {
     throw new AgentProblem(problem ?? "The config repo can't be read.");
   }

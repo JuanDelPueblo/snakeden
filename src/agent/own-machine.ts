@@ -108,6 +108,11 @@ export class OwnMachine {
     await this.look();
   }
 
+  /** The next look at Git also looks at the machine, because somebody may just have changed it, like opened a pool. */
+  forgetLook(): void {
+    this.lookedAt = -Infinity;
+  }
+
   /** Compares the machine with what the copy of the config repo has now. */
   async look(): Promise<void> {
     this.lookedAt = performance.now();

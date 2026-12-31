@@ -6,7 +6,7 @@ import { table, timeWords } from "./table.ts";
 /** Without a way to Git, what the machine has read last still counts. */
 async function lookAtMachine(options: Options): Promise<OwnState> {
   try {
-    return (await askGit(options)).machine;
+    return (await askGit(options, { looksAtMachine: true })).machine;
   } catch (error) {
     if (!(error instanceof AgentProblem)) throw error;
     options.terminal.error(error.message);

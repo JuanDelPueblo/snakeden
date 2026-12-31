@@ -74,7 +74,7 @@ async function startService() {
     tell() {},
     runByItself: async () => true,
     timing: { tellMs: 1 },
-    checked: () => own.look(),
+    checked: () => own.lookAgain(),
   });
   const own = new OwnMachine({
     folder: home.root,
@@ -98,7 +98,7 @@ async function startService() {
     tell() {},
   });
   await own.recover();
-  await own.look();
+  await own.lookAgain();
   const backups = new MachineBackups({
     ...{ run, root: home.root, machine: "home", seal },
     makeBackups: (files) =>
@@ -371,6 +371,16 @@ test("shows what differs on Debian, and keeps changes that are on trial", async 
   expect((await snakeden("keep")).code).toBe(0);
   expect((await snakeden("machine")).out).not.toContain("snakeden keep");
   await expect(snakeden("keep")).rejects.toThrow("No changes are waiting");
+});
+
+test("a pool that somebody has just opened counts right away", async () => {
+  machine.addPool("tank", {});
+  machine.toml = 'pools = ["tank", "usb"]\n';
+  await startService();
+  const missing = "The pool usb is missing. Check that its disks";
+  expect((await snakeden("machine")).out).toContain(missing);
+  machine.addPool("usb", {});
+  expect((await snakeden("apply")).out).not.toContain(missing);
 });
 
 test("a machine that can't be changed says why", async () => {

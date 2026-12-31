@@ -184,7 +184,11 @@ const requests = {
   leave: object({ kind: oneOf("leave") }),
 
   /** Looks at what Git has now. */
-  "check-apps": object({ kind: oneOf("check-apps") }),
+  "check-apps": object({
+    kind: oneOf("check-apps"),
+    /** Somebody asks how the machine is right now, so its last look doesn't count any more. */
+    looksAtMachine: optional(flag),
+  }),
   /** Asks the registries for newer versions of its apps. */
   "find-newer": object({ kind: oneOf("find-newer") }),
   /** Installs what Git has for an app at a commit of the main branch. */

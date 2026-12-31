@@ -95,6 +95,9 @@ test("asking Git again and again doesn't mean to look again and again", async ()
   await Bun.sleep(3);
   await own.lookAgain();
   expect(own.current().look!.at).toBe(at);
+  own.forgetLook();
+  await own.lookAgain();
+  expect(own.current().look!.at).not.toBe(at);
   machine.toml = 'pools = ["tank", "usb"]';
   await own.lookAgain();
   expect(own.current().look!.at).not.toBe(at);

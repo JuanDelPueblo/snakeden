@@ -220,7 +220,7 @@ const machine: Machine = {
   own: {
     ...{ change: onlyInService, changesNetwork: onlyInService },
     ...{ endingOf: onlyInService, findPlaces: onlyInService },
-    keep: onlyInService,
+    ...{ forgetLook: onlyInService, keep: onlyInService },
   },
   async restart() {
     if (isContainer) {
