@@ -4,7 +4,6 @@ import {
   cpSync,
   createReadStream,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -230,9 +229,10 @@ describe.skipIf(!process.env.DEBIAN_VM_TEST)("a Debian in a VM", () => {
   }
 
   beforeAll(async () => {
-    folder =
-      process.env.DEBIAN_VM_FOLDER ?? mkdtempSync(join(tmpdir(), "debian-vm-"));
-    mkdirSync(folder, { recursive: true });
+    // Always a new one inside, because it's deleted at the end.
+    folder = mkdtempSync(
+      join(process.env.DEBIAN_VM_FOLDER ?? tmpdir(), "debian-vm-"),
+    );
     const at = (name: string) => join(folder, name);
     const image = await getImage(folder);
     await must("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", at("key"));
@@ -316,12 +316,20 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
 
   let before: string;
   let docker: string;
+  let packages: string[];
+  const readPackages = async () =>
+    (
+      await on(
+        "dpkg-query -W -f '${db:Status-Abbrev}${Package}\\n' | sed -n 's/^ii *//p'",
+      )
+    ).split("\n");
 
   test(
     "everything is open at first",
     async () => {
       before = await traces();
       docker = await dockerRules();
+      packages = await readPackages();
       expect(before).toContain("passwordauthentication yes");
       expect(await visitAll()).toEqual({ ...closed, other: "page" });
     },
@@ -461,6 +469,35 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       expect(await on("ls /etc/systemd/system")).not.toContain("debian-undo");
     },
     3 * minute,
+  );
+
+  test(
+    "a machine with only these settings gets nothing for pools, shares, VMs or older systems",
+    async () => {
+      expect(await on("stat -f -c %T /")).toBe("ext2/ext3");
+      const added = (await readPackages()).filter(
+        (name) => !packages.includes(name),
+      );
+      // The one of machine.toml, and what it needs itself.
+      expect(added).toContain("htop");
+      const needs = await on(
+        "apt-cache depends --recurse --installed --no-suggests --no-recommends htop | grep '^[a-z]'",
+      );
+      for (const name of added) expect(needs.split("\n")).toContain(name);
+      const files = await on(
+        `find / -xdev -iname "*snakeden*" -not -path "/var/*" -not -path "/run/*" -not -path "/home/*" | sort`,
+      );
+      expect(files.split("\n")).toEqual([
+        "/etc/nftables.d/snakeden-host-apps.nft",
+        "/etc/nftables.d/snakeden-host.nft",
+        "/etc/snakeden",
+        "/etc/ssh/sshd_config.d/00-snakeden.conf",
+        "/etc/systemd/system/snakeden-host-firewall.service",
+        "/etc/systemd/system/sysinit.target.wants/snakeden-host-firewall.service",
+      ]);
+      expect(await on("find /etc/snakeden /usr/local/lib -type f")).toBe("");
+    },
+    minute,
   );
 
   test(
