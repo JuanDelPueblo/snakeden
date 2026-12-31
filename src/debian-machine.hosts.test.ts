@@ -495,8 +495,10 @@ snapshots = 3
         expect(
           await vm.on("journalctl -u snakeden-prepare -o cat | tail -20"),
         ).toContain(why);
-        // Everything goes on as before.
-        await vm.on(writes(notes));
+        // Everything goes on as before, as soon as Docker has started it again.
+        await vm.on(
+          `for i in 1 2 3 4 5; do if ( ${writes(notes)} ); then exit; fi; done; docker ps -a; docker logs --tail 5 notes; exit 1`,
+        );
         expect(await vm.on("findmnt /home /srv /var/lib/docker; true")).toBe(
           "",
         );

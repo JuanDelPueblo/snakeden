@@ -217,8 +217,10 @@ prepare() {
   ! in_tailscale || connected=yes
   # One after the other: without containerd, Docker can't stop its containers, and they go on writing.
   for unit in snakeden-agent.service docker.socket docker.service containerd.service incus-startup.service incus.socket incus.service tailscaled.service; do
-    systemctl is-active --quiet "$unit" || continue
-    stopped="$unit $stopped"
+    # All of them first, because one can stop another, such as the socket of Docker its service.
+    ! systemctl is-active --quiet "$unit" || stopped="$unit $stopped"
+  done
+  for unit in $(echo "$stopped" | tr ' ' '\n' | tac); do
     systemctl stop "$unit"
   done
   # Docker has a setting for that, "live-restore".
