@@ -908,7 +908,7 @@ networks:
         join(system.folder, "programs"),
         { recursive: true },
       );
-      github = await serveGithub(folder, system.github.git, 0);
+      github = await serveGithub(folder, system.github.git, { port: 0 });
       const den = new URL(system.origin).port;
       // QEMU leads this address to the computer that runs the test.
       const outer = "10.0.2.2";
