@@ -399,10 +399,10 @@ function poolFiles({ pools }: Machine, { paths }: Tools): WantedFile[] {
    * Whatever uses the pools comes after them, and ends before them. Not after zfs.target, because that waits
    * for the shares of ZFS, which wait for Samba and NFS.
    */
-  const later = (name: string, more = "") =>
+  const later = (name: string, more = "", others = "") =>
     unit(
       `${name}.d/snakeden-pools.conf`,
-      `[Unit]\nWants=${guardUnit}\nAfter=zfs-mount.service zfs-volumes.target ${guardUnit}\n${more}`,
+      `[Unit]\nWants=${guardUnit}\nAfter=zfs-mount.service zfs-volumes.target ${guardUnit}${others}\n${more}`,
     );
   return [
     pinFile(paths.etc),
@@ -478,7 +478,9 @@ ExecStart=/usr/sbin/zpool import -c /etc/zfs/zpool.cache -aN -R /mnt -o cachefil
     ...[paths.samba, "nfs-server.service", "incus.service"].map((name) =>
       later(name),
     ),
-    later("incus-startup.service"),
+    // It stops the VMs. One that has a folder of this machine open would wait minutes for a server that is
+    // gone, for example while the battery of the UPS runs out.
+    later("incus-startup.service", "", ` ${paths.samba} nfs-server.service`),
   ];
 }
 

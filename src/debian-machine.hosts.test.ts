@@ -694,6 +694,11 @@ END
     async () => {
       await vm.restart();
       await untilGuest();
+      // The VM can have a folder of this machine open, so NFS ends after it.
+      const ends = await vm.on(
+        "journalctl -b -1 -o cat -u incus-startup.service -u nfs-server.service | grep '^Stopp'",
+      );
+      expect(ends).toMatch(/^Stopped incus-startup.*\nStopping nfs-server/m);
       expect(
         await inGuest(
           `cat /root/file; ping -c 1 -W 3 ${addresses.own} >/dev/null && echo machine; ping -c 1 -W 3 ${router} >/dev/null && echo router`,
