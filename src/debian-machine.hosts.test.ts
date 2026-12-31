@@ -776,7 +776,8 @@ keep = 7
       await vm.on(
         `set -e; zfs create -s -V 5G -o volmode=full fast/dev-abc123; udevadm settle
         qemu-img convert -n -O raw /mnt/fast/guest.qcow2 /dev/zvol/fast/dev-abc123; rm /mnt/fast/guest.qcow2
-        partprobe /dev/zvol/fast/dev-abc123 2>/dev/null || blockdev --rereadpt /dev/zvol/fast/dev-abc123; udevadm settle
+        # Whatever udev still reads makes the disk busy for a moment.
+        for i in $(seq 30); do udevadm settle; [ ! -e /dev/zvol/fast/dev-abc123-part1 ] || break; blockdev --rereadpt /dev/zvol/fast/dev-abc123 || sleep 1; done
         mkdir -p /run/guest; mount /dev/zvol/fast/dev-abc123-part1 /run/guest
         seed=/run/guest/var/lib/cloud/seed/nocloud; mkdir -p $seed; echo "instance-id: dev" > $seed/meta-data
         printf '#cloud-config\\ndisable_root: false\\nssh_authorized_keys: ["%s"]\\n' "$(head -1 /root/.ssh/authorized_keys)" > $seed/user-data
