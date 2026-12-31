@@ -44,6 +44,7 @@ const ports = {
 const outside = (port: number) => 20_000 + (port % 10_000);
 const monitorPort = 29_999;
 const password = "test-password";
+const token = "a-token-that-can-read";
 /** It listens to nobody for a few milliseconds, in which the next command would come. */
 const reloadSsh = "systemctl reload ssh; sleep 1";
 
@@ -762,8 +763,9 @@ networks:
 `,
           [`${machineId}/wiki/app.toml`]: 'ports = ["80/tcp"]\n',
         },
-        { patienceMs: 100_000 },
+        { machinesToken: token, patienceMs: 100_000 },
       );
+      system.github.allow(token, "read");
       cpSync(
         join(import.meta.dir, "../dist/agent"),
         join(system.folder, "programs"),
