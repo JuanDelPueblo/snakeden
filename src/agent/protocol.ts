@@ -572,6 +572,29 @@ const updates = object({
       canInstall: optional(flag),
     }),
   ),
+  /** What was installed on a machine with its own Debian, whoever did it. Oldest first. */
+  history: optional(
+    knownOnes(
+      object({
+        id,
+        ...{ startedAt: date, endedAt: date },
+        /** SnakeDen, the automatic updates of Debian, or somebody on the machine. */
+        by: oneOf("snakeden", "debian", "person"),
+        hasFailed: optional(oneOfTrue),
+        /** Without `from`, it's new. Without `to`, it's gone. The end can be missing. */
+        packages: list(
+          object({
+            name: text(100),
+            ...{ from: optional(text(100)), to: optional(text(100)) },
+          }),
+          200,
+        ),
+        /** All of them. */
+        count: whole(1),
+      }),
+      10,
+    ),
+  ),
 });
 export type UpdatesReport = ReturnType<typeof updates>;
 

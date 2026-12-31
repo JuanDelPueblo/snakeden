@@ -131,9 +131,38 @@ The page of the machine lists the updates under "System": the package, the insta
 
 You can install the updates on the same page. SnakeDen keeps the settings files that you have changed, never removes a package, and leaves the kernels from before on the disk. It doesn't restart the machine, but an update of Docker restarts the containers. An installation goes on when SnakeDen's program restarts in the middle. If the machine loses power, the next installation finishes it first.
 
+**Activity** lists each update of Debian under **Changes**, with the versions of its packages before and after. That includes the automatic ones and those that somebody installs with `apt` on the machine. SnakeDen reads them from `/var/log/apt/history.log`. An update appears a few minutes after it ends, or within about a minute if you started it in SnakeDen. An installation that updates nothing, such as `apt install htop`, isn't listed.
+
 Old kernels stay until you remove them with `sudo apt autoremove`. They need space in `/boot`.
 
 Packages that apt holds back are named too. "Restart needed" appears after an update that Debian marks this way, and after the installation of a newer kernel.
+
+### Start an older kernel
+
+If the machine doesn't come up after an update of the kernel, start the one from before. You need its screen and keyboard, or the console on the website of your hosting provider.
+
+1. Restart the machine. A menu appears for a few seconds.
+2. Choose "Advanced options for Debian GNU/Linux" with the arrow keys and Enter.
+3. Choose the second newest version, without "recovery mode".
+4. Sign in, and check which kernel runs:
+
+   ```bash
+   uname -r
+   ```
+
+5. Remove the kernel that doesn't start, or the next restart uses it again. Put its version in the place of `6.12.74`:
+
+   ```bash
+   sudo apt remove linux-image-6.12.74+deb13-amd64
+   ```
+
+   This also removes `linux-image-amd64`, the package that brings new kernels.
+
+6. When Debian has a newer kernel, get updates of the kernel again:
+
+   ```bash
+   sudo apt install linux-image-amd64
+   ```
 
 ## Next to other containers
 
@@ -178,6 +207,7 @@ The settings of Debian stay as well. If the machine has [SnakeDen's firewall](#t
 | Another program is installing packages now                   | Wait until apt is done. The page shows the updates again within a minute.                                  |
 | An installation of packages was interrupted                  | Run `sudo dpkg --configure -a`.                                                                            |
 | Another program is still installing packages on this machine | Wait until apt is done, and try again.                                                                     |
+| The machine doesn't start after an update                    | [Start an older kernel](#start-an-older-kernel).                                                           |
 | Another file of SSH or apt counts more                       | Remove the setting from the file that the message names.                                                   |
 | A change of SSH or the firewall was undone                   | Nobody kept it within 5 minutes. Apply it again, and [keep it](#keep-a-change-of-ssh-or-the-firewall).     |
 | The SSH server is off, so its settings can't be compared     | Start it with `sudo systemctl start ssh`, or remove `[ssh]` from `machine.toml`.                           |

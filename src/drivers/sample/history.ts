@@ -11,6 +11,8 @@ type Past = {
   steps: string[];
   seconds: number;
   problem?: string;
+  /** Debian has done it by itself. */
+  packages?: Operation["packages"];
 };
 
 const minute = 60_000;
@@ -78,6 +80,23 @@ const past: Past[] = [
     seconds: 41,
   },
   app("Update", "Vaultwarden", "cloud-server", 27),
+  {
+    title: "Install updates on Cloud server",
+    kind: "machine",
+    id: "cloud-server",
+    name: "Cloud server",
+    steps: [],
+    seconds: 16,
+    packages: {
+      changed: [
+        { name: "linux-image-amd64", from: "6.12.73-1", to: "6.12.74-2" },
+        { name: "sudo", from: "1.9.16p2-3", to: "1.9.16p2-3+deb13u1" },
+        { name: "linux-image-6.12.74+deb13-amd64", to: "6.12.74-2" },
+        { name: "linux-image-6.12.69+deb13-amd64", from: "6.12.69-1" },
+      ],
+      count: 4,
+    },
+  },
   {
     title: "Restart Home Assistant",
     kind: "vm",
@@ -168,7 +187,10 @@ export function writeHistory(database: Database, kind: SampleKind): void {
     }));
     const operation: Operation = {
       id: Bun.randomUUIDv7("hex", at),
-      action: one.title.split(" ")[0]!.toLowerCase(),
+      action: one.packages
+        ? "install-updates"
+        : one.title.split(" ")[0]!.toLowerCase(),
+      ...(one.packages && { packages: one.packages, automatic: true }),
       title: one.title,
       target: { kind: one.kind, id: one.id, name: one.name },
       status: one.problem ? "failed" : "succeeded",

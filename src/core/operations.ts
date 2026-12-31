@@ -45,6 +45,10 @@ type Row = { operation: string };
 
 const recentCount = 20;
 const pageSize = 50;
+/** The clocks of the den and of a machine are never quite the same. */
+const clockSlackMs = 5_000;
+/** An installation of packages that takes longer than this has got stuck. */
+const longestMs = 2 * 60 * 60_000;
 /** A machine names its own steps, so it could go on forever. */
 const mostSteps = 50;
 
@@ -165,6 +169,42 @@ export class Operations {
       .sort((a, b) => (a.id < b.id ? 1 : -1))
       .slice(0, recentCount);
     this.publish();
+  }
+
+  /**
+   * Adds the packages that an operation has changed at `at`, which the machine tells after its end. Returns
+   * "running" when it's too early for that, and "unknown" when there is no such operation.
+   */
+  addPackages(
+    target: Pick<Operation["target"], "kind" | "id">,
+    actions: string[],
+    at: string,
+    packages: NonNullable<Operation["packages"]>,
+  ): "added" | "running" | "unknown" {
+    const time = Date.parse(at);
+    const found = this.page({
+      targetKind: target.kind,
+      targetId: target.id,
+    }).operations.find(({ action, status, startedAt, finishedAt }) => {
+      const started = Date.parse(startedAt);
+      // One that was interrupted has no end.
+      const ended = finishedAt ? Date.parse(finishedAt) : started + longestMs;
+      return (
+        actions.includes(action) &&
+        started - clockSlackMs <= time &&
+        (status === "running" || time <= ended + clockSlackMs)
+      );
+    });
+    if (!found) return "unknown";
+    if (found.status === "running") return "running";
+    if (found.packages) return "added";
+    const changed = { ...found, packages };
+    this.save(changed);
+    this.recent = this.recent.map((one) =>
+      one.id === found.id ? changed : one,
+    );
+    this.publish();
+    return "added";
   }
 
   /** What the den before this one couldn't see the end of. */

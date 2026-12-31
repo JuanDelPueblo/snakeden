@@ -36,6 +36,7 @@ const commands: Record<string, () => Promise<unknown>> = {
     if (!debian) throw new Error(problem);
     await updater.install(debian.id, step);
   },
+  "restart-needed": async () => (await updater.restartNeededSince()) ?? {},
   restart: () => changer.restart(),
   /** The openings and closings of an app, as JSON. */
   allow: () => {

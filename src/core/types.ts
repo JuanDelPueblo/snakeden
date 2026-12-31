@@ -965,6 +965,13 @@ export type Operation = {
     /** Date shown when you chose the backup, available before the list loads again. */
     at?: string;
   };
+  /** What an update of Debian has changed. */
+  packages?: {
+    /** Without `from`, it's new. Without `to`, it's gone. The end can be missing. */
+    changed: { name: string; from?: string; to?: string }[];
+    /** All of them. */
+    count: number;
+  };
   /** A restart that also installs the selected system update. */
   installsUpdate?: true;
   /** Nobody has started it. The app is set to update by itself. */
