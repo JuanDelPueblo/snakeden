@@ -733,6 +733,88 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
   );
 
   test(
+    "a new kernel that doesn't start leaves the one before to choose",
+    async () => {
+      const running = await on("uname -r");
+      const reachable = await visitAll();
+      const bad = "6.99.0+deb13-cloud-amd64";
+      // The packages of Debian are signed for its own kernels, so this one comes from a folder. It has no
+      // modules for the disk, and waits for it forever.
+      await on(`mkdir -p /srv/repo/k/DEBIAN /srv/repo/k/boot /srv/repo/k/lib/modules/${bad} /srv/repo/m/DEBIAN && cd /srv/repo
+      cp /boot/vmlinuz-${running} k/boot/vmlinuz-${bad}; cp /boot/config-${running} k/boot/config-${bad}
+      about() { printf "Package: %s\\nVersion: 6.99.0-1\\nArchitecture: amd64\\nMaintainer: Test <test@example.org>\\nDescription: Test\\n" $1; }
+      about linux-image-${bad} > k/DEBIAN/control
+      { about linux-image-cloud-amd64; echo "Depends: linux-image-${bad}"; } > m/DEBIAN/control
+      cat > k/DEBIAN/postinst <<END
+#!/bin/sh
+depmod ${bad} || true
+DEB_MAINT_PARAMS="configure" run-parts --arg=${bad} --arg=/boot/vmlinuz-${bad} /etc/kernel/postinst.d
+END
+      printf "#!/bin/sh\\nDEB_MAINT_PARAMS=\\"\\$*\\" run-parts --arg=${bad} --arg=/boot/vmlinuz-${bad} /etc/kernel/postrm.d\\n" > k/DEBIAN/postrm
+      chmod 755 k/DEBIAN/postinst k/DEBIAN/postrm
+      for i in k m; do dpkg-deb --build -Znone $i $i.deb >/dev/null
+        { cat $i/DEBIAN/control; echo "Filename: ./$i.deb"; echo "Size: $(stat -c %s $i.deb)"
+          echo "SHA256: $(sha256sum $i.deb | cut -d" " -f1)"; echo; } >> Packages; done
+      echo "deb [trusted=yes] file:/srv/repo ./" > /etc/apt/sources.list.d/test.list
+      printf "GRUB_TERMINAL=\\"console serial\\"\\nGRUB_TIMEOUT=10\\nGRUB_TIMEOUT_STYLE=menu\\n" > /etc/default/grub.d/zz-test.cfg
+      apt-get update -q`);
+      await on("child upgrade");
+      const { history } = await child("updates");
+      expect(history.at(-1)).toMatchObject({
+        by: "snakeden",
+        packages: expect.arrayContaining([
+          {
+            name: "linux-image-cloud-amd64",
+            from: expect.any(String),
+            to: "6.99.0-1",
+          },
+          { name: `linux-image-${bad}`, to: "6.99.0-1" },
+        ]),
+      });
+
+      const serial = () => readFileSync(join(folder, "serial.log"), "latin1");
+      let seen = serial().length;
+      const waitFor = async (text: RegExp, ms: number) => {
+        for (const end = performance.now() + ms; ; await Bun.sleep(200)) {
+          if (text.test(serial().slice(seen))) return;
+          if (performance.now() > end) {
+            throw new Error(
+              `No ${text} in: ${serial().slice(seen).slice(-3000)}`,
+            );
+          }
+        }
+      };
+      await attempt("systemctl reboot");
+      await waitFor(/Gave up waiting for root|\(initramfs\)/, 3 * minute);
+      expect(await isLockedOut()).toBe(true);
+
+      // What a person does at the screen: "Advanced options", and there the second kernel.
+      const again = await boot();
+      seen = serial().length;
+      await monitor("system_reset");
+      await waitFor(/Advanced options/, minute);
+      await monitor("sendkey down");
+      await monitor("sendkey ret");
+      await waitFor(/recovery mode/, minute);
+      for (const key of ["down", "down", "ret"])
+        await monitor(`sendkey ${key}`);
+      await again();
+      expect(await on("uname -r")).toBe(running);
+      expect(await visitAll()).toEqual(reachable);
+      // Whoever has chosen the older one doesn't hear that a restart is needed.
+      expect(await child("restart-needed")).toEqual({});
+
+      // Without the bad one, the machine starts by itself again. The older one stays also with autoremove.
+      await on(`rm /etc/apt/sources.list.d/test.list /etc/default/grub.d/zz-test.cfg; apt-get update -q
+      DEBIAN_FRONTEND=noninteractive apt-get remove -yq linux-image-${bad}`);
+      await restart();
+      expect(await on("uname -r")).toBe(running);
+      await on("apt-get install -yq linux-image-cloud-amd64; rm -r /srv/repo");
+    },
+    12 * minute,
+  );
+
+  test(
     "the machine restarts when somebody asks",
     async () => {
       const again = await boot();

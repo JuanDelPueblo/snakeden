@@ -2,6 +2,7 @@ import { cn } from "cn";
 import { CircleCheckIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Machine, Operation } from "@/core/types.ts";
+import { countPackages, PackageChanges } from "./package-changes.tsx";
 import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import {
@@ -35,7 +36,7 @@ function metadataOf(
   operation: Operation,
   machines: Machine[] | undefined,
 ): string[] {
-  const { target, restores, from, finishedAt } = operation;
+  const { target, restores, from, finishedAt, packages, automatic } = operation;
   const items: string[] = [];
   const machineId = machineIdOf(operation);
   const machine = machines?.find(({ id }) => id === machineId);
@@ -51,6 +52,10 @@ function metadataOf(
       items.push(restores.difference);
   }
   if (from) items.push(`From ${from}`);
+  if (packages) {
+    if (automatic) items.push("Automatic");
+    items.push(countPackages(packages.count));
+  }
   if (finishedAt) items.push(`Took ${took(operation)}`);
   return items;
 }
@@ -84,7 +89,7 @@ export function ChangeRow({
   machines: Machine[] | undefined;
   time: ReactNode;
 }) {
-  const { action, target, status, steps, problem } = operation;
+  const { action, target, status, steps, problem, packages } = operation;
   const { headline, recovery } = describeChangeOutcome(operation);
   const running = status === "running";
   const step = steps.findLast(({ status }) => status === "running");
@@ -114,6 +119,7 @@ export function ChangeRow({
       <div className="flex flex-col gap-3 pb-4 pl-7">
         {problem && <ProblemNote>{problem}</ProblemNote>}
         <OperationSteps steps={steps} />
+        {packages && <PackageChanges packages={packages} />}
         {!wasRemoved && (
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
             <TextLink href={targetPath(target)} className="text-foreground">

@@ -227,13 +227,15 @@ export function systemOf(
 ): MachineSystem {
   const { bootId, fileSystems, updates, restartNeededSince, previous } = report;
   const { changedFiles, host } = report;
+  // The past is in Activity, and every browser gets this each minute.
+  const { history: _, ...current } = updates ?? {};
   return {
     name: report.system,
     ...(host && { host }),
     bootId,
     disks: report.disks.map(({ hottestC: _, ...disk }) => disk),
     fileSystems,
-    updates,
+    updates: updates && current,
     restartNeededSince,
     previous,
     changedFiles,

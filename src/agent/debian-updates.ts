@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { updateHistory } from "./debian-history.ts";
 import { foreignUpdater } from "./foreign-updater.ts";
 import type { DebianChanger } from "./machine/debian-types.ts";
 import type { UpdatesReport } from "./protocol.ts";
@@ -42,6 +43,7 @@ export function debianUpdater({
   root?: string;
   now?: () => number;
 }): SystemUpdater {
+  const readHistory = updateHistory(root, now);
   let latest: { of: string; at: number; found: UpdatesReport } | undefined;
 
   async function look(): Promise<UpdatesReport> {
@@ -74,6 +76,26 @@ export function debianUpdater({
     };
   }
 
+  async function findWaiting(refresh: boolean): Promise<UpdatesReport> {
+    const of = stateOf(root);
+    const age = latest ? Math.abs(now() - latest.at) : Infinity;
+    if (latest && !refresh && latest.of === of && age < longestMs) {
+      return latest.found;
+    }
+    try {
+      const found = await look();
+      latest = { of, at: now(), found };
+      return found;
+    } catch (error) {
+      latest = undefined;
+      if (error instanceof AgentProblem) return { problem: error.message };
+      console.error("Couldn't ask apt for updates:", error);
+      return {
+        problem: "Couldn't ask apt for updates. Try again in a few minutes.",
+      };
+    }
+  }
+
   const system = foreignUpdater(root);
   return {
     ...system,
@@ -81,23 +103,9 @@ export function debianUpdater({
       (await system.restartNeededSince()) ?? newKernelSince(root),
     /** Debian fetches the list itself. With `refresh`, only what it has now is read again. */
     async findUpdates(refresh) {
-      const of = stateOf(root);
-      const age = latest ? Math.abs(now() - latest.at) : Infinity;
-      if (latest && !refresh && latest.of === of && age < longestMs) {
-        return latest.found;
-      }
-      try {
-        const found = await look();
-        latest = { of, at: now(), found };
-        return found;
-      } catch (error) {
-        latest = undefined;
-        if (error instanceof AgentProblem) return { problem: error.message };
-        console.error("Couldn't ask apt for updates:", error);
-        return {
-          problem: "Couldn't ask apt for updates. Try again in a few minutes.",
-        };
-      }
+      const found = await findWaiting(refresh);
+      const history = readHistory();
+      return { ...found, ...(history.length > 0 && { history }) };
     },
     async install(seen, step) {
       if (!changer) {

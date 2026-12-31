@@ -201,7 +201,7 @@ function describe(link: Link, job: Job): NewOperation | undefined {
  * The history is in the order of the ids, so they begin with the time. What follows is the same each time,
  * so that a job is in the history once, although the clock of the machine may be another one by now.
  */
-function idOf(
+export function idOf(
   job: string,
   startedAt: string,
   { operations }: Pick<Den, "operations">,

@@ -61,6 +61,28 @@ test("the history finds what failed, and says why", async ({ page }) => {
   await expect(title(page, "Nextcloud")).toBeVisible();
 });
 
+test("the history shows which packages an update has changed", async ({
+  page,
+}) => {
+  await logIn(page, "/activity");
+  await page.getByRole("link", { name: "Changes", exact: true }).click();
+  const history = page.getByRole("main");
+  const update = history
+    .getByRole("button", { name: /Installed updates on Cloud server/ })
+    .first();
+  const more = history.getByRole("button", { name: "Show older" });
+  await expect(async () => {
+    if (!(await update.isVisible())) await more.click({ timeout: 1000 });
+    await expect(update).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await expect(update).toContainText("Automatic");
+  await expect(update).toContainText("4 packages");
+  await update.click();
+  const packages = history.getByRole("list", { name: "Packages" });
+  await expect(packages).toContainText("6.12.73-1 to 6.12.74-2");
+  await expect(packages).toContainText("6.12.69-1, removed");
+});
+
 test("older entries of the history can be loaded", async ({ page }) => {
   await logIn(page, "/activity");
   await page.getByRole("link", { name: "Changes", exact: true }).click();

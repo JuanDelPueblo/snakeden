@@ -24,6 +24,7 @@ import { copiedAdvice, copiedProblem } from "./alerts.ts";
 import { agentDriver } from "./driver.ts";
 import { type Followed, Link } from "./link.ts";
 import { adoptJobs } from "./other-den.ts";
+import { adoptUpdates } from "./debian-updates.ts";
 import type { Pace } from "./pace.ts";
 import type { FindNewest, FindRelease } from "./releases.ts";
 import type { MachineStore, Refusal, Restarting } from "./store.ts";
@@ -147,6 +148,7 @@ export function agentCare(options: CareOptions): {
       isShared: () => options.isHome === true || home?.uses(id) === true,
       now,
     });
+    adoptUpdates(link, den, now);
     const takeOut = den.addDriver(
       agentDriver(
         link,
