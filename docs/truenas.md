@@ -47,9 +47,9 @@ The log of the app then says that this machine hasn't joined a den.
 
 3. Save the line that starts with `AGE-SECRET-KEY-1` in your password manager.
 
-## What is different from SnakeDen's own system
+## Behavior on TrueNAS
 
-SnakeDen only runs the apps, and the settings for pools, shares, VMs and the network in `machine.toml` do nothing. Ports of apps and the way to Tailscale work [as on Debian](debian.md#what-is-different-from-snakedens-own-system). These parts are different again:
+SnakeDen only runs the apps, and the settings for pools, shares, VMs and the network in `machine.toml` do nothing. Ports of apps and the way to Tailscale work [as on Debian](debian.md#behavior-on-debian). These parts are different:
 
 | Part                   | On TrueNAS                                                                                                                                                                                                                     |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

@@ -287,7 +287,7 @@ memory = "3GiB"
 
 The agent caps increases to leave at least 640 MiB or one eighth of the machine's memory for the system, whichever is larger. If you request more, the build log shows the limit the agent used.
 
-The builder cannot use swap. A build that exceeds its limit can fail even if swap is available. Apps can use [compressed memory](system-image.md#memory) on SnakeDen. If the whole machine runs out of memory, the agent asks Linux to stop the build before it stops an app.
+The builder cannot use swap. A build that exceeds its limit can fail even if swap is available. If the whole machine runs out of memory, the agent asks Linux to stop the build before it stops an app.
 
 ## Troubleshooting
 

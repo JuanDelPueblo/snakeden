@@ -92,7 +92,6 @@ jobs:
             btrfs,
             copies,
             kills,
-            firewall,
             foreign-firewall,
             den,
             own-den,
@@ -122,9 +121,6 @@ jobs:
         run: >
           sudo env "PATH=$PATH" "DOCKER_TEST=$PART" "RESTART_DOCKER=systemctl restart docker"
           bun test src/agent/apps/docker.test.ts
-      - name: Open and close the firewall of the system image
-        if: matrix.part == 'firewall'
-        run: sudo env "PATH=$PATH" CI=true DOCKER_TEST=firewall bun test src/agent/apps/firewall.test.ts
       - name: Close ports next to another system
         if: matrix.part == 'foreign-firewall'
         run: sudo env "PATH=$PATH" CI=true DOCKER_TEST=foreign-firewall bun test src/agent/apps/firewall.test.ts
@@ -272,7 +268,7 @@ jobs:
         run: |
           bash scripts/get-packages.sh ovmf qemu-system-x86 qemu-utils smbclient
           sudo chmod a+rw /dev/kvm
-          # image/test/prepare.sh says why.
+          # QEMU can miss that a disk has answered when it waits with io_uring, and the machine then stands still.
           sudo sysctl kernel.io_uring_disabled=2
       - name: Take over pools, break things and bring them back
         env:

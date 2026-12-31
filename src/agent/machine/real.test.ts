@@ -165,7 +165,7 @@ describe.skipIf(!process.env.MACHINE_TEST)("a real Samba", () => {
     const folder = join(machine.folder, "samba");
     mkdirSync(folder, { mode: 0o755 });
     chmodSync(machine.folder, 0o755);
-    // As image/root/etc/samba/smb.conf, with other places.
+    // As the smb.conf that debian-parts.ts writes, with other places.
     writeFileSync(
       conf,
       `[global]

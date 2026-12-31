@@ -1,3 +1,0 @@
-# A kernel that cannot go on restarts the machine after 30 seconds, so that the
-# bootloader can count the try and go back to the version before.
-kargs = ["panic=30"]

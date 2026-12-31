@@ -230,7 +230,7 @@ sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
 
 They install real apps, let updates fail, and kill the process of the agent at many points. Everything that they make in Docker has a name with `dentest-`, except for the networks `proxy` and `den`. With `RESTART_DOCKER="systemctl restart docker"`, they also restart Docker in the middle of a change. Don't do that on a computer whose containers you need.
 
-`src/agent/apps/firewall.test.ts` tests the firewall of the system image, with `DOCKER_TEST=firewall`. It starts a Docker of its own and plays a visitor from the internet and another machine in Tailscale.
+`src/agent/apps/foreign-firewall.test.ts` tests the firewall for apps, with `DOCKER_TEST=foreign-firewall`. It starts a Docker of its own and plays a visitor from the internet and another machine in Tailscale.
 
 ## Why it is built this way
 
