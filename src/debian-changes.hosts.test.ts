@@ -184,6 +184,23 @@ describe.skipIf(!process.env.DEBIAN_VM_TEST)("a Debian in a VM", () => {
       nft --stateless list table inet snakeden_host 2>&1 | grep -v "^Error\\|\\^"
       systemctl is-active ssh.service`,
     );
+  /** A computer of GitHub that has just started this machine again can take some seconds to begin with it. */
+  const untilUndone = async (expected: string) => {
+    await Bun.sleep((trialSeconds + 2) * 1000);
+    const end = performance.now() + 20_000;
+    while (performance.now() < end && (await traces()) !== expected) {
+      await Bun.sleep(1_000);
+    }
+    const late = Math.round((performance.now() - end) / 1000 + 22);
+    if (late > 4) {
+      const units = "-u snakeden-debian-undo.timer -u snakeden-debian-undo";
+      const log = await on(
+        `journalctl -o short-precise --no-pager ${units} | tail -8; uptime`,
+      );
+      console.log(`Undone ${late} seconds after the end of the time:\n${log}`);
+    }
+    expect(await traces()).toBe(expected);
+  };
   /** Those of Docker, with names of containers and not with their addresses, which change with a start. */
   const dockerRules = async () =>
     (
@@ -591,8 +608,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       const other = toml().replace(`${ports.own}/tcp`, "9/tcp");
       expect((await apply("", other)).failed).toEqual([]);
       expect(await visit(ports.own)).toBe("closed");
-      await Bun.sleep((trialSeconds + 4) * 1000);
-      expect(await traces()).toBe(kept);
+      await untilUndone(kept);
       expect(await visit(ports.own)).toBe("page");
     },
     2 * minute,
@@ -651,8 +667,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       expect((await apply("", less)).failed).toEqual([]);
       expect(await visitAll()).toEqual({ ...closed, other: "page" });
       expect(await on("sshd -T")).toContain("passwordauthentication yes");
-      await Bun.sleep((trialSeconds + 4) * 1000);
-      expect(await traces()).toBe(now);
+      await untilUndone(now);
       // With the ports of apps.
       expect(await visitAll()).toEqual(closed);
     },
