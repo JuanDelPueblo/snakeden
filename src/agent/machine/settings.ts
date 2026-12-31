@@ -355,7 +355,10 @@ export function createMachineSettings(
       if (pass > 0) {
         for (const { planned } of next) await planned.prepare?.(step);
       }
-      const { done, failed } = await make(next, step);
+      const { done, failed } =
+        stage === 5 && debian?.changer?.trial()
+          ? { done: [], failed: next.map(waitsForKeep) }
+          : await make(next, step);
       result.done.push(...done);
       result.failed.push(...failed);
       next.forEach((one) => tried.add(exactly(one)));
@@ -369,6 +372,13 @@ export function createMachineSettings(
     }
     return result;
   }
+
+  /** It can take longer than the time in which somebody has to keep the others. */
+  const waitsForKeep = ({ topic, planned }: Plan["steps"][number]) => ({
+    ...{ topic, title: planned.title },
+    problem:
+      'Other changes have to be kept first. Run "snakeden keep" on the machine, and then apply this one.',
+  });
 
   async function repair(step: Step): Promise<MachineResult> {
     const result: MachineResult = { done: [], failed: [] };

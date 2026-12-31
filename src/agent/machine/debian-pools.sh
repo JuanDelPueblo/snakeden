@@ -3,8 +3,9 @@
 # SnakeDen's program, because Docker and the shares can start before that one.
 #
 #   pools before   at the start, before ZFS opens the pools
+#   pools import   then: opens the pools that ZFS remembers
 #   pools missing  then: opens those of machine.toml that were open here before and that ZFS has forgotten
-#   pools guard    after that: nothing can be written into the folder of a pool that isn't there
+#   pools guard    after that: unlocks what this machine has a key for, and nothing can be written into the folder of a pool that isn't there
 #   pools remember at a shutdown: which pools were open
 #   pools bridge   lets the packets of VMs on a bridge pass through the firewall of Docker
 set -eu
@@ -42,6 +43,21 @@ case ${1:-} in
       echo "The cache of ZFS may use $limit MiB."
     fi
     ;;
+  import)
+    # A pool from TrueNAS says that it belongs at /NAME, and TrueNAS puts /mnt in front of that. The same happens
+    # here with the pools of machine.toml, so they stay as TrueNAS expects them. All others open as on any Debian.
+    # ZFS writes its list again with the first pool that opens, so this reads a copy.
+    list=/run/snakeden-zpool.cache
+    cp "$cache" "$list"
+    failed=0
+    for pool in $(grep -E '^[a-zA-Z][a-zA-Z0-9_.:-]*$' /etc/snakeden/pools 2>/dev/null); do
+      zdb -C -U "$list" "$pool" >/dev/null 2>&1 || continue
+      zpool import -c "$list" -N -R /mnt -o cachefile="$cache" "$pool" || failed=1
+    done
+    zpool import -c "$list" -aN -o cachefile="$cache" || failed=1
+    rm -f "$list"
+    exit "$failed"
+    ;;
   missing)
     # ZFS forgets a pool as soon as it opens the others without it, for example when a cable was loose for one
     # start. A person opens a pool for the first time. Without -f, one that another system has used last stays
@@ -52,6 +68,25 @@ case ${1:-} in
     done
     ;;
   guard)
+    # Docker starts apps before the agent runs, and they need these folders. The agent says what is wrong with
+    # a key, and opens what gets its key later.
+    zfs list -H -t filesystem,volume -o name,keystatus,encryptionroot 2>/dev/null |
+      awk -F '\t' '$2 == "unavailable" && $1 == $3 { print $1 }' | while read -r name; do
+      grep -qxF "${name%%/*}" /etc/snakeden/pools || continue
+      case $(stat -c %u:%a:%F "$data/keys/$name.key" 2>/dev/null) in
+        "0:600:regular file" | "0:400:regular file") ;;
+        *) continue ;;
+      esac
+      zfs load-key -L "file://$data/keys/$name.key" "$name" </dev/null || continue
+      zfs mount -R "$name" || true
+    done
+    zfs list -H -t filesystem -o name,keystatus,canmount,mounted,mountpoint 2>/dev/null |
+      awk -F '\t' '$2 == "unavailable" && $3 == "on" && $4 == "no" && $5 ~ /^\/mnt\// { print $5 }' | while read -r folder; do
+      if [ ! -d "$folder" ] || mountpoint -q "$folder"; then continue; fi
+      # Nothing on the pool changes for this. ZFS mounts the dataset over it as soon as it has its key.
+      mount -t tmpfs -o ro,size=4k,mode=0755 snakeden-locked "$folder"
+      echo "$folder is locked, so nothing can be written into it."
+    done
     for pool in $(names); do
       folder=/mnt/$pool
       if zpool list "$pool" >/dev/null 2>&1 && ! is_mountable "$pool"; then continue; fi
@@ -67,7 +102,10 @@ case ${1:-} in
     [ -e /sys/module/zfs ] || exit 0
     mkdir -p "$data"
     # "none" means that somebody opened the pool only for now.
-    zpool get -H -o name,value cachefile | awk '$2 != "none" { print $1 }' >"$data/pools.new"
+    # Those that open somewhere else belong to somebody else.
+    zpool get -H -o name,value cachefile | awk '$2 != "none" { print $1 }' | while read -r pool; do
+      [ "$(zpool get -H -o value altroot "$pool")" != /mnt ] || echo "$pool"
+    done >"$data/pools.new"
     cat "$data/pools.known" "$data/pools.new" 2>/dev/null | sort -u >"$data/pools.known.new"
     mv "$data/pools.known.new" "$data/pools.known"
     mv "$data/pools.new" "$data/pools"

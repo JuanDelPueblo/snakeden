@@ -331,6 +331,11 @@ test("older systems are only kept where that works, and what doesn't go back is 
     warning: "Docker and all apps stop for a moment.",
   });
 
+  put("etc/snakeden/system-failed", "");
+  expect((await look()).problems).toEqual([
+    expect.stringContaining("before the last update couldn't be kept."),
+  ]);
+
   // Nobody asks for them any more, and two are there.
   toml = "";
   put("etc/snakeden/system", "5\n");
@@ -597,6 +602,30 @@ test("applies exactly what was seen, in order, and goes on after a failure", asy
     { topic: "ssh", title: "Turn off SSH sign-in as root" },
   ]);
   expect(JSON.stringify(failed)).not.toContain("a surprise");
+});
+
+test("moves no data while another change waits for somebody", async () => {
+  toml =
+    '[updates]\nautomatic = "off"\nsnapshots = 5\n[firewall]\nincoming = "closed"\n';
+  answers["apt-config dump"] = "";
+  answers["sh -s check"] = "";
+  answers["sh -s mixed"] = "/home\n";
+  const changer = testChanger();
+  const change = changer.change;
+  changer.change = async (topic, ...rest) => {
+    await change(topic, ...rest);
+    if (topic === "firewall") changer.on = { titles: [], until: "2026" };
+  };
+  const own = settings(changer);
+  const { done, failed } = await own.apply((await own.look()).id);
+  expect(changer.asked).toEqual(["firewall: Close incoming ports"]);
+  expect(done).toEqual(["Close incoming ports"]);
+  expect(failed).toEqual([
+    expect.objectContaining({
+      title: "Keep the system before updates",
+      problem: expect.stringContaining("snakeden keep"),
+    }),
+  ]);
 });
 
 test("never undoes automatically what somebody has changed", async () => {

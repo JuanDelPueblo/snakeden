@@ -153,9 +153,11 @@ SnakeDen never creates or changes a pool. If a pool in `machine.toml` isn't open
 sudo zpool import -R /mnt -o cachefile=/etc/zfs/zpool.cache tank
 ```
 
-After that, the pool opens at every start, with its datasets under `/mnt/tank`. A pool from TrueNAS stays as TrueNAS expects it. Don't run `zpool upgrade` on a pool that TrueNAS has to open again.
+After that, the pool opens at every start, with its datasets under `/mnt/tank`. A pool from TrueNAS stays as TrueNAS expects it. Don't run `zpool upgrade` on a pool that TrueNAS has to open again. A pool that `machine.toml` doesn't name keeps its own folders, such as `/tank`.
 
 If a pool isn't there at the start, for example because a cable is loose, its folder in `/mnt` can't be written to. An app that needs it doesn't start, its shares are off, and everything else works. When its disks are back, restart the machine, or open the pool with the command that SnakeDen shows.
+
+To open an encrypted dataset at each start, put its key into `/var/lib/snakeden/machine/keys/tank/private.key` for `tank/private`, readable only for root. SnakeDen unlocks it before Docker starts. Without a key, nothing can be written into the folder of the dataset.
 
 ZFS may use a quarter of the memory as its cache. Another number of MiB goes into `/etc/snakeden/zfs-memory`, and counts after a restart.
 
@@ -187,6 +189,8 @@ Without `[network]`, SnakeDen never touches the network. With it, NetworkManager
 
 The machine gets its new address immediately. SnakeDen goes back to the old settings if the den or the router can't be reached, and also after 5 minutes if [nobody keeps the change](#keep-a-change-of-ssh-the-firewall-or-the-network).
 
+If `/etc/network/interfaces` already has a bridge or a bond with the card, SnakeDen shows that and changes nothing. Give the address to the card itself first.
+
 VMs need `bridge`, for example `bridge = "br0"`, to be in the same network as the machine.
 
 ## Btrfs for the system disk
@@ -206,7 +210,7 @@ Use the installer of Debian 13 (the small "netinst" image for `amd64`), and star
 | The overview of the partitions | Choose the partition with `ext4` and `/`, then "Use as" and "btrfs journaling file system". Go back with "Done setting up the partition". |
 | Software selection             | Only "SSH server" and "standard system utilities"                                                                                         |
 
-Then [install Docker](#before-you-begin) and add the machine to your den. The command that adds it puts the data of apps, Docker, VMs and your home folders apart from the system. Docker and Tailscale stop for that for a moment.
+Then [install Docker](#before-you-begin) and add the machine to your den. The command that adds it puts the data of apps, Docker, VMs and your home folders apart from the system. Docker and Tailscale stop for that for a moment. Sign in again afterward, because your home folder has moved.
 
 The first account is in a group with its own name. If `machine.toml` puts it in another main group, SnakeDen shows the command that changes the group, for example `sudo usermod --gid users sam`. The command also gives the files in the home folder to the new group.
 
@@ -214,13 +218,21 @@ The first account is in a group with its own name. If `machine.toml` puts it in 
 
 `snapshots` in `[updates]` turns this on. Before each update of a package, whoever starts it, the machine keeps its system as it is at that moment. The newest ones stay, as many as `snapshots` says.
 
-Going back changes programs and the settings in `/etc`. These folders stay as they are now, with everything that was written since: `/home`, `/root`, `/srv`, `/var/log`, `/var/lib/snakeden`, `/var/lib/docker`, `/var/lib/containerd`, `/var/lib/incus` and `/var/lib/tailscale`. Pools aren't touched either.
+On a machine that was already in SnakeDen before you turn this on, applying `snapshots` first moves the folders with data, which are listed below, apart from the system. Docker, Tailscale and all apps stop until everything is copied. SnakeDen changes nothing and says why if:
+
+- another disk is mounted in one of these folders
+- one of these folders has a Btrfs subvolume in it. SnakeDen makes one for each app on Btrfs, so this is also the case when apps were installed before their data was separated
+- containers go on without Docker (`live-restore`), or a program still writes into one of these folders
+
+If the system can't be kept before an update, the update goes on, and the page of the machine says so.
+
+Going back changes programs and the settings in `/etc`. These folders stay as they are now, with everything that was written since: `/home`, `/root`, `/srv`, `/var/log`, `/var/lib/snakeden`, `/var/lib/docker`, `/var/lib/containerd`, `/var/lib/incus` and `/var/lib/tailscale`. Pools and your own Btrfs subvolumes aren't touched either.
 
 To go back while the machine still runs:
 
 ```bash
 sudo snakeden systems
-sudo snakeden systems 20260301-120000
+sudo snakeden systems 20260301t120000
 sudo systemctl reboot
 ```
 

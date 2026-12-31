@@ -95,6 +95,10 @@ const makePools = `set -e
   zpool create $options fast /dev/disk/by-id/virtio-fast
   zpool create $options safe mirror /dev/disk/by-id/virtio-safe1 /dev/disk/by-id/virtio-safe2
   zfs create safe/projects; zfs create safe/app; zfs create fast/app
+  key=/var/lib/snakeden/machine/keys/safe/private.key
+  mkdir -p $(dirname $key); (umask 077; head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \\n' > $key)
+  zfs create -o encryption=on -o keyformat=hex -o keylocation=file://$key safe/private
+  zfs set keylocation=prompt safe/private
   chown 1000:100 /mnt/safe/projects; echo old > /mnt/safe/projects/letter.txt; chown 1000:100 /mnt/safe/projects/letter.txt
   zpool export fast; zpool export safe`;
 /** Opens the pools with the commands that SnakeDen shows for that. */
@@ -115,7 +119,7 @@ const writes = (file: string) =>
 describe.skipIf(part !== "storage")("disks, shares, network and UPS", () => {
   const vm = new DebianVm({
     firstPort: 21_000,
-    disks: { fast: 6, safe1: 6, safe2: 6 },
+    disks: { fast: 6, safe1: 6, safe2: 6, other: 1 },
     reach: { smb: [addresses.own, 445] },
   });
   beforeAll(async () => {
@@ -244,6 +248,10 @@ describe.skipIf(part !== "storage")("disks, shares, network and UPS", () => {
       await vm.on(
         `${app("fast", "/mnt/fast/app")}; ${app("safe", "/mnt/safe/app")}`,
       );
+      // machine.toml doesn't have this one, so it belongs to somebody else.
+      await vm.on(
+        "zpool create -o cachefile=/etc/zfs/zpool.cache other /dev/disk/by-id/virtio-other; echo mine > /other/file",
+      );
       expect(await look(vm, home())).toMatchObject({
         changes: [],
         problems: [],
@@ -267,7 +275,8 @@ describe.skipIf(part !== "storage")("disks, shares, network and UPS", () => {
         await vm.on(
           "zpool list -H -o name,health; journalctl -b -o cat | grep -i 'ordering cycle' || true",
         ),
-      ).toBe("fast\tONLINE\nsafe\tONLINE");
+      ).toBe("fast\tONLINE\nother\tONLINE\nsafe\tONLINE");
+      expect(await vm.on("cat /other/file; zpool export other")).toBe("mine");
       await sharesWork("after a restart");
       await appsWork();
       expect(await look(vm, home())).toMatchObject({
@@ -276,6 +285,39 @@ describe.skipIf(part !== "storage")("disks, shares, network and UPS", () => {
       });
     },
     6 * minute,
+  );
+
+  test(
+    "an app never starts on the empty folder of an encrypted dataset",
+    async () => {
+      const key = "/var/lib/snakeden/machine/keys/safe/private.key";
+      const log = "/mnt/safe/private/log";
+      await vm.on(app("private", "/mnt/safe/private"));
+      const settled = () =>
+        vm.attempt("timeout 90 systemctl is-system-running --wait");
+      await vm.restart();
+      await settled();
+      await vm.on(writes(log));
+      const lines = Number(await vm.on(`wc -l < ${log}`));
+
+      await vm.on(`mv ${key} /root/private.key`);
+      await vm.restart();
+      await settled();
+      expect(
+        await vm.on(
+          "ls -A /mnt/safe/private; ! touch /mnt/safe/private/x 2>/dev/null; zfs get -H -o value mounted safe/private",
+        ),
+      ).toBe("no");
+      await appsWork();
+
+      // The agent opens it as soon as the key is there. Whatever began without it has to begin again.
+      await vm.on(`mv /root/private.key ${key}`);
+      await vm.child("recover");
+      await vm.on(`docker restart private >/dev/null; ${writes(log)}`);
+      expect(Number(await vm.on(`wc -l < ${log}`))).toBeGreaterThan(lines);
+      await vm.on("docker rm -f private");
+    },
+    8 * minute,
   );
 
   test(
@@ -419,6 +461,65 @@ snapshots = 3
     Number(await vm.on("wc -l < /var/lib/snakeden/apps/notes/log"));
 
   test(
+    "leaves data where it is when it can't move completely",
+    async () => {
+      const title = "Keep the system before updates";
+      const notes = "/var/lib/snakeden/apps/notes/log";
+      const problemsOf = async () => {
+        const { changes, problems } = await look(vm, toml);
+        expect(changes.map((one) => one.title)).not.toContain(title);
+        return problems.map(({ text }) => text).join("\n");
+      };
+      // SnakeDen makes each app a subvolume on a machine that was there before this.
+      await vm.on(
+        "btrfs -q subvolume create /var/lib/snakeden/apps/wiki; echo page > /var/lib/snakeden/apps/wiki/page",
+      );
+      expect(await problemsOf()).toContain(
+        "/var/lib/snakeden/apps/wiki is a Btrfs subvolume",
+      );
+      await vm.on(
+        "btrfs -q subvolume delete /var/lib/snakeden/apps/wiki; mkdir -p /srv/media /opt/media; mount --bind /opt/media /srv/media",
+      );
+      expect(await problemsOf()).toContain(
+        "Something is mounted at /srv/media",
+      );
+      await vm.on("umount /srv/media");
+
+      const refused = async (why: string) => {
+        const { failed } = await vm.child<Applied>("apply", {
+          toml,
+          env: secrets,
+          ms: 25 * minute,
+        });
+        expect(failed.map((one) => one.title)).toEqual([title]);
+        expect(
+          await vm.on("journalctl -u snakeden-prepare -o cat | tail -20"),
+        ).toContain(why);
+        // Everything goes on as before.
+        await vm.on(writes(notes));
+        expect(await vm.on("findmnt /home /srv /var/lib/docker; true")).toBe(
+          "",
+        );
+      };
+      await vm.on(
+        "systemd-run -q --unit=writer sh -c 'exec 3>>/srv/log; while :; do date >&3; sleep 1; done'",
+      );
+      await refused("The program sh is writing into /srv.");
+      await vm.on(
+        `systemctl stop writer; echo '{"live-restore": true}' > /etc/docker/daemon.json; systemctl reload docker; sleep 2`,
+      );
+      await refused("Containers go on without Docker here");
+      await vm.on("rm /etc/docker/daemon.json; systemctl restart docker");
+      await vm.on(writes(notes));
+
+      // Another Linux on this disk.
+      await vm.on(`mkdir -p /run/disk; mount -o subvolid=5 $(findmnt -no SOURCE / | sed 's/\\[.*//') /run/disk
+        btrfs -q subvolume create /run/disk/@home; echo precious > /run/disk/@home/letter; umount /run/disk`);
+    },
+    25 * minute,
+  );
+
+  test(
     "puts the data of apps apart from the system, without losing any",
     async () => {
       // Like Tailscale, this needs some seconds after each start. Joining the den comes next, and the den can
@@ -446,6 +547,10 @@ SH
           "findmnt --noheadings --output FSROOT /var/lib/snakeden /var/lib/docker /home | sort",
         ),
       ).not.toContain("@rootfs");
+      expect(
+        await vm.on(`mount -o subvolid=5 $(findmnt -no SOURCE / | sed 's/\\[.*//') /run/disk
+          cat /run/disk/@home-*/letter; ls /run/disk/@home | grep letter; umount /run/disk`),
+      ).toBe("precious");
       await vm.on(`${writes("/var/lib/snakeden/apps/notes/log")}
         zpool create -o cachefile=/etc/zfs/zpool.cache -O mountpoint=/fast -R /mnt fast /dev/disk/by-id/virtio-fast`);
       expect(await look(vm, toml)).toMatchObject({ changes: [], problems: [] });
@@ -472,6 +577,10 @@ SH
       const result = await vm.child<{ error?: string }>("upgrade");
       expect(result.error).toBeTruthy();
       expect(await vm.on("dpkg --audit")).toContain("greeting");
+      // What is in a subvolume of its own isn't in the older system, and still has to be there.
+      await vm.on(
+        "btrfs -q subvolume create /data; echo rows > /data/rows; sync",
+      );
       const before = await wrote();
       await writeAfter("first");
       const id = await newest();
@@ -483,6 +592,10 @@ SH
       expect(
         await vm.on("cat /usr/share/greeting/text; ls /usr/bin/less"),
       ).toBe("hello\n/usr/bin/less");
+      expect(await vm.on("cat /data/rows")).toBe("rows");
+      // The system that was left is the newest one, so it isn't the first that is deleted.
+      expect((await older()).split("\n").at(-1)).toContain("left on purpose");
+      expect(await newest()).not.toBe(id);
       expect(await vm.on("zpool list -H -o name,health")).toBe("fast\tONLINE");
     },
     10 * minute,

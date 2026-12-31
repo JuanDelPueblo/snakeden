@@ -3,7 +3,7 @@
 # GRUB start a kernel that has everything this machine needs. It works without SnakeDen's program, because
 # apt, GRUB and the start of the machine use it too.
 #
-#   system check             says why this disk can't keep older systems, or nothing
+#   system check             says why this machine can't keep older systems, or nothing
 #   system mixed             the folders with data that would go back with the system
 #   system prepare           gives folders with data a place that doesn't go back with the system
 #   system take WHY          keeps the system as it is now
@@ -23,7 +23,8 @@ top=/run/snakeden-disk
 kept=snakeden-systems
 settings=/etc/snakeden/system
 # Going back must not lose what apps and people have written since.
-folders="/home /root /srv /var/log /var/lib/snakeden /var/lib/docker /var/lib/containerd /var/lib/incus /var/lib/tailscale"
+# The logs come last, because their programs go on until all of it is done.
+folders="/home /root /srv /var/lib/snakeden /var/lib/docker /var/lib/containerd /var/lib/incus /var/lib/tailscale /var/log"
 
 fail() {
   echo "$1" >&2
@@ -49,10 +50,25 @@ why_not() {
   command -v btrfs >/dev/null || { echo "The package btrfs-progs is missing."; return; }
   [ "$(running)" = "$name" ] || { echo "Another system starts next. Restart the machine first."; return; }
 }
-is_apart() { [ "$(findmnt --noheadings --first-only --output TARGET --target /var/lib/snakeden)" = /var/lib/snakeden ]; }
+is_apart() { [ -z "$(mixed)" ]; }
 require_ready() {
   reason=$(why_not)
   [ -z "$reason" ] || fail "$reason"
+}
+
+# The subvolumes right below the one of a folder, as paths from the top of the disk.
+subvolumes() { btrfs subvolume list -o "$1" | sed 's/^.* path //'; }
+# What is in the folders of "mixed" and couldn't move with them.
+why_mixed() {
+  for folder in $(mixed); do
+    [ -d "$folder" ] || continue
+    # What is only in the memory comes back with the program that has made it.
+    inside=$(findmnt --raw --noheadings --output TARGET,FSTYPE |
+      awk -v folder="$folder/" 'index($1, folder) == 1 && $2 !~ /^(tmpfs|overlay|nsfs|proc|fuse[.]lxcfs)$/ { print $1; exit }')
+    [ -z "$inside" ] || { echo "Something is mounted at $inside, so the data in $folder can't be separated from the system. Mount it somewhere else."; return; }
+    inside=$(subvolumes "$folder" | sed "s|^$(main_name)/|/|" | awk -v folder="$folder/" 'index($0, folder) == 1 { print; exit }')
+    [ -z "$inside" ] || { echo "$inside is a Btrfs subvolume, so the data in $folder can't be separated from the system. Make it an ordinary folder first."; return; }
+  done
 }
 
 stopped=''
@@ -81,11 +97,22 @@ open_disk() {
   trap close EXIT
   mkdir -p "$top/$kept"
 }
+open_if_kept() {
+  if [ -e "$settings" ] && [ -z "$(why_not)" ]; then open_disk; fi
+}
 
-# Those with "info" are complete.
+is_whole() { [ -e "$top/$kept/$1/info" ] && [ -d "$top/$kept/$1/root" ]; }
+# Oldest first.
 ids() {
-  for one in "$top/$kept"/*/info; do
-    [ ! -e "$one" ] || basename "$(dirname "$one")"
+  for one in "$top/$kept"/*; do
+    ! is_whole "${one##*/}" || echo "${one##*/}"
+  done | sort
+}
+new_id() {
+  id=$(date -u +%Y%m%dt%H%M%S)
+  while [ -e "$top/$kept/$id" ]; do
+    sleep 1
+    id=$(date -u +%Y%m%dt%H%M%S)
   done
 }
 info() { sed -n "s/^$2=//p" "$top/$kept/$1/info"; }
@@ -101,35 +128,34 @@ newest_kernel_in() {
   done | sort --version-sort | tail -1
 }
 
+# Btrfs doesn't delete one that has other subvolumes in it. That one stays, with everything in it.
 remove() {
-  rm -f "$top/$kept/$1/info"
-  [ ! -e "$top/$kept/$1/root" ] || btrfs --quiet subvolume delete --commit-after "$top/$kept/$1/root"
+  if [ -e "$top/$kept/$1/root" ] && ! btrfs --quiet subvolume delete --commit-after "$top/$kept/$1/root"; then
+    echo "Couldn't delete the older system $1." >&2
+    return 1
+  fi
   rm -rf "${top:?}/$kept/${1:?}"
 }
 prune() {
   # Half of one, from a machine that lost its power.
   for one in "$top/$kept"/*; do
-    [ ! -e "$one" ] || [ -e "$one/info" ] || remove "${one##*/}"
+    [ ! -e "$one" ] || is_whole "${one##*/}" || remove "${one##*/}" || true
   done
   count=$(ids | wc -l)
-  for id in $(ids | sort); do
+  for id in $(ids); do
     [ "$count" -gt "$1" ] || break
-    remove "$id"
-    count=$((count - 1))
+    if remove "$id"; then count=$((count - 1)); fi
   done
 }
 
 take() { # WHY RUN
-  id=$(date -u +%Y%m%dt%H%M%S)
-  while [ -e "$top/$kept/$id" ]; do
-    sleep 1
-    id=$(date -u +%Y%m%dt%H%M%S)
-  done
+  new_id
   mkdir "$top/$kept/$id"
   sync --file-system /
   btrfs --quiet subvolume snapshot / "$top/$kept/$id/root"
   # This kernel runs, so it's the one that is known to work with this system.
   write_info "$id" "$(uname -r)" "$1" "$2"
+  rm -f "$settings-failed"
 }
 
 # The system and an older one change places in one step, so there is a whole one at each moment.
@@ -142,6 +168,21 @@ exchange() { # ID WHY
     >"$top/$kept/$1/root/etc/apt/apt.conf.d/zz-snakeden-paused"
   mv --exchange --no-copy --no-target-directory "$top/$kept/$1/root" "$top/$(main_name)"
   sync --file-system "$top"
+  # It was the system until now, so it isn't as old as the one that has taken its place.
+  new_id
+  mv --no-target-directory "$top/$kept/$1" "$top/$kept/$id"
+}
+# A snapshot is without the subvolumes in it, for example what somebody has made for a database. They stay with
+# the system that was left, and have to come along.
+bring_subvolumes() {
+  for id in $(ids); do
+    subvolumes "$top/$kept/$id/root" | while read -r path; do
+      place="$top/$(main_name)/${path#"$kept/$id/root/"}"
+      # The snapshot has an empty folder there.
+      rmdir "$place" 2>/dev/null || true
+      [ -e "$place" ] || mv --no-copy --no-target-directory "$top/$path" "$place" || true
+    done
+  done
 }
 
 mixed() {
@@ -149,11 +190,28 @@ mixed() {
     mountpoint -q "$folder" || echo "$folder"
   done
 }
+# A program that goes on writing into a file that has moved loses what it writes.
+writer_in() {
+  find /proc/[0-9]*/fd -maxdepth 1 -type l -printf '%h %f %l\n' 2>/dev/null | while read -r at number path; do
+    case $path in "$1"/*' (deleted)') continue ;; "$1"/*) ;; *) continue ;; esac
+    # Whoever only reads it gets the same from the old one.
+    case $(sed -n 's/^flags:[[:space:]]*//p' "${at}info/$number" 2>/dev/null) in *[12]) ;; *) continue ;; esac
+    cat "${at%/fd}/comm"
+    break
+  done
+}
+# The same for two folders when every file has the same name, kind, rights, owner, size and time.
+describe() {
+  what='%P %y %m %U:%G %n %T@ %l'
+  (cd "$1" && find . -xdev \( -type d -printf "$what\\0" \) -o -printf "$what %s\\0" | sort --zero-terminated | sha256sum)
+}
 prepare() {
   uuid=$(findmnt --noheadings --first-only --output UUID /)
   main=$(main_name)
   missing=$(mixed)
   [ "$missing" ] || return 0
+  reason=$(why_mixed)
+  [ -z "$reason" ] || fail "$reason"
   # A session that ends in the middle must not leave the services off.
   trap '' HUP PIPE
   ! in_tailscale || connected=yes
@@ -163,24 +221,43 @@ prepare() {
     stopped="$unit $stopped"
     systemctl stop "$unit"
   done
+  # Docker has a setting for that, "live-restore".
+  ! grep -qx containerd-shim /proc/[0-9]*/comm 2>/dev/null ||
+    fail "Containers go on without Docker here, so their data can't move. Stop all containers and try again."
+  for folder in $missing; do
+    # Logs may lose a line, and their programs start again below.
+    [ "$folder" != /var/log ] || continue
+    writer=$(writer_in "$folder")
+    [ -z "$writer" ] || fail "The program $writer is writing into $folder. Stop it and try again."
+  done
+  new="$top/@snakeden-new"
   for folder in $missing; do
     name="@$(echo "${folder#/}" | tr / -)"
-    # It was never used without its line in fstab.
-    [ ! -e "$top/$name" ] || btrfs --quiet subvolume delete "$top/$name"
-    btrfs --quiet subvolume create "$top/$name"
+    # Half of one, from a machine that lost its power.
+    [ ! -e "$new" ] || btrfs --quiet subvolume delete "$new"
+    btrfs --quiet subvolume create "$new"
     mkdir -p "$folder"
     # Logs can't share their space with a copy, because Btrfs doesn't check their sums.
-    cp --archive --one-file-system --reflink=auto "$folder/." "$top/$name/"
+    cp --archive --one-file-system --reflink=auto "$folder/." "$new/"
+    [ "$folder" = /var/log ] || [ "$(describe "$folder")" = "$(describe "$new")" ] ||
+      fail "The files in $folder have changed while they were copied, so they stay where they are. Try again."
+    # From another Linux on this disk, or from this one before somebody went back to a system without it.
+    if [ -e "$top/$name" ]; then
+      other="$name-$(date -u +%Y%m%dt%H%M%S)"
+      mv --no-copy --no-target-directory "$top/$name" "$top/$other"
+      echo "Another subvolume had the name $name already, and is called $other now."
+    fi
+    mv --no-copy --no-target-directory "$new" "$top/$name"
     cp /etc/fstab /etc/fstab.snakeden
     [ -z "$(tail -c 1 /etc/fstab.snakeden)" ] || echo >>/etc/fstab.snakeden
     echo "UUID=$uuid $folder btrfs defaults,subvol=$name 0 0" >>/etc/fstab.snakeden
     sync --file-system /
     mv /etc/fstab.snakeden /etc/fstab
+    systemctl daemon-reload
     mount "$folder"
     # What was there before is hidden now, and would only take space.
-    find "$top/$main$folder" -mindepth 1 -delete || true
+    find "$top/$main$folder" -xdev -mindepth 1 -delete || true
   done
-  systemctl daemon-reload
   systemctl restart systemd-journald.service
   systemctl try-restart rsyslog.service 2>/dev/null || true
   echo "These folders don't go back with the system: $(echo "$missing" | tr '\n' ' ')"
@@ -221,7 +298,7 @@ menu() {
   fi
   [ -e "$settings" ] && [ -z "$(why_not)" ] || return 0
   [ -d "$top/$kept" ] || return 0
-  all=$(ids | sort --reverse)
+  all=$(ids | tac)
   [ "$all" ] || return 0
   echo "submenu 'Older systems' --id snakeden-older {"
   for id in $all; do
@@ -250,25 +327,26 @@ refresh() {
   wanted=$(menu | grep -oE "^set default=.*|snakeden-[0-9t]+'" || true)
   now=$(sed -n '/^### BEGIN .*42_snakeden/,/^### END .*42_snakeden/p' /boot/grub/grub.cfg | grep -oE "^set default=.*|snakeden-[0-9t]+'" || true)
   [ "$wanted" != "$now" ] || return 0
-  # update-grub calls this script again.
-  exec 9>&-
-  update-grub >/dev/null 2>&1 || fail "update-grub couldn't write the menu of GRUB."
+  # update-grub calls this script again, which must not wait for the disk that is open here.
+  SNAKEDEN_DISK=open update-grub >/dev/null 2>&1 || fail "update-grub couldn't write the menu of GRUB."
 }
 
 # At a start with a BIOS, GRUB is in front of the first partition and reads the rest of itself from the
 # system. Both must have the same version.
-renew_grub() {
+renew_grub() { # [SYSTEM]
   [ ! -d /sys/firmware/efi ] || return 0
   devices=$(debconf-show grub-pc 2>/dev/null | sed -n 's/.*install_devices: //p' | tr -d ,)
   for device in $devices; do
-    [ ! -e "$device" ] || grub-install "$device" >/dev/null 2>&1 || echo "Couldn't install GRUB on $device." >&2
+    [ ! -e "$device" ] || grub-install ${1:+"--boot-directory=$1/boot" "--directory=$1/usr/lib/grub/i386-pc"} "$device" >/dev/null 2>&1 || echo "Couldn't install GRUB on $device." >&2
   done
 }
 
 command=${1:-}
 case $command in
   check)
-    why_not
+    reason=$(why_not)
+    [ "$reason" ] || reason=$(why_mixed)
+    [ -z "$reason" ] || echo "$reason"
     ;;
   mixed)
     mixed
@@ -294,7 +372,7 @@ case $command in
     [ -e "$settings" ] && [ -z "$(why_not)" ] && is_apart || exit 0
     open_disk
     # Debian installs its automatic updates in many small steps, and only the first one counts.
-    last=$(ids | sort | tail -1)
+    last=$(ids | tail -1)
     if [ "${INVOCATION_ID:-}" ] && [ "$last" ] && [ "$(info "$last" run)" = "$INVOCATION_ID" ]; then exit 0; fi
     echo "SnakeDen keeps the system as it is now."
     prune "$(($(cat "$settings") - 1))"
@@ -304,15 +382,16 @@ case $command in
   list)
     [ -z "$(why_not)" ] || [ "$(running)" != "$(main_name)" ] || exit 0
     open_disk
-    for id in $(ids | sort); do
+    for id in $(ids); do
       printf '%s\t%s\t%s\t%s\n' "$id" "$(info "$id" at)" "$(info "$id" kernel)" "$(info "$id" why)"
     done
     ;;
   back)
     require_ready
     open_disk
-    [ -e "$top/$kept/$2/info" ] || fail "This older system isn't there any more."
+    is_whole "$2" || fail "This older system isn't there any more."
     exchange "$2" "left on purpose"
+    renew_grub "$top/$(main_name)"
     # Debian's own sign for this.
     touch /run/reboot-required
     ;;
@@ -335,14 +414,15 @@ case $command in
         renew_grub
         ;;
     esac
+    bring_subvolumes
     refresh
     ;;
   refresh)
-    [ -z "$(why_not)" ] && [ -e "$settings" ] && open_disk
+    open_if_kept
     refresh
     ;;
   menu)
-    if [ -e "$settings" ] && [ -z "$(why_not)" ] && ! mountpoint -q "$top"; then open_disk; fi
+    [ "${SNAKEDEN_DISK:-}" ] || open_if_kept
     menu
     ;;
   kernel)
@@ -356,6 +436,7 @@ case $command in
     [ "$newest" ] && [ "$(lacks "$newest")" ] || exit 0
     other=$(other_kernel)
     [ "$other" ] || fail "No kernel of this machine is complete. The newest one, $newest, has no $(lacks "$newest")."
+    open_if_kept
     refresh
     grep -q "^set default=\".*gnulinux-$other-advanced-" /boot/grub/grub.cfg 2>/dev/null ||
       fail "The new kernel $newest isn't complete, and GRUB doesn't start the one from before."

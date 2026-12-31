@@ -70,6 +70,14 @@ export async function lookAtDebianNetwork(
     ownFiles(folder).length === profiles.length &&
     profiles.every((one) => isAsWanted(fileOf(folder, one)));
   if (isWritten && (await isActive(profiles, run))) return found;
+  for (const path of interfacesFiles(paths.etc)) {
+    const other = userOfCard(readOptional(path) ?? "", card.name);
+    if (!other) continue;
+    found.problems.push(
+      `${other} in ${path} uses the network card ${card.name}, so the network stays as it is. Take ${other} out of that file, and give its address to ${card.name}.`,
+    );
+    return found;
+  }
   const missing = await missingPackages(["network-manager"], run);
   found.changes.push({
     title: networkTitle,
@@ -224,4 +232,25 @@ export function withoutCard(text: string, card: string): string {
         : note + line;
     })
     .join("\n");
+}
+
+/** Such as a bridge that somebody has made of the card. Both would want it at the next start. */
+export function userOfCard(text: string, card: string): string | undefined {
+  let current: string | undefined;
+  for (const line of text.split("\n")) {
+    const words = line.trim().split(/\s+/);
+    if (begins.test(line)) {
+      current = words[0] === "iface" ? words[1] : undefined;
+    } else if (
+      current &&
+      current !== card &&
+      /^(bridge[_-]ports|bond-slaves|slaves|vlan-raw-device|vlan_raw_device)$/.test(
+        words[0]!,
+      ) &&
+      words.includes(card, 1)
+    ) {
+      return current;
+    }
+  }
+  return undefined;
 }

@@ -41,6 +41,8 @@ main() {
     fail 'Something is missing. Copy the whole command from "Add machine" again.'
   fi
 
+  # The home folder can move to another place on the disk, and nothing works in one that is gone.
+  cd /
   check_system
   if [ "$(id -u)" != 0 ]; then
     [ -z "$setup" ] || fail 'Only root can do this. Put "sudo" before "sh".'
@@ -214,6 +216,7 @@ install_program() {
 separate_data() {
   [ "$system" = debian ] && [ "$(stat -f -c %T /)" = btrfs ] && [ ! -e /var/lib/snakeden/state.json ] || return 0
   echo "Separating the data of apps from the system. Docker stops for a moment."
+  mountpoint -q /home || echo "Sign in again when all of this is done, because /home moves too."
   "$program" separate-data </dev/null
 }
 

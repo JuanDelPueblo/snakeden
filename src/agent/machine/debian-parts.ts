@@ -465,13 +465,11 @@ ExecStop=${program} remember
 WantedBy=multi-user.target
 `,
     ),
-    // A pool from TrueNAS says that it belongs at /NAME, and TrueNAS puts /mnt in front of that. The same
-    // happens here, so the pool stays as TrueNAS expects it.
     unit(
       "zfs-import-cache.service.d/snakeden-pools.conf",
       `[Service]
 ExecStart=
-ExecStart=/usr/sbin/zpool import -c /etc/zfs/zpool.cache -aN -R /mnt -o cachefile=/etc/zfs/zpool.cache
+ExecStart=${program} import
 `,
     ),
     later("docker.service", `\n[Service]\nExecStartPost=-${program} bridge\n`),

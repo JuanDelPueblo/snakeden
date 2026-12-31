@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { Run } from "../run.ts";
 import systemScript from "./debian-system.sh" with { type: "text" };
@@ -24,6 +24,9 @@ export const systemProgram = ({ helpers }: Pick<Paths, "helpers">) =>
 /** How many older systems stay. Without this file, the script keeps none. */
 export const systemsFile = (etc: string) => join(etc, "snakeden/system");
 
+/** The hook of apt leaves it when an update went on without that. The next system that is kept takes it away. */
+const failedFile = (etc: string) => `${systemsFile(etc)}-failed`;
+
 const mark = "# SnakeDen writes this file.";
 
 function keeperFiles(paths: KeeperPaths): WantedFile[] {
@@ -40,7 +43,7 @@ function keeperFiles(paths: KeeperPaths): WantedFile[] {
       path: join(etc, "apt/apt.conf.d/80snakeden-system"),
       // An update that closes a hole goes on, also when there is no room to keep the system before.
       content: `// SnakeDen writes this file.
-DPkg::Pre-Install-Pkgs { "${program} before-packages || true"; };
+DPkg::Pre-Install-Pkgs { "${program} before-packages || touch ${failedFile(etc)}"; };
 DPkg::Tools::Options::${program}::Version "2";
 DPkg::Post-Invoke { "${program} refresh || true"; };
 `,
@@ -189,6 +192,11 @@ export async function lookAtSystems(
     );
     return found;
   }
+  if (existsSync(failedFile(paths.etc))) {
+    found.problems.push(
+      `The system from before the last update couldn't be kept. "sudo ${systemProgram(paths)} take test" on the machine shows why.`,
+    );
+  }
   const mixed = lines(await askScript("mixed", run));
   if (now === `${wanted}\n` && mixed.length === 0 && isKeeperReady(paths)) {
     return found;
@@ -223,6 +231,7 @@ export async function changeSystems(
       timeoutMs: 5 * 60_000,
     });
     removeFile(file);
+    removeFile(failedFile(paths.etc));
     return;
   }
   await putKeeper(run, paths);
@@ -247,14 +256,17 @@ export async function changeSystems(
 
 /**
  * Gives the data of apps places of their own before there is any, so that nothing has to stop for it later.
- * On a disk without Btrfs, or with an unusual layout, nothing happens.
+ * On a disk without Btrfs, or with an unusual layout, it only says why not.
  */
 export async function separateData(
   run: Run,
   paths: Pick<Paths, "helpers">,
 ): Promise<void> {
   const reason = await askScript("check", run);
-  if (reason !== "") return;
+  if (reason !== "") {
+    if (reason) console.log(reason);
+    return;
+  }
   const program = systemProgram(paths);
   putFile({ path: program, content: systemScript, mode: 0o755 });
   await must(
