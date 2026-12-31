@@ -1,0 +1,88 @@
+name: Rehearsal on Debian
+
+# Changes a server from TrueNAS to Debian with SnakeDen and back, in virtual machines.
+# image/test/rehearse-debian.sh explains it.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: How often in a row
+        type: choice
+        options: ["1", "2"]
+  pull_request:
+    paths:
+      - .github/workflows/rehearsal-debian.yml
+      - image/test/debian/**
+      - image/test/rehearsal/**
+      - image/test/rehearse-debian.sh
+      - image/test/truenas.sh
+  schedule:
+    - cron: "43 3 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-debian-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  images:
+    name: Build the den and an app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: image/test/rehearsal/images.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debian-fixture
+          path: artifacts/fixture
+          compression-level: 0
+          retention-days: 3
+
+  day:
+    name: There and back
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debian-fixture
+          path: artifacts/fixture
+      - name: Get QEMU
+        run: |
+          bash scripts/get-packages.sh cloud-image-utils ovmf qemu-system-x86 qemu-utils skopeo
+          sudo chmod a+rw /dev/kvm
+          # image/test/prepare.sh says why.
+          sudo sysctl kernel.io_uring_disabled=2
+          df -h /
+      - name: Get SOPS
+        env:
+          SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+        run: |
+          id=$(docker create "$SOPS")
+          sudo docker cp "$id:/usr/local/bin/sops" /usr/local/bin/sops
+          docker rm "$id"
+      - env:
+          ROUNDS: ${{ inputs.rounds || '1' }}
+        run: image/test/rehearse-debian.sh "$ROUNDS"
+      - if: failure()
+        run: sudo tail -n 100 /home/runner/snakeden-os/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: answers-debian
+          path: /home/runner/snakeden-os/answers
+          if-no-files-found: ignore
+          retention-days: 14

@@ -10,6 +10,8 @@ top="$(cd "$here/../../.." && pwd)"
 world="$WORK/world"
 registry=localhost:5000/juandelpueblo
 read_token=pretend-read-token
+# The domain of the owner.
+domain="${DOMAIN:-example.org}"
 # Combined runs share a throwaway den image, config commit and matching credentials.
 fixture="$top/artifacts/fixture"
 if [ -f "$fixture/config.bundle" ]; then
@@ -30,9 +32,9 @@ fetch_programs() {
   fetch_checked headscale $github/juanfont/headscale/releases/download/v0.29.7/headscale_0.29.7_linux_amd64 e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8
   fetch_checked tailscale.tgz https://pkgs.tailscale.com/stable/tailscale_1.106.6_amd64.tgz c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7
   fetch_checked rest-server.tar.gz $github/restic/rest-server/releases/download/v0.14.0/rest-server_0.14.0_linux_amd64.tar.gz 4c9c95bc079a0334e81fad379b19dc5c3353c71c2c88d652cafce2081c2b1c66
-  tar xzf pebble.tar.gz -C "$world" --strip-components 3 pebble-linux-amd64/linux/amd64/pebble
-  tar xzf tailscale.tgz --strip-components 1
-  tar xzf rest-server.tar.gz --strip-components 1
+  tar xz --no-same-owner -f pebble.tar.gz -C "$world" --strip-components 3 pebble-linux-amd64/linux/amd64/pebble
+  tar xz --no-same-owner -f tailscale.tgz --strip-components 1
+  tar xz --no-same-owner -f rest-server.tar.gz --strip-components 1
   chmod +x headscale rest-server "$world/pebble"; PATH="$PWD:$PATH"; cd - > /dev/null
 }
 
@@ -41,13 +43,13 @@ network() {
   sudo apt-get install -q -y --no-install-recommends dnsmasq-base gdisk expect age apache2-utils nmap sqlite3 > /dev/null
   sudo sysctl -q net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
   sudo ip link add lan0 type bridge
-  sudo ip address add 10.0.2.2/24 dev lan0
+  sudo ip address add "$router/24" dev lan0
   sudo ip -6 address add 2001:db8:1::1/64 dev lan0 nodad
   sudo ip link set lan0 up
   for table in iptables ip6tables; do
     sudo $table -I FORWARD -i lan0 -j ACCEPT; sudo $table -I FORWARD -o lan0 -j ACCEPT
   done
-  sudo iptables -t nat -A POSTROUTING -s 10.0.2.0/24 ! -d 10.0.2.0/24 -j MASQUERADE
+  sudo iptables -t nat -A POSTROUTING -s "$net.0/24" ! -d "$net.0/24" -j MASQUERADE
 
   sudo ip netns add world
   sudo ip link add world0 type veth peer name world1 netns world
@@ -60,16 +62,18 @@ network() {
   sudo ip netns add phone
   sudo ip link add phone0 type veth peer name phone1 netns phone
   sudo ip link set phone0 master lan0 up
-  in_phone sh -euc 'ip link set lo up; ip address add 10.0.2.60/24 dev phone1; ip link set phone1 up; ip route add default via 10.0.2.2'
+  in_phone sh -euc "ip link set lo up; ip address add $net.60/24 dev phone1; ip link set phone1 up; ip route add default via $router"
   sudo mkdir -p /etc/netns/phone; echo nameserver 10.99.0.1 | sudo tee /etc/netns/phone/resolv.conf > /dev/null
 
   # The pretended names come from the pretended name server, all others from the real one.
   {
     printf 'no-hosts\nenable-ra\ndhcp-range=2001:db8:1::,ra-only,64\ncache-size=0\n'
-    for name in example.org backup.example.net github.com cloudflare.com api.letsencrypt.org ghcr.io controlplane.tailscale.com; do echo "server=/$name/10.99.0.1"; done
+    for name in "$domain" backup.example.net github.com cloudflare.com api.letsencrypt.org ghcr.io controlplane.tailscale.com; do echo "server=/$name/10.99.0.1"; done
   } > "$WORK/router.conf"
-  sudo dnsmasq --conf-file="$WORK/router.conf" --interface=lan0 --bind-interfaces --except-interface=lo --log-facility="$WORK/router.log" \
-    --dhcp-range=10.0.2.100,10.0.2.200,1h --dhcp-authoritative --dhcp-host="$den_mac,$VM_HOST" "${more_hosts[@]/#/--dhcp-host=}"
+  touch "$WORK/dhcp-hosts"
+  # In the foreground, it stays the user that it is. In a network of its own, it couldn't become another one.
+  sudo dnsmasq --no-daemon --dhcp-leasefile="$WORK/dhcp.leases" --dhcp-hostsfile="$WORK/dhcp-hosts" --conf-file="$WORK/router.conf" --interface=lan0 --bind-interfaces --except-interface=lo --log-facility="$WORK/router.log" \
+    --dhcp-range="$net.100,$net.200,1h" --dhcp-authoritative --dhcp-host="$den_mac,$VM_HOST" "${more_hosts[@]/#/--dhcp-host=}" 2> /dev/null &
 }
 
 # start_world: the pretended internet. The records of the domain are there already, except for the den's.
@@ -80,7 +84,7 @@ start_world() {
   in_world "$WORK/programs/rest-server" --path "$world/backups" --listen 127.0.0.1:8000 --htpasswd-file "$WORK/backup-users" --private-repos > "$WORK/backups.log" 2>&1 &
   for _ in $(seq 50); do in_world curl -s -o /dev/null http://127.0.0.1:8000 && break; sleep 0.2; done
   in_world curl -s -o /dev/null http://127.0.0.1:8000 || { cat "$WORK/backups.log"; fail "The place for backups does not start"; }
-  WORLD="$(jq -n --arg registry "http://10.99.0.254:5000" --arg server "$VM_HOST" '{
+  WORLD="$(jq -n --arg registry "http://10.99.0.254:5000" --arg server "$VM_HOST" --arg domain "$domain" '{
     names: { "controlplane.tailscale.com": "10.99.0.3" },
     proxies: { "ghcr.io": $registry, "backup.example.net": "http://127.0.0.1:8000" },
     repos: [ "someone/notes" ],
@@ -93,9 +97,9 @@ start_world() {
       "pretend-next-write-token": { contents: "write", repos: [ "someone/config" ] },
       "pretend-next-read-token": { contents: "read", repos: [ "someone/config" ] }
     },
-    records: [ "notes", "mcp.notes", "ntfy" ] | map({ name: "\(.).example.org", type: "A", content: $server })
+    records: [ "notes", "mcp.notes", "ntfy" ] | map({ name: "\(.).\($domain)", type: "A", content: $server })
   }')"
-  sudo --preserve-env=WORLD,PATH env "PATH=$PATH" "WORLD=$WORLD" ip netns exec world bun "$top/scripts/setup-world.ts" "$world" example.org > "$WORK/world.log" 2>&1 &
+  sudo --preserve-env=WORLD,PATH env "PATH=$PATH" "WORLD=$WORLD" ip netns exec world bun "$top/scripts/setup-world.ts" "$world" "$domain" > "$WORK/world.log" 2>&1 &
   for _ in $(seq 100); do [ -s "$world/trust.pem" ] && break; sleep 0.2; done
   [ -s "$world/trust.pem" ] || { cat "$WORK/world.log"; fail "The pretended internet does not start"; }
 
@@ -189,6 +193,7 @@ write_repo() {
     return
   fi
   cp -r "$here/repo/." "$pc/"
+  [ "$domain" = example.org ] || grep -rl 'example\.org' "$pc" --exclude-dir=.git | xargs sed -i "s/example\.org/$domain/g"
   # Like "snakeden setup", with the digest of the den.
   sed -i "s|snakeden:0.1.1$|snakeden:0.1.1@$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$registry/snakeden:0.1.1")|" "$pc/cloud/snakeden/compose.yaml"
   make_machine_key "$WORK/cloud.key"
@@ -246,7 +251,12 @@ make_den() {
 }
 # publish_films TAG VERSION [BROKEN]: a new image of the other app, which is what everybody should use from then on.
 publish_films() {
-  local folder; folder="$(mktemp -d)"
+  local folder
+  if [ -d "$fixture/films" ]; then
+    skopeo copy --quiet --dest-tls-verify=false "dir:$fixture/films" "docker://$registry/pretend-films:$1"
+    return
+  fi
+  folder="$(mktemp -d)"
   cp "$here"/notes/* "$folder/"; write_release "$2" "${3:-}" > "$folder/release.json"
   sudo docker build --quiet --tag "$registry/pretend-films:$1" --tag "$registry/pretend-films:latest" "$folder" > /dev/null
   sudo docker push --quiet "$registry/pretend-films:$1"; sudo docker push --quiet "$registry/pretend-films:latest"

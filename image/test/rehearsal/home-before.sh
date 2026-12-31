@@ -4,22 +4,25 @@
 #   10.0.2.30   the server
 #   10.0.2.31   the virtual machine on it
 #   10.0.2.2    this computer, which is the router and also a PC in the same network
-home=10.0.2.30 home_mac=52:54:00:12:34:30
-vm=10.0.2.31 vm_mac=52:54:00:12:34:31
+home="${HOME_ADDRESS:-10.0.2.30}" home_mac=52:54:00:12:34:30
+vm="${GUEST_ADDRESS:-10.0.2.31}" vm_mac="${GUEST_MAC:-52:54:00:12:34:31}"
+# The names in the config of the server: its folder, who owns the files, the virtual machine and its disk.
+server="${SERVER:-home}" owner="${OWNER:-sam}" vm_name="${GUEST_NAME:-devbox}" vm_disk="${GUEST_DISK:-ignis/devbox-abc123}"
 # at_home: what comes next is about this server, and not about another machine.
 at_home() {
   export VM_HOST="$home" VM_SLOT=-home VM_MEMORY=6144 VM_VARS=home STOP_SECONDS=300 TRUENAS="$home"
   # Without the CD drive that QEMU adds by itself: its AHCI controller can crash.
-  lan=(-nodefaults -vga std -netdev "tap,id=net,ifname=home0,script=$WORK/plug,downscript=no" -device "virtio-net-pci,netdev=net,mac=$home_mac")
+  lan=(-nodefaults -vga std -netdev "tap,id=net,ifname=home0,script=$WORK/plug,downscript=no" -device "virtio-net-pci,netdev=net,addr=0x10,mac=$home_mac")
 }
 # The disk of the system, and those with the pools: one SSD and two hard disks.
-boot="$(disk "$WORK/boot.raw" system)"
+boot_file="$WORK/boot.raw"
+boot="$(disk "$boot_file" system)"
 pools="$(disk "$WORK/ignis.raw" ignis) $(disk "$WORK/terra1.raw" terra1) $(disk "$WORK/terra2.raw" terra2)"
 
 # prepare_vm FOLDER: a virtual machine with a fixed address that mounts a folder of the server, like a real one.
 prepare_vm() {
   local root="$1"
-  printf 'network:\n  version: 2\n  ethernets:\n    lan:\n      match: { macaddress: "%s" }\n      addresses: [ %s/24 ]\n      routes: [ { to: default, via: 10.0.2.2 } ]\n      nameservers: { addresses: [ 8.8.8.8 ] }\n' "$vm_mac" "$vm" |
+  printf 'network:\n  version: 2\n  ethernets:\n    lan:\n      match: { macaddress: "%s" }\n      addresses: [ %s/24 ]\n      routes: [ { to: default, via: %s } ]\n      nameservers: { addresses: [ 8.8.8.8 ] }\n' "$vm_mac" "$vm" "$router" |
     sudo tee "$root/etc/netplan/60-lan.yaml" > /dev/null
   sudo chmod 600 "$root/etc/netplan/60-lan.yaml"
   echo 'network: { config: disabled }' | sudo tee "$root/etc/cloud/cloud.cfg.d/99-lan.cfg" > /dev/null
@@ -40,7 +43,7 @@ vm_answers() {
 }
 
 # pc SHARE COMMANDS: a PC in the network, with the share open.
-pc() { smbclient --max-protocol="${DIALECT:-SMB3_11}" --user "sam%$sam_password" "//$home/$1" --command "$2"; }
+pc() { smbclient --max-protocol="${DIALECT:-SMB3_11}" --user "$owner%$sam_password" "//$home/$1" --command "$2"; }
 
 # In TrueNAS: "field NAME" takes one value out of what "api" says, "show NAME..." takes several out of each of a list.
 tn_words='
@@ -67,12 +70,12 @@ make_home() {
     name() { lsblk -dno NAME,SERIAL | awk -v serial=\"\$1\" '\$2 == serial { print \$1 }'; }
     job pool.create '{\"name\": \"ignis\", \"topology\": {\"data\": [{\"type\": \"STRIPE\", \"disks\": [\"'\$(name ignis)'\"]}]}}' > /dev/null
     job pool.create '{\"name\": \"terra\", \"topology\": {\"data\": [{\"type\": \"MIRROR\", \"disks\": [\"'\$(name terra1)'\", \"'\$(name terra2)'\"]}]}}' > /dev/null
-    for name in media home home/sam projects; do api pool.dataset.create '{\"name\": \"terra/'\$name'\", \"share_type\": \"SMB\"}' > /dev/null; done
+    for name in media home home/$owner projects; do api pool.dataset.create '{\"name\": \"terra/'\$name'\", \"share_type\": \"SMB\"}' > /dev/null; done
     api pool.dataset.create '{\"name\": \"ignis/apps\"}' > /dev/null
     users=\"\$(api group.query '[[\"group\", \"=\", \"users\"]]' '{\"get\": true}' | field id)\"
-    api user.create '{\"username\": \"sam\", \"full_name\": \"Sam\", \"uid\": 1000, \"group\": '\$users', \"smb\": true, \"password\": \"$sam_password\"}' > /dev/null
-    zfs create -s -V 12G ignis/devbox-abc123; udevadm settle
-    id sam; getent group users apps; zfs list
+    api user.create '{\"username\": \"$owner\", \"full_name\": \"$owner\", \"uid\": 1000, \"group\": '\$users', \"smb\": true, \"password\": \"$sam_password\"}' > /dev/null
+    zfs create -s -V 12G $vm_disk; udevadm settle
+    id $owner; getent group users apps; zfs list
   " 2>&1 | tee "$answers/truenas-pools.txt"
 
   say "A bridge with the address of the server"
@@ -81,7 +84,7 @@ make_home() {
     card=\"\$(ip -4 route show default | awk '{ print \$5; exit }')\"
     api interface.update \"\$card\" '{\"ipv4_dhcp\": false, \"aliases\": []}' > /dev/null
     api interface.create '{\"type\": \"BRIDGE\", \"name\": \"br0\", \"bridge_members\": [\"'\$card'\"], \"ipv4_dhcp\": false, \"aliases\": [{\"address\": \"$home\", \"netmask\": 24}]}' > /dev/null
-    api network.configuration.update '{\"hostname\": \"home\", \"ipv4gateway\": \"10.0.2.2\", \"nameserver1\": \"8.8.8.8\"}' > /dev/null
+    api network.configuration.update '{\"hostname\": \"$server\", \"ipv4gateway\": \"$router\", \"nameserver1\": \"$router\"}' > /dev/null
     systemd-run --quiet --on-active=2 midclt call interface.commit '{\"rollback\": true, \"checkin_timeout\": 90}'
   "
   sleep 12; VM_USER=truenas_admin vm_wait 70
@@ -90,15 +93,15 @@ make_home() {
 
   say "Shares, an export, and files on them"
   tn "
-    for name in media home home/sam projects; do
+    for name in media home home/$owner projects; do
       job filesystem.chown '{\"path\": \"/mnt/terra/'\$name'\", \"uid\": 1000, \"gid\": 100, \"options\": {\"recursive\": true}}' > /dev/null
     done
     api sharing.smb.create '{\"name\": \"Media\", \"path\": \"/mnt/terra/media\"}' > /dev/null
-    api sharing.smb.create '{\"name\": \"Home\", \"path\": \"/mnt/terra/home/sam\"}' > /dev/null
+    api sharing.smb.create '{\"name\": \"Home\", \"path\": \"/mnt/terra/home/$owner\"}' > /dev/null
     api sharing.smb.create '{\"name\": \"Projects\", \"path\": \"/mnt/terra/projects\"}' > /dev/null
-    api sharing.nfs.create '{\"path\": \"/mnt/terra/projects\", \"hosts\": [\"$vm\"], \"mapall_user\": \"sam\", \"mapall_group\": \"users\"}' > /dev/null
+    api sharing.nfs.create '{\"path\": \"/mnt/terra/projects\", \"hosts\": [\"$vm\"], \"mapall_user\": \"$owner\", \"mapall_group\": \"users\"}' > /dev/null
     for service in cifs nfs; do api service.update \$service '{\"enable\": true}' > /dev/null; job service.control START \$service > /dev/null; done
-    nfs4xdr_getfacl /mnt/terra/media; stat -c '%A %u:%g %n' /mnt/terra/* /mnt/terra/home/sam
+    nfs4xdr_getfacl /mnt/terra/media; stat -c '%A %u:%g %n' /mnt/terra/* /mnt/terra/home/$owner
   " 2>&1 | tee "$answers/truenas-shares.txt"
   sleep 5
   mkdir -p "$WORK/pc"; head -c 30000000 /dev/urandom > "$WORK/pc/film.mkv"; echo 'a letter' > "$WORK/pc/letter.txt"; echo 'int main() {}' > "$WORK/pc/main.c"
@@ -108,6 +111,24 @@ make_home() {
   tn 'api pool.snapshottask.create "{\"dataset\": \"terra/home\", \"recursive\": true, \"lifetime_value\": 4, \"lifetime_unit\": \"WEEK\", \"naming_schema\": \"auto-%Y-%m-%d_%H-%M\", \"schedule\": {\"minute\": \"0\", \"hour\": \"3\"}}" > /dev/null
     for name in media home projects; do zfs snapshot -r "terra/$name@auto-2026-12-20_03-00"; done'
 
+  data_of_apps
+
+  say "A virtual machine on the pool"
+  VM_USER=truenas_admin on 'sudo tee /var/tmp/guest.qcow2 > /dev/null' < "$WORK/guest.qcow2"
+  tnw "
+    qemu-img convert -n -O raw /var/tmp/guest.qcow2 /dev/zvol/$vm_disk; truncate -s 0 /var/tmp/guest.qcow2; sync
+    id=\"\$(api vm.create '{\"name\": \"$vm_name\", \"vcpus\": 1, \"cores\": 1, \"threads\": 1, \"memory\": 1024, \"bootloader\": \"UEFI\", \"autostart\": true, \"cpu_mode\": \"HOST-PASSTHROUGH\"}' | field id)\"
+    api vm.device.create '{\"vm\": '\$id', \"order\": 1001, \"attributes\": {\"dtype\": \"DISK\", \"path\": \"/dev/zvol/$vm_disk\", \"type\": \"VIRTIO\"}}' > /dev/null
+    api vm.device.create '{\"vm\": '\$id', \"order\": 1002, \"attributes\": {\"dtype\": \"NIC\", \"type\": \"VIRTIO\", \"nic_attach\": \"br0\", \"mac\": \"$vm_mac\"}}' > /dev/null
+    api vm.start \$id > /dev/null; api vm.query | show name status
+  " 2>&1 | tee "$answers/truenas-vm.txt"
+  vm_answers || { tnw 'api vm.query | show name status; journalctl -b --no-pager | tail -30; ls /var/log/libvirt/qemu && { tail -n 20 /var/log/libvirt/qemu/*.log || true; }'; fail "The virtual machine in TrueNAS does not answer"; }
+  in_vm 'ip -br link; ip -br address; ls /home/sam/Projects; echo "from the VM" > /home/sam/Projects/den/vm.txt; echo "before the move" > /root/file; sync; ls -lan /home/sam/Projects/den' | tee "$answers/vm-in-truenas.txt"
+  truenas_works "At the beginning"
+}
+
+# data_of_apps: what the apps have written over the years.
+data_of_apps() {
   say "The data of apps"
   tn 'cd /mnt/ignis/apps; mkdir -p dns films/uploads files
     # A plain folder with the name that the dataset for the virtual machine gets later.
@@ -125,19 +146,6 @@ PY
     for i in $(seq 200); do head -c 5000 /dev/urandom > films/uploads/$i; done
     mkdir films/logs; echo "an old log" > films/logs/log.txt
     chown -R 568:568 dns; chown -R 568:100 films; chown -R 1000:100 files; ls -lan . films'
-
-  say "A virtual machine on the pool"
-  VM_USER=truenas_admin on 'sudo tee /var/tmp/guest.qcow2 > /dev/null' < "$WORK/guest.qcow2"
-  tnw "
-    qemu-img convert -n -O raw /var/tmp/guest.qcow2 /dev/zvol/ignis/devbox-abc123; truncate -s 0 /var/tmp/guest.qcow2; sync
-    id=\"\$(api vm.create '{\"name\": \"devbox\", \"vcpus\": 1, \"cores\": 1, \"threads\": 1, \"memory\": 1024, \"bootloader\": \"UEFI\", \"autostart\": true, \"cpu_mode\": \"HOST-PASSTHROUGH\"}' | field id)\"
-    api vm.device.create '{\"vm\": '\$id', \"order\": 1001, \"attributes\": {\"dtype\": \"DISK\", \"path\": \"/dev/zvol/ignis/devbox-abc123\", \"type\": \"VIRTIO\"}}' > /dev/null
-    api vm.device.create '{\"vm\": '\$id', \"order\": 1002, \"attributes\": {\"dtype\": \"NIC\", \"type\": \"VIRTIO\", \"nic_attach\": \"br0\", \"mac\": \"$vm_mac\"}}' > /dev/null
-    api vm.start \$id > /dev/null; api vm.query | show name status
-  " 2>&1 | tee "$answers/truenas-vm.txt"
-  vm_answers || { tnw 'api vm.query | show name status; journalctl -b --no-pager | tail -30; ls /var/log/libvirt/qemu && { tail -n 20 /var/log/libvirt/qemu/*.log || true; }'; fail "The virtual machine in TrueNAS does not answer"; }
-  in_vm 'ip -br link; ip -br address; ls /home/sam/Projects; echo "from the VM" > /home/sam/Projects/den/vm.txt; echo "before the move" > /root/file; sync; ls -lan /home/sam/Projects/den' | tee "$answers/vm-in-truenas.txt"
-  truenas_works "At the beginning"
 }
 
 # truenas_works WHEN: everything in TrueNAS works. After a start, TrueNAS isn't settled for minutes: Samba stops
@@ -160,19 +168,21 @@ truenas_works() {
   fail "$1: TrueNAS does not work"
 }
 # truenas_checks WHEN: the pools, the shares, the export and the virtual machine in TrueNAS.
+# TrueNAS starts it on its own, and sometimes finds no such machine directly after its own start.
+vm_runs_in_truenas() { tnw 'for _ in $(seq 20); do api vm.query | show status | grep -q RUNNING && exit 0; sleep 3; done; exit 1'; }
 truenas_checks() {
   local limit=$((SECONDS + 180))
   [ "$(tn 'zpool list -H -o name,health' | xargs)" = "boot-pool ONLINE ignis ONLINE terra ONLINE" ] || { tn 'zpool list; zpool import'; fail "$1: the pools are not open"; }
   until pc Media 'ls films/*' 2> /dev/null | grep -q film.mkv; do [ "$SECONDS" -lt "$limit" ] || { pc Media ls || true; fail "$1: the share Media does not answer"; }; sleep 3; done
   # TrueNAS starts Samba again after it has loaded its settings, so an answer from one share is no promise.
   until pc Home 'get letter.txt -' > "$WORK/pc/letter" 2>&1 && grep -q 'a letter' "$WORK/pc/letter"; do
-    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/letter"; tn 'tail -20 /var/log/samba4/log.smbd; ls -la /mnt/terra/home/sam'; fail "$1: the share Home does not work"; }
+    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/letter"; tn "tail -20 /var/log/samba4/log.smbd; ls -la /mnt/terra/home/$owner"; fail "$1: the share Home does not work"; }
     echo "RETRIED: the share Home in TrueNAS: $(tail -1 "$WORK/pc/letter")"; sleep 3
   done
   echo "$1" > "$WORK/pc/now.txt"; pc Projects "cd den; put $WORK/pc/now.txt now.txt" || fail "$1: nobody can write into the share Projects"
   # A virtual machine in a virtual machine doesn't always start on the computers of GitHub. That says nothing
   # about the move, so it gets a second start here, in TrueNAS. In SnakeDen, it doesn't.
-  vm_answers || {
+  { vm_runs_in_truenas && vm_answers; } || {
     echo "RETRIED: the virtual machine in TrueNAS gets a second start"
     tnw 'api vm.query | show name status; { tail -n 20 /var/log/libvirt/qemu/*.log || true; }; id="$(api vm.query "[]" "{\"get\": true}" | field id)"
       job vm.stop "$id" "{\"force\": true}" || true; api vm.start "$id"'
@@ -198,12 +208,11 @@ leave_truenas() {
   # Save the old permissions before changing them. Take the VM snapshot only after shutdown.
   tn 'zfs snapshot -r terra@move; zfs list -H -t snapshot -o name' | tee "$answers/truenas-snapshots.txt"
   grep -qx terra@move "$answers/truenas-snapshots.txt" || fail "The shared files have no snapshot to go back to"
-  grep -qx terra/home/sam@move "$answers/truenas-snapshots.txt" || fail "The home folder has no snapshot of its files"
-  tn '
-    for name in media projects home; do
-      job filesystem.setperm "{\"path\": \"/mnt/terra/$name\", \"mode\": \"775\", \"uid\": 1000, \"gid\": 100, \"options\": {\"stripacl\": true, \"recursive\": true, \"traverse\": true}}" > /dev/null
+  grep -qx "terra/home/$owner@move" "$answers/truenas-snapshots.txt" || fail "The home folder has no snapshot of its files"
+  tn "for name in media projects home/$owner; do"'
+      job filesystem.setperm "{\"path\": \"/mnt/terra/$name\", \"mode\": \"775\", \"uid\": 1000, \"gid\": 100, \"options\": {\"stripacl\": true, \"recursive\": true, \"traverse\": false}}" > /dev/null
     done
-    nfs4xdr_getfacl /mnt/terra/media/films/film.mkv; stat -c "%A %u:%g %n" /mnt/terra/* /mnt/terra/media/films/film.mkv /mnt/terra/projects/den/*
+    nfs4xdr_getfacl /mnt/terra/media/films/film.mkv; stat -c "%A %u:%g %n" /mnt/terra/* /mnt/terra/home/* /mnt/terra/media/films/film.mkv /mnt/terra/projects/den/*
   ' 2>&1 | tee "$answers/truenas-plain.txt"
   local limit=$((SECONDS + 180)) plain="plain permissions on the day"
   until pc Media 'ls films/*' > "$WORK/pc/list" 2>&1 && grep -q film.mkv "$WORK/pc/list"; do
@@ -211,7 +220,7 @@ leave_truenas() {
     echo "RETRIED: the share Media in TrueNAS: $(tail -1 "$WORK/pc/list")"; sleep 3
   done
   until pc Home 'get letter.txt -' > "$WORK/pc/letter" 2>&1 && grep -q 'a letter' "$WORK/pc/letter"; do
-    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/letter"; tn 'tail -20 /var/log/samba4/log.smbd; ls -la /mnt/terra/home/sam'; fail "The share Home does not read with plain permissions"; }
+    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/letter"; tn "tail -20 /var/log/samba4/log.smbd; ls -la /mnt/terra/home/$owner"; fail "The share Home does not read with plain permissions"; }
     echo "RETRIED: the share Home with plain permissions: $(tail -1 "$WORK/pc/letter")"; sleep 3
   done
   echo "$plain" > "$WORK/pc/plain.txt"
@@ -242,7 +251,7 @@ leave_truenas() {
     api vm.query | show name status' | tee "$answers/truenas-last.txt"
   grep -q RUNNING "$answers/truenas-last.txt" && fail "The virtual machine does not stop"
   tn 'zfs snapshot -r ignis@move; zfs list -H -t snapshot -o name' | tee -a "$answers/truenas-snapshots.txt"
-  grep -qx ignis/devbox-abc123@move "$answers/truenas-snapshots.txt" || fail "The stopped VM has no snapshot"
+  grep -qx "$vm_disk@move" "$answers/truenas-snapshots.txt" || fail "The stopped VM has no snapshot"
   save_settings "$WORK/truenas-settings.tar"
   tn '
     zpool get -H compatibility,feature@block_cloning_endian ignis terra 2>&1 | head
@@ -258,7 +267,7 @@ leave_truenas() {
 save_settings() {
   local url listing
   url="$(tn 'api core.download config.save "[{\"secretseed\": true, \"root_authorized_keys\": true}]" settings.tar' | python3 -c 'import json, sys; print(json.load(sys.stdin)[1])')"
-  curl -fsS --retry 3 -o "$1" "http://$home$url"
+  curl -fsS --retry 3 -o "$1" "http://$home:${truenas_port:-80}$url"
   [ -s "$1" ] || fail "The file with the settings is empty"
   listing="$(tar -tf "$1")" || fail "The file with the settings cannot be read"
   [ -n "$listing" ] || fail "The file with the settings has no files"
@@ -270,7 +279,7 @@ back_to_truenas() {
   say "The way back: TrueNAS on the first disk again, and only the saved settings"
   local start=$SECONDS before
   # shellcheck disable=SC2086
-  tn_install "$WORK/boot.raw" $pools
+  tn_install "$boot_file" $pools
   # shellcheck disable=SC2086
   tn_start home $boot $pools; tn_wait
   result "The way back: TrueNAS installed again" "$((SECONDS - start)) seconds"

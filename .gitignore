@@ -5,3 +5,4 @@ dist-demo/
 .private-terms
 .data/
 test-results/
+artifacts/

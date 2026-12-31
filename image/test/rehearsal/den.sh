@@ -2,10 +2,10 @@
 # over SSH. Source this after world.sh. $answers is a folder for what they show.
 # The den's side of the web app, as the owner's phone uses it.
 # den PATH [CURL OPTIONS...]
-den() { local path="$1"; shift; phone --fail-with-body -b "$WORK/cookies" -H 'Origin: https://den.example.org' "https://den.example.org$path" "$@"; }
+den() { local path="$1"; shift; phone --fail-with-body -b "$WORK/cookies" -H "Origin: https://den.$domain" "https://den.$domain$path" "$@"; }
 den_login() {
   jq -n --arg password "$den_password" '{$password}' > "$WORK/login.json"
-  phone --fail -c "$WORK/cookies.new" -H 'Origin: https://den.example.org' --data "@$WORK/login.json" https://den.example.org/api/login > /dev/null || return 1
+  phone --fail -c "$WORK/cookies.new" -H "Origin: https://den.$domain" --data "@$WORK/login.json" "https://den.$domain/api/login" > /dev/null || return 1
   sudo mv "$WORK/cookies.new" "$WORK/cookies"
 }
 den_state() {
@@ -168,4 +168,9 @@ setup() {
   elif [ "$code" != 0 ]; then
     on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"
   fi
+}
+# invite_again ID: the command from "Set up again", which the den offers once it knows that the machine is gone.
+invite_again() {
+  den_shows ".machines[] | select(.id == \"$1\") | .canSetUpAgain" 180
+  den /api/machines/invite --data "{\"id\": \"$1\"}" | jq -er .command
 }

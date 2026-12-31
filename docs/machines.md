@@ -120,6 +120,8 @@ These were the other ways, and why they were left out:
 DEBIAN_MACHINE_TEST=storage bun test src/debian-machine.hosts.test.ts
 ```
 
+`image/test/rehearse-debian.sh` moves a server from TrueNAS to Debian and back, with a den, apps, shares and a VM. The workflow "Rehearsal on Debian" runs it every week. For a rehearsal with the config of your own server, use `HOME_CONFIG` and `image/test/in-own-network.sh`. The script replaces all secrets with test values.
+
 ### The command on a machine
 
 `snakeden` is the same program. `snakeden agent` is what systemd starts. Everything else is for a person with root rights, and [The command line](command-line.md) explains it.

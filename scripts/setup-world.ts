@@ -288,6 +288,8 @@ async function serve(folder: string, domain: string) {
       const target = proxies[hostname];
       if (target) return await passOn(request, target);
       console.log(`${request.method} ${hostname}${pathname}`);
+      const download = Bun.file(join(folder, "downloads", hostname, pathname));
+      if (await download.exists()) return new Response(download);
       if (hostname === "github.com" && pathname !== "/") {
         return github.git(request, pathname);
       }
