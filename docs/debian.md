@@ -206,7 +206,7 @@ Use the installer of Debian 13 (the small "netinst" image for `amd64`), and star
 | The overview of the partitions | Choose the partition with `ext4` and `/`, then "Use as" and "btrfs journaling file system". Go back with "Done setting up the partition". |
 | Software selection             | Only "SSH server" and "standard system utilities"                                                                                         |
 
-Then [install Docker](#before-you-begin) and add the machine to your den. The command that adds it puts the data of apps, Docker, VMs and your home folders apart from the system. Docker stops for that for a moment.
+Then [install Docker](#before-you-begin) and add the machine to your den. The command that adds it puts the data of apps, Docker, VMs and your home folders apart from the system. Docker and Tailscale stop for that for a moment.
 
 The first account is in a group with its own name. If `machine.toml` puts it in another main group, SnakeDen shows the command that changes the group, for example `sudo usermod --gid users sam`. The command also gives the files in the home folder to the new group.
 
