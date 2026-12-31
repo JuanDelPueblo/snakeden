@@ -747,6 +747,9 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
   test(
     "the real agent takes its rules away again when a person wants that",
     async () => {
+      // Debian does what "security" asks for already, and SnakeDen writes no file then.
+      const off = toml().replace('"security"', '"off"');
+      expect((await apply("", off)).failed).toEqual([]);
       system = await wholeSystem(
         {
           [`${machineId}/machine.toml`]: 'packages = ["htop"]\n',
