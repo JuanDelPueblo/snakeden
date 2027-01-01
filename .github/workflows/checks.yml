@@ -9,6 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: What to test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge that GitHub tests, and the two commits that it joins.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - id: plan
+        run: bun scripts/what-to-test.ts plan
+
   code:
     name: Code
     runs-on: ubuntu-latest
@@ -62,6 +80,8 @@ jobs:
 
   apps:
     name: Apps on a real Docker (${{ matrix.part }})
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'apps')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -136,6 +156,8 @@ jobs:
 
   hosts:
     name: Install on ${{ matrix.host }}
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'hosts')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -163,9 +185,15 @@ jobs:
         run: sudo env "PATH=$PATH" "HOSTS_TEST=$HOST" bun test src/whole-system.hosts.test.ts
 
   debian:
-    name: Change a real Debian
+    name: Change a real Debian (${{ matrix.part }})
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'debian')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [undo, updates]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,10 +206,14 @@ jobs:
       - name: Get QEMU
         run: bash scripts/get-packages.sh dosfstools mtools qemu-system-x86 qemu-utils
       - name: Lock SSH and the firewall in a VM, restart it in the middle, and install updates
-        run: sudo env "PATH=$PATH" DEBIAN_VM_TEST=1 bun test src/debian-changes.hosts.test.ts
+        env:
+          PART: ${{ matrix.part }}
+        run: sudo env "PATH=$PATH" "DEBIAN_VM_TEST=$PART" bun test src/debian-changes.hosts.test.ts
 
   debian-disk:
     name: Install Debian on Btrfs
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'debian-disk')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -216,7 +248,8 @@ jobs:
 
   debian-machine:
     name: A whole Debian machine (${{ matrix.part }})
-    needs: debian-disk
+    needs: [changes, debian-disk]
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'debian-machine')
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -249,6 +282,8 @@ jobs:
 
   settings:
     name: Settings of a real machine
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'settings')
     # The programs of NUT are elsewhere in newer versions.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -272,6 +307,8 @@ jobs:
 
   vms:
     name: A real VM
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'vms')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -296,6 +333,8 @@ jobs:
 
   backups:
     name: Backups on real disks (${{ matrix.part }})
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'backups')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -377,21 +416,44 @@ jobs:
           PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
         run: bun run check:private
 
-  image:
-    name: Image
+  all:
+    name: All checks
+    # A job that isn't needed shows up as skipped. This one fails if a job is missing that should have run.
+    if: always()
     needs:
       [
+        changes,
         code,
         end-to-end,
         apps,
         hosts,
         debian,
+        debian-disk,
         debian-machine,
         settings,
         vms,
         backups,
         private,
       ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          PLAN: ${{ needs.changes.outputs.jobs }}
+        run: bun scripts/what-to-test.ts verdict
+
+  image:
+    name: Image
+    needs: all
+    # Without this, a skipped job far before it would skip it too.
+    if: ${{ !cancelled() && needs.all.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

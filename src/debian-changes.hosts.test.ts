@@ -20,10 +20,22 @@ import { machineId, wholeSystem, type WholeSystem } from "./whole-system.ts";
 // qemu-utils, mtools, dosfstools and 2 GB of memory:
 //
 //   bun scripts/build-agent.ts --only x64
-//   DEBIAN_VM_TEST=1 bun test src/debian-changes.hosts.test.ts
+//   DEBIAN_VM_TEST=undo bun test src/debian-changes.hosts.test.ts
 //
+// "undo" is about changes that somebody keeps or not, "updates" about packages, kernels and the real agent.
+// Each takes about ten minutes, and "all" does one after the other in the same VM.
 // Only one can run at a time, because the ports are always the same.
 // DEBIAN_VM_IMAGE is an image that is here already, and DEBIAN_VM_KEEP=1 leaves the folder for a look.
+
+const parts = ["undo", "updates"] as const;
+const part = process.env.DEBIAN_VM_TEST;
+if (part && ![...parts, "all"].includes(part)) {
+  throw new Error(`DEBIAN_VM_TEST is one of ${parts.join(", ")} and all.`);
+}
+const testOf = (name: (typeof parts)[number]) =>
+  test.skipIf(part !== name && part !== "all");
+const undoTest = testOf("undo");
+const updateTest = testOf("updates");
 
 const source =
   "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2";
@@ -103,7 +115,7 @@ async function getImage(folder: string): Promise<string> {
   return path;
 }
 
-describe.skipIf(!process.env.DEBIAN_VM_TEST)("a Debian in a VM", () => {
+describe.skipIf(!part)("a Debian in a VM", () => {
   let folder: string;
   let vm: Bun.Subprocess;
   let system: WholeSystem | undefined;
@@ -341,7 +353,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       )
     ).split("\n");
 
-  test(
+  undoTest(
     "everything is open at first",
     async () => {
       before = await traces();
@@ -353,7 +365,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     minute,
   );
 
-  test(
+  undoTest(
     "rules that lock everybody out are undone in time",
     async () => {
       expect((await apply("SSH_PORT=2222")).failed).toEqual([]);
@@ -369,7 +381,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     5 * minute,
   );
 
-  test(
+  undoTest(
     "they're undone also when the agent is killed in the middle",
     async () => {
       for (const seconds of [0.3, 0.6, 0.9, 1.2, 1.6]) {
@@ -388,7 +400,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     8 * minute,
   );
 
-  test(
+  undoTest(
     "a restart undoes them before anybody could be locked out",
     async () => {
       const again = await boot();
@@ -404,7 +416,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     5 * minute,
   );
 
-  test(
+  undoTest(
     "so does a power failure",
     async () => {
       const again = await boot();
@@ -419,7 +431,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     5 * minute,
   );
 
-  test(
+  undoTest(
     "two changes go back together, to what was there before the first",
     async () => {
       const onlySsh = toml(" ");
@@ -434,7 +446,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     3 * minute,
   );
 
-  test(
+  undoTest(
     "either somebody keeps a change or the time is over, and never both",
     async () => {
       const results = new Set<string>();
@@ -473,7 +485,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     4 * minute,
   );
 
-  test(
+  undoTest(
     "changes that somebody keeps close everything else",
     async () => {
       expect(await titles()).toContain("Close incoming ports");
@@ -488,7 +500,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     3 * minute,
   );
 
-  test(
+  undoTest(
     "a machine with only these settings gets nothing for pools, shares, VMs or older systems",
     async () => {
       expect(await on("stat -f -c %T /")).toBe("ext2/ext3");
@@ -517,7 +529,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     minute,
   );
 
-  test(
+  undoTest(
     "only keys work for SSH then",
     async () => {
       // Without a key, ssh asks this program for the password.
@@ -540,7 +552,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     minute,
   );
 
-  test(
+  undoTest(
     "containers reach the machine and the internet as before",
     async () => {
       const get = "wget -T 5 -qO-";
@@ -556,7 +568,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     minute,
   );
 
-  test(
+  undoTest(
     "a second time, nothing changes",
     async () => {
       const now = await traces();
@@ -568,7 +580,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     minute,
   );
 
-  test(
+  undoTest(
     "an app can open a port and close it again",
     async () => {
       const opening = { from: ports.other, to: ports.other, protocol: "tcp" };
@@ -585,7 +597,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     minute,
   );
 
-  test(
+  undoTest(
     "a kept change is still there after a restart and with a new Docker",
     async () => {
       await restart();
@@ -598,7 +610,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     5 * minute,
   );
 
-  test(
+  undoTest(
     "a new attempt goes back to what somebody has kept",
     async () => {
       const kept = await traces();
@@ -614,7 +626,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     2 * minute,
   );
 
-  test(
+  undoTest(
     "nobody can turn off the last way in",
     async () => {
       const now = await traces();
@@ -636,7 +648,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     2 * minute,
   );
 
-  test(
+  undoTest(
     "another file of SSH that counts more is named, and nothing changes",
     async () => {
       await on(`mv /etc/ssh/sshd_config.d/00-snakeden.conf /root/ours
@@ -655,7 +667,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     minute,
   );
 
-  test(
+  undoTest(
     "removing everything goes back too when nobody keeps it",
     async () => {
       const now = await traces();
@@ -674,7 +686,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     2 * minute,
   );
 
-  test(
+  undoTest(
     "automatic updates are off, or only those for security",
     async () => {
       const off = toml().replace('"security"', '"off"');
@@ -697,7 +709,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     3 * minute,
   );
 
-  test(
+  undoTest(
     "an installation goes on without the agent",
     async () => {
       const more = toml().replace('"htop"', '"htop", "ncdu"');
@@ -713,7 +725,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     3 * minute,
   );
 
-  test(
+  undoTest(
     "it waits for another program, but not forever",
     async () => {
       const more = toml().replace('"htop"', '"htop", "tree"');
@@ -731,7 +743,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     3 * minute,
   );
 
-  test(
+  undoTest(
     "an installation goes on after a power failure in the middle",
     async () => {
       const more = toml().replace('"htop"', '"htop", "emacs-nox"');
@@ -756,7 +768,18 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     8 * minute,
   );
 
-  test(
+  updateTest(
+    "SSH and the firewall are closed before the updates",
+    async () => {
+      expect((await apply()).failed).toEqual([]);
+      if ((await child("trial")).titles) await child("keep");
+      expect(await visitAll()).toEqual(closed);
+      expect(await titles()).toEqual([]);
+    },
+    3 * minute,
+  );
+
+  updateTest(
     "updates never take away the kernel that runs",
     async () => {
       const kernels = () =>
@@ -784,7 +807,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
     10 * minute,
   );
 
-  test(
+  updateTest(
     "a new kernel that doesn't start leaves the one before to choose",
     async () => {
       const running = await on("uname -r");
@@ -866,7 +889,7 @@ END
     12 * minute,
   );
 
-  test(
+  updateTest(
     "the machine restarts when somebody asks",
     async () => {
       const again = await boot();
@@ -878,7 +901,7 @@ END
     5 * minute,
   );
 
-  test(
+  updateTest(
     "the real agent takes its rules away again when a person wants that",
     async () => {
       // Debian does what "security" asks for already, and SnakeDen writes no file then.
@@ -959,7 +982,7 @@ echo "127.0.0.1 github.com" >> /etc/hosts`);
     6 * minute,
   );
 
-  test(
+  updateTest(
     "the real agent closes the machine from the den, also when it's killed on the way",
     async () => {
       await on("snakeden update wiki");
@@ -1005,7 +1028,7 @@ echo "127.0.0.1 github.com" >> /etc/hosts`);
     8 * minute,
   );
 
-  test(
+  updateTest(
     "the real agent undoes what nobody keeps, after five minutes",
     async () => {
       await system!.github.push("main", {

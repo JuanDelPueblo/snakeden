@@ -110,15 +110,21 @@ These were the other ways, and why they were left out:
 - **A variable for Traefik's folder** in the config repo. Every repo would have to change, and the agent knows the right path anyway.
 - **The whole firewall of the image.** It closes everything that it doesn't know, which would cut off the programs of the other system.
 
-`src/whole-system.hosts.test.ts` installs the real program with the command of the den on a Debian with systemd and in a container like that of TrueNAS. It then runs an app, updates it, breaks it, restarts the machine, goes back to the first version, and leaves the den. GitHub Actions runs both for every pull request.
+`src/whole-system.hosts.test.ts` installs the real program with the command of the den on a Debian with systemd and in a container like that of TrueNAS. It then runs an app, updates it, breaks it, restarts the machine, goes back to the first version, and leaves the den.
 
-`src/debian-changes.hosts.test.ts` changes a real Debian in a VM: it locks itself out, kills the agent, cuts the power in the middle, and installs updates. A container can't show what happens at the start of a machine.
+`src/debian-changes.hosts.test.ts` changes a real Debian in a VM. Its part `undo` locks itself out, kills the agent and cuts the power in the middle. `updates` installs updates and a kernel that doesn't start, and uses the real agent with a den. A container can't show what happens at the start of a machine.
 
 `src/debian-machine.hosts.test.ts` does the same with a whole machine on Btrfs, which the installer of Debian has made (`image/test/debian/install.sh`). It has three parts. `storage` opens pools, takes one away, opens the shares from another computer, changes the network and empties the battery of a UPS. `system` undoes a failed update, recovers a machine that doesn't start from its menu, and installs a kernel for which ZFS can't be built. `vm` starts a VM from a clone of another disk, copies the disk to the other pool and restores it. To run one on a computer with KVM:
 
 ```bash
 DEBIAN_MACHINE_TEST=storage bun test src/debian-machine.hosts.test.ts
 ```
+
+### Slow tests in a pull request
+
+The tests that need a disk, Docker or a VM only run in a pull request that changes something they use. `scripts/what-to-test.ts` finds this out from the files that each test names: what it imports, starts or reads, and what those files name in turn. Dependencies, the build and `checks.yml` run everything, and so does a file that the script can't match with any test. A push to `main` always runs everything before it publishes a release.
+
+GitHub shows a job that wasn't needed as skipped. The job "All checks" fails if a job is missing that should have run, so it's the one to look at before a merge.
 
 ### The command on a machine
 
