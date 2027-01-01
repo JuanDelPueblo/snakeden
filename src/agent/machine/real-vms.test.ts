@@ -11,6 +11,7 @@ import { VmCopies } from "../backups/vm-copies.ts";
 import { type Run, run } from "../run.ts";
 import { UsageReader } from "../usage.ts";
 import { VmConsoles } from "../vm-console.ts";
+import type { DebianChanger } from "./debian-types.ts";
 import { createMachineSettings } from "./settings.ts";
 
 const pool = "sdvmpool";
@@ -45,6 +46,12 @@ describe.skipIf(!process.env.VM_TEST)("a real VM", () => {
       reachDen: async () => true,
       run: ownRun,
       paths: { incus, data: join(folder, "data"), etc: join(folder, "etc") },
+      // Only the VMs count here, so nothing of the system of this computer is looked at.
+      debian: {
+        root: folder,
+        changer: { trial: () => undefined } as unknown as DebianChanger,
+        parts: async () => ({ found: new Map(), waiting: new Set() }),
+      },
     });
   async function apply(title: string) {
     const one = settings();

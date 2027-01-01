@@ -12,8 +12,6 @@ address=@ADDRESS@
 main() {
   [ "$(uname -s)" = Linux ] ||
     fail "The program works on Linux only. For other systems, see docs/command-line.md in SnakeDen's repository."
-  [ ! -e /usr/share/snakeden/release ] ||
-    fail 'This machine runs SnakeDen and has the program already. Use "sudo snakeden".'
   case $(uname -m) in
     x86_64) processor=x64 ;;
     aarch64) processor=arm64 ;;

@@ -25,7 +25,7 @@ export class MachineSettings {
     const github = state.updatesDriver();
     if (!driver || !github) {
       throw new Problem(
-        `SnakeDen can't change ${machine.name}. That needs GitHub and SnakeDen's system on the machine.`,
+        `SnakeDen can't change ${machine.name}. That needs GitHub and Debian on the machine.`,
         409,
       );
     }

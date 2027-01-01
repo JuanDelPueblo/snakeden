@@ -5,7 +5,6 @@ import { TestMachine } from "./test-machine.ts";
 import type { MachineResult } from "./types.ts";
 
 const full = `
-ports = ["22/tcp"]
 pools = ["tank"]
 
 [network]
@@ -94,8 +93,7 @@ const outcome = (machine: TestMachine) => ({
   ),
   shares: machine.file("etc/samba/shares.conf"),
   exports: machine.file("etc/exports.d/snakeden.exports"),
-  ports: machine.file("etc/snakeden/firewall.d/_machine.nft"),
-  ups: machine.file("etc/ups/upssched.conf"),
+  ups: machine.file("etc/nut/upssched.conf"),
   loaded: machine.loaded,
   profiles: machine.activeProfiles.toSorted(),
   volume: machine.datasets.get("tank/vms/dev"),
@@ -116,9 +114,7 @@ test("a new machine becomes what its file says, and then nothing differs", async
     "Turn on file sharing for computers",
     "Change the folders for NFS",
     "Turn on NFS",
-    "Change the open ports of the machine",
     "Look after the UPS",
-    "Change the network",
     "Add the VM dev",
   ]);
   expect(machine.calls).toEqual([]);
@@ -126,7 +122,6 @@ test("a new machine becomes what its file says, and then nothing differs", async
 
   const steps: string[] = [];
   nothingFailed(await settings.apply(id, (title) => steps.push(title)));
-  expect(steps).toContain("Waiting until SnakeDen answers");
   expect(await settings.look()).toMatchObject({ changes: [], problems: [] });
   expect(machine.instances.get("dev")?.status).toBe("Running");
   expect(machine.passwords.has("sam")).toBe(true);
@@ -181,7 +176,7 @@ test(
     const wanted = outcome(reference);
     await reference.remove();
 
-    expect(count).toBeGreaterThan(15);
+    expect(count).toBeGreaterThan(10);
 
     for (let call = 0; call < count; call++) {
       for (const when of ["before", "after"] as const) {
@@ -197,13 +192,10 @@ test(
           const last = machine.calls.at(-1);
           machine.reviveAfterKill();
           if (reboots) machine.reboot();
-          else machine.goBackAlone();
 
           const next = machine.settings();
           const { failed } = await next.recover();
-          // Only a person tries the network again, so somebody has to hear about it.
-          const lost = failed.filter(({ topic }) => topic !== "network");
-          expect([place, last, lost]).toEqual([place, last, []]);
+          expect([place, last, failed]).toEqual([place, last, []]);
           const { id: rest, problems } = await next.look();
           expect([place, problems]).toEqual([place, []]);
           nothingFailed(await next.apply(rest));
@@ -303,28 +295,42 @@ test("after the system went back, what was agreed to is put back, unless Git wan
   expect(machine.file("etc/samba/shares.conf")).toContain("[Photos]");
 });
 
+const shares = () => machine.file("etc/samba/shares.conf");
+
 test("a change that went wrong and was taken back in Git doesn't come back", async () => {
-  const ports = (list: string) => `ports = [${list}]\n`;
-  machine.toml = ports('"443/tcp"');
+  const share = (name: string) => `pools = ["tank"]
+[[group]]
+name = "family"
+gid = 1000
+[[user]]
+name = "sam"
+uid = 1000
+groups = ["family"]
+[[share]]
+name = "${name}"
+path = "/mnt/tank/photos"
+users = ["sam"]
+`;
+  machine.secrets = { SHARE_PASSWORD_SAM: "a long password" };
+  machine.toml = share("Photos");
   await applyAll();
-  machine.toml = ports('"443/tcp", "1-65535/tcp"');
-  machine.broken.set("nft", "trouble");
+  machine.toml = share("Pictures");
+  machine.broken.set("testparm", "trouble");
   const settings = machine.settings();
   const { failed } = await settings.apply((await settings.look()).id);
   expect(failed).toHaveLength(1);
 
-  machine.toml = ports('"443/tcp"');
+  machine.toml = share("Photos");
   machine.broken.clear();
   nothingFailed(await machine.settings().recover());
-  const file = () => machine.file("etc/snakeden/firewall.d/_machine.nft");
-  expect(file()).not.toContain("65535");
+  expect(shares()).not.toContain("Pictures");
   expect(machine.file("data/agreed.toml")).toBe(machine.toml);
 
   // Also when something is left of the change that differs from both.
-  rmSync(join(machine.paths.etc, "snakeden/firewall.d/_machine.nft"));
-  machine.toml = ports('"80/tcp"');
+  rmSync(join(machine.paths.etc, "samba/shares.conf"));
+  machine.toml = share("Films");
   nothingFailed(await machine.settings().recover());
-  expect(file()).toBeUndefined();
+  expect(shares()).toBeUndefined();
 });
 
 test("a machine that is as Git wants it counts as agreed", async () => {
@@ -344,8 +350,8 @@ test("a machine that is as Git wants it counts as agreed", async () => {
 
 test("a repair that fails isn't tried again and again", async () => {
   const settings = await applyAll();
-  rmSync(join(machine.paths.etc, "snakeden/firewall.d/_machine.nft"));
-  machine.broken.set("nft", "nft: syntax error");
+  rmSync(join(machine.paths.etc, "samba/shares.conf"));
+  machine.broken.set("testparm", "trouble");
   expect((await settings.repair()).failed).toHaveLength(1);
   expect(await settings.repair()).toEqual({ done: [], failed: [] });
   // Later, the reason may be gone.
@@ -357,17 +363,17 @@ test("a repair that fails isn't tried again and again", async () => {
 test("nobody's file is overwritten", async () => {
   const { etc, untouched } = machine.paths;
   writeFileSync(join(etc, "samba/shares.conf"), "[mine]\n  path = /srv\n");
-  writeFileSync(join(etc, "ups/ups.conf"), "maxretry = 3\n");
-  writeFileSync(join(etc, "ups/upsd.conf"), "LISTEN 0.0.0.0\n");
-  mkdirSync(join(untouched, "ups"), { recursive: true });
-  writeFileSync(join(untouched, "ups/ups.conf"), "maxretry = 3\n");
+  writeFileSync(join(etc, "nut/ups.conf"), "maxretry = 3\n");
+  writeFileSync(join(etc, "nut/upsd.conf"), "LISTEN 0.0.0.0\n");
+  mkdirSync(join(untouched, "nut"), { recursive: true });
+  writeFileSync(join(untouched, "nut/ups.conf"), "maxretry = 3\n");
   const settings = machine.settings();
   const { problems } = await settings.look();
   expect(problems.map(({ topic }) => topic)).toEqual(["shares", "ups"]);
-  expect(problems[1]!.text).toContain("ups/upsd.conf. Move that file away");
+  expect(problems[1]!.text).toContain("nut/upsd.conf. Move that file away");
   await settings.apply((await settings.look()).id);
   expect(machine.file("etc/samba/shares.conf")).toStartWith("[mine]");
-  expect(machine.file("etc/ups/upsd.conf")).toBe("LISTEN 0.0.0.0\n");
+  expect(machine.file("etc/nut/upsd.conf")).toBe("LISTEN 0.0.0.0\n");
 });
 
 test("what goes away from the file is turned off, and nothing is deleted", async () => {
@@ -381,7 +387,6 @@ test("what goes away from the file is turned off, and nothing is deleted", async
     "Turn off file sharing for computers",
     "Change the folders for NFS",
     "Turn off NFS",
-    "Change the open ports of the machine",
     "Don't look after the UPS anymore",
     "Turn off the VM dev",
   ]);
@@ -392,7 +397,6 @@ test("what goes away from the file is turned off, and nothing is deleted", async
     runs: true,
     starts: true,
   });
-  expect(machine.file("etc/snakeden/firewall.d/_machine.nft")).toBeUndefined();
   expect(machine.instances.get("dev")?.status).toBe("Stopped");
   expect(machine.datasets.has("tank/vms/dev")).toBe(true);
   expect(machine.users.join("\n")).toContain("sam");

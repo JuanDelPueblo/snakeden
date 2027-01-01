@@ -46,19 +46,22 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
 
   await openTab(page, "System");
   const systemCard = card(page, "System").first();
-  const updates = card(page, "System updates");
-  await expect(systemCard).toContainText("Update available");
-  await expect(systemCard).toContainText("downloads by itself at night");
-  await systemCard.getByRole("button", { name: "Download update" }).click();
-  await expect(updates).toContainText("Downloading the new version");
+  const updates = card(page, "Debian updates");
+  await expect(systemCard).toContainText("No restart needed");
+  await expect(updates).toContainText("7 updates available");
+  await updates.getByRole("button", { name: "Install updates" }).click();
+  await question(page, `Install 7 updates on ${name}?`)
+    .getByRole("button", { name: "Install updates" })
+    .click();
+  await expect(updates).toContainText("Installing packages");
   await expect(
     systemCard.getByRole("button", { name: "Restart machine" }),
   ).toBeDisabled();
-  await expect(updates).toContainText(`Downloaded the update for ${name}`, {
+  await expect(updates).toContainText(`Installed updates on ${name}`, {
     timeout: 15_000,
   });
-  await expect(systemCard).toContainText("Update ready to install");
-  await expect(page.getByText("No restart needed")).toHaveCount(0);
+  await expect(updates).toContainText("Debian is up to date");
+  await expect(systemCard).toContainText("Restart needed");
 
   await openTab(page, "Storage");
   const disks = card(page, "System disk");
@@ -70,24 +73,15 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await expect(disks).toContainText("Short test passed", { timeout: 25_000 });
   await openTab(page, "System");
 
-  await systemCard
-    .getByRole("button", { name: "Install update and restart" })
+  await systemCard.getByRole("button", { name: "Restart machine" }).click();
+  await question(page, `Restart ${name}?`)
+    .getByRole("button", { name: "Restart machine" })
     .click();
-  await question(page, `update on ${name}?`)
-    .getByRole("button", { name: "Install update and restart" })
-    .click();
-  await expect(
-    page.getByText(`Updating and restarting ${name}`).first(),
-  ).toBeVisible();
-  await expect(page.getByText(`${name} updated and restarted in`)).toBeVisible({
+  await expect(page.getByText(`Restarting ${name}`).first()).toBeVisible();
+  await expect(page.getByText(`${name} restarted in`)).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.getByText("No restart needed")).toBeVisible();
-  await expect(updates).toContainText("Up to date");
-  await updates.getByRole("button", { name: "Older versions" }).click();
-  await expect(updates.getByRole("listitem").nth(1)).toContainText(
-    "Still on this machine",
-  );
 
   await page.getByRole("button", { name: "Remove machine" }).click();
   await question(page, `Remove ${name}?`)
@@ -147,10 +141,7 @@ test("a command can be renewed, and a reload keeps the name", async ({
   await expect(title(page, "Machines")).toBeVisible();
 });
 
-test("going back and a restart after which an app stays away", async ({
-  page,
-  isMobile,
-}) => {
+test("a restart after which an app stays away", async ({ page, isMobile }) => {
   test.skip(isMobile, "Both sizes share one den.");
   test.setTimeout(60_000);
   await logIn(page, "/machines/garage-server/system");
@@ -162,24 +153,9 @@ test("going back and a restart after which an app stays away", async ({
   ).toBeDisabled();
 
   const systemCard = card(page, "System").first();
-  const updates = card(page, "System updates");
-  await expect(systemCard).toContainText("Update available");
-  await expect(updates).toContainText("Couldn't check for updates");
-  await updates.getByRole("button", { name: "Check for updates" }).click();
-  await expect(updates).toContainText("Checked just now");
-  await expect(updates).not.toContainText("Couldn't check");
-  await updates.getByRole("button", { name: "Older versions" }).click();
-  await updates
-    .getByRole("listitem")
-    .filter({ hasText: "Still on this machine" })
-    .getByRole("button", { name: /^Go back to/ })
-    .last()
-    .click();
-  await question(page, /^Go back to the version of .* on Garage server\?/)
-    .getByRole("button", { name: "Go back" })
-    .click();
-  await expect(updates).toContainText("Went back to an older system");
-  await expect(systemCard).toContainText("Updates are paused");
+  await expect(card(page, "Debian updates")).toContainText(
+    "Debian hasn't fetched a new list of packages for days",
+  );
 
   await systemCard.getByRole("button", { name: "Restart machine" }).click();
   const restart = question(page, "Restart Garage server?");
@@ -192,9 +168,6 @@ test("going back and a restart after which an app stays away", async ({
     page.getByText("Garage server restarted, but Frigate didn't start").first(),
   ).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("Open the app to see why.")).toBeVisible();
-  await expect(systemCard).toContainText(
-    /At the version of .* The newest is of/,
-  );
   await expect(page.getByText("Stop Duplicati first.")).toBeVisible();
   await openTab(page, "Overview");
   await page.getByRole("link", { name: /Frigate/ }).click();
@@ -222,7 +195,8 @@ test("the search finds machines and the page that adds one", async ({
 });
 
 const system: MachineSystem = {
-  name: "AlmaLinux 10.3",
+  name: "Debian GNU/Linux 13 (trixie)",
+  host: "debian",
   bootId: "this-run",
   disks: [
     {
@@ -246,7 +220,11 @@ const system: MachineSystem = {
   ],
   updates: {
     checkedAt: ago(1),
-    available: { id: "next", from: "20261204", to: "20261218" },
+    debian: {
+      id: "next",
+      waiting: [{ name: "bash", from: "5.2-2", to: "5.2-3" }],
+      ...{ count: 1, canInstall: true },
+    },
   },
   restartNeededSince: ago(2),
 };
@@ -316,7 +294,7 @@ test("the page that sets up a machine notices when it's done", async ({
   await show({ machines: [shed] });
   await page.getByRole("link", { name: "Open Shed" }).click();
   await openTab(page, "System");
-  await expect(card(page, "System updates")).toBeVisible();
+  await expect(card(page, "Debian updates")).toBeVisible();
 });
 
 test("a machine without apps offers to install one", async ({ page }) => {
@@ -339,10 +317,9 @@ test("requests carry what the person saw, and a refusal stays in the question", 
       json: { problem: "Other apps run there by now." },
     });
   });
-  const previous = { id: "older", name: "20261120" };
   await openShed(page, {
-    machines: [{ ...shed, system: { ...system, previous } }],
-    // An app that failed to start is a reason to go back while the check is still running.
+    machines: [shed],
+    // A check of the apps that still runs is no reason to refuse a restart.
     operations: [
       {
         id: "checking",
@@ -358,26 +335,16 @@ test("requests carry what the person saw, and a refusal stays in the question", 
   await expect(card(page, "In use")).toContainText("/usr (read-only)");
   await expect(card(page, "In use")).not.toContainText("full");
   await openTab(page, "System");
-  await page.getByRole("button", { name: "Older versions" }).click();
-  for (const [button, title, action] of [
-    ["Restart machine", "Restart Shed?", "Restart machine"],
-    [
-      "Go back to November 20, 2026",
-      "Go back to the version of November 20, 2026 on Shed?",
-      "Go back",
-    ],
-  ] as const) {
-    await page.getByRole("button", { name: button }).click();
-    const dialog = question(page, title);
-    await dialog.getByRole("button", { name: action }).click();
-    await expect(dialog.getByRole("alert")).toContainText("Other apps run");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(dialog).toBeHidden();
-    await expect(page.getByRole("button", { name: button })).toBeFocused();
-  }
+  const button = page.getByRole("button", { name: "Restart machine" });
+  await button.click();
+  const dialog = question(page, "Restart Shed?");
+  await dialog.getByRole("button", { name: "Restart machine" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Other apps run");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
   expect(sent).toEqual([
     { id: "shed", seen: "this-run", apps: ["shed/sensors"] },
-    { id: "shed", seen: "older" },
   ]);
 });
 
@@ -453,11 +420,7 @@ test("while a machine is offline, its values stay and only removing works", asyn
   await expect(card(page, "System").first()).toContainText(
     "Last seen 2 days ago",
   );
-  for (const name of [
-    "Restart machine",
-    "Download update",
-    "Check for updates",
-  ]) {
+  for (const name of ["Restart machine", "Install updates"]) {
     await expect(page.getByRole("button", { name }), name).toBeDisabled();
   }
   await page.getByRole("button", { name: "Remove machine" }).click();
@@ -680,103 +643,35 @@ test("a disk that is too hot is marked, and comes before healthy ones", async ({
   await expect(card(page, "Unmatched disks")).not.toContainText("Too hot");
 });
 
-test("an update that waits says what it's good for and what went wrong", async ({
+test("updates that wait say what they're for and what went wrong", async ({
   page,
 }) => {
-  const available = { ...system.updates!.available!, isDownloaded: true };
+  const waiting = [
+    { name: "bash", from: "5.2-2", to: "5.2-3", isSecurity: true },
+  ];
+  const debian = { id: "next", waiting, count: 1, canInstall: true };
   const withUpdates = (updates: MachineSystem["updates"]) => ({
     machines: [{ ...shed, system: { ...system, updates } }],
   });
-  const show = await openShed(
-    page,
-    withUpdates({ available: { ...available, isUrgent: true } }),
-    "System",
-  );
-  const systemCard = card(page, "System").first();
-  const updates = card(page, "System updates");
-  await expect(systemCard).toContainText("Security update ready to install");
-  await expect(systemCard).toContainText("closes a serious security hole");
-  await expect(systemCard).not.toContainText("No restart needed");
+  const show = await openShed(page, withUpdates({ debian }), "System");
+  const updates = card(page, "Debian updates");
+  await expect(updates).toContainText("1 security update available");
   const sent: unknown[] = [];
-  await page.route("**/api/machines/restart", (route) => {
+  await page.route("**/api/machines/updates/install", (route) => {
     sent.push(route.request().postDataJSON());
     return route.fulfill({ status: 409, json: { problem: "Not now." } });
   });
-  await systemCard
-    .getByRole("button", { name: "Install update and restart" })
-    .click();
-  const restart = question(
-    page,
-    "Install the December 18, 2026 update on Shed?",
-  );
-  await expect(restart.getByRole("listitem")).toHaveText([/Sensors/]);
-  await restart
-    .getByRole("button", { name: "Install update and restart" })
-    .click();
-  await expect(restart.getByRole("alert")).toContainText("Not now.");
-  await restart.getByRole("button", { name: "Cancel" }).click();
+  await updates.getByRole("button", { name: "Install updates" }).click();
+  const dialog = question(page, "Install 1 update on Shed?");
+  await dialog.getByRole("button", { name: "Install updates" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Not now.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(sent).toEqual([{ id: "shed", seen: "next" }]);
 
-  await systemCard
-    .getByRole("button", { name: "Restart without updating" })
-    .click();
-  const plain = question(page, "Restart Shed without updating?");
-  await expect(plain).toContainText(
-    "The downloaded update won't be installed.",
-  );
-  await expect(plain.getByRole("listitem")).toHaveText([/Sensors/]);
-  await plain.getByRole("button", { name: "Restart without updating" }).click();
-  await expect(plain.getByRole("alert")).toContainText("Not now.");
-  await plain.getByRole("button", { name: "Cancel" }).click();
-  expect(sent).toEqual([
-    { id: "shed", seen: "this-run", apps: ["shed/sensors"], update: "next" },
-    { id: "shed", seen: "this-run", apps: ["shed/sensors"] },
-  ]);
-
-  const problem = "This machine needs more space.";
-  await show(
-    withUpdates({ available: { ...available, isDownloaded: false, problem } }),
-  );
+  const problem = "Another program is installing packages now.";
+  await show(withUpdates({ problem, debian: { ...debian, held: ["tzdata"] } }));
   await expect(updates).toContainText(problem);
-  await expect(
-    systemCard.getByRole("button", { name: "Download update" }),
-  ).toBeEnabled();
-
-  await show(
-    withUpdates({
-      ...{ available, pausedAt: ago(3), versions: ["20261218", "20261120"] },
-      runs: { name: "20261204" },
-    }),
-  );
-  await expect(systemCard).toContainText("At the version of December 4, 2026.");
-  await expect(systemCard).toContainText("Updates are paused");
-  await expect(
-    systemCard.getByRole("button", { name: /^Restart/ }),
-  ).toBeVisible();
-  await expect(
-    systemCard.getByRole("button", { name: "Resume updates" }),
-  ).toBeEnabled();
-  await updates.getByRole("button", { name: "Other versions" }).click();
-  await expect(
-    updates.getByRole("button", { name: "Go to December 18, 2026" }),
-  ).toBeVisible();
-  await expect(
-    updates.getByRole("button", { name: "Go back to November 20, 2026" }),
-  ).toBeVisible();
-});
-
-test("what somebody has changed on a machine is listed, and opens when it's harmless", async ({
-  page,
-}) => {
-  await logIn(page, "/machines/home-server/system");
-  const changed = card(page, "Changed on this machine");
-  await expect(changed).toContainText("Changed. Users: bob");
-  // This one can hold a password, so there is nothing to open.
-  await expect(changed.getByRole("button", { name: /cron/ })).toHaveCount(0);
-  await changed.getByRole("button", { name: /\/etc\/hosts/ }).click();
-  await expect(changed).toContainText("192.0.2.30 printer");
-
-  await page.goto("/machines/backup-server/system");
-  await expect(changed).toContainText("Nobody has changed the system by hand.");
+  await expect(updates).toContainText("Debian holds back tzdata.");
 });
 
 test("a machine that must not be changed says why", async ({ page }) => {
@@ -790,9 +685,6 @@ test("a machine that must not be changed says why", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Restart machine" }),
   ).toBeDisabled();
-  await expect(
-    page.getByRole("button", { name: "Check for updates" }),
-  ).toBeEnabled();
 });
 
 test("a machine without disks and updates says so", async ({ page }) => {
@@ -807,12 +699,15 @@ test("a machine without disks and updates says so", async ({ page }) => {
   await openTab(page, "Storage");
   await expect(page.getByText("No disks found")).toBeVisible();
   await openTab(page, "System");
-  await expect(page.getByText("Not checked yet")).toBeVisible();
   await expect(page.getByText("No restart needed")).toBeVisible();
-  const updates = { checkedAt: "2026-05-01T09:00:00Z" };
+  await expect(card(page, "Debian updates")).toHaveCount(0);
+  const updates = {
+    checkedAt: "2026-05-01T09:00:00Z",
+    debian: { id: "none", waiting: [], count: 0 },
+  };
   await show({ machines: [{ ...shed, system: { ...bare, updates } }] });
-  await expect(page.getByText("Up to date")).toBeVisible();
-  await expect(page.getByText("Checked yesterday")).toBeVisible();
+  await expect(page.getByText("Debian is up to date")).toBeVisible();
+  await expect(page.getByText("Package list from yesterday")).toBeVisible();
 });
 
 test("a machine that restarts isn't reported as offline", async ({ page }) => {

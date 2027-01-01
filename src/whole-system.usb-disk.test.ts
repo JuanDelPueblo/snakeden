@@ -31,8 +31,8 @@ import { machineId, wholeSystem, type WholeSystem } from "./whole-system.ts";
 
 // A real den, the real service of a machine and disks with exFAT and NTFS, which are pulled out for real:
 // only in a virtual machine of QEMU, as root, with its folder for temporary files on btrfs.
-// image/test/prove-usb.sh starts it. USB_MONITOR is where QEMU listens. It needs the drives "films"
-// with 3 GB and nothing on it, and "windows" with NTFS on its first partition.
+// USB_MONITOR is where the monitor of QEMU listens. It needs the drives "films" with 3 GB and nothing on
+// it, and "windows" with NTFS on its first partition.
 const monitor = process.env.USB_MONITOR;
 /** The folder of a pool that is backed up too. */
 const photos = process.env.USB_FOLDER ?? "";

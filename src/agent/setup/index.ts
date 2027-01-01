@@ -19,7 +19,6 @@ import { appStep, installApp, readApp, restartApp } from "./apps.ts";
 import { lastLogOf } from "../docker/by-hand.ts";
 import { certificateStep, type IsTrusted } from "./certificate.ts";
 import {
-  checkDisk,
   checkDocker,
   checkInternet,
   checkNetworks,
@@ -89,8 +88,6 @@ export type SetupOptions = {
   file?: string;
   /** Whether to begin without another question. */
   yes: boolean;
-  /** Whether the system of the machine isn't SnakeDen's. */
-  isForeign?: boolean;
   /** Whether this machine ran SnakeDen before. */
   again: boolean;
   forTests?: {
@@ -137,8 +134,7 @@ are kept in a file that only root can read, and deleted at the end.`,
   );
   say("\nChecking this machine");
   const { forTests = {} } = options;
-  const check =
-    forTests.check ?? (() => problemsOf(run, root, options.isForeign));
+  const check = forTests.check ?? (() => problemsOf(run, root));
   const problems = await check();
   if (problems.length > 0) throw new AgentProblem(problems.join("\n"));
   const tailscale = await signInToTailscale(run, say);
@@ -202,16 +198,10 @@ type Work = {
 };
 
 /** Why SnakeDen can't run here. */
-async function problemsOf(
-  run: Run,
-  root: string,
-  isForeign = false,
-): Promise<string[]> {
+async function problemsOf(run: Run, root: string): Promise<string[]> {
   return [
-    // Without btrfs, the agent copies the data of an app before each update.
-    ...(isForeign ? [] : checkDisk(root)),
     ...(await checkDocker(run)),
-    ...(isForeign ? await checkNetworks(run) : []),
+    ...(await checkNetworks(run)),
     // Traefik itself uses them later.
     ...(existsSync(layoutOf(root).app(proxyApp).state)
       ? []

@@ -5,7 +5,7 @@ const GB = 1e9;
 const machine: Machine = {
   ...{ id: "shed", name: "Shed", online: true, capabilities: ["apps"] },
   system: {
-    ...{ name: "AlmaLinux 10.3", bootId: "one", disks: [] },
+    ...{ name: "Debian GNU/Linux 13 (trixie)", bootId: "one", disks: [] },
     fileSystems: [
       {
         path: "/",

@@ -71,46 +71,35 @@ test("a change to a machine reads naturally however it ends", () => {
   const all = (["running", "succeeded", "failed", "interrupted"] as const).map(
     (status) =>
       [
-        "Download the update for",
         "Go back to an older system on",
         "Update SnakeDen's program on",
         "Restart",
         "Remove",
       ].map((title, index) => ({
         ...operation(`${title} Home server`, "Home server", status),
-        action: [
-          "download-update",
-          "go-back",
-          "update-agent",
-          "restart",
-          "remove",
-        ][index]!,
+        action: ["go-back", "update-agent", "restart", "remove"][index]!,
       })),
   );
   expect(all.map((some) => some.map(describeChange))).toEqual([
     [
-      "Downloading the update for Home server",
       "Going back to an older system on Home server",
       "Updating SnakeDen's program on Home server",
       "Restarting Home server",
       "Removing Home server",
     ],
     [
-      "Downloaded the update for Home server",
       "Went back to an older system on Home server",
       "Updated SnakeDen's program on Home server",
       "Home server restarted",
       "Home server removed",
     ],
     [
-      "Couldn't download the update for Home server",
       "Couldn't go back to an older system on Home server",
       "Couldn't update SnakeDen's program on Home server",
       "Couldn't restart Home server",
       "Couldn't remove Home server",
     ],
     [
-      "Downloading the update for Home server didn't finish",
       "Going back to an older system on Home server didn't finish",
       "Updating SnakeDen's program on Home server didn't finish",
       "Restarting Home server didn't finish",
@@ -118,10 +107,10 @@ test("a change to a machine reads naturally however it ends", () => {
     ],
   ]);
   expect(all.map((some) => describeChangeHere(some[0]!))).toEqual([
-    "Downloading the update",
-    "Downloaded the update",
-    "Couldn't download the update",
-    "Downloading the update didn't finish",
+    "Going back to an older system",
+    "Went back to an older system",
+    "Couldn't go back to an older system",
+    "Going back to an older system didn't finish",
   ]);
 });
 

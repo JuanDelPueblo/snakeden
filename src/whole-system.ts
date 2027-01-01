@@ -15,7 +15,7 @@ import { MachineList } from "./core/machine-list.ts";
 import { readSettings } from "./core/settings.ts";
 import type { App, DenState, LogLine, Operation } from "./core/types.ts";
 import { machineCare } from "./drivers/agent/index.ts";
-import { FakeBootc, type FakeVersion } from "./agent/fake-bootc.ts";
+import { FakeDebian, type FakePackage } from "./agent/fake-debian.ts";
 import { FakeRegistry } from "./core/fake-registry.ts";
 import { fakeGithub, token } from "./drivers/github/fake-github.ts";
 import { githubDriver } from "./drivers/github/index.ts";
@@ -287,14 +287,9 @@ export async function wholeSystem(
     },
     /** Resolves when it has ended by itself, as with a restart of the machine. */
     agentEnded: async () => void (await agent?.exited),
-    /** Which versions of the system there are, oldest first. The machine runs the first one. */
-    publishSystems(versions: FakeVersion[], isFirst = false) {
-      const file = join(agentFolder, "system.json");
-      if (isFirst) FakeBootc.write(file, versions);
-      else {
-        const state = JSON.parse(readFileSync(file, "utf8"));
-        writeFileSync(file, JSON.stringify({ ...state, versions }));
-      }
+    /** Which updates wait in the Debian of the machine. */
+    offerUpdates(waiting: FakePackage[]) {
+      new FakeDebian(agentFolder).offer(waiting);
     },
     /** As the power or the memory of the machine does it. */
     async killAgent() {
@@ -304,10 +299,7 @@ export async function wholeSystem(
     /** The same for all of it. It starts again with `startAgent`. */
     async cutPower() {
       await system.killAgent();
-      const file = join(agentFolder, "system.json");
-      const state = JSON.parse(readFileSync(file, "utf8"));
-      const starts = state.starts + 1;
-      writeFileSync(file, JSON.stringify({ ...state, starts }));
+      new FakeDebian(agentFolder).restart();
     },
     /** Lets no container start until the answer is called. */
     holdDocker: () => system.hold("wait"),

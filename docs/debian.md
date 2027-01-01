@@ -53,11 +53,11 @@ A den needs a machine, so the first one makes both.
 
 Setup needs the ports 80 and 443 for Traefik. If another program uses them, setup names the port and changes nothing.
 
-## What is different from SnakeDen's own system
+## Behavior on Debian
 
 | Part                           | On Debian                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine.toml`                 | A setting that isn't in it is up to Debian. SnakeDen's own system closes its ports and turns off sign-in with a password without being asked.                                                                                                                                                                                       |
+| `machine.toml`                 | A setting that isn't in it is up to Debian.                                                                                                                                                                                                                                                                                         |
 | Ports of apps                  | A port that Docker publishes and that `ports` in `app.toml` doesn't name stays closed, except over Tailscale. SnakeDen only closes ports of its own apps, and never those of other programs. Apps with `network_mode: host` have all their ports open, unless [`[firewall]`](#the-firewall) closes those that `ports` doesn't name. |
 | The way from apps to Tailscale | Open for every app. `tailscale = true` in `app.toml` changes nothing.                                                                                                                                                                                                                                                               |
 | Data of an app before a change | Copied file by file, unless `/var/lib/snakeden` is on btrfs. The app is stopped meanwhile, and the copy takes as much space as the data.                                                                                                                                                                                            |
@@ -66,7 +66,7 @@ Setup needs the ports 80 and 443 for Traefik. If another program uses them, setu
 
 ## Settings for Debian
 
-Four settings in the `machine.toml` of the machine are only for Debian. All of them are optional. [The other ones](#pools-shares-network-and-vms) are the same as on SnakeDen's own system.
+Four settings in the `machine.toml` of the machine are only for Debian. All of them are optional. [Pools, shares, network and VMs](#pools-shares-network-and-vms) are described further down.
 
 ```toml
 packages = ["restic", "htop"]
@@ -141,6 +141,8 @@ These parts of `machine.toml` work as [the config repo](config-repo.md#machineto
 | `[[vm]]`                                 | Incus, with the firmware for VMs                                                         |
 | `[[group]]`, `[[user]]`, `[[snapshots]]` | Nothing                                                                                  |
 
+Shares need SMB 3.0, which Windows 8 and everything newer has. A machine doesn't show up in Windows Explorer or Finder automatically, so type its address, such as `\\server\media`.
+
 SnakeDen never removes these packages again. If you take a part out of `machine.toml`, it takes away its own settings for it.
 
 The first installation of ZFS takes some minutes, because Debian builds its module on the machine. SnakeDen shows the pools, shares and VMs only after that.
@@ -153,13 +155,44 @@ SnakeDen never creates or changes a pool. If a pool in `machine.toml` isn't open
 sudo zpool import -R /mnt -o cachefile=/etc/zfs/zpool.cache tank
 ```
 
-After that, the pool opens at every start, with its datasets under `/mnt/tank`. A pool from TrueNAS stays as TrueNAS expects it. Don't run `zpool upgrade` on a pool that TrueNAS has to open again. A pool that `machine.toml` doesn't name keeps its own folders, such as `/tank`.
+After that, the pool opens at every start, with its datasets under `/mnt/tank`. A pool from TrueNAS stays as TrueNAS expects it. Don't run `zpool upgrade` on a pool that TrueNAS has to open again.
+
+To keep it that way, SnakeDen offers to set the property `compatibility` of a pool that doesn't have the newest features in use yet to `openzfs-2.3-linux`. `zpool upgrade` then adds only what that list allows. When you decide to stay on Debian, set the property to `off` and run `zpool upgrade`. There is no way back from that. A pool that `machine.toml` doesn't name keeps its own folders, such as `/tank`.
 
 If a pool isn't there at the start, for example because a cable is loose, its folder in `/mnt` can't be written to. An app that needs it doesn't start, its shares are off, and everything else works. When its disks are back, restart the machine, or open the pool with the command that SnakeDen shows.
 
 To open an encrypted dataset at each start, put its key into `/var/lib/snakeden/machine/keys/tank/private.key` for `tank/private`, readable only for root. SnakeDen unlocks it before Docker starts. Without a key, nothing can be written into the folder of the dataset.
 
+TrueNAS keeps the keys of encrypted datasets in its own settings, so export them there before you replace it.
+
 ZFS may use a quarter of the memory as its cache. Another number of MiB goes into `/etc/snakeden/zfs-memory`, and counts after a restart.
+
+### Permissions of TrueNAS shares
+
+Folders that TrueNAS shares with Windows or uses for apps have NFSv4 access lists. TrueNAS obeys them. OpenZFS on Linux doesn't: it uses only the plain owner, group and mode. The lists stay on the disk, but no program can see them. A user whom a list denied can read a file when its mode allows it, and `chmod` on such files fails with "Operation not permitted".
+
+Before a pool moves, look for shares whose access lists deny somebody something. After the move, make a snapshot, remove the lists and give each share plain owners and permissions:
+
+```bash
+zfs snapshot -r tank/media@before-permissions
+zfs set acltype=posix aclmode=discard aclinherit=discard tank/media
+chown -R 1000:1000 /mnt/tank/media
+find /mnt/tank/media -type d -exec chmod 750 {} +
+find /mnt/tank/media -type f -exec chmod 640 {} +
+```
+
+Only the snapshot has the lists after that. To get them back, run `zfs rollback tank/media@before-permissions`, which also undoes every change to the files since then.
+
+### Replace a dead disk of a mirror
+
+The pool stays open with the disks that are left, and SnakeDen says which pool misses one. `zpool status tank` shows the missing disk as a long number with the word `UNAVAIL`.
+
+1. Shut the machine down, put in a new disk of at least the same size, and start again.
+2. Look up the name of the new disk with `ls -l /dev/disk/by-id`.
+3. Run `sudo zpool replace tank NUMBER /dev/disk/by-id/NEW-DISK`.
+4. Check the progress with `zpool status tank`.
+
+Everything on the new disk is lost. The pool copies its data to it, which can take a day. Apps and shares work in the meantime, but nothing may happen to the other disk. TrueNAS 25.10 can still open the pool afterward.
 
 ### ZFS and new kernels
 

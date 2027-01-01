@@ -16,15 +16,14 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
   const garage = () =>
     den.state.read().machines.find(({ id }) => id === "garage-server");
   const progress: Progress = { step() {} };
-  const { bootId, previous, updates } = garage()!.system!;
+  const { bootId } = garage()!.system!;
   const apps = ["garage-server/frigate", "garage-server/duplicati"];
   const refusals = await Promise.all(
     [
-      care.downloadUpdate("garage-server", "older", progress),
+      care.installUpdates("garage-server", "older", progress),
       care.goBack("garage-server", "older", progress),
       care.restart("garage-server", "older", apps, progress),
       care.restart("garage-server", bootId, apps.slice(1), progress),
-      care.restart("garage-server", bootId, apps, progress, "older"),
     ].map((one) =>
       one.then(
         () => 200,
@@ -32,22 +31,20 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
       ),
     ),
   );
-  expect(refusals).toEqual([409, 409, 409, 409, 409]);
+  expect(refusals).toEqual([409, 409, 409, 409]);
   expect(() => care.invite({ name: "garage SERVER" })).toThrow("already");
 
-  await care.goBack("garage-server", previous!.id, progress);
-  // One of its apps needs a hand, but the machine is back with its previous system.
+  await care.installUpdates("garage-server", "waiting", progress);
+  // One of its apps needs a hand, but the machine is back with the updates installed.
   await expect(
     care.restart("garage-server", bootId, apps, progress),
   ).rejects.toThrow("Open the app to see why.");
   await Bun.sleep(150);
   expect(garage()).toMatchObject({
     online: true,
-    system: {
-      previous: { name: updates!.runs!.name },
-      updates: { runs: { name: previous!.name }, pausedAt: expect.any(String) },
-    },
+    system: { updates: { debian: { count: 0 } } },
   });
+  expect(garage()!.system!.restartNeededSince).toBeUndefined();
 
   // Its apps still run.
   await care.expel("garage-server");

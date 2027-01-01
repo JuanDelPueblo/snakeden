@@ -220,9 +220,9 @@ test("short screens keep the restart question and both actions visible while the
   test.skip(!isMobile);
   await page.setViewportSize({ width: 568, height: 320 });
   await logIn(page, "/machines/cloud-server/system");
-  await page.getByRole("button", { name: "Restart without updating" }).tap();
+  await page.getByRole("button", { name: "Restart machine" }).tap();
   const dialog = page.getByRole("alertdialog", {
-    name: "Restart Cloud server without updating?",
+    name: "Restart Cloud server?",
   });
   const app = dialog.getByRole("listitem").last();
   await app.scrollIntoViewIfNeeded();
@@ -230,7 +230,7 @@ test("short screens keep the restart question and both actions visible while the
     app,
     dialog.getByRole("heading"),
     dialog.getByRole("button", { name: "Cancel" }),
-    dialog.getByRole("button", { name: "Restart without updating" }),
+    dialog.getByRole("button", { name: "Restart machine" }),
   ]) {
     await expect(item).toBeInViewport({ ratio: 0.95 });
   }

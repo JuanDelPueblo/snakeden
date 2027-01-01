@@ -16,8 +16,7 @@ set -eu
 # Empty, or what the program that belongs to this script says as its version.
 # The build of the den fills it in.
 wanted=''
-shipped=/usr/lib/snakeden/snakeden
-# Debian doesn't have SOPS. Its version is the one of SnakeDen's own system.
+# Debian doesn't have SOPS.
 sops=https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux
 sops_x64=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
 sops_arm64=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77
@@ -79,17 +78,14 @@ main() {
 }
 
 check_system() {
-  if [ -e /run/ostree-booted ] && [ -e /usr/share/snakeden/release ]; then
-    system=snakeden
-    [ -z "$setup" ] || fail 'This system has everything already. Run "sudo snakeden setup".'
-  elif command -v midclt >/dev/null; then
+  if command -v midclt >/dev/null; then
     system=truenas
   elif [ -d /run/systemd/system ] && [ "$(release_of ID)" = debian ]; then
     system=debian
     [ "$(release_of VERSION_ID | cut -d . -f 1)" -ge 13 ] 2>/dev/null ||
       fail "SnakeDen needs Debian 13 or a later one."
   else
-    fail "SnakeDen can't run on this system. Use Debian 13, TrueNAS with the custom app, or SnakeDen's own system."
+    fail "SnakeDen can't run on this system. Use Debian 13, or TrueNAS with the custom app."
   fi
   case $(uname -m) in
     x86_64) processor=x64 ;;
@@ -181,16 +177,11 @@ program_from_image() {
 }
 
 install_program() {
-  # The image of the system brings a program, which may be the right one.
-  for one in "$program" "$shipped"; do
-    [ "$wanted" ] && [ -x "$one" ] || continue
-    [ "$("$one" version </dev/null 2>/dev/null)" = "$wanted $processor" ] || continue
-    [ "$one" != "$program" ] || return 0
-    mkdir -p "$folder"
-    chmod 0700 /var/lib/snakeden "$folder"
-    cp "$one" "$folder/new.program" && chmod 0700 "$folder/new.program" &&
-      mv -f "$folder/new.program" "$program" && return 0
-  done
+  # The one that is here may be the right one already.
+  if [ "$wanted" ] && [ -x "$program" ] &&
+    [ "$("$program" version </dev/null 2>/dev/null)" = "$wanted $processor" ]; then
+    return 0
+  fi
   echo "Downloading SnakeDen's program"
   mkdir -p "$folder"
   chmod 0700 /var/lib/snakeden "$folder"

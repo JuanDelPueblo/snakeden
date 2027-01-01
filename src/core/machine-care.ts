@@ -16,12 +16,7 @@ export interface MachineCare {
 
   /** Each of these throws a `Problem` when the picture that the person saw is out of date. */
   findUpdates(id: string): Promise<void>;
-  /** `seen` is the id of `SystemUpdates.available`. The machine then has it, and still runs the old one. */
-  downloadUpdate(id: string, seen: string, progress: Progress): Promise<void>;
-  /**
-   * Ends when the machine is back and all of these apps run again. With `update`, the id of
-   * `SystemUpdates.available`, it comes back with that version.
-   */
+  /** Ends when the machine is back and all of these apps run again. */
   restart(
     id: string,
     /** `MachineSystem.bootId` */
@@ -29,19 +24,13 @@ export interface MachineCare {
     /** The ids of the apps that run now. */
     apps: string[],
     progress: Progress,
-    update?: string,
   ): Promise<void>;
   /** Ends when the test has begun, because a long one can take a day. */
   testDisk(id: string, disk: string, length: "short" | "long"): Promise<void>;
-  /** To the system before, which is still there. Both this and `switchTo` pause updates. */
+  /** To the system before, which is still there. */
   goBack(id: string, seen: string, progress: Progress): Promise<void>;
-  /** To one of `SystemUpdates.versions`. */
-  switchTo(id: string, version: string, progress: Progress): Promise<void>;
   /** `seen` is `DebianUpdates.id`. Only for a machine with its own Debian. It never restarts. */
   installUpdates(id: string, seen: string, progress: Progress): Promise<void>;
-  resumeUpdates(id: string, progress: Progress): Promise<void>;
-  /** How a file of `MachineSystem.changedFiles` differs, as a unified diff without its head. */
-  showFile(id: string, file: string): Promise<string>;
   updateAgent(id: string, progress: Progress): Promise<void>;
   /** Whoever calls it has made sure that no app runs there. */
   remove(id: string, progress: Progress): Promise<void>;

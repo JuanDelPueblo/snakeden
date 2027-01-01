@@ -57,6 +57,11 @@ export type VmOptions = {
   cpus?: number;
   /** The serial number and the size in GB of more disks. */
   disks?: Record<string, number>;
+  /**
+   * The name and the size in GB of disks on USB. They're out at first. What runs in the VM plugs them in
+   * with `UsbDisk` of src/test-usb.ts, through the monitor at `usbMonitor`.
+   */
+  usb?: Record<string, number>;
   /** What the other computers of the network reach: a name, the address in the VM and the port there. */
   reach?: Record<string, [address: string, port: number]>;
 };
@@ -71,7 +76,8 @@ export class DebianVm {
   private base = "";
 
   constructor(private readonly options: VmOptions) {
-    const names = ["ssh", "sshOwn", ...Object.keys(options.reach ?? {})];
+    const reach = Object.keys(options.reach ?? {});
+    const names = ["ssh", "sshOwn", "usbMonitor", ...reach];
     this.ports = Object.fromEntries(
       names.map((name, index) => [name, options.firstPort + index]),
     );
@@ -84,6 +90,11 @@ export class DebianVm {
   /** On the computer of the test, for something in `reach`. */
   port(name: string): number {
     return this.ports[name]!;
+  }
+
+  /** Where a program in the VM reaches the monitor of QEMU. */
+  get usbMonitor(): string {
+    return `10.0.2.2:${this.port("usbMonitor")}`;
   }
 
   get isRunning(): boolean {
@@ -114,7 +125,8 @@ export class DebianVm {
       ...["qemu-img", "create", "-q", "-f", "qcow2", "-F", format],
       ...["-b", this.base, this.at("system.qcow2")],
     );
-    for (const [name, size] of Object.entries(this.options.disks ?? {})) {
+    const { disks, usb } = this.options;
+    for (const [name, size] of Object.entries({ ...disks, ...usb })) {
       await must("truncate", "-s", `${size}G`, this.at(`${name}.raw`));
     }
     copyFileSync("/usr/share/OVMF/OVMF_VARS_4M.fd", this.at("vars.fd"));
@@ -123,6 +135,7 @@ export class DebianVm {
   /** Switches it on. `without` are disks whose cable is out. */
   async powerOn({ without = [] }: { without?: string[] } = {}): Promise<void> {
     const { memory = 3072, cpus = 4, disks = {}, reach = {} } = this.options;
+    const usb = Object.keys(this.options.usb ?? {});
     const forwards = Object.entries({
       ssh: [addresses.first, 22] as const,
       sshOwn: [addresses.own, 22] as const,
@@ -158,6 +171,17 @@ export class DebianVm {
         ...["-device", "virtio-rng-pci"],
         ...["-serial", `file:${this.at("serial.log")}`],
         ...["-monitor", `unix:${this.at("monitor")},server=on,wait=off`],
+        ...(usb.length > 0
+          ? [
+              ...["-device", "qemu-xhci,id=usb", "-monitor"],
+              `tcp:127.0.0.1:${this.port("usbMonitor")},server=on,wait=off`,
+            ]
+          : []),
+        // With -drive, QEMU can stand still when such a disk is pulled out while somebody writes to it.
+        ...usb.flatMap((name) => [
+          "-blockdev",
+          `driver=raw,node-name=${name},file.driver=file,file.filename=${this.at(`${name}.raw`)}`,
+        ]),
       ],
       { stdout: "ignore", stderr: "inherit" },
     );

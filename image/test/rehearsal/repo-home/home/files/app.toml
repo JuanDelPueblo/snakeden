@@ -1,3 +1,0 @@
-updates = "auto"
-needs = ["/mnt/terra/home/sam", "/mnt/terra/media", "/mnt/terra/projects"]
-owner = "1000:100"

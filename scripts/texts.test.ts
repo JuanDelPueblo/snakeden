@@ -34,11 +34,7 @@ async function badTexts(): Promise<string[]> {
     const source = await Bun.file(join(root, path)).text();
     look(path, textsIn(source, path.endsWith(".tsx")));
   }
-  for (const pattern of [
-    "src/**/*.sh",
-    "image/{root,install}/**/*",
-    "templates/**/*.toml",
-  ]) {
+  for (const pattern of ["src/**/*.sh", "templates/**/*.toml"]) {
     for await (const path of new Glob(pattern).scan(root)) {
       look(path, shellTexts(await Bun.file(join(root, path)).text()));
     }

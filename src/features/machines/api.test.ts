@@ -9,7 +9,7 @@ import type { App, Machine, MachineSystem } from "../../core/types.ts";
 import { machinesApi } from "./api.ts";
 
 const system: MachineSystem = {
-  name: "AlmaLinux",
+  name: "Debian",
   bootId: "boot",
   disks: [
     {
@@ -39,8 +39,11 @@ const system: MachineSystem = {
   ],
   fileSystems: [],
   updates: {
-    available: { id: "new", to: "2" },
-    ...{ pausedAt: "2026-01-01T00:00:00Z", versions: ["20261212"] },
+    debian: {
+      id: "new",
+      waiting: [{ name: "bash", from: "1", to: "2" }],
+      ...{ count: 1, canInstall: true },
+    },
   },
   previous: { id: "old", name: "Old" },
   agentUpdate: true,
@@ -112,24 +115,20 @@ const isProgress = (value: unknown) =>
 
 const requests: [string, object][] = [
   ["updates/check", {}],
-  ["updates/download", { seen: "new" }],
+  ["updates/install", { seen: "new" }],
   ["restart", { seen: "boot", apps: [] }],
   ["disks/test", { disk: "good", length: "short" }],
   ["go-back", { seen: "old" }],
-  ["go-back", { version: "20261212" }],
-  ["updates/resume", {}],
   ["update-agent", {}],
 ];
 
 test("every request reaches the machine with what the person saw", async () => {
   const expected = [
     ["findUpdates", "garage"],
-    ["downloadUpdate", "garage", "new"],
-    ["restart", "garage", "boot", ["garage/one"], undefined],
+    ["installUpdates", "garage", "new"],
+    ["restart", "garage", "boot", ["garage/one"]],
     ["testDisk", "garage", "good", "short"],
     ["goBack", "garage", "old"],
-    ["switchTo", "garage", "20261212"],
-    ["resumeUpdates", "garage"],
     ["updateAgent", "garage"],
     ["remove", "garage"],
   ];
@@ -181,11 +180,9 @@ test("a change says in its title what it does", async () => {
     titles.push((await post(path, { id: "garage", ...body })).title);
   }
   expect(titles).toEqual([
-    "Download the update for Garage",
+    "Install updates on Garage",
     "Restart Garage",
     "Go back to an older system on Garage",
-    "Go back to an older system on Garage",
-    "Resume the updates of Garage",
     "Update SnakeDen's program on Garage",
     "Remove Garage",
   ]);
@@ -214,23 +211,17 @@ test("nothing is asked of a machine that can't do it now", async () => {
 test("a machine isn't asked for what it doesn't have", async () => {
   const { updates: _, previous: _p, agentUpdate: _h, ...plain } = system;
   const bare = setUp({ system: plain });
-  expect(await bare.refused("updates/download", { seen: "x" })).toStartWith(
-    "409 Garage has no update",
+  expect(await bare.refused("updates/install", { seen: "x" })).toBe(
+    "409 Garage has no updates waiting.",
   );
   expect(await bare.refused("go-back", { seen: "x" })).toStartWith(
     "409 Garage has no previous system",
-  );
-  expect(await bare.refused("go-back", { version: "20261212" })).toStartWith(
-    "409 This version isn't there anymore.",
-  );
-  expect(await bare.refused("updates/resume", {})).toBe(
-    "409 The updates of Garage aren't paused.",
   );
   expect(await bare.refused("update-agent", {})).toEndWith("is up to date.");
   const upToDate = setUp({
     system: { ...plain, updates: { checkedAt: "2026-01-01T00:00:00Z" } },
   });
-  expect(await upToDate.refused("updates/download", { seen: "x" })).toStartWith(
+  expect(await upToDate.refused("updates/install", { seen: "x" })).toStartWith(
     "409",
   );
 
@@ -242,24 +233,12 @@ test("a machine isn't asked for what it doesn't have", async () => {
   expect(bare.asked).toEqual([]);
 });
 
-test("a restart can bring the update that the person saw", async () => {
-  const { post, asked } = setUp();
-  const body = { id: "garage", seen: "boot", apps: [], update: "new" };
-  expect(await post("restart", body)).toMatchObject({
-    title: "Install the update and restart Garage",
-    action: "restart",
-    installsUpdate: true,
-  });
-  expect(asked).toEqual([["restart", "garage", "boot", [], "new"]]);
-});
-
 test("a request without what the person saw is refused", async () => {
   const { refused, asked } = setUp();
   for (const [path, body] of [
-    ["updates/download", {}],
-    ["updates/download", { seen: 1 }],
+    ["updates/install", {}],
+    ["updates/install", { seen: 1 }],
     ["go-back", {}],
-    ["restart", { seen: "boot", apps: [], update: 1 }],
     ["restart", { apps: [] }],
     ["restart", { seen: "boot" }],
     ["restart", { seen: "boot", apps: "garage/one" }],
@@ -276,7 +255,7 @@ test("a request without what the person saw is refused", async () => {
 test("a picture that is out of date ends the change with the reason", async () => {
   const refusal = new Problem("Another update has come out.", 409);
   const { post, state } = setUp({}, { refusal });
-  await post("updates/download", { id: "garage", seen: "older" });
+  await post("updates/install", { id: "garage", seen: "older" });
   await Bun.sleep(1);
   expect(state.read().operations[0]).toMatchObject({
     status: "failed",
@@ -347,7 +326,7 @@ test("an invitation needs a name that people and addresses can use", async () =>
 });
 
 test("updates of Debian are installed only where some wait", async () => {
-  const { refused } = setUp();
+  const { refused } = setUp({ system: { ...system, updates: {} } });
   const path = "updates/install";
   expect(await refused(path, { seen: "a" })).toBe(
     "409 Garage has no updates waiting.",

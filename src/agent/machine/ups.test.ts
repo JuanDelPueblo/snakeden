@@ -17,13 +17,13 @@ const apply = async (settings = machine.settings()) =>
 test("its password is made once, and nobody else can read it", async () => {
   await apply();
   const password = () =>
-    /password = (\S+)/.exec(machine.file("etc/ups/upsd.users")!)![1]!;
+    /password = (\S+)/.exec(machine.file("etc/nut/upsd.users")!)![1]!;
   const first = password();
   expect(first).toHaveLength(32);
-  expect(machine.file("etc/ups/upsmon.conf")).toContain(
+  expect(machine.file("etc/nut/upsmon.conf")).toContain(
     `MONITOR ups@localhost 1 snakeden ${first} primary`,
   );
-  expect(statSync(join(machine.paths.etc, "ups/upsd.users")).mode & 0o777).toBe(
+  expect(statSync(join(machine.paths.etc, "nut/upsd.users")).mode & 0o777).toBe(
     0o640,
   );
   machine.toml = "[ups]\nshutdown_after = 60\n";
@@ -32,7 +32,7 @@ test("its password is made once, and nobody else can read it", async () => {
   expect(JSON.stringify(look)).not.toContain(first);
   await apply(settings);
   expect(password()).toBe(first);
-  expect(machine.file("etc/ups/upssched.conf")).toContain("START-TIMER fsd 60");
+  expect(machine.file("etc/nut/upssched.conf")).toContain("START-TIMER fsd 60");
 });
 
 test("the state says since when it runs on battery", async () => {

@@ -36,27 +36,46 @@ dns = []
 `;
 
 test("a failed change is remembered until it worked, also after a restart", async () => {
-  machine.toml = `pools = ["tank"]\n${network}`;
+  machine.toml = `pools = ["tank"]
+[[group]]
+name = "family"
+gid = 1000
+[[user]]
+name = "sam"
+uid = 1000
+groups = ["family"]
+[[share]]
+name = "Films"
+path = "/mnt/tank"
+users = ["sam"]
+`;
+  machine.secrets = { SHARE_PASSWORD_SAM: "a long password" };
   let own = start();
   await own.look();
   const seen = () => own.current().look!.id;
-  expect(own.changesNetwork(seen())).toBe(true);
-  machine.isDenThere = false;
+  expect(own.changesNetwork(seen())).toBe(false);
+  machine.broken.set("testparm", "trouble");
   const failing = own.change({ kind: "apply-machine", seen: seen() }, quiet);
-  await expect(failing).rejects.toThrow(
-    "Change the network: SnakeDen can't be reached with the new settings. The old settings are back.",
-  );
+  await expect(failing).rejects.toThrow("Samba doesn't take the new shares");
 
   own = start();
   await own.recover();
   await own.look();
   expect(own.current().failed?.changes).toMatchObject([
-    { title: "Change the network" },
+    { title: "Change the shares for computers" },
   ]);
-  machine.isDenThere = true;
+  machine.broken.clear();
   await own.change({ kind: "apply-machine", seen: seen() }, quiet);
   expect(own.current().failed).toBeUndefined();
   expect(own.current().look?.changes).toEqual([]);
+});
+
+test("a change of the network is told from the others", async () => {
+  machine.toml = network;
+  machine.hasNetwork = false;
+  const own = start();
+  await own.look();
+  expect(own.changesNetwork(own.current().look!.id)).toBe(true);
 });
 
 test("nothing is said twice, and nothing before the first look", async () => {

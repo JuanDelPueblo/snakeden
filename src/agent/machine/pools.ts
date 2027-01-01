@@ -9,7 +9,7 @@ import type { Memory } from "./memory.ts";
 import { ask, lines, must } from "./programs.ts";
 import { type Findings, MachineProblem, type Planned } from "./types.ts";
 
-/** What the system that a pool comes from can still open. docs/system-image.md explains it. */
+/** What the system that a pool comes from can still open. docs/debian.md explains it. */
 const compatible = "openzfs-2.3-linux";
 /** ZFS 2.4 brought it. A pool that has it on can't go back anyway. */
 const newFeature = "feature@block_cloning_endian";

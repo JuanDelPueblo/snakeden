@@ -39,7 +39,8 @@ import {
 import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
 import { NewerImages, type NewerImagesOptions } from "./newer-images.ts";
-import { createFirewall, type Firewall } from "./firewall.ts";
+import type { Firewall } from "./firewall.ts";
+import { createForeignFirewall } from "./foreign-firewall.ts";
 import {
   defaultTiming,
   type HealthTiming,
@@ -266,7 +267,7 @@ class Engine implements AppEngine {
     const { keptLogs, atPoint, builds } = this;
     this.runner = new Runner({
       ...{ layout, docker, keptLogs, volumes, traefik, isMounted, atPoint },
-      firewall: options.firewall ?? createFirewall(run),
+      firewall: options.firewall ?? createForeignFirewall(run, root),
       timing: { ...defaultTiming, ...options.timing },
       variables: this.preparing.variables,
       ...{ leastFreeBytes, builds },

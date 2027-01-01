@@ -240,9 +240,9 @@ The check runs before the first write after the disk was plugged in or the agent
 
 #### How often a pull leaves errors
 
-In December 2026, a virtual disk was pulled out in the middle of a backup, at random moments, on the kernel 6.12 of the system image. As slow as a hard disk, it had errors after 4 of 150 pulls. On a fast one, it was 1 of 140, because the dangerous moments are shorter there. A real disk wasn't measured. All errors were in the files that restic was writing.
+In December 2026, a virtual disk was pulled out in the middle of a backup, at random moments, on Linux 6.12. As slow as a hard disk, it had errors after 4 of 150 pulls. On a fast one, it was 1 of 140, because the dangerous moments are shorter there. A real disk wasn't measured. All errors were in the files that restic was writing.
 
-The proof of the image measures it anew with 60 pulls of a fast disk (`src/agent/backups/usb-pulls.test.ts`), prints the number, and fails when it is 5 or more. It doesn't use the slow one, a throttle group of QEMU with 300 accesses and 80 MB per second, because the whole virtual machine hung with it in 2 of 7 runs.
+`src/agent/backups/usb-pulls.test.ts` measures it again with pulls of a disk in a virtual machine (`USB_PULLS`, such as 60), prints the number, and fails when it is 5 or more. `src/debian-disks.hosts.test.ts` runs it on a whole Debian machine, also in GitHub Actions. Don't use a slow disk, such as a throttle group of QEMU with 300 accesses and 80 MB per second, because the whole virtual machine hung with it in 2 of 7 runs.
 
 The disk is mounted with `dirsync`. Without it, each of eight disks had errors. What is left comes from two short moments for each file, which the driver decides about:
 
@@ -343,10 +343,10 @@ Use a Linux computer with [restic](https://restic.net), access to the repository
    restic ls "$snapshot"
    ```
 
-4. Restore that snapshot into a new directory. The `--verify` option checks the restored contents. Exclude the SELinux label so the destination system assigns it. Otherwise restic can fail with `security.selinux: permission denied` when restoring a snapshot from a different file system.
+4. Restore that snapshot into a new directory. The `--verify` option checks the restored contents.
 
    ```bash
-   test -n "$snapshot" && restic restore "$snapshot" --verify --exclude-xattr security.selinux --target "$recovery/photos"
+   test -n "$snapshot" && restic restore "$snapshot" --verify --target "$recovery/photos"
    ```
 
    Stop if verification fails. Inspect `data` for the files and `snakeden.json` for the configuration commit and image versions.

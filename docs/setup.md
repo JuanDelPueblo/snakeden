@@ -12,7 +12,7 @@ At the end, you have:
 
 You need:
 
-1. **A machine with SnakeDen's system.** [System image](system-image.md#installing) explains how to install it. The installation deletes everything on the system disk. To keep a server with Debian as it is, follow [SnakeDen on Debian](debian.md#make-it-the-first-machine) first, and come back here for step 1 and step 4.
+1. **A server with Debian 13, Docker and Tailscale.** [SnakeDen on Debian](debian.md#before-you-begin) says what it needs. Adding it erases nothing.
 2. **An account at [Tailscale](https://tailscale.com).** It connects your devices as if they were in one network, wherever they are. The free plan is enough. Install its app on the computer and the phone with which you want to open SnakeDen.
 3. **A domain that Cloudflare manages.** If you have none, buy one [at Cloudflare](https://dash.cloudflare.com/?to=/:account/domains/register). If you have one elsewhere, [add it to Cloudflare](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/). The free plan is enough. Wait until Cloudflare shows the domain as "Active". That can take a day after you have entered Cloudflare's name servers.
 4. **An account at [GitHub](https://github.com).** The free plan is enough.
@@ -31,18 +31,18 @@ Remember its name, which has two parts: `your-name/homelab-config`.
 
 ## 2. Log in to the machine
 
-Log in as `root`, with SSH from your computer or on the machine itself:
+Log in with a user that has root rights, with SSH from your computer or on the machine itself:
 
 ```bash
-ssh root@192.0.2.10
+ssh you@192.0.2.10
 ```
 
-Replace `192.0.2.10` with the address of your machine.
+Replace `you` with the name of your user and `192.0.2.10` with the address of your machine. Then install the program and what it needs, with steps 1 and 2 of [Make it the first machine](debian.md#make-it-the-first-machine).
 
 ## 3. Start the setup
 
 ```bash
-snakeden setup
+sudo snakeden setup
 ```
 
 It first checks the machine:
@@ -286,7 +286,7 @@ SNAKEDEN_RESTORE=no snakeden setup --again
 
 1. [Create a machine key](config-repo.md#machine-keys), save the private key in your password manager and put the public key in `.sops.yaml`.
 2. Write the files of the machine, and encrypt its secrets. [The config repo](config-repo.md) explains both. Run its checks until they find nothing.
-3. Install the system, and copy the data of the apps to it, as above.
+3. Get the program onto the machine with steps 1 and 2 of [Make it the first machine](debian.md#make-it-the-first-machine), and copy the data of the apps to it, as above.
 4. To create the first den from this folder, run the command below as root and enter the machine key when asked. Use it only for a new den. To recover an existing den, follow the restore steps above.
 
    ```bash

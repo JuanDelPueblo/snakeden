@@ -1,8 +1,8 @@
 # SnakeDen
 
-SnakeDen runs homelab servers. You use it through one web app, on desktop and mobile: apps, virtual machines, storage, updates and notifications of every server in one place. It's an operating system of its own, and it can also run the apps of a server with Debian or TrueNAS.
+SnakeDen runs homelab servers. You use it through one web app, on desktop and mobile: apps, virtual machines, storage, updates and notifications of every server in one place. It runs on a server with Debian, and it can also run the apps of a server with TrueNAS.
 
-The operating system isn't ready to be installed yet. You can try the app with a pretend homelab, also [as a page without a server](docs/interface.md#the-demo). [Setting up SnakeDen](docs/setup.md) shows how the first machine will be set up.
+You can try the app with a pretend homelab, also [as a page without a server](docs/interface.md#the-demo). [Setting up SnakeDen](docs/setup.md) shows how to set up the first machine.
 
 ## Quick start for development
 
@@ -30,6 +30,5 @@ Open http://localhost:4400 and log in with the password `snakeden`.
 - [Machines](docs/machines.md): the program on each server, and how a server joins.
 - [A den at home](docs/home-den.md): a second den that works at home while the first one is away.
 - [The command line](docs/command-line.md): what you can do in a terminal, on a server itself and from another computer.
-- [System image](docs/system-image.md): the system that the servers run.
 - [Interface](docs/interface.md): how the app is built.
 - [License](LICENSE): GPL-3.0-or-later.

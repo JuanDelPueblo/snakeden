@@ -7,7 +7,7 @@ const nothing = { done: [], failed: [] };
 
 /**
  * For a machine whose system looks after itself, such as TrueNAS. Its machine.toml can describe disks,
- * shares, VMs and the network all the same, for the day when it gets Debian or SnakeDen's system. Until then,
+ * shares, VMs and the network all the same, for the day when it gets Debian. Until then,
  * nobody touches or misses them.
  */
 export function foreignSettings(

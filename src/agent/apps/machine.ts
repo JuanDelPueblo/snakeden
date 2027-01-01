@@ -32,18 +32,12 @@ export function realPathOf(path: string): string {
   }
 }
 
-/** The image uses nss-altfiles for system groups, after local overrides in /etc. */
-export function renderGroupOf(...files: string[]): string | undefined {
-  if (!files.length) files = ["/etc/group", "/usr/lib/group"];
-  for (const file of files) {
-    try {
-      const group = /^render:[^:]*:(\d+):/m.exec(readFileSync(file, "utf8"));
-      if (group) return group[1];
-    } catch {
-      // The local group file or the image's group file may be absent.
-    }
+export function renderGroupOf(file = "/etc/group"): string | undefined {
+  try {
+    return /^render:[^:]*:(\d+):/m.exec(readFileSync(file, "utf8"))?.[1];
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 /** What every Compose file can use, besides the folders of its app. */
@@ -51,7 +45,7 @@ export function variablesOf(
   machine: string,
   etc = "/etc",
 ): Record<string, string> {
-  const renderGroup = renderGroupOf(join(etc, "group"), "/usr/lib/group");
+  const renderGroup = renderGroupOf(join(etc, "group"));
   return {
     TZ: timeZoneOf(join(etc, "localtime")),
     MACHINE: machine,

@@ -3,32 +3,24 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run, type Run } from "../run.ts";
-import { homeFiles } from "../../features/home-den/files.ts";
+import { run } from "../run.ts";
 import { createAppEngine } from "./engine.ts";
-import { createFirewall } from "./firewall.ts";
 import { createForeignFirewall } from "./foreign-firewall.ts";
 import { type AppFiles, TestRepo } from "./test-machine.ts";
 import type { AppEngine } from "./types.ts";
 
-// The firewall of the system image, with a Docker of its own and its rules, as root:
+// The firewall of the apps, with a Docker of its own and its rules, as root:
 //
-//   DOCKER_TEST=firewall bun test src/agent/apps/firewall.test.ts
-//
-// With "foreign-firewall", it's the one for a machine with another system, such as Debian.
+//   DOCKER_TEST=foreign-firewall bun test src/agent/apps/firewall.test.ts
 //
 // It plays a machine, a visitor from the internet and another machine in Tailscale, each in a network
 // namespace. It needs ip, nft, iptables, dockerd and python3, and a Docker that has the image or can get it.
 const { DOCKER_TEST = "" } = process.env;
-const isForeign = DOCKER_TEST === "foreign-firewall";
-const isWanted = isForeign || ["1", "firewall"].includes(DOCKER_TEST);
 
 const image = "busybox:1.37.0";
 const [machine, visitor, home] = ["dent-m", "dent-v", "dent-h"];
@@ -40,11 +32,6 @@ const at = {
     onTailscale: "100.64.0.1",
   },
 };
-const nft = join(
-  import.meta.dir,
-  "../../../image/root/usr/lib/snakeden/firewall.nft",
-);
-
 /** Some computers have none at all. Where the tests run for a pull request, they must be there. */
 const hasIPv6 = existsSync("/proc/sys/net/ipv6") || !!process.env.CI;
 
@@ -62,27 +49,15 @@ const enter = (place: string) => ["nsenter", `--net=/run/netns/${place}`];
 const inside = (place: string, ...command: string[]) =>
   must([...enter(place), ...command]);
 
-const title = `with the firewall ${isForeign ? "for another system" : "of the system image"}`;
-describe.skipIf(!isWanted)(title, () => {
+describe.skipIf(DOCKER_TEST !== "foreign-firewall")("the firewall", () => {
   const programs: Bun.Subprocess[] = [];
   let folder: string;
   let socket: string;
   let engine: AppEngine;
   let repo: TestRepo;
-  const rules = () => join(folder, "firewall.d");
 
   const docker = (...command: string[]) =>
     must(["docker", "--host", `unix://${socket}`, ...command]);
-  /** What systemd does to read the rules again. */
-  const reload = () => {
-    if (isForeign) return;
-    inside(machine, "nft", "--file", nft);
-    for (const file of readdirSync(rules()).filter((one) =>
-      one.endsWith(".nft"),
-    )) {
-      inside(machine, "nft", "--file", join(rules(), file));
-    }
-  };
   const start = (place: string, ...command: string[]) => {
     const log = Bun.file(join(folder, `${programs.length}.log`));
     programs.push(
@@ -102,21 +77,6 @@ except Exception: print("closed")`;
     const url = `http://${host}:${port}/`;
     return inside(from, "python3", "-c", script, url);
   };
-  /** The same from inside of an app. */
-  const visitFrom = (app: string, address: string, service = "web") => {
-    const { exitCode, stdout } = Bun.spawnSync([
-      ...[
-        "docker",
-        "--host",
-        `unix://${socket}`,
-        "exec",
-        `${app}-${service}-1`,
-      ],
-      ...["wget", "-T", "2", "-q", "-O", "-", `http://${address}:8443/`],
-    ]);
-    return exitCode === 0 ? stdout.toString().trim() : "closed";
-  };
-
   const web = (name: string, ports: string, more = ""): AppFiles => ({
     "compose.yaml": `services:
   web:
@@ -134,7 +94,6 @@ except Exception: print("closed")`;
   beforeAll(async () => {
     folder = mkdtempSync(join(tmpdir(), "fw-"));
     socket = join(folder, "docker.sock");
-    mkdirSync(rules());
     for (const place of [machine, visitor, home]) {
       must(["ip", "netns", "add", place]);
       inside(place, "ip", "link", "set", "lo", "up");
@@ -207,17 +166,10 @@ except Exception: print("closed")`;
     start(home, "python3", "-m", "http.server", "8443", "--directory", pages);
 
     repo = new TestRepo(join(folder, "config"));
-    const reloading: Run = async (command, options) => {
-      if (command[0] !== "systemctl") return await run(command, options);
-      reload();
-      return { code: 0, out: "", error: "" };
-    };
-    const firewall = isForeign
-      ? createForeignFirewall(
-          (command, options) => run([...enter(machine), ...command], options),
-          join(folder, "snakeden"),
-        )
-      : createFirewall(reloading, rules());
+    const firewall = createForeignFirewall(
+      (command, options) => run([...enter(machine), ...command], options),
+      join(folder, "snakeden"),
+    );
     // As the agent does it when it starts.
     await firewall.load?.();
     engine = createAppEngine({
@@ -228,7 +180,6 @@ except Exception: print("closed")`;
       traefik: { host: "127.0.0.1", port: 9 },
       timing: { limitMs: 20_000, steadyMs: 500, everyMs: 100 },
     });
-    reload();
   }, 120_000);
 
   afterAll(async () => {
@@ -320,23 +271,19 @@ except Exception: print("closed")`;
     expect(await isSeen("203.0.113.99")).toBeTrue();
   }, 120_000);
 
-  test.skipIf(!isForeign)(
-    "closes nothing of others, and brings its rules back",
-    async () => {
-      docker(
-        ...["run", "--detach", "--init", "--publish", "8086:80", image],
-        ...["sh", "-c", "echo other > /tmp/index.html; httpd -f -h /tmp"],
-      );
-      await Bun.sleep(500);
-      expect(visit(visitor, at.machine, 8086)).toBe("other");
-      expect(visit(visitor, at.machine, 8081)).toBe("closed");
-      inside(machine, "nft", "delete", "table", "inet", "snakeden_apps");
-      expect(visit(visitor, at.machine, 8081)).toBe("admin");
-      inside(machine, "nft", "--file", join(folder, "snakeden/firewall.nft"));
-      expect(visit(visitor, at.machine, 8081)).toBe("closed");
-    },
-    120_000,
-  );
+  test("closes nothing of others, and brings its rules back", async () => {
+    docker(
+      ...["run", "--detach", "--init", "--publish", "8086:80", image],
+      ...["sh", "-c", "echo other > /tmp/index.html; httpd -f -h /tmp"],
+    );
+    await Bun.sleep(500);
+    expect(visit(visitor, at.machine, 8086)).toBe("other");
+    expect(visit(visitor, at.machine, 8081)).toBe("closed");
+    inside(machine, "nft", "delete", "table", "inet", "snakeden_apps");
+    expect(visit(visitor, at.machine, 8081)).toBe("admin");
+    inside(machine, "nft", "--file", join(folder, "snakeden/firewall.nft"));
+    expect(visit(visitor, at.machine, 8081)).toBe("closed");
+  }, 120_000);
 
   test("one address, a range, and the network of the machine", async () => {
     await deploy(
@@ -361,148 +308,6 @@ except Exception: print("closed")`;
     )!;
     expect(deployed).toBeDefined();
 
-    // A port of the machine itself opens no container that listens on the same.
-    const own = join(rules(), "_machine.nft");
-    writeFileSync(own, "add rule inet snakeden allowed tcp dport 80 accept\n");
-    reload();
-    expect(visit(visitor, at.machine, 8081)).toBe("closed");
-    rmSync(own);
-
     await engine.remove("bound", { keepData: false });
-    if (isForeign) return;
-    expect(readdirSync(rules()).sort()).toEqual([
-      ...["hosted.nft", "site.nft", "who.nft"],
-    ]);
   }, 120_000);
-
-  // On another system, containers of others need that way too.
-  test.skipIf(isForeign)(
-    "containers reach other devices in Tailscale only with a word in app.toml",
-    async () => {
-      expect(
-        inside(machine, "ping", "-c", "1", "-W", "2", at.home),
-      ).toBeTruthy();
-      expect(visitFrom("admin", at.home)).toBe("closed");
-
-      const files = web(
-        "inner",
-        "networks: { default: { gw_priority: 1 }, proxy: {} }",
-      );
-      const compose = `${files["compose.yaml"]}networks: { proxy: { external: true } }\n`;
-      await deploy("inner", {
-        ...{ "compose.yaml": compose, "app.toml": "tailscale = true\n" },
-      });
-      expect(visitFrom("inner", at.home)).toBe("only for Tailscale");
-      expect(visitFrom("admin", at.home)).toBe("closed");
-      // Its networks are others after a restart.
-      await engine.restart("inner");
-      expect(visitFrom("inner", at.home)).toBe("only for Tailscale");
-      expect(readFileSync(join(rules(), "inner.nft"), "utf8")).toContain(
-        "tailnet iifname",
-      );
-      // It still gets everywhere else, and answers whoever comes over Tailscale.
-      expect(visit(home, at.onTailscale, 8081)).toBe("admin");
-      await deploy("inner", { "compose.yaml": compose, "app.toml": "" });
-      expect(visitFrom("inner", at.home)).toBe("closed");
-    },
-    120_000,
-  );
-
-  test.skipIf(isForeign)(
-    "a home den gets to Tailscale, and only Traefik gets to it",
-    async () => {
-      const [den, traefik] = [
-        "example/snakeden:1.0.0",
-        "example/traefik:1.0.0",
-      ];
-      for (const name of [den, traefik]) docker("tag", image, name);
-      const url = "https://home.den.example.com";
-      const files = homeFiles({
-        image: den,
-        mainUrl: "https://den.example",
-        url,
-      });
-      const homeDen = {
-        // A page in place of the program.
-        "compose.yaml": files["compose.yaml"]!.replace(
-          /^ +HOME_DEN_KEY:.*\n/m,
-          "",
-        ).replace(
-          "    restart:",
-          `    init: true
-    command: sh -c "mkdir /tmp/w && echo den > /tmp/w/index.html && exec httpd -f -h /tmp/w -p 8443"
-    restart:`,
-        ),
-        "app.toml": files["app.toml"]!,
-      };
-      const front = (networks: string): AppFiles => ({
-        "compose.yaml": `services:
-  door:
-    image: ${traefik}
-    init: true
-    command: sleep 100000
-    networks: ${networks}
-networks: { proxy: { external: true }, den: { external: true } }
-`,
-        "app.toml": "",
-      });
-      await deploy("door", front("[proxy]"));
-      await expect(deploy("home-den", homeDen)).rejects.toThrow(
-        "Traefik isn't in the network den, so nobody could open SnakeDen.",
-      );
-      await deploy(
-        "door",
-        front("{ proxy: {}, den: { ipv4_address: 172.30.254.2 } }"),
-      );
-      await deploy("home-den", homeDen);
-
-      expect(visitFrom("home-den", at.home, "home-den")).toBe(
-        "only for Tailscale",
-      );
-      // The network of all dens and Traefik gives no right to anybody.
-      expect(visitFrom("door", at.home, "door")).toBe("closed");
-      const { proxy, ...networks } = JSON.parse(
-        docker(
-          ...["inspect", "--format", "{{json .NetworkSettings.Networks}}"],
-          "home-den-home-den-1",
-        ),
-      ) as Record<string, { IPAddress: string }>;
-      expect(proxy).toBeUndefined();
-      expect(Object.keys(networks).sort()).toEqual(["den", "home-den_default"]);
-      const neighbour = web(
-        "neighbour",
-        "networks: [proxy]\nnetworks: { proxy: { external: true } }",
-      );
-      neighbour["compose.yaml"] = neighbour["compose.yaml"]!.replace(
-        "  web:",
-        "  neighbour:",
-      );
-      await deploy("neighbour", neighbour);
-      for (const { IPAddress } of Object.values(networks)) {
-        expect(visitFrom("neighbour", IPAddress, "neighbour")).toBe("closed");
-      }
-      expect(visitFrom("door", networks.den!.IPAddress, "door")).toBe("den");
-      expect(
-        visitFrom("door", networks["home-den_default"]!.IPAddress, "door"),
-      ).toBe("closed");
-      // Whoever is in the same network could pose as Traefik or the den. In its own one, there is nobody.
-      const inside = (network: string) =>
-        Object.values(
-          JSON.parse(
-            docker(
-              "network",
-              "inspect",
-              "--format",
-              "{{json .Containers}}",
-              network,
-            ),
-          ) as Record<string, { Name: string }>,
-        )
-          .map(({ Name }) => Name)
-          .sort();
-      expect(inside("home-den_default")).toEqual(["home-den-home-den-1"]);
-      expect(inside("den")).toEqual(["door-door-1", "home-den-home-den-1"]);
-    },
-    120_000,
-  );
 });

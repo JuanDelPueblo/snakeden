@@ -8,10 +8,8 @@ import { registriesAt } from "../core/fake-registry.ts";
 import { Access } from "./access.ts";
 import { runAgent } from "./agent-process.ts";
 import { keyFileIn, newAgeKey, readAgeKey, saveAgeKey } from "./age-key.ts";
-import { bootcUpdater } from "./bootc.ts";
-import { ChangedFiles } from "./changed-files.ts";
-import { FakeBootc } from "./fake-bootc.ts";
-import { LastLook } from "./last-look.ts";
+import { debianUpdater } from "./debian-updates.ts";
+import { FakeDebian } from "./fake-debian.ts";
 import { createBackups } from "./backups/backups.ts";
 import { fakeBackups } from "./backups/fake-backups.ts";
 import { CopiedFolders } from "./backups/test-lab.ts";
@@ -132,19 +130,14 @@ const registries: EngineOptions["registries"] = {
 };
 
 const store = new TestStore(folder);
-/** Its system is an image, once a test has said which versions there are. */
-const systemFile = inFolder("system.json");
-if (!existsSync(systemFile)) {
-  // An old one would be an alert.
-  const today = new Date().toISOString().slice(0, 10).replaceAll("-", "");
-  FakeBootc.write(systemFile, [{ version: today }]);
-}
-const system = new FakeBootc(systemFile);
+/** Its system is a Debian. A test says through a file which updates wait there. */
+const debian = new FakeDebian(folder);
+debian.setUp();
 /** Since when it runs, which counts when nothing says since when it needs a restart. */
 mkdirSync(inFolder("proc/1"), { recursive: true });
-const updater = bootcUpdater({
-  ...{ run: system.run, look: new LastLook(folder), root: folder },
-  freeBytes: async () => 1e12,
+const updater = debianUpdater({
+  ...{ run: debian.run, root: folder },
+  changer: { installUpdates: debian.installUpdates },
 });
 const startedAt = Date.now();
 const lasting =
@@ -184,6 +177,8 @@ if (command === "join") {
 }
 /** Its pools, VMs and UPS only exist in memory. A test changes them through a file. */
 const home = new TestMachine(process.env.PRETEND_AT ?? inFolder("pretend"));
+/** The network of machine.toml is a change that somebody applies. */
+home.hasNetwork = false;
 home.addPool("tank", {
   "tank/photos": {},
   "tank/vms": {},
@@ -211,7 +206,7 @@ setInterval(() => {
 const jobs = new JobStore(folder);
 /** At first the machine is the one that the den runs on. A restart makes another one of it. */
 const bootIdPath = "/proc/sys/kernel/random/boot_id";
-const { starts } = system.state;
+const { starts } = debian.state;
 const bootId =
   starts === 1
     ? // Several machines can be on one computer in a test.
@@ -233,7 +228,7 @@ await runAgent(
       updater,
       // The test starts it again.
       async restart() {
-        system.restart();
+        debian.restart();
         // As systemd does it before the machine goes off.
         stopping.abort();
       },
@@ -259,8 +254,7 @@ await runAgent(
       readText: async (path) =>
         path === bootIdPath ? bootId : readFileSync(path, "utf8"),
     }),
-    makeChangedFiles: (options) =>
-      new ChangedFiles({ ...options, root: folder }),
+    host: "debian",
     architecture: "x64",
     makeEngine: (machine) => (repo) =>
       createAppEngine({

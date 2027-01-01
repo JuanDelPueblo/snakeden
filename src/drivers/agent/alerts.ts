@@ -16,7 +16,6 @@ import type {
 } from "../../agent/protocol.ts";
 import { aboutMachine, type Found } from "./own-alerts.ts";
 import { poolProblem } from "../../core/pool-problem.ts";
-import { aboutUpdates } from "./system-alerts.ts";
 
 const gigabyte = 1e9;
 const restartWaitsMs = 7 * 24 * 60 * 60 * 1000;
@@ -171,7 +170,6 @@ export function alertsOf(
         since,
       });
     }
-    found.push(...aboutUpdates(name, report, now));
     for (const pool of pools) {
       const key = `pool-full/${pool.name}`;
       const level = poolSpaceLevel(pool.usage, levelBefore(key));

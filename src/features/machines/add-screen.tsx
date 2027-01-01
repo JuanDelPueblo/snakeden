@@ -59,7 +59,7 @@ function AddMachine() {
   return (
     <Page
       title="Add machine"
-      description="Works on Debian, TrueNAS and SnakeDen's own system."
+      description="Works on Debian and TrueNAS."
       back={{ href: "/machines", label: "Machines" }}
     >
       {joined ? (

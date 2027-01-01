@@ -33,10 +33,10 @@ Command for the VM, unless something else is said: `smartctl --json=c -n standby
 
 What `findmnt` reads itself.
 
-| File            | Source                                                                                     | Command                    |
-| --------------- | ------------------------------------------------------------------------------------------ | -------------------------- |
-| `vm`            | VM, with ext4, XFS, Btrfs subvolumes, bind mounts, mounts that hide others, and ZFS        | `cat /proc/self/mountinfo` |
-| `by-hand/image` | By hand, from proc_pid_mountinfo(5) and the documentation of ostree about its file systems |                            |
+| File             | Source                                                                              | Command                    |
+| ---------------- | ----------------------------------------------------------------------------------- | -------------------------- |
+| `vm`             | VM, with ext4, XFS, Btrfs subvolumes, bind mounts, mounts that hide others, and ZFS | `cat /proc/self/mountinfo` |
+| `by-hand/debian` | By hand, from proc_pid_mountinfo(5)                                                 |                            |
 
 ## zfs
 

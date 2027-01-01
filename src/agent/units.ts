@@ -2,8 +2,7 @@ import { firewallFile } from "./apps/foreign-firewall.ts";
 import { usualFolder } from "./store.ts";
 
 /**
- * What SnakeDen's own image brings as files of systemd. On Debian, the agent writes them itself when it
- * joins. A test compares the first one with that of the image.
+ * The units of systemd. The agent writes them itself when it joins a den.
  */
 export const agentUnit = `[Unit]
 Description=SnakeDen on this machine

@@ -13,7 +13,7 @@ import { sh, until } from "./test-lab.ts";
 import { copyProperty, VmCopies } from "./vm-copies.ts";
 import { Zfs } from "./zfs.ts";
 
-// image/test/prove-usb.sh supplies two disposable pools inside the guest.
+// It needs a virtual machine with two disposable pools, tank and vault.
 test.skipIf(process.env.VM_COPY_TEST !== "1")(
   "a second VM disk copy is incremental and both versions restore to new volumes",
   async () => {

@@ -1,7 +1,0 @@
-# A rented server. Its network stays as the system has it.
-
-[[backup.target]]
-name = "Away"
-kind = "rest"
-path = "https://backup.example.net/cloud/"
-schedule = "0 3 * * *"

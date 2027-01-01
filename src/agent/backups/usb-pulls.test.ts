@@ -17,9 +17,9 @@ import { Restic } from "./restic.ts";
 import { sh } from "./test-lab.ts";
 
 // How often a disk has errors after somebody has pulled it out in the middle of a backup. exFAT has no
-// journal, so that can't be never. Only in a virtual machine of QEMU, as root: image/test/prove-usb.sh
-// starts it. USB_MONITOR is where QEMU listens. The drive "pulled" needs 3 GB. docs/backups.md has what was
-// measured with a slower one.
+// journal, so that can't be never. Only in a virtual machine of QEMU, as root. USB_MONITOR is where the
+// monitor of QEMU listens. The drive "pulled" needs 3 GB. docs/backups.md has what was measured with a
+// slower one.
 const monitor = process.env.USB_MONITOR;
 const pulls = Number(process.env.USB_PULLS ?? 0);
 /** In December 2026, 1 of 140 had errors. Without dirsync, it was all of them. */

@@ -26,7 +26,6 @@ import {
   machineSetupPath,
 } from "@/web/paths.ts";
 import { type FoundProblem, useOutdated, useProblems } from "@/web/problems.ts";
-import { ChangedFilesCard } from "./changed-files-card.tsx";
 import { thrownOut } from "./changes.ts";
 import { DiskList } from "./disks-card.tsx";
 import { DnsCard } from "./dns-card.tsx";
@@ -378,11 +377,6 @@ export default function MachineScreen() {
           </>
           <>
             {machine.canSetUpAgain && !isHome && <SetUpAgain id={id} />}
-            <ChangedFilesCard
-              machine={machine}
-              changed={system?.changedFiles}
-              seen={seen}
-            />
             <HomeDenCard machine={machine} />
             {!isHome && <RemoveCard machine={machine} />}
           </>

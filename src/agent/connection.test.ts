@@ -69,7 +69,7 @@ const report = (): Report => ({
   startedAt: "2026-01-01T00:00:00Z",
   agentVersion: 1,
   architecture: "x64",
-  system: "AlmaLinux 10.3",
+  system: "Debian GNU/Linux 13 (trixie)",
   disks: [],
   fileSystems: [],
   pools: [],

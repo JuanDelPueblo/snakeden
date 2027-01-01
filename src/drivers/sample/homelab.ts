@@ -1,11 +1,4 @@
-import {
-  debianUpdates,
-  newest,
-  sampleChanges,
-  updatesOf,
-  versionFrom,
-  versionOf,
-} from "./system.ts";
+import { debianName, debianUpdates, olderSystem, upToDate } from "./system.ts";
 import { contentId } from "../../core/content-id.ts";
 import type {
   ProposedUpdate,
@@ -87,8 +80,6 @@ export type Homelab = {
 export type SampleSystem = {
   system: MachineSystem;
   alerts: Alert[];
-  /** The version of the system that runs. */
-  version: { id: string; name: string };
 };
 export type Proposal = {
   update: ProposedUpdate;
@@ -183,8 +174,8 @@ export function buildHomelab(kind: SampleKind): Homelab {
     systems: new Map([
       [home, homeSystem()],
       [cloud, cloudSystem()],
-      [workshop, plainSystem(versionFrom(28), "sda", 120, 21, ago(28 * hour))],
-      [backup, pausedSystem()],
+      [workshop, plainSystem("sda", 120, 21, ago(28 * hour))],
+      [backup, bigSystem()],
       [garage, garageSystem()],
       [office, officeSystem()],
     ]),
@@ -262,11 +253,7 @@ function calm(homelab: Homelab): Homelab {
       delete one.level;
       usage.usedBytes = Math.min(usage.usedBytes, 0.6 * usage.totalBytes);
     }
-    const { checkedAt = "", debian } = system.updates ?? {};
-    system.updates = debian
-      ? { checkedAt, debian: { ...debian, waiting: [], count: 0 } }
-      : updatesOf(newest(), checkedAt);
-    system.changedFiles = { files: [] };
+    system.updates = upToDate(system.updates?.checkedAt ?? "");
   }
   for (const app of homelab.apps) {
     if (app.state === "stopped") continue;
@@ -397,17 +384,12 @@ function machines(): Machine[] {
   ];
 }
 
-const almaLinux = "AlmaLinux 10.3";
-
 /** The one with the pools. */
 function homeSystem(): SampleSystem {
-  const runs = versionFrom(4);
-  const own = plainSystem(runs, "nvme2n1", 500, 182);
-  own.system.updates = updatesOf(runs, ago(5 * hour), {
-    available: { since: ago(3 * day), isDownloaded: true },
-  });
-  own.system.previous = versionOf(versionFrom(11));
-  own.system.changedFiles = sampleChanges();
+  const own = plainSystem("nvme2n1", 500, 182);
+  own.system.updates = { checkedAt: ago(5 * hour), debian: debianUpdates() };
+  own.system.fileSystems[0]!.fsType = "btrfs";
+  own.system.previous = olderSystem("1", ago(11 * day));
   const inPools = pools().flatMap(({ disks }) => disks);
   own.system.disks.push(
     ...inPools.map((disk): SystemDisk => ({
@@ -427,17 +409,16 @@ function homeSystem(): SampleSystem {
 
 /** A machine about which there is little to say. The sizes are in gigabytes. */
 function plainSystem(
-  version: string,
   disk: string,
   size: number,
   used: number,
   checkedAt = ago(2 * hour),
 ): SampleSystem {
   return {
-    version: versionOf(version),
     alerts: [],
     system: {
-      name: almaLinux,
+      name: debianName,
+      host: "debian",
       bootId: crypto.randomUUID(),
       disks: [
         {
@@ -455,49 +436,32 @@ function plainSystem(
       fileSystems: [
         {
           path: "/",
-          fsType: "xfs",
-          device: disk + (disk.startsWith("nvme") ? "p3" : "3"),
+          fsType: "ext4",
+          device: disk + (disk.startsWith("nvme") ? "p2" : "2"),
           diskIds: [disk],
           usage: { usedBytes: used * GB, totalBytes: size * GB },
           appBytes: 0.6 * used * GB,
         },
       ],
-      updates: updatesOf(version, checkedAt),
-      changedFiles: { files: [] },
+      updates: upToDate(checkedAt),
     },
   };
 }
 
-/** Somebody has gone back to an older version here. */
-function pausedSystem(): SampleSystem {
-  const runs = versionFrom(6);
-  const own = plainSystem(runs, "sda", 2000, 640);
-  // It has no apps.
+/** It has no apps, and much on its disk. */
+function bigSystem(): SampleSystem {
+  const own = plainSystem("sda", 2000, 640);
   delete own.system.fileSystems[0]!.appBytes;
-  own.system.updates = updatesOf(runs, ago(6 * hour), {
-    pausedAt: ago(3 * day),
-    available: { since: ago(2 * day) },
-  });
   return own;
 }
 
-/** A rented machine: its disk says little, and nobody has restarted it into its update. */
+/** A rented machine: its disk says little, and security updates wait on it. */
 function cloudSystem(): SampleSystem {
   return {
-    version: versionOf(versionFrom(10)),
-    alerts: [
-      {
-        id: `sample-system:${cloud}/updates/urgent`,
-        machineId: cloud,
-        source: `sample-system:${cloud}`,
-        level: "warning",
-        part: "updates",
-        title: "An update for Cloud server closes a serious security hole",
-        since: ago(8 * day),
-      },
-    ],
+    alerts: [],
     system: {
-      name: almaLinux,
+      name: debianName,
+      host: "debian",
       bootId: "8c1c5b8e-3f0a-4a52-9c4e-0f6f2f1f7a11",
       disks: [
         {
@@ -518,21 +482,15 @@ function cloudSystem(): SampleSystem {
           appBytes: 19 * GB,
         },
       ],
-      updates: updatesOf(versionFrom(10), ago(3 * hour), {
-        available: { since: ago(8 * day), isDownloaded: true, isUrgent: true },
-      }),
-      changedFiles: { files: [] },
+      updates: { checkedAt: ago(3 * hour), debian: debianUpdates() },
       agentUpdate: true,
     },
   };
 }
 
-/** Its owner has installed Debian. */
+/** It needs a restart, and updates wait on it. */
 function officeSystem(): SampleSystem {
-  const own = plainSystem(newest(), "nvme0n1", 250, 38);
-  delete own.system.changedFiles;
-  own.system.name = "Debian GNU/Linux 13 (trixie)";
-  own.system.host = "debian";
+  const own = plainSystem("nvme0n1", 250, 38, ago(7 * hour));
   own.system.updates = { checkedAt: ago(7 * hour), debian: debianUpdates() };
   own.system.restartNeededSince = ago(2 * day);
   return own;
@@ -557,7 +515,6 @@ function garageSystem(): SampleSystem {
     ...about,
   });
   return {
-    version: versionOf(versionFrom(18)),
     alerts: [
       alert(
         "failing/garage-1",
@@ -582,7 +539,8 @@ function garageSystem(): SampleSystem {
       ),
     ],
     system: {
-      name: almaLinux,
+      name: debianName,
+      host: "debian",
       bootId: "2f7f0a57-5c0a-4d0e-8d0a-6f5b1f0a9e22",
       disks: [
         {
@@ -641,8 +599,8 @@ function garageSystem(): SampleSystem {
       fileSystems: [
         {
           path: "/",
-          fsType: "xfs",
-          device: "nvme0n1p3",
+          fsType: "ext4",
+          device: "nvme0n1p2",
           diskIds: ["garage-4"],
           usage: { usedBytes: 41 * GB, totalBytes: 250 * GB },
           appBytes: 22 * GB,
@@ -663,13 +621,12 @@ function garageSystem(): SampleSystem {
           usage: { usedBytes: 5.1 * TB, totalBytes: 8 * TB },
         },
       ],
-      updates: updatesOf(versionFrom(18), ago(31 * hour), {
+      updates: {
+        checkedAt: ago(4 * day),
         problem:
-          "This machine can't reach the server with its updates. Check its internet connection, and try again.",
-        available: { since: ago(2 * day) },
-      }),
-      changedFiles: { files: [] },
-      previous: versionOf(versionFrom(32)),
+          "Debian hasn't fetched a new list of packages for days, so newer updates can be missing. Run apt update on the machine.",
+        debian: debianUpdates(),
+      },
     },
   };
 }

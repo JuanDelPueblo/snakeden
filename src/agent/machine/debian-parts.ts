@@ -26,7 +26,7 @@ import {
 import { ask, lines, must } from "./programs.ts";
 import {
   type Findings,
-  type imageTopics,
+  type machineTopics,
   MachineProblem,
   type Planned,
 } from "./types.ts";
@@ -36,7 +36,7 @@ import {
  * brings the settings with them that keep a part from opening more than it has to.
  */
 
-type Topic = (typeof imageTopics)[number];
+type Topic = (typeof machineTopics)[number];
 type Tools = {
   run: Run;
   paths: Paths;

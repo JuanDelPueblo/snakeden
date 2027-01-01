@@ -10,7 +10,7 @@ import {
   startOlder,
   systemProgram,
 } from "./machine/debian-keeper.ts";
-import { debianPaths } from "./machine/files.ts";
+import { systemPaths } from "./machine/files.ts";
 import type { DebianChanger } from "./machine/debian-types.ts";
 import type { UpdatesReport } from "./protocol.ts";
 import type { Run } from "./run.ts";
@@ -52,7 +52,7 @@ export function debianUpdater({
   now?: () => number;
 }): SystemUpdater {
   const readHistory = updateHistory(root, now);
-  const paths = { helpers: join(root, debianPaths.helpers) };
+  const paths = { helpers: join(root, systemPaths.helpers) };
   /** Only a machine with ZFS or with older systems has the script that knows more about kernels. */
   const isKept = () => existsSync(systemProgram(paths));
   const readKernel = async () =>

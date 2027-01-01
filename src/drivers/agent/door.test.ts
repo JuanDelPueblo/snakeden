@@ -83,7 +83,7 @@ test("a machine joins, connects and shows its state", async () => {
   expect(den.machine("cloud-server")).toMatchObject({
     name: "Cloud server",
     online: true,
-    system: { name: "AlmaLinux 10.3" },
+    system: { name: "Debian GNU/Linux 13 (trixie)" },
   });
   expect(den.connection("cloud-server")?.name).toBe(
     "Apps and system of Cloud server",
@@ -295,10 +295,8 @@ test("a sealed message that isn't the next one ends the connection", async () =>
   }
   const good = await agentOf(den, identity);
   good.send(alive);
-  good.tell({ system: "AlmaLinux 11" });
-  await until(
-    () => den.machine("cloud-server")?.system?.name === "AlmaLinux 11",
-  );
+  good.tell({ system: "Debian 14" });
+  await until(() => den.machine("cloud-server")?.system?.name === "Debian 14");
   log.mockRestore();
 });
 
@@ -387,10 +385,8 @@ test("a program that is one version ahead stays connected", async () => {
   line.socket.send(
     line.seal.close({ type: "something-new", more: 1 } as never),
   );
-  line.tell({ system: "AlmaLinux 12" });
-  await until(
-    () => den.machine("cloud-server")?.system?.name === "AlmaLinux 12",
-  );
+  line.tell({ system: "Debian 15" });
+  await until(() => den.machine("cloud-server")?.system?.name === "Debian 15");
   expect(line.socket.isClosed()).toBe(false);
 });
 

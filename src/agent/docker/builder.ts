@@ -36,7 +36,7 @@ export function usualMemory(total = totalmem()): number {
 
 /**
  * What a build gets at most: all except for what Linux and this service need. The apps next to it can need
- * more than is left then. Their memory moves into swap, which on SnakeDen's own system is compressed memory.
+ * more than is left then. Their memory moves into swap.
  * When even that is full, Linux ends the build. See `goFirst`.
  */
 export const mostMemory = (total = totalmem()): number =>

@@ -71,13 +71,6 @@ export async function readFileSystems(
   )();
   const { chosen, poolMounts } = chooseMounts(mounts, new Set(pools));
   const { blocks = [], resolve = realpath } = options;
-  // The system image links /mnt to /var/mnt. Shares use the shorter path.
-  const linked =
-    mounts.includes(" /var/mnt/") &&
-    (await resolve("/mnt").catch(() => undefined)) === "/var/mnt";
-  const shownPath = (path: string) =>
-    linked && path.startsWith("/var/mnt/") ? path.slice("/var".length) : path;
-  for (const [pool, path] of poolMounts) poolMounts.set(pool, shownPath(path));
   const btrfs =
     blocks.length && chosen.some(({ type }) => type === "btrfs")
       ? await btrfsGroups(options.listDevices ?? readdir)
@@ -109,7 +102,7 @@ export async function readFileSystems(
         .map(({ id }) => id);
       return [
         {
-          path: path === "/sysroot" ? "/" : shownPath(path),
+          path,
           fsType: type,
           usage,
           readOnly,
@@ -156,21 +149,15 @@ export function chooseMounts(
     if (whole.length === 0) return [];
     const best = whole.toSorted(
       (a, b) =>
-        // On an image, the system in / is only a view of /sysroot.
-        Number(isSystem(b)) - Number(isSystem(a)) ||
+        Number(b.path === "/") - Number(a.path === "/") ||
         a.path.length - b.path.length ||
         a.path.localeCompare(b.path),
     )[0]!;
-    return {
-      ...best,
-      // On an image, /sysroot can't be written to but /var on the same file system can.
-      readOnly: mounts.every((mount) => mount.readOnly),
-    };
+    // One mount of it can be read-only while another one can be written to.
+    return { ...best, readOnly: mounts.every((mount) => mount.readOnly) };
   });
   return { chosen, poolMounts };
 }
-
-const isSystem = ({ path }: Mount) => path === "/" || path === "/sysroot";
 
 /** proc_pid_mountinfo(5) */
 function parseMount(line: string): Mount | undefined {
