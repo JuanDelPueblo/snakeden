@@ -81,5 +81,9 @@ root 'systemctl poweroff' || true
 for _ in $(seq 60); do kill -0 "$machine" 2> /dev/null || break; sleep 1; done
 start
 within 180 "it starts from its disk with the stick still in it" root '[ -e /root/extra-ran ]'
+# The firmware of QEMU opens its settings when a stick that it was told to start gives up.
+entry="$(root 'efibootmgr' | sed -n 's/^Boot\([0-9A-F]*\)\* UEFI .*USB.*/\1/p' | head -n 1)"
+root "efibootmgr --bootnext $entry && systemctl reboot" || true
+within 180 "it starts from its disk when the firmware chooses the stick" root "efibootmgr | grep -x 'BootCurrent: $entry'"
 stop
 check "the other disk is as it was" sha256sum --check --quiet before
