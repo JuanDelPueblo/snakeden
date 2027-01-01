@@ -120,6 +120,25 @@ test("one that fails says why", async () => {
   );
 });
 
+test("one whose pool isn't open is taken as soon as it is", async () => {
+  const settings = await agree();
+  const { pools, datasets } = machine;
+  const closed = [new Map(pools), new Map(datasets)] as const;
+  pools.clear();
+  datasets.clear();
+  await settings.tend();
+  expect((await settings.state()).snapshots).toMatchObject([
+    { problem: "tank/photos isn't there." },
+  ]);
+  for (const [name, one] of closed[0]) pools.set(name, one);
+  for (const [name, one] of closed[1]) datasets.set(name, one);
+  goTo("12:05:00");
+  await settings.tend();
+  const [state] = (await settings.state()).snapshots;
+  expect(state?.problem).toBeUndefined();
+  expect(names()).toEqual(["tank/photos@snakeden-2026-03-01T12-05-00Z"]);
+});
+
 test("an entry with everything below it leaves the snapshots of the others", async () => {
   machine.toml = `pools = ["tank"]
 [[snapshots]]

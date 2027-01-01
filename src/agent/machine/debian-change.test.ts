@@ -93,6 +93,8 @@ const changer = () =>
 const nobody = () => {};
 const want = (more: Partial<DebianWant>): DebianWant => ({
   ports: [],
+  shares: [],
+  exports: [],
   ...more,
 });
 const inUnit = () =>

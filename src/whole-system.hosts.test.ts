@@ -149,6 +149,13 @@ async function relay(to: number): Promise<{ port: number; stop(): void }> {
   return { port, stop: () => void server.close() };
 }
 
+/** This computer, as a container sees it. */
+const dockerGateway = () =>
+  must([
+    ...["docker", "network", "inspect", "bridge"],
+    ...["--format", "{{(index .IPAM.Config 0).Gateway}}"],
+  ]);
+
 async function startDebian(folder: string, ports: number[]): Promise<Host> {
   const name = "hosts-test-debian";
   const { DEBIAN_IMAGE = "hosts-test-debian" } = process.env;
@@ -156,10 +163,7 @@ async function startDebian(folder: string, ports: number[]): Promise<Host> {
     await must(["docker", "build", "--quiet", "--tag", name, "-"], debianImage);
   }
   await start(["docker", "rm", "--force", "--volumes", name]);
-  const gateway = await must([
-    ...["docker", "network", "inspect", "bridge"],
-    ...["--format", "{{(index .IPAM.Config 0).Gateway}}"],
-  ]);
+  const gateway = await dockerGateway();
   await must([
     ...["docker", "run", "--detach", "--name", name, "--privileged"],
     ...["--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/tmp"],
@@ -350,7 +354,9 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
       join(system.folder, "programs"),
       { recursive: true },
     );
-    github = await serveGithub(folder, system.github.git);
+    github = await serveGithub(folder, system.github.git, {
+      hostname: kind === "debian" ? await dockerGateway() : "127.0.0.1",
+    });
     const den = Number(new URL(system.origin).port);
     const { RELAY } = process.env;
     host =
@@ -441,7 +447,7 @@ describe.skipIf(!kind)(`on ${kind}`, () => {
     expect(machines[0]!.system!.name).toStartWith(
       kind === "debian" ? "Debian GNU/Linux 13" : "TrueNAS 25.10.8",
     );
-    expect(machines[0]!.canChange).toBeUndefined();
+    expect(machines[0]!.canChange).toBe(kind === "debian" ? true : undefined);
   }, 200_000);
 
   test("gets a secret, and runs the apps of the config repo", async () => {

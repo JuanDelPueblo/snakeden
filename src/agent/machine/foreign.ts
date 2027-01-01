@@ -6,8 +6,9 @@ const emptyLook = { id: "nothing", changes: [] };
 const nothing = { done: [], failed: [] };
 
 /**
- * For a machine whose system isn't SnakeDen's. Its machine.toml can describe disks, shares, VMs and the
- * network all the same, for the day when it gets that system. Until then, nobody touches or misses them.
+ * For a machine whose system looks after itself, such as TrueNAS. Its machine.toml can describe disks,
+ * shares, VMs and the network all the same, for the day when it gets Debian or SnakeDen's system. Until then,
+ * nobody touches or misses them.
  */
 export function foreignSettings(
   readConfig: () => Promise<{ toml: string }>,

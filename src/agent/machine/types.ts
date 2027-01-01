@@ -251,6 +251,11 @@ export type Planned = Omit<Change, "topic"> & {
   /** Never made without somebody who has agreed to it in this moment. */
   needsPerson?: true;
   /**
+   * What it makes possible only shows afterwards, for example the pools once ZFS is there. Whoever agrees to
+   * this one agrees to that part of machine.toml too.
+   */
+  opens?: true;
+  /**
    * What can take long and changes nothing yet, such as a download. It goes on next to everything else, and
    * never fails: `make` says what went wrong.
    */

@@ -28,10 +28,13 @@ export async function must(
 }
 
 /** A rented computer can have a program of its own there for a moment. */
-async function portIsFree(port: number) {
+async function portIsFree(hostname: string, port: number) {
   for (let i = 0; ; i++) {
     try {
-      await Bun.serve({ port, fetch: () => new Response() }).stop(true);
+      await Bun.serve({
+        ...{ hostname, port },
+        fetch: () => new Response(),
+      }).stop(true);
       return;
     } catch (error) {
       if (i === 30) {
@@ -45,9 +48,16 @@ async function portIsFree(port: number) {
   }
 }
 
-/** GitHub with a certificate, as Git on the machine wants it. SOPS comes from the real one. With 0, the port is
- * any that is free. */
-export async function serveGithub(folder: string, git: string, port = 443) {
+/**
+ * GitHub with a certificate, as Git on the machine wants it. SOPS comes from the real one. With 0, the port is
+ * any that is free. With a name of the host, other programs can have the port on other addresses, which some
+ * computers of GitHub need.
+ */
+export async function serveGithub(
+  folder: string,
+  git: string,
+  { hostname = "0.0.0.0", port = 443 } = {},
+) {
   const openssl = (...args: string[]) =>
     must(["openssl", ...args.map((one) => one.replace("@", folder))]);
   writeFileSync(join(folder, "names"), "subjectAltName=DNS:github.com\n");
@@ -65,9 +75,9 @@ export async function serveGithub(folder: string, git: string, port = 443) {
     ...["-CAkey", "@/ca.key", "-CAcreateserial", "-days", "2"],
     ...["-extfile", "@/names", "-out", "@/github.pem"],
   );
-  if (port) await portIsFree(port);
+  if (port) await portIsFree(hostname, port);
   return Bun.serve({
-    ...{ port, idleTimeout: 120 },
+    ...{ hostname, port, idleTimeout: 120 },
     tls: {
       cert: Bun.file(join(folder, "github.pem")),
       key: Bun.file(join(folder, "github.key")),

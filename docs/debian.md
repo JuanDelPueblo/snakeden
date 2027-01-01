@@ -1,8 +1,8 @@
 # SnakeDen on Debian
 
-SnakeDen can run the apps of a server that has Debian already. Nothing is erased, and Debian stays in charge of its disks, its network, its users and its updates. Later you can move the same apps to a machine with [SnakeDen's own system](system-image.md), because both read the same config repo.
+SnakeDen can run the apps of a server that has Debian, and look after the rest of the server as far as you want. Adding a machine erases nothing.
 
-On Debian, SnakeDen installs, updates, undoes and backs up apps, runs automations, and shows logs and how busy the machine is. It also shows which updates of Debian wait, and installs them when you agree. The [settings for Debian](#settings-for-debian) in your config repo can name packages, automatic updates, SSH and a firewall. It doesn't manage disks, shares or virtual machines.
+SnakeDen installs, updates, undoes and backs up apps, runs automations, and shows logs and how busy the machine is. It also shows which updates of Debian wait, and installs them when you agree. Everything else is up to the [settings](#settings-for-debian) in your config repo: packages, automatic updates, SSH, a firewall, ZFS pools, snapshots, users, shares, a UPS, the network and VMs. SnakeDen changes only what `machine.toml` names, and only after somebody has applied the difference.
 
 ## Before you begin
 
@@ -57,7 +57,7 @@ Setup needs the ports 80 and 443 for Traefik. If another program uses them, setu
 
 | Part                           | On Debian                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine.toml`                 | Pools, shares, snapshots, users, the UPS, the network and VMs in it have no effect, and SnakeDen doesn't report them as missing. The [settings for Debian](#settings-for-debian) are compared with the machine. Registries, `docker_socket`, `system_access` and backups of apps work.                                              |
+| `machine.toml`                 | A setting that isn't in it is up to Debian. SnakeDen's own system closes its ports and turns off sign-in with a password without being asked.                                                                                                                                                                                       |
 | Ports of apps                  | A port that Docker publishes and that `ports` in `app.toml` doesn't name stays closed, except over Tailscale. SnakeDen only closes ports of its own apps, and never those of other programs. Apps with `network_mode: host` have all their ports open, unless [`[firewall]`](#the-firewall) closes those that `ports` doesn't name. |
 | The way from apps to Tailscale | Open for every app. `tailscale = true` in `app.toml` changes nothing.                                                                                                                                                                                                                                                               |
 | Data of an app before a change | Copied file by file, unless `/var/lib/snakeden` is on btrfs. The app is stopped meanwhile, and the copy takes as much space as the data.                                                                                                                                                                                            |
@@ -66,7 +66,7 @@ Setup needs the ports 80 and 443 for Traefik. If another program uses them, setu
 
 ## Settings for Debian
 
-Four settings in the `machine.toml` of the machine are for Debian. All of them are optional:
+Four settings in the `machine.toml` of the machine are only for Debian. All of them are optional. [The other ones](#pools-shares-network-and-vms) are the same as on SnakeDen's own system.
 
 ```toml
 packages = ["restic", "htop"]
@@ -74,6 +74,7 @@ ports = ["53/udp"]
 
 [updates]
 automatic = "security"
+snapshots = 5
 
 [ssh]
 password_login = false
@@ -83,12 +84,12 @@ root_login = false
 incoming = "closed"
 ```
 
-| Setting      | What it means                                                                                                                                                                                                          |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages`   | Each package is installed, or another one that provides it. SnakeDen never removes a package, also when you take its name out of the list.                                                                             |
-| `[updates]`  | With `"security"`, Debian looks for security updates and installs them automatically. With `"off"`, it installs none. Neither restarts the machine.                                                                    |
-| `[ssh]`      | Whether somebody can sign in with a password, and whether root can sign in. It counts what `sshd -T` says, whichever file has the setting. SnakeDen also reports a `Match` block that allows more than `machine.toml`. |
-| `[firewall]` | Incoming connections are closed, except for [the ones below](#the-firewall). `ports` has no effect without this setting.                                                                                               |
+| Setting      | What it means                                                                                                                                                                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages`   | Each package is installed, or another one that provides it. SnakeDen never removes a package, also when you take its name out of the list.                                                                                                           |
+| `[updates]`  | With `"security"`, Debian looks for security updates and installs them automatically. With `"off"`, it installs none. Neither restarts the machine. `snapshots` is for a system disk with Btrfs: it's how many [older systems](#older-systems) stay. |
+| `[ssh]`      | Whether somebody can sign in with a password, and whether root can sign in. It counts what `sshd -T` says, whichever file has the setting. SnakeDen also reports a `Match` block that allows more than `machine.toml`.                               |
+| `[firewall]` | Incoming connections are closed, except for [the ones below](#the-firewall). `ports` has no effect without this setting.                                                                                                                             |
 
 Open "Config changes" to see the differences and apply them. On the machine, `sudo snakeden machine` shows them and `sudo snakeden apply` applies them.
 
@@ -96,13 +97,13 @@ SnakeDen only changes Debian when somebody applies the differences. If you chang
 
 If you remove `[ssh]`, `[updates]` or `[firewall]` from `machine.toml`, SnakeDen's own files for it still count until you apply the change that removes them. After that, the other settings of the machine count again. For SSH, they can allow passwords or root, so check them first. Taking a name out of `packages` changes nothing on the machine.
 
-### Keep a change of SSH or the firewall
+### Keep a change of SSH, the firewall or the network
 
-A mistake in these two settings can lock you out. A change of them takes effect immediately, but SnakeDen undoes it after 5 minutes unless you keep it:
+A mistake in these settings can lock you out. A change of them takes effect immediately, but SnakeDen undoes it after 5 minutes unless you keep it:
 
 1. Leave your SSH session open.
 2. Apply the changes.
-3. Sign in over SSH in a new window.
+3. Sign in over SSH in a new window. After a change of the network, use the new address.
 4. Press "Keep changes", or run `sudo snakeden keep` on the machine.
 
 A restart of the machine also undoes a change that nobody has kept. This doesn't need SnakeDen's program to run. `sudo journalctl -u snakeden-debian-undo -u snakeden-debian-undo-boot` shows what was undone.
@@ -117,13 +118,120 @@ With `incoming = "closed"`, only these connections reach the machine from outsid
 - everything over Tailscale, and Tailscale's own port
 - the ports that `ports` in the `app.toml` of an app names
 - `ports` in `machine.toml`, for programs of the machine and for containers that SnakeDen hasn't started
+- the shares in `machine.toml`: port 445 for the computers in the same network, and port 2049 for the clients of `[[export]]`
 - `ping` and the other ICMP messages that a network needs, and answers from DHCP
 
 Ports that Docker publishes for other containers close too, so add the ones that you need to `ports` first. Containers and VMs on the machine still reach it. Bridges of Docker, Incus, LXD, LXC, libvirt and Podman count as inside if they have their usual names. A WireGuard server needs its port in `ports`.
 
 The rules are the nftables table `inet snakeden_host`. SnakeDen never changes the tables of Docker, Tailscale or other programs. If the ports of the SSH server change later, SnakeDen shows a difference. Apply it before you restart the SSH server, or the new port stays closed.
 
-To open the machine again, remove `[firewall]` from `machine.toml` and apply the change "Remove the firewall rules of SnakeDen". You have to [keep this change](#keep-a-change-of-ssh-or-the-firewall) too, or the machine closes again after 5 minutes.
+To open the machine again, remove `[firewall]` from `machine.toml` and apply the change "Remove the firewall rules of SnakeDen". You have to [keep this change](#keep-a-change-of-ssh-the-firewall-or-the-network) too, or the machine closes again after 5 minutes.
+
+## Pools, shares, network and VMs
+
+These parts of `machine.toml` work as [the config repo](config-repo.md#machinetoml) describes them. When you name one for the first time, SnakeDen offers to install what it needs from Debian's own packages:
+
+| Setting                                  | What it installs                                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `pools`                                  | ZFS 2.3 from the part `contrib` of Debian, with the headers of the kernel                |
+| `[[share]]`                              | Samba, with only port 445 open                                                           |
+| `[[export]]`                             | The NFS server, only with version 4                                                      |
+| `[ups]`                                  | NUT                                                                                      |
+| `[network]`                              | NetworkManager, for the one card that leads to the router. Other cards stay as they are. |
+| `[[vm]]`                                 | Incus, with the firmware for VMs                                                         |
+| `[[group]]`, `[[user]]`, `[[snapshots]]` | Nothing                                                                                  |
+
+SnakeDen never removes these packages again. If you take a part out of `machine.toml`, it takes away its own settings for it.
+
+The first installation of ZFS takes some minutes, because Debian builds its module on the machine. SnakeDen shows the pools, shares and VMs only after that.
+
+### Pools
+
+SnakeDen never creates or changes a pool. If a pool in `machine.toml` isn't open, it shows the command that opens it:
+
+```bash
+sudo zpool import -R /mnt -o cachefile=/etc/zfs/zpool.cache tank
+```
+
+After that, the pool opens at every start, with its datasets under `/mnt/tank`. A pool from TrueNAS stays as TrueNAS expects it. Don't run `zpool upgrade` on a pool that TrueNAS has to open again. A pool that `machine.toml` doesn't name keeps its own folders, such as `/tank`.
+
+If a pool isn't there at the start, for example because a cable is loose, its folder in `/mnt` can't be written to. An app that needs it doesn't start, its shares are off, and everything else works. When its disks are back, restart the machine, or open the pool with the command that SnakeDen shows.
+
+To open an encrypted dataset at each start, put its key into `/var/lib/snakeden/machine/keys/tank/private.key` for `tank/private`, readable only for root. SnakeDen unlocks it before Docker starts. Without a key, nothing can be written into the folder of the dataset.
+
+ZFS may use a quarter of the memory as its cache. Another number of MiB goes into `/etc/snakeden/zfs-memory`, and counts after a restart.
+
+### ZFS and new kernels
+
+Each new kernel needs a ZFS module of its own, which Debian builds during the update. If that fails, or if a new kernel is incomplete for another reason, the machine continues to start the last one that works. The page of the machine then says so, for example "ZFS couldn't be built for the new kernel 6.12.90". SnakeDen also doesn't ask for a restart while the machine would start the same kernel again. To try once more, run `sudo dkms autoinstall -k` with the version of the kernel after it, and then `sudo update-grub`.
+
+ZFS can't load while Secure Boot is on, so turn off Secure Boot in the firmware of a machine with pools.
+
+SnakeDen takes ZFS only from the version of Debian that is installed, never from `backports`. A newer ZFS could write pools that an older one can't read.
+
+### The network
+
+Without `[network]`, SnakeDen never touches the network. With it, NetworkManager takes over the card that leads to the router, whether it belonged to the settings of Debian's installer (`/etc/network/interfaces`) or to systemd-networkd. The lines for the card in `/etc/network/interfaces` stay there as comments.
+
+The machine gets its new address immediately. SnakeDen goes back to the old settings if the den or the router can't be reached, and also after 5 minutes if [nobody keeps the change](#keep-a-change-of-ssh-the-firewall-or-the-network).
+
+If `/etc/network/interfaces` already has a bridge or a bond with the card, SnakeDen shows that and changes nothing. Give the address to the card itself first.
+
+VMs need `bridge`, for example `bridge = "br0"`, to be in the same network as the machine.
+
+## Btrfs for the system disk
+
+With Btrfs on its system disk, a machine can go back to the system from before an update. Backups of apps before a change take no space and no time either. With ext4, everything else works the same, and the data of apps is copied file by file.
+
+### Install Debian on Btrfs
+
+Use the installer of Debian 13 (the small "netinst" image for `amd64`), and start it in UEFI mode. These answers matter. The other ones are up to you.
+
+| Question                       | Answer                                                                                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Root password                  | Leave it empty twice. Your own account may then use `sudo`.                                                                               |
+| Username                       | The one that owns your files, if you have a pool with files. The first account gets the number 1000.                                      |
+| Partitioning method            | "Guided - use entire disk", then the disk for the system. Compare its size and model, because it loses its content.                       |
+| Partitioning scheme            | "All files in one partition"                                                                                                              |
+| The overview of the partitions | Choose the partition with `ext4` and `/`, then "Use as" and "btrfs journaling file system". Go back with "Done setting up the partition". |
+| Software selection             | Only "SSH server" and "standard system utilities"                                                                                         |
+
+Then [install Docker](#before-you-begin) and add the machine to your den. The command that adds it puts the data of apps, Docker, VMs and your home folders apart from the system. Docker and Tailscale stop for that for a moment. Sign in again afterward, because your home folder has moved.
+
+The first account is in a group with its own name. If `machine.toml` puts it in another main group, SnakeDen shows the command that changes the group, for example `sudo usermod --gid users sam`. The command also gives the files in the home folder to the new group.
+
+### Older systems
+
+`snapshots` in `[updates]` turns this on. Before each update of a package, whoever starts it, the machine keeps its system as it is at that moment. The newest ones stay, as many as `snapshots` says.
+
+On a machine that was already in SnakeDen before you turn this on, applying `snapshots` first moves the folders with data, which are listed below, apart from the system. Docker, Tailscale and all apps stop until everything is copied. SnakeDen changes nothing and says why if:
+
+- another disk is mounted in one of these folders
+- one of these folders has a Btrfs subvolume in it. SnakeDen makes one for each app on Btrfs, so this is also the case when apps were installed before their data was separated
+- containers go on without Docker (`live-restore`), or a program still writes into one of these folders
+
+If the system can't be kept before an update, the update goes on, and the page of the machine says so.
+
+Going back changes programs and the settings in `/etc`. These folders stay as they are now, with everything that was written since: `/home`, `/root`, `/srv`, `/var/log`, `/var/lib/snakeden`, `/var/lib/docker`, `/var/lib/containerd`, `/var/lib/incus` and `/var/lib/tailscale`. Pools and your own Btrfs subvolumes aren't touched either.
+
+To go back while the machine still runs:
+
+```bash
+sudo snakeden systems
+sudo snakeden systems 20260301t120000
+sudo systemctl reboot
+```
+
+The first command lists the older systems. Put the ID of one into the second command. The system that ran until then stays in the list, so you can return to it.
+
+If the machine doesn't start any more, use its screen and keyboard:
+
+1. Restart the machine. A menu appears for a few seconds.
+2. Choose "Older systems" at the end of the menu, and there the newest one from before the update.
+
+The machine then uses this system from now on, also after the next restart.
+
+After going back, automatic updates are off, because Debian would install the same update again. SnakeDen shows this as a difference. Apply it when the update is fixed.
 
 ## Updates of Debian
 
@@ -132,6 +240,8 @@ The page of the machine lists the updates under "System": the package, the insta
 You can install the updates on the same page. SnakeDen keeps the settings files that you have changed, never removes a package, and leaves the kernels from before on the disk. It doesn't restart the machine, but an update of Docker restarts the containers. An installation goes on when SnakeDen's program restarts in the middle. If the machine loses power, the next installation finishes it first.
 
 **Activity** lists each update of Debian under **Changes**, with the versions of its packages before and after. That includes the automatic ones and those that somebody installs with `apt` on the machine. SnakeDen reads them from `/var/log/apt/history.log`. An update appears a few minutes after it ends, or within about a minute if you started it in SnakeDen. An installation that updates nothing, such as `apt install htop`, isn't listed.
+
+With [Btrfs and `snapshots`](#older-systems), the machine keeps the system from before each update.
 
 Old kernels stay until you remove them with `sudo apt autoremove`. They need space in `/boot`.
 
@@ -173,17 +283,22 @@ SnakeDen leaves containers alone that it hasn't started. Two things can be in th
 
 ## Where everything is
 
-| Place                                     | What it is                                                                                            |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `/var/lib/snakeden`                       | Everything that SnakeDen keeps, with the data of all apps                                             |
-| `/var/lib/snakeden/firewall.nft`          | The ports that it keeps closed, as the nftables table `snakeden_apps`                                 |
-| `/etc/nftables.d/snakeden-host.nft`       | [The firewall](#the-firewall) of the machine. `snakeden-host-firewall.service` loads it at the start. |
-| `/etc/ssh/sshd_config.d/00-snakeden.conf` | `[ssh]` from `machine.toml`                                                                           |
-| `/etc/apt/apt.conf.d/zz-snakeden`         | `[updates]` from `machine.toml`                                                                       |
-| `/var/lib/snakeden/machine/apt.log`       | What apt said the last time that SnakeDen used it                                                     |
-| `snakeden-agent.service`                  | SnakeDen's program                                                                                    |
-| `snakeden-ports.service`                  | Closes the ports before Docker starts the apps                                                        |
-| `/usr/local/bin/snakeden`                 | [The command line](command-line.md)                                                                   |
+| Place                                     | What it is                                                                                                                                    |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/var/lib/snakeden`                       | Everything that SnakeDen keeps, with the data of all apps                                                                                     |
+| `/var/lib/snakeden/firewall.nft`          | The ports that it keeps closed, as the nftables table `snakeden_apps`                                                                         |
+| `/etc/nftables.d/snakeden-host.nft`       | [The firewall](#the-firewall) of the machine. `snakeden-host-firewall.service` loads it at the start.                                         |
+| `/etc/ssh/sshd_config.d/00-snakeden.conf` | `[ssh]` from `machine.toml`                                                                                                                   |
+| `/etc/apt/apt.conf.d/zz-snakeden`         | `[updates]` from `machine.toml`                                                                                                               |
+| `/var/lib/snakeden/machine/apt.log`       | What apt said the last time that SnakeDen used it                                                                                             |
+| `/etc/snakeden/system`                    | `snapshots` from `machine.toml`. `/usr/local/lib/snakeden/system` keeps [the older systems](#older-systems) and looks after the menu of GRUB. |
+| `/usr/local/lib/snakeden/pools`           | Opens [the pools](#pools) at the start, and protects the folder of a pool that isn't there                                                    |
+| `/usr/local/lib/snakeden/network`         | Loads [the network](#the-network), and loads the old one when nobody keeps the change                                                         |
+| `/etc/apt/preferences.d/snakeden-zfs`     | Keeps newer versions of ZFS out                                                                                                               |
+| `/etc/samba/smb.conf`                     | SnakeDen's settings for Samba, unless you have changed the file. The shares are in `shares.conf` next to it.                                  |
+| `snakeden-agent.service`                  | SnakeDen's program                                                                                                                            |
+| `snakeden-ports.service`                  | Closes the ports before Docker starts the apps                                                                                                |
+| `/usr/local/bin/snakeden`                 | [The command line](command-line.md)                                                                                                           |
 
 ## Take SnakeDen off the machine
 
@@ -193,24 +308,27 @@ sudo snakeden leave
 
 The apps go on as ordinary containers, and their data stays. The closed ports stay closed. To open them, run `sudo systemctl disable snakeden-ports.service` and `sudo nft delete table inet snakeden_apps`.
 
-The settings of Debian stay as well. If the machine has [SnakeDen's firewall](#the-firewall), remove it before you leave, or run `sudo systemctl disable snakeden-host-firewall.service` and `sudo nft delete table inet snakeden_host` afterward.
+The settings of Debian, pools, shares, the network and VMs stay as well. If the machine has [SnakeDen's firewall](#the-firewall), remove it before you leave, or run `sudo systemctl disable snakeden-host-firewall.service` and `sudo nft delete table inet snakeden_host` afterward.
 
 ## Troubleshooting
 
-| What you see                                                 | What to do                                                                                                 |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Docker isn't here or doesn't run                             | Start it with `sudo systemctl start docker`, or install it.                                                |
-| Docker has no buildx                                         | Run `sudo apt install docker-buildx-plugin`.                                                               |
-| Another program uses port 443                                | Find it with `sudo ss -ltnp`, and stop it. Often it's another Traefik.                                     |
-| This machine already runs containers of a project called …   | Remove that project where it came from, and install the app again.                                         |
-| The machine stays offline                                    | Look at `sudo journalctl -u snakeden-agent`. `sudo snakeden status` shows the address that it connects to. |
-| Another program is installing packages now                   | Wait until apt is done. The page shows the updates again within a minute.                                  |
-| An installation of packages was interrupted                  | Run `sudo dpkg --configure -a`.                                                                            |
-| Another program is still installing packages on this machine | Wait until apt is done, and try again.                                                                     |
-| The machine doesn't start after an update                    | [Start an older kernel](#start-an-older-kernel).                                                           |
-| Another file of SSH or apt counts more                       | Remove the setting from the file that the message names.                                                   |
-| A change of SSH or the firewall was undone                   | Nobody kept it within 5 minutes. Apply it again, and [keep it](#keep-a-change-of-ssh-or-the-firewall).     |
-| The SSH server is off, so its settings can't be compared     | Start it with `sudo systemctl start ssh`, or remove `[ssh]` from `machine.toml`.                           |
+| What you see                                                 | What to do                                                                                                         |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Docker isn't here or doesn't run                             | Start it with `sudo systemctl start docker`, or install it.                                                        |
+| Docker has no buildx                                         | Run `sudo apt install docker-buildx-plugin`.                                                                       |
+| Another program uses port 443                                | Find it with `sudo ss -ltnp`, and stop it. Often it's another Traefik.                                             |
+| This machine already runs containers of a project called …   | Remove that project where it came from, and install the app again.                                                 |
+| The machine stays offline                                    | Look at `sudo journalctl -u snakeden-agent`. `sudo snakeden status` shows the address that it connects to.         |
+| Another program is installing packages now                   | Wait until apt is done. The page shows the updates again within a minute.                                          |
+| An installation of packages was interrupted                  | Run `sudo dpkg --configure -a`.                                                                                    |
+| Another program is still installing packages on this machine | Wait until apt is done, and try again.                                                                             |
+| The machine doesn't start after an update                    | [Choose an older system](#older-systems), or [start an older kernel](#start-an-older-kernel).                      |
+| Another file of SSH or apt counts more                       | Remove the setting from the file that the message names.                                                           |
+| A pool isn't open                                            | Check its disks and cables. Then run the command that SnakeDen shows for it.                                       |
+| ZFS couldn't be built for a new kernel                       | Nothing right away: the machine starts the kernel from before. [Try once more](#zfs-and-new-kernels) later.        |
+| ZFS can't load while Secure Boot is on                       | Turn off Secure Boot in the firmware, and apply again.                                                             |
+| A change of SSH, the firewall or the network was undone      | Nobody kept it within 5 minutes. Apply it again, and [keep it](#keep-a-change-of-ssh-the-firewall-or-the-network). |
+| The SSH server is off, so its settings can't be compared     | Start it with `sudo systemctl start ssh`, or remove `[ssh]` from `machine.toml`.                                   |
 
 ## Next steps
 

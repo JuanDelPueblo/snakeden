@@ -55,7 +55,8 @@ export type Machine = {
   >;
   own: Pick<
     OwnMachine,
-    "change" | "changesNetwork" | "endingOf" | "findPlaces" | "keep"
+    | ("change" | "changesNetwork" | "endingOf")
+    | ("findPlaces" | "forgetLook" | "keep")
   >;
   backups: Pick<
     MachineBackups,
@@ -183,7 +184,13 @@ const handlers: { [K in Handled]: Handler<K> } = {
     stopsApps: true,
     run: async (_, machine) => () => machine.leave(),
   },
-  "check-apps": { how: "read", run: (_, { apps }) => apps.check() },
+  "check-apps": {
+    how: "read",
+    run({ looksAtMachine }, { apps, own }) {
+      if (looksAtMachine) own.forgetLook();
+      return apps.check();
+    },
+  },
   "find-newer": { how: "read", run: (_, { apps }) => apps.findNewer() },
   "seal-secrets": {
     how: "read",

@@ -4,7 +4,6 @@ import {
   cpSync,
   createReadStream,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -185,6 +184,23 @@ describe.skipIf(!process.env.DEBIAN_VM_TEST)("a Debian in a VM", () => {
       nft --stateless list table inet snakeden_host 2>&1 | grep -v "^Error\\|\\^"
       systemctl is-active ssh.service`,
     );
+  /** A computer of GitHub that has just started this machine again can take some seconds to begin with it. */
+  const untilUndone = async (expected: string) => {
+    await Bun.sleep((trialSeconds + 2) * 1000);
+    const end = performance.now() + 20_000;
+    while (performance.now() < end && (await traces()) !== expected) {
+      await Bun.sleep(1_000);
+    }
+    const late = Math.round((performance.now() - end) / 1000 + 22);
+    if (late > 4) {
+      const units = "-u snakeden-debian-undo.timer -u snakeden-debian-undo";
+      const log = await on(
+        `journalctl -o short-precise --no-pager ${units} | tail -8; uptime`,
+      );
+      console.log(`Undone ${late} seconds after the end of the time:\n${log}`);
+    }
+    expect(await traces()).toBe(expected);
+  };
   /** Those of Docker, with names of containers and not with their addresses, which change with a start. */
   const dockerRules = async () =>
     (
@@ -230,9 +246,10 @@ describe.skipIf(!process.env.DEBIAN_VM_TEST)("a Debian in a VM", () => {
   }
 
   beforeAll(async () => {
-    folder =
-      process.env.DEBIAN_VM_FOLDER ?? mkdtempSync(join(tmpdir(), "debian-vm-"));
-    mkdirSync(folder, { recursive: true });
+    // Always a new one inside, because it's deleted at the end.
+    folder = mkdtempSync(
+      join(process.env.DEBIAN_VM_FOLDER ?? tmpdir(), "debian-vm-"),
+    );
     const at = (name: string) => join(folder, name);
     const image = await getImage(folder);
     await must("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", at("key"));
@@ -316,12 +333,20 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
 
   let before: string;
   let docker: string;
+  let packages: string[];
+  const readPackages = async () =>
+    (
+      await on(
+        "dpkg-query -W -f '${db:Status-Abbrev}${Package}\\n' | sed -n 's/^ii *//p'",
+      )
+    ).split("\n");
 
   test(
     "everything is open at first",
     async () => {
       before = await traces();
       docker = await dockerRules();
+      packages = await readPackages();
       expect(before).toContain("passwordauthentication yes");
       expect(await visitAll()).toEqual({ ...closed, other: "page" });
     },
@@ -464,6 +489,35 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
   );
 
   test(
+    "a machine with only these settings gets nothing for pools, shares, VMs or older systems",
+    async () => {
+      expect(await on("stat -f -c %T /")).toBe("ext2/ext3");
+      const added = (await readPackages()).filter(
+        (name) => !packages.includes(name),
+      );
+      // The one of machine.toml, and what it needs itself.
+      expect(added).toContain("htop");
+      const needs = await on(
+        "apt-cache depends --recurse --installed --no-suggests --no-recommends htop | grep '^[a-z]'",
+      );
+      for (const name of added) expect(needs.split("\n")).toContain(name);
+      const files = await on(
+        `find / -xdev -iname "*snakeden*" -not -path "/var/*" -not -path "/run/*" -not -path "/home/*" | sort`,
+      );
+      expect(files.split("\n")).toEqual([
+        "/etc/nftables.d/snakeden-host-apps.nft",
+        "/etc/nftables.d/snakeden-host.nft",
+        "/etc/snakeden",
+        "/etc/ssh/sshd_config.d/00-snakeden.conf",
+        "/etc/systemd/system/snakeden-host-firewall.service",
+        "/etc/systemd/system/sysinit.target.wants/snakeden-host-firewall.service",
+      ]);
+      expect(await on("find /etc/snakeden /usr/local/lib -type f")).toBe("");
+    },
+    minute,
+  );
+
+  test(
     "only keys work for SSH then",
     async () => {
       // Without a key, ssh asks this program for the password.
@@ -554,8 +608,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       const other = toml().replace(`${ports.own}/tcp`, "9/tcp");
       expect((await apply("", other)).failed).toEqual([]);
       expect(await visit(ports.own)).toBe("closed");
-      await Bun.sleep((trialSeconds + 4) * 1000);
-      expect(await traces()).toBe(kept);
+      await untilUndone(kept);
       expect(await visit(ports.own)).toBe("page");
     },
     2 * minute,
@@ -614,8 +667,7 @@ chpasswd: { expire: false, users: [{ name: admin, password: ${password}, type: t
       expect((await apply("", less)).failed).toEqual([]);
       expect(await visitAll()).toEqual({ ...closed, other: "page" });
       expect(await on("sshd -T")).toContain("passwordauthentication yes");
-      await Bun.sleep((trialSeconds + 4) * 1000);
-      expect(await traces()).toBe(now);
+      await untilUndone(now);
       // With the ports of apps.
       expect(await visitAll()).toEqual(closed);
     },
@@ -856,7 +908,7 @@ networks:
         join(system.folder, "programs"),
         { recursive: true },
       );
-      github = await serveGithub(folder, system.github.git, 0);
+      github = await serveGithub(folder, system.github.git, { port: 0 });
       const den = new URL(system.origin).port;
       // QEMU leads this address to the computer that runs the test.
       const outer = "10.0.2.2";
@@ -967,7 +1019,10 @@ echo "127.0.0.1 github.com" >> /etc/hosts`);
       ).toMatchObject({ status: "succeeded" });
       expect(await visit(ports.own)).toBe("closed");
       await on("systemctl stop snakeden-agent");
-      await Bun.sleep(5 * minute + 5_000);
+      // systemd reads its units again whenever a package is installed, which must not begin the time anew.
+      await Bun.sleep(4 * minute);
+      await on("systemctl daemon-reload");
+      await Bun.sleep(minute + 5_000);
       expect(await visit(ports.own)).toBe("page");
       await on("systemctl start snakeden-agent");
       await system!.until(

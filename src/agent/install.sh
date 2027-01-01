@@ -41,6 +41,8 @@ main() {
     fail 'Something is missing. Copy the whole command from "Add machine" again.'
   fi
 
+  # The home folder can move to another place on the disk, and nothing works in one that is gone.
+  cd /
   check_system
   if [ "$(id -u)" != 0 ]; then
     [ -z "$setup" ] || fail 'Only root can do this. Put "sudo" before "sh".'
@@ -57,6 +59,7 @@ main() {
 
   if [ "$setup" ]; then
     install_program
+    separate_data
     echo "Everything is here. Go on with: sudo snakeden setup"
     return
   fi
@@ -70,6 +73,7 @@ main() {
   fi
 
   install_program
+  separate_data
   # shellcheck disable=SC2086 # Nothing is not an empty word here.
   exec "$program" join "$address" "$key" $old_key
 }
@@ -206,6 +210,14 @@ install_program() {
   mv -f "$new" "$program"
   rm -f "$new.gz"
   trap - EXIT HUP INT TERM
+}
+
+# On Btrfs, the data of apps gets places of its own. Then the system can go back without it.
+separate_data() {
+  [ "$system" = debian ] && [ "$(stat -f -c %T /)" = btrfs ] && [ ! -e /var/lib/snakeden/state.json ] || return 0
+  echo "Separating the data of apps from the system. Docker stops for a moment."
+  mountpoint -q /home || echo "Sign in again when all of this is done, because /home moves too."
+  "$program" separate-data </dev/null
 }
 
 # Whoever owns one of these folders could put another program there, which then runs as root.

@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -20,12 +21,15 @@ let calls: string[];
 /** Which units run now. */
 let active: Set<string>;
 let now: number;
+/** How many seconds the machine runs. */
+let running: number;
 /** What systemd refuses. */
 let broken: string | undefined;
 
 beforeEach(() => {
   etc = mkdtempSync(join(tmpdir(), "debian-trial-"));
   [calls, active, now, broken] = [[], new Set(), 1_800_000_000_000, undefined];
+  running = 1000.5;
 });
 afterEach(() => rmSync(etc, { recursive: true, force: true }));
 
@@ -43,7 +47,8 @@ const run: Run = async ([, ...command]) => {
   const state = active.has(unit) ? "active" : "inactive";
   return { code: 0, out: `ActiveState=${state}\n`, error: "" };
 };
-const trial = () => new Trial({ run, etc, now: () => now });
+const trial = () =>
+  new Trial({ run, etc, now: () => now, uptime: () => running });
 const at = (name: string) => join(etc, name);
 const read = (name: string) => readFileSync(at(name), "utf8");
 const folder = "snakeden/debian-trial";
@@ -82,6 +87,19 @@ test("a change waits for somebody, with everything to undo it on the disk", asyn
   const order = calls.filter((call) => /^(restart|load)/.test(call));
   expect(order[0]).toBe(`restart ${timer}`);
   expect(order[1]).toBe("load new");
+});
+
+test("the time to undo it doesn't begin again when systemd reads its units", async () => {
+  const end = () => read(`systemd/system/${timer}`).match(/OnBootSec=(.*)/)![1];
+  await change("one", "new");
+  expect(end()).toBe("1300500ms");
+  // Another change does begin it again, and systemd has to hear of it first.
+  running += 60;
+  calls.length = 0;
+  await change("two", "new");
+  expect(end()).toBe("1360500ms");
+  const order = calls.filter((call) => /^(daemon-reload|restart)/.test(call));
+  expect(order.slice(-2)).toEqual(["daemon-reload", `restart ${timer}`]);
 });
 
 test("keeping it leaves nothing behind", async () => {
@@ -230,4 +248,22 @@ test("a new agent finishes a change that was kept", async () => {
   await trial().recover();
   expect(existsSync(at(folder))).toBe(false);
   expect(read("one")).toBe("new");
+});
+
+test("half a file of an agent that was killed doesn't stay", async () => {
+  const units = "systemd/system";
+  // Killed before anything changed, so a new agent only cleans up.
+  mkdirSync(at(units), { recursive: true });
+  mkdirSync(at(folder), { recursive: true });
+  writeFileSync(at(`${units}/${service}.123.tmp`), "[Un");
+  writeFileSync(at(`${units}/other.service.123.tmp`), "Not SnakeDen's");
+  await trial().recover();
+  expect(readdirSync(at(units))).toEqual(["other.service.123.tmp"]);
+  // Killed while it changed a file, so the script does.
+  writeFileSync(at("it's one"), "old");
+  await change("it's one", "new");
+  writeFileSync(at("it's one.123.tmp"), "ne");
+  expect((await undoAtStart()).code).toBe(0);
+  expect(read("it's one")).toBe("old");
+  expect(existsSync(at("it's one.123.tmp"))).toBe(false);
 });

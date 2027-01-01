@@ -93,7 +93,7 @@ export async function lookAtAccounts(
       if (isRight) continue;
       if (same.about !== mark) {
         found.problems.push(
-          `The user ${name} was here before SnakeDen and is in other groups. Run "usermod --gid ${main} --groups '${others.join(",")}' ${name}" on the machine if that is right.`,
+          `The user ${name} was here before SnakeDen and is in other groups. Run "usermod --gid ${main}${others.length > 0 ? ` --append --groups ${others.join(",")}` : ""} ${name}" on the machine if that is right.`,
         );
         continue;
       }

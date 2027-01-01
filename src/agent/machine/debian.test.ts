@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Run } from "../run.ts";
-import { debianSettings } from "./debian.ts";
+import { keptSystems, nextKernel, startOlder } from "./debian-keeper.ts";
 import type { DebianChanger, DebianTrial } from "./debian-types.ts";
 import { header } from "./files.ts";
+import { createMachineSettings } from "./settings.ts";
 
 let root: string;
 let toml: string;
@@ -86,11 +87,16 @@ const run: Run = async (command) => {
 };
 
 const settings = (changer?: DebianChanger) =>
-  debianSettings({
-    readConfig: async () => ({ toml }),
+  createMachineSettings({
+    readConfig: async () => ({ toml, secrets: {} }),
+    reachDen: async () => true,
     run,
-    paths: { etc: join(root, "etc"), root },
-    ...(changer && { changer }),
+    paths: {
+      ...{ etc: join(root, "etc"), data: join(root, "data") },
+      ...{ sys: join(root, "sys"), helpers: join(root, "helpers") },
+      modules: join(root, "modules"),
+    },
+    debian: { root, ...(changer && { changer }) },
   });
 const look = async (changer?: DebianChanger) => {
   const { changes, problems } = await settings(changer).look();
@@ -137,10 +143,84 @@ test("what machine.toml doesn't say is Debian's, and nobody even looks at it", a
   answers["dpkg-query --show"] = "";
   expect(await look()).toMatchObject({ titles: [], problems: [] });
   expect(commands).toEqual([]);
+});
 
-  toml = 'pools = ["tank"]\n[ups]\nshutdown_after = 300\n';
-  expect(await look()).toMatchObject({ titles: [], problems: [] });
-  expect(commands).toEqual([]);
+/** One of each part that Debian needs programs for. */
+const home = `
+pools = ["tank"]
+[network]
+address = "192.0.2.10/24"
+gateway = "192.0.2.1"
+dns = ["192.0.2.1"]
+bridge = "br0"
+[ups]
+shutdown_after = 300
+[[group]]
+name = "family"
+gid = 1100
+[[user]]
+name = "sam"
+uid = 1100
+groups = ["family"]
+[[snapshots]]
+dataset = "tank/photos"
+schedule = "0 3 * * *"
+keep = 7
+[[share]]
+name = "Photos"
+path = "/mnt/tank/photos"
+users = ["sam"]
+[[export]]
+path = "/mnt/tank/code"
+client = "192.0.2.20"
+user = "sam"
+[[vm]]
+name = "dev"
+cpus = 2
+memory = "2GiB"
+disk = "tank/vms/dev"
+mac = "52:54:00:12:34:56"
+`;
+const links = JSON.stringify([
+  { ifname: "enp1s0", address: "52:54:00:aa:bb:cc", link_type: "ether" },
+]);
+const atHome = {
+  "uname -r": "6.12.74+deb13-amd64\n",
+  "getent passwd": "root:x:0:0:root:/root:/bin/bash\n",
+  "getent group": "root:x:0:\n",
+  "ip -json -details link show": links,
+  "ip -json -4 route show default": '[{"dev":"enp1s0","gateway":"192.0.2.1"}]',
+};
+
+test("the programs for a part of machine.toml come first, and the rest waits for them", async () => {
+  toml = home;
+  Object.assign(answers, atHome);
+  const { titles, problems, changes } = await look(testChanger());
+  expect(problems).toEqual([]);
+  // Without ZFS, nobody says that a pool, a share or the disk of a VM is missing.
+  expect(titles).toEqual([
+    "Add the group family",
+    "Add the user sam",
+    "Install ZFS",
+    "Install Samba",
+    "Install the NFS server",
+    "Install NUT",
+    "Change the network",
+    "Install Incus",
+  ]);
+  expect(changes[6]!.details).toContain("NetworkManager is installed for it.");
+  expect(changes[6]!.warning).toContain("undone");
+});
+
+test("only what machine.toml names is installed", async () => {
+  toml = "[ups]\nshutdown_after = 300\n";
+  expect((await look(testChanger())).titles).toEqual(["Install NUT"]);
+  toml = everything;
+  const { titles } = await look(testChanger());
+  expect(titles.filter((title) => title.startsWith("Install"))).toEqual([
+    "Install the package restic",
+  ]);
+  expect(commands.join("\n")).not.toMatch(/zfs|zpool|smb|nut|incus|nmcli/);
 });
 
 test("shows each difference, and no way to make them without a changer", async () => {
@@ -227,6 +307,100 @@ test("automatic updates count by what Debian really does", async () => {
   expect((await look()).titles).toEqual([]);
   delete answers["dpkg-query --show"];
   expect((await look()).titles).toEqual(["Turn off automatic updates"]);
+});
+
+test("older systems are only kept where that works, and what doesn't go back is named", async () => {
+  toml = '[updates]\nautomatic = "off"\nsnapshots = 5\n';
+  answers["apt-config dump"] = "";
+  answers["sh -s check"] = "The system isn't on Btrfs.\n";
+  expect(await look()).toMatchObject({
+    titles: [],
+    problems: [
+      "snapshots in [updates] of machine.toml doesn't work here. The system isn't on Btrfs.",
+    ],
+  });
+
+  answers["sh -s check"] = "";
+  answers["sh -s mixed"] = "/var/lib/docker\n/home\n";
+  const { changes, titles } = await look();
+  expect(titles).toEqual(["Keep the system before updates"]);
+  expect(changes[0]).toMatchObject({
+    details: [
+      "The newest 5 stay, and the machine can start each of them.",
+      "These folders don't go back with the system: /var/lib/docker, /home",
+    ],
+    warning: "Docker and all apps stop for a moment.",
+  });
+
+  put("etc/snakeden/system-failed", "");
+  expect((await look()).problems).toEqual([
+    expect.stringContaining("before the last update couldn't be kept."),
+  ]);
+
+  // Nobody asks for them any more, and two are there.
+  toml = "";
+  put("etc/snakeden/system", "5\n");
+  answers[`${join(root, "helpers/system")} list`] =
+    "20260301-120000\t2026-03-01T12:00:00Z\t6.12.74\tan update\n20260302-120000\t2026-03-02T12:00:00Z\t6.12.75\tan update\n";
+  expect((await look()).changes).toMatchObject([
+    {
+      title: "Stop keeping the system before updates",
+      details: ["Older systems that are deleted: 2"],
+    },
+  ]);
+});
+
+test("only an older system that is still there can come back", async () => {
+  const paths = { helpers: join(root, "helpers") };
+  const program = join(root, "helpers/system");
+  answers[`${program} list`] =
+    "a\t2026-03-01T12:00:00Z\t6.12.74\tan update\nb\t2026-03-02T12:00:00Z\t6.12.75\tan update\n";
+  answers[`${program} back`] = "";
+  expect((await keptSystems(run, paths)).map(({ id }) => id)).toEqual([
+    "b",
+    "a",
+  ]);
+  await expect(startOlder("c", run, paths)).rejects.toThrow("isn't there");
+  expect(commands).not.toContain(`${program} back c`);
+  await startOlder("a", run, paths);
+  expect(commands.at(-1)).toBe(`${program} back a`);
+});
+
+test("a kernel without ZFS is named, with the one that starts instead", async () => {
+  const paths = { helpers: join(root, "helpers") };
+  const program = join(root, "helpers/system");
+  expect(await nextKernel(run, paths)).toBeUndefined();
+  answers[`${program} kernel`] = "6.12.75\tready\t\n";
+  expect(await nextKernel(run, paths)).toEqual({ version: "6.12.75" });
+  answers[`${program} kernel`] = "6.12.75\tzfs\t6.12.74\n";
+  expect(await nextKernel(run, paths)).toEqual({
+    ...{ version: "6.12.75", lacks: "zfs", instead: "6.12.74" },
+  });
+});
+
+test("a computer with Secure Boot can't load ZFS, and hears what to do", async () => {
+  toml = 'pools = ["tank"]\n';
+  answers["dpkg-query --show"] = [
+    ...["linux-image-amd64", "linux-headers-amd64"],
+    ...["zfs-dkms", "zfsutils-linux", "zfs-zed"],
+  ]
+    .map((name) => `${name}\tinstalled\t\n`)
+    .join("");
+  answers["uname -r"] = "6.12.74\n";
+  put("modules/6.12.74/updates/dkms/zfs.ko.xz", "");
+  answers["modprobe zfs"] = {
+    code: 1,
+    error:
+      "modprobe: ERROR: could not insert 'zfs': Key was rejected by service\n",
+  };
+  const { id } = await settings(testChanger()).look();
+  const { failed } = await settings(testChanger()).apply(id);
+  expect(failed).toContainEqual({
+    topic: "pools",
+    title: "Start ZFS",
+    problem:
+      "ZFS can't load while Secure Boot is on. Turn off Secure Boot in the firmware of this machine, and apply again.",
+  });
 });
 
 test("SSH counts by what sshd makes of all its files", async () => {
@@ -338,7 +512,7 @@ test("compares the file of the firewall and what Linux has loaded", async () => 
   expect((await look(changer)).titles).toEqual(["Change the firewall rules"]);
   put(
     "etc/nftables.d/snakeden-host.nft",
-    `# From SnakeDen\n${changer.firewallRules({ ports: [] })}`,
+    `# From SnakeDen\n${changer.firewallRules({ ports: [], shares: [], exports: [] })}`,
   );
   expect((await look(changer)).titles).toEqual([]);
   answers[list] = loaded.replace("}", "\tchain mine {\n\t}\n}");
@@ -456,6 +630,30 @@ test("applies exactly what was seen, in order, and goes on after a failure", asy
   expect(JSON.stringify(failed)).not.toContain("a surprise");
 });
 
+test("moves no data while another change waits for somebody", async () => {
+  toml =
+    '[updates]\nautomatic = "off"\nsnapshots = 5\n[firewall]\nincoming = "closed"\n';
+  answers["apt-config dump"] = "";
+  answers["sh -s check"] = "";
+  answers["sh -s mixed"] = "/home\n";
+  const changer = testChanger();
+  const change = changer.change;
+  changer.change = async (topic, ...rest) => {
+    await change(topic, ...rest);
+    if (topic === "firewall") changer.on = { titles: [], until: "2026" };
+  };
+  const own = settings(changer);
+  const { done, failed } = await own.apply((await own.look()).id);
+  expect(changer.asked).toEqual(["firewall: Close incoming ports"]);
+  expect(done).toEqual(["Close incoming ports"]);
+  expect(failed).toEqual([
+    expect.objectContaining({
+      title: "Keep the system before updates",
+      problem: expect.stringContaining("snakeden keep"),
+    }),
+  ]);
+});
+
 test("never undoes automatically what somebody has changed", async () => {
   toml = everything;
   const changer = testChanger();
@@ -481,10 +679,4 @@ test("a change on trial is told until somebody keeps it", async () => {
   await own.keep();
   expect(changer.asked).toEqual(["keep"]);
   expect((await own.state()).trial).toBeUndefined();
-});
-
-test("refuses everything about VMs", async () => {
-  await expect(settings().controlVm("dev", "stop")).rejects.toThrow(
-    "on a machine with Debian",
-  );
 });

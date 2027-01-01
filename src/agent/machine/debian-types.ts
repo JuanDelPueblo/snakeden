@@ -4,7 +4,15 @@ import type { Step } from "../system.ts";
 /** The part of machine.toml that SnakeDen looks after on a machine with its own Debian. */
 export type DebianWant = Pick<
   Machine,
-  "packages" | "updates" | "ssh" | "firewall" | "ports"
+  | "packages"
+  | "updates"
+  | "ssh"
+  | "firewall"
+  | "ports"
+  // The firewall lets their clients in.
+  | "shares"
+  | "exports"
+  | "network"
 >;
 
 export type DebianTrial = {
@@ -22,7 +30,7 @@ export interface DebianChanger {
     titles: string[],
     step: Step,
   ): Promise<void>;
-  /** Set while an SSH or firewall change waits for somebody to confirm it. */
+  /** Set while a change of SSH, the firewall or the network waits for somebody to confirm it. */
   trial(): DebianTrial | undefined;
   /** Keeps the change on trial. */
   keep(): Promise<void>;

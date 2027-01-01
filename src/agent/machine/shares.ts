@@ -251,7 +251,7 @@ export async function lookAtShares(
   found.problems.push(...passwords.problems);
   found.changes.push(...passwords.changes);
 
-  const service = new Service(run, ["smb.service"], "file sharing");
+  const service = new Service(run, [paths.samba], "file sharing");
   const content = sharesFile(machine, datasets, broken);
   const wanted = { path: file, content, mode: 0o644 };
   const isWanted = machine.shares.length > 0;

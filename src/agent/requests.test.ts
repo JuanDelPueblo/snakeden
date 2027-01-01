@@ -132,6 +132,7 @@ beforeEach(() => {
       },
     },
     own: {
+      forgetLook() {},
       change: async (request, step) => {
         const what = request.kind === "control-vm" ? request.vm : "machine";
         step(`Changing ${what}`);

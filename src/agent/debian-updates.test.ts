@@ -22,6 +22,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "debian-updates-"));
   now = start;
   commands = [];
+  script = {};
   answer = { code: 0, out: waiting, error: "" };
   put("var/lib/apt/lists/deb.debian.org_debian_dists_trixie_InRelease");
   put("var/lib/dpkg/status");
@@ -59,8 +60,16 @@ Inst linux-image-6.12.74+deb13-amd64 (6.12.74-1 Debian-Security:13/stable-securi
 Conf bsdutils (1:2.41.5-0+deb13u1 Debian:13.8/stable, Debian-Security:13/stable-security [amd64])
 `;
 
+/** What the script says that keeps older systems and knows the kernels. */
+let script: Record<string, string>;
 const run: Run = async (command) => {
-  commands.push(command.join(" "));
+  const words = command.join(" ");
+  if (words.includes("snakeden/system")) {
+    const [, ...rest] = command;
+    commands.push(rest.join(" "));
+    return { code: 0, out: script[rest[0]!] ?? "", error: "" };
+  }
+  commands.push(words);
   return answer;
 };
 const updater = (installUpdates?: () => Promise<void>) =>
@@ -194,4 +203,52 @@ test("a newer kernel that came after the start needs a restart", async () => {
   put("run/reboot-required");
   touch("run/reboot-required", start);
   expect(await own.restartNeededSince()).toBe("2026-12-20T10:00:00.000Z");
+});
+
+test("no restart is offered into a kernel that ZFS wasn't built for", async () => {
+  put("usr/local/lib/snakeden/system");
+  put("proc/sys/kernel/osrelease", "6.12.8+deb13-amd64\n");
+  put("proc/stat", `btime ${Math.floor(Date.now() / 1000) - 60}\n`);
+  put("boot/vmlinuz-6.12.8+deb13-amd64");
+  put("boot/vmlinuz-6.12.74+deb13-amd64");
+  put("run/reboot-required");
+  put("run/reboot-required.pkgs", "linux-image-6.12.74+deb13-amd64\n");
+  const own = updater();
+  script.kernel = "6.12.74+deb13-amd64\tready\t\n";
+  expect(await own.restartNeededSince()).toBeString();
+  expect((await own.findUpdates(false)).problem).toBeUndefined();
+
+  script.kernel = "6.12.74+deb13-amd64\tzfs\t6.12.8+deb13-amd64\n";
+  expect(await own.restartNeededSince()).toBeUndefined();
+  expect((await own.findUpdates(false)).problem).toBe(
+    "ZFS couldn't be built for the new kernel 6.12.74+deb13-amd64. The machine starts 6.12.8+deb13-amd64 until that works.",
+  );
+  script.kernel = "6.12.74+deb13-amd64\tzfs\t\n";
+  expect((await own.findUpdates(false)).problem).toContain(
+    "Don't restart the machine",
+  );
+  // Something else wants a restart too, and that one goes on with the old kernel.
+  put("run/reboot-required.pkgs", "linux-image-6.12.74+deb13-amd64\ndbus\n");
+  expect(await own.restartNeededSince()).toBeString();
+});
+
+test("goes back to an older system that is still there", async () => {
+  const own = updater();
+  expect(await own.previous()).toBeUndefined();
+  expect(commands).toEqual([]);
+  put("usr/local/lib/snakeden/system");
+  expect(await own.previous()).toBeUndefined();
+  script.list = `20261201t030000\t2026-12-01T03:00:00Z\t6.12.8+deb13-amd64\tbefore an update
+20261220t030000\t2026-12-20T03:00:00Z\t6.12.9+deb13-amd64\tbefore an update
+`;
+  const newest = await own.previous();
+  expect(newest).toEqual({
+    id: "20261220t030000",
+    name: "Debian of 2026-12-20T03:00:00Z",
+  });
+  await own.goBack(newest!.id, () => {});
+  expect(commands.at(-1)).toBe("back 20261220t030000");
+  await expect(own.goBack("20260101t000000", () => {})).rejects.toThrow(
+    "isn't there any more",
+  );
 });

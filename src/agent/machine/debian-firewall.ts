@@ -16,6 +16,7 @@ import {
   readOptional,
   removeFile,
 } from "./files.ts";
+import { openShares } from "./ports.ts";
 import { ask, must } from "./programs.ts";
 import { MachineProblem } from "./types.ts";
 
@@ -50,7 +51,7 @@ const acceptInside = (names: string[]) =>
  * then arrives at "forward". Both ask for the port that the visitor has used.
  */
 export function hostRules(
-  { ports }: Pick<DebianWant, "ports">,
+  want: Pick<DebianWant, "ports" | "shares" | "exports" | "network">,
   {
     sshPorts,
     tailscalePort,
@@ -58,7 +59,10 @@ export function hostRules(
   }: { sshPorts: number[]; tailscalePort: number | undefined; etc?: string },
 ): string {
   const ssh = [...new Set(sshPorts)].sort((a, b) => a - b);
-  const open = [...new Set(ports.map(portText))].map((text) => {
+  const shares = openShares(want).map(({ rule }) =>
+    inOneLine(`    ${rule} accept`),
+  );
+  const open = [...new Set(want.ports.map(portText))].map((text) => {
     const [number, protocol] = text.split("/");
     return inOneLine(
       `    meta l4proto ${protocol} ct original proto-dst ${number} accept`,
@@ -85,7 +89,7 @@ ${acceptInside(inside)}    icmp type { echo-request, destination-unreachable, ti
     icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept
     udp sport 67 udp dport 68 accept
     ip6 saddr fe80::/10 udp dport 546 accept
-${tailscalePort === undefined ? "" : `    udp dport ${tailscalePort} accept\n`}${ssh.length > 0 ? `    tcp dport { ${ssh.join(", ")} } accept\n` : ""}    jump open
+${tailscalePort === undefined ? "" : `    udp dport ${tailscalePort} accept\n`}${ssh.length > 0 ? `    tcp dport { ${ssh.join(", ")} } accept\n` : ""}${shares.map((one) => `${one}\n`).join("")}    jump open
   }
   chain forward {
     type filter hook forward priority filter - 10; policy accept;

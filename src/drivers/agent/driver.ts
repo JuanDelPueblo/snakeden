@@ -68,9 +68,11 @@ export function agentDriver(
       parts?.snapshots.length;
     const { secretsKey, keyInGit } = link.apps ?? {};
     const mistakes = link.apps ? mistakesOfMachine(place, link.apps) : [];
-    // Another system looks after its disks, shares and VMs itself.
+    // The system around a container looks after its disks, shares and VMs itself.
     const canChange =
-      own && config.repo && !report.host ? (true as const) : undefined;
+      own && config.repo && report.host !== "container"
+        ? (true as const)
+        : undefined;
     // A container can't replace itself, and nobody can prove a program without a signature.
     const canUpdateItself =
       report.host !== "container" && findRelease(report) !== undefined;

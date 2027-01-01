@@ -2,6 +2,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -9,7 +10,8 @@ import {
   statSync,
   symlinkSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { uptime } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { Queue } from "../apps/queue.ts";
 import type { Run } from "../run.ts";
 import { date, list, object, oneOf, optional, text, whole } from "../shape.ts";
@@ -53,6 +55,8 @@ const parseRecord = object({
   titles: list(text(500), 100),
   until: date,
   saved: list(parseSaved, 100),
+  /** What the script runs once the files are back, for whatever it doesn't know itself. */
+  commands: optional(list(list(text(300), 20), 20)),
 });
 type Record = ReturnType<typeof parseRecord>;
 
@@ -65,6 +69,8 @@ export type TrialOptions = {
   /** Only tests have less than five minutes. */
   seconds?: number;
   now?: () => number;
+  /** How many seconds the machine runs. */
+  uptime?: () => number;
 };
 
 export class Trial {
@@ -87,16 +93,18 @@ export class Trial {
   /**
    * Makes a change that goes back unless `keep` is called in time. `work` may only change `paths`, and
    * `load` makes the running programs do what the files say. When one fails, everything is as before.
+   * `command` does the same as `load` without the agent.
    */
   change(
     titles: string[],
     paths: string[],
     work: () => Promise<void>,
     load: () => Promise<void>,
+    command?: string[],
   ): Promise<void> {
     return this.changes.run(async () => {
       const before = paths.map(capture);
-      const { isNew, originals } = await this.begin(titles, paths);
+      const { isNew, originals } = await this.begin(titles, paths, command);
       try {
         await work();
         await load();
@@ -153,6 +161,7 @@ export class Trial {
   private async begin(
     titles: string[],
     paths: string[],
+    command?: string[],
   ): Promise<{ isNew: boolean; originals: Captured[] }> {
     const isOver = "The changes before are just being undone. Try again soon.";
     if (this.has("undoing") || (await this.isActive(undoUnit))) {
@@ -186,16 +195,20 @@ export class Trial {
         ...(kind === "file" && { content: readFileSync(file) }),
       };
     });
+    const commands = [
+      ...(earlier?.commands ?? []).filter(
+        (one) => !Bun.deepEquals(one, command),
+      ),
+      ...(command ? [command] : []),
+    ];
     if (!isNew) {
       // In this order, so that the time can't be over in the middle.
       await this.startTimer([]);
-      this.write({ ...this.record()!, saved });
+      this.write({ ...this.record()!, saved, commands });
       return { isNew, originals };
     }
-    this.write({ titles, until: this.until(), saved });
-    const { seconds = 300 } = this.options;
+    this.write({ titles, until: this.until(), saved, commands });
     this.putUnit(undoUnit, undoService(this.folder));
-    this.putUnit(timerUnit, undoTimer(seconds));
     this.putUnit(bootUnit, bootService(this.folder));
     const link = this.bootLink;
     mkdirSync(dirname(link), { recursive: true });
@@ -203,7 +216,6 @@ export class Trial {
     symlinkSync(join(this.units, bootUnit), link);
     syncFolder(dirname(link));
     try {
-      await this.systemctl("daemon-reload");
       writeSafely(join(this.folder, "pending"), "");
       await this.startTimer(titles);
     } catch (error) {
@@ -229,7 +241,12 @@ export class Trial {
 
   /** Begins the whole time anew. */
   private async startTimer(titles: string[]): Promise<void> {
-    await this.systemctl("restart", timerUnit);
+    if (this.has("pending")) {
+      const { seconds = 300, uptime: running = uptime } = this.options;
+      this.putUnit(timerUnit, undoTimer(seconds, running()));
+      await this.systemctl("daemon-reload");
+      await this.systemctl("restart", timerUnit);
+    }
     const isWatched =
       this.has("pending") &&
       !(await this.isActive(undoUnit)) &&
@@ -270,13 +287,14 @@ export class Trial {
     const units = [undoUnit, timerUnit, bootUnit].map((name) =>
       join(this.units, name),
     );
-    const isThere = [...units, this.bootLink].some(
+    // An agent that was killed while it wrote one of the units leaves its draft.
+    const files = [...units, ...units.flatMap(draftsOf), this.bootLink];
+    const isThere = files.some(
       (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined,
     );
     if (isThere) {
       await ask(this.options.run, ["systemctl", "stop", timerUnit]);
-      for (const path of [this.bootLink, ...units])
-        rmSync(path, { force: true });
+      for (const path of files) rmSync(path, { force: true });
       await this.systemctl("daemon-reload");
     }
     rmSync(this.folder, { recursive: true, force: true });
@@ -301,6 +319,17 @@ export class Trial {
     // A service that waits for its next try is "activating".
     return /^ActiveState=(active|activating|reloading)$/m.test(state ?? "");
   }
+}
+
+/** What `writeSafely` had not finished when its process ended. */
+function draftsOf(path: string): string[] {
+  const folder = dirname(path);
+  const start = `${basename(path)}.`;
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder)
+    .filter((name) => name.startsWith(start))
+    .filter((name) => /^\d+\.tmp$/.test(name.slice(start.length)))
+    .map((name) => join(folder, name));
 }
 
 function makePrivate(folder: string): void {
@@ -332,17 +361,27 @@ function putBack({ path, kind, target, mode, gid, content }: Captured): void {
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-const undoTimer = (seconds: number) => `[Unit]
-Description=Undo a change of SSH or the firewall that nobody confirms
+/**
+ * systemd counts OnActiveSec from zero again whenever it reads its units anew, which installing a package
+ * makes it do. So the end is also there as the time since the start of the machine, which doesn't move. A
+ * time that passes while systemd reads its units is skipped, and the later ones are for that.
+ */
+const undoTimer = (seconds: number, running: number) => `[Unit]
+Description=Undo a change of SSH, the firewall or the network that nobody confirms
 
 [Timer]
 OnActiveSec=${seconds}
+${[0, 15, 60]
+  .map(
+    (later) => `OnBootSec=${Math.round((running + seconds + later) * 1000)}ms`,
+  )
+  .join("\n")}
 AccuracySec=1
 Unit=${undoUnit}
 `;
 
 const undoService = (folder: string) => `[Unit]
-Description=Undo a change of SSH or the firewall that nobody has confirmed
+Description=Undo a change of SSH, the firewall or the network that nobody has confirmed
 StartLimitIntervalSec=0
 
 [Service]
@@ -360,7 +399,7 @@ RestartMaxDelaySec=60
  * loading SSH anew, both would wait for each other.
  */
 const bootService = (folder: string) => `[Unit]
-Description=Undo a change of SSH or the firewall that nobody has confirmed before the restart
+Description=Undo a change of SSH, the firewall or the network that nobody has confirmed before the restart
 DefaultDependencies=no
 ConditionPathExists=${folder}/undo.sh
 After=local-fs.target systemd-remount-fs.service
@@ -381,7 +420,7 @@ WantedBy=sysinit.target
 /** Every step can be done again, because it goes on after a kill until all of it has worked. */
 export function undoScript(
   folder: string,
-  { saved }: Pick<Record, "saved">,
+  { saved, commands = [] }: Pick<Record, "saved" | "commands">,
   etc = "/etc",
 ): string {
   const restore = saved.map(({ path, kind, target, mode, uid, gid }, i) => {
@@ -390,6 +429,13 @@ export function undoScript(
     if (kind === "link") return `link ${quote(target!)} ${place}`;
     return `put saved/${i} ${place} ${mode!.toString(8)} ${uid}:${gid}`;
   });
+  const units = [undoUnit, timerUnit, bootUnit].map((name) =>
+    quote(join(etc, "systemd/system", name)),
+  );
+  // Half a file of an agent that was killed in the middle.
+  const drafts = [...saved.map(({ path }) => quote(path)), ...units].map(
+    (path) => `${path}.[0-9]*.tmp`,
+  );
   const has = (part: string) => saved.some(({ path }) => path.includes(part));
   const rules = quote(hostRulesFile(etc));
   const firewall = `if [ -e ${rules} ]; then
@@ -408,15 +454,15 @@ export function undoScript(
     systemctl restart ssh.service || fail "Couldn't start SSH."
   fi`;
   return `#!/bin/sh
-# SnakeDen writes this file. It brings back SSH and the firewall as they were before a change that nobody
-# has confirmed. With "boot", nothing of both runs yet.
+# SnakeDen writes this file. It brings back SSH, the firewall and the network as they were before a change that nobody
+# has confirmed. With "boot", none of them runs yet.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 cd ${quote(folder)} || exit 0
 if [ ! -e undoing ]; then
   # Fails when somebody has just confirmed the change.
   mv pending undoing 2>/dev/null || exit 0
 fi
-echo "Nobody has confirmed the change of SSH or the firewall, so it's being undone."
+echo "Nobody has confirmed the change of SSH, the firewall or the network, so it's being undone."
 failed=
 fail() {
   echo "$1" >&2
@@ -438,7 +484,14 @@ if [ "$1" != boot ]; then
   systemctl daemon-reload || fail "systemd couldn't read its files again."
   ${has("nftables.d") ? firewall : ":"}
   ${has("/ssh/") ? ssh : ":"}
-fi
+${commands
+  .map(
+    (
+      words,
+    ) => `  ${words.map(quote).join(" ")} || fail "Couldn't load the settings from before."
+`,
+  )
+  .join("")}fi
 sync -f ${quote(etc)} || fail "Couldn't write to the disk."
 if [ -n "$failed" ]; then
   echo "Not everything is undone yet. The next try is in a moment." >&2
@@ -449,7 +502,7 @@ rm -f undoing
 cd /
 rm -f ${quote(join(etc, "systemd/system/sysinit.target.wants", bootUnit))}
 [ "$1" = boot ] || systemctl stop ${timerUnit}
-rm -f ${[undoUnit, timerUnit, bootUnit].map((name) => quote(join(etc, "systemd/system", name))).join(" ")}
+rm -f ${[...units, ...drafts].join(" ")}
 rm -rf ${quote(folder)}
 [ "$1" = boot ] || systemctl daemon-reload
 exit 0

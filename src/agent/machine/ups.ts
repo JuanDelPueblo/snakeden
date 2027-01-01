@@ -17,7 +17,7 @@ import type { Memory } from "./memory.ts";
 import { ask, lines, Service } from "./programs.ts";
 import type { Findings, UpsState } from "./types.ts";
 
-/** The parts of NUT in the packages for AlmaLinux: drivers, what they say, and who acts on it. */
+/** The parts of NUT in the packages of AlmaLinux and Debian: drivers, what they say, and who acts on it. */
 const units = [
   "nut-driver-enumerator.path",
   "nut-driver.target",
@@ -110,7 +110,7 @@ export async function lookAtUps(
   paths: Paths,
 ): Promise<Findings> {
   const found: Findings = { changes: [], problems: [] };
-  const folder = join(paths.etc, "ups");
+  const folder = join(paths.etc, paths.ups);
   const names = Object.keys(upsFiles(1, ""));
   const wasOurs = names.some((name) =>
     isOurs(readOptional(join(folder, name)) ?? ""),
@@ -127,7 +127,7 @@ export async function lookAtUps(
         for (const name of names) {
           const path = join(folder, name);
           if (!isOurs(readOptional(path) ?? "")) continue;
-          const before = readOptional(join(paths.untouched, "ups", name));
+          const before = readOptional(join(paths.untouched, paths.ups, name));
           if (before === undefined) removeFile(path);
           else putFile({ path, content: before, mode: 0o640 });
         }
