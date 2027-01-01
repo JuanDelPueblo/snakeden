@@ -238,7 +238,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [storage, system, vm]
+        part: [storage, system, vm, disks]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,7 +261,7 @@ jobs:
         env:
           DEBIAN_MACHINE_TEST: ${{ matrix.part }}
           DEBIAN_BTRFS_DISK: ${{ github.workspace }}/debian-disk/system.qcow2
-        run: bun test src/debian-machine.hosts.test.ts
+        run: bun test src/debian-machine.hosts.test.ts src/debian-disks.hosts.test.ts
 
   settings:
     name: Settings of a real machine

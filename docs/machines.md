@@ -113,7 +113,7 @@ These were the other ways, and why they were left out:
 
 `src/debian-changes.hosts.test.ts` changes a real Debian in a VM. Its part `undo` locks itself out, kills the agent and cuts the power in the middle. `updates` installs updates and a kernel that doesn't start, and uses the real agent with a den. A container can't show what happens at the start of a machine.
 
-`src/debian-machine.hosts.test.ts` does the same with a whole machine on Btrfs, which the installer of Debian has made (`image/test/debian/install.sh`). It has three parts. `storage` opens pools, takes one away, opens the shares from another computer, changes the network and empties the battery of a UPS. `system` undoes a failed update, recovers a machine that doesn't start from its menu, and installs a kernel for which ZFS can't be built. `vm` starts a VM from a clone of another disk, copies the disk to the other pool and restores it. To run one on a computer with KVM:
+`src/debian-machine.hosts.test.ts` does the same with a whole machine on Btrfs, which the installer of Debian has made (`image/test/debian/install.sh`). It has three parts. `storage` opens pools, takes one away, opens the shares from another computer, changes the network and empties the battery of a UPS. `system` undoes a failed update, recovers a machine that doesn't start from its menu, and installs a kernel for which ZFS can't be built. `vm` starts a VM from a clone of another disk, copies the disk to the other pool and restores it. `src/debian-disks.hosts.test.ts` has a fourth part, `disks`. It backs up to USB disks that are pulled out, damaged and filled, and copies the disk of a VM to another pool. To run one on a computer with KVM:
 
 ```bash
 DEBIAN_MACHINE_TEST=storage bun test src/debian-machine.hosts.test.ts

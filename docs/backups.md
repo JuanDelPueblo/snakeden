@@ -242,7 +242,7 @@ The check runs before the first write after the disk was plugged in or the agent
 
 In December 2026, a virtual disk was pulled out in the middle of a backup, at random moments, on Linux 6.12. As slow as a hard disk, it had errors after 4 of 150 pulls. On a fast one, it was 1 of 140, because the dangerous moments are shorter there. A real disk wasn't measured. All errors were in the files that restic was writing.
 
-`src/agent/backups/usb-pulls.test.ts` measures it again with pulls of a disk in a virtual machine (`USB_PULLS`, such as 60), prints the number, and fails when it is 5 or more. No workflow runs it. Don't use a slow disk, such as a throttle group of QEMU with 300 accesses and 80 MB per second, because the whole virtual machine hung with it in 2 of 7 runs.
+`src/agent/backups/usb-pulls.test.ts` measures it again with pulls of a disk in a virtual machine (`USB_PULLS`, such as 60), prints the number, and fails when it is 5 or more. `src/debian-disks.hosts.test.ts` runs it on a whole Debian machine, also in GitHub Actions. Don't use a slow disk, such as a throttle group of QEMU with 300 accesses and 80 MB per second, because the whole virtual machine hung with it in 2 of 7 runs.
 
 The disk is mounted with `dirsync`. Without it, each of eight disks had errors. What is left comes from two short moments for each file, which the driver decides about:
 

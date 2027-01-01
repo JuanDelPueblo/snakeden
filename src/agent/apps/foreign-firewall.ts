@@ -9,9 +9,8 @@ import { AppProblem } from "./types.ts";
 const table = "inet snakeden_apps";
 
 /**
- * The system of the machine has programs that SnakeDen doesn't know, so this only closes ports of its own
- * apps: those that Docker publishes and that
- * `ports` in app.toml doesn't name. The same app.toml then means the same everywhere.
+ * The machine has programs that SnakeDen doesn't know, so this only closes ports of its own apps: those that
+ * Docker publishes and that `ports` in app.toml doesn't name. The same app.toml then means the same everywhere.
  */
 const base = `# SnakeDen writes this file. Changes made here get lost.
 # The first two lines make room for the new rules, also when there were none.
