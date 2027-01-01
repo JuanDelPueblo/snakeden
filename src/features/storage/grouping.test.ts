@@ -10,7 +10,7 @@ const host = (id: string, fileSystems = ["/"]): Machine => ({
   online: true,
   capabilities: ["storage"],
   system: {
-    name: "AlmaLinux",
+    name: "Debian",
     bootId: `${id}-boot`,
     disks: [],
     fileSystems: fileSystems.map((path) => ({ path, usage })),

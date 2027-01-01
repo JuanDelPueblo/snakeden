@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { LogOptions } from "./apps/types.ts";
-import type { ChangedFiles } from "./changed-files.ts";
 import { followApp, LogFeed } from "./log-feed.ts";
 import type { MachineApps } from "./machine-apps.ts";
 import type { MachineBackups } from "./machine-backups.ts";
@@ -57,14 +56,12 @@ export function startLocalServer(
     own,
     backups,
     requests,
-    changedFiles,
     usage,
   }: {
     apps: MachineApps;
     own: Pick<OwnMachine, "current">;
     backups: Pick<MachineBackups, "current" | "list">;
     requests: Pick<Requests, "receive" | "listen" | "list">;
-    changedFiles: Pick<ChangedFiles, "list">;
     usage: Pick<UsageReader, "readOnce">;
   },
 ): { stop(): Promise<void> } {
@@ -109,9 +106,6 @@ export function startLocalServer(
       return Response.json(
         Object.fromEntries(apps.map(({ app, ...needs }) => [app, needs])),
       );
-    }
-    if (request.method === "GET" && pathname === "/changes") {
-      return Response.json(await changedFiles.list());
     }
     if (request.method === "GET" && pathname === "/backups") {
       const app = searchParams.get("app") ?? "";

@@ -21,13 +21,10 @@ import { createAppEngine } from "./apps/engine.ts";
 import { layoutOf } from "./apps/layout.ts";
 import { markOf } from "./apps/leftovers.ts";
 import { connectDocker } from "./docker/docker.ts";
-import { createFirewall } from "./apps/firewall.ts";
 import { createForeignFirewall } from "./apps/foreign-firewall.ts";
 import { isMountPointOfHost } from "./apps/machine.ts";
-import { Queue } from "./apps/queue.ts";
 import { createBackups } from "./backups/backups.ts";
 import { backupLayoutOf } from "./backups/layout.ts";
-import { bootcUpdater } from "./bootc.ts";
 import {
   containerJobs,
   containerService,
@@ -35,7 +32,6 @@ import {
   requireFolder,
   supervise,
 } from "./container.ts";
-import { ChangedFiles } from "./changed-files.ts";
 import { countStates } from "./command/apps.ts";
 import { checkDisks } from "./command/check-disks.ts";
 import { table } from "./command/table.ts";
@@ -58,7 +54,7 @@ import {
   separateData,
   startOlder,
 } from "./machine/debian-keeper.ts";
-import { debianPaths, systemPaths } from "./machine/files.ts";
+import { systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
 import { join as joinDen, Usage } from "./join.ts";
 import {
@@ -127,7 +123,6 @@ Machine
   status                     Show how this machine is
   check-disks                Check whether the disks on USB are good for backups.
                              Nothing is written to them
-  changes                    Show which files of the system somebody has changed
   setup                      Make this the first machine, or bring it back after
                              it was installed again. --again: the second one
   machine                    Show what differs from its machine.toml, and its
@@ -163,20 +158,16 @@ const terminal = {
 const architecture = architectures.find((one) => one === process.arch) as
   Architecture | undefined;
 
-const kind = hostKind();
-/** Set when the system of this machine isn't SnakeDen's, and looks after itself. */
-const host = kind === "image" ? undefined : kind;
-const isContainer = kind === "container";
-const etc = etcOf(kind);
+/** Undefined on a system that SnakeDen can't run on. */
+const host = hostKind();
+const isContainer = host === "container";
+const etc = etcOf(host);
 /** What changes a machine with its own Debian, once somebody has agreed to it. */
 const debian = host === "debian" ? debianChanger({ run }) : undefined;
-const updater =
-  host === "debian"
-    ? debianUpdater({ run, changer: debian })
-    : host
-      ? foreignUpdater()
-      : bootcUpdater();
-const service = isContainer ? containerService() : systemdService(kind);
+const updater = debian
+  ? debianUpdater({ run, changer: debian })
+  : foreignUpdater();
+const service = isContainer ? containerService() : systemdService();
 const runner = isContainer ? containerJobs([process.execPath]) : jobRunner;
 /** Where to look when the agent doesn't connect. */
 const logCommand = isContainer
@@ -198,10 +189,7 @@ const machine: Machine = {
   tellVmCopies: onlyInService,
   tellSealedBackup: onlyInService,
   tellJobLog: onlyInService,
-  tellFileChange: onlyInService,
   tellPlaces: onlyInService,
-  showFile: onlyInService,
-  downloads: { run: onlyInService, hold: onlyInService },
   backups: {
     ...{ work: onlyInService, stop: onlyInService, list: onlyInService },
     ...{ browse: onlyInService, seal: onlyInService, hold: onlyInService },
@@ -300,7 +288,7 @@ async function showDens(json: boolean): Promise<number> {
 
 /** Without the service, because somebody who needs an older system may not have a working one. */
 async function showSystems(id: string | undefined, json: boolean) {
-  const paths = { helpers: debianPaths.helpers };
+  const paths = { helpers: systemPaths.helpers };
   if (id !== undefined) {
     await startOlder(id, run, paths);
     if (json) terminal.out(JSON.stringify({ id }));
@@ -331,10 +319,7 @@ async function runService(): Promise<number> {
   process.on("unhandledRejection", (error) =>
     console.error("An error was not handled:", error),
   );
-  const firewallChanges = new Queue();
-  const forApps = host
-    ? createForeignFirewall(run, dataFolder)
-    : createFirewall(run, undefined, firewallChanges);
+  const forApps = createForeignFirewall(run, dataFolder);
   const firewall = debian?.aroundApps(forApps) ?? forApps;
   await debian
     ?.recover()
@@ -348,7 +333,7 @@ async function runService(): Promise<number> {
         ...{ store, jobs, access, machine, run, runner },
         ...(host && { host }),
         ...{ architecture: architecture!, folder: dataFolder, runtimeFolder },
-        incusSocket: (debian ? debianPaths : systemPaths).incus,
+        incusSocket: systemPaths.incus,
         docker: connectDocker({
           ...{ run, socket: "/var/run/docker.sock", home: "/root" },
           emptyFolder: layoutOf(dataFolder).empty,
@@ -359,8 +344,6 @@ async function runService(): Promise<number> {
           ...(host && { readRelease: async () => releaseOf(etc) }),
           ...(isContainer && { onlyFolder: dataFolder }),
         }),
-        makeChangedFiles: (options) =>
-          host ? noChangedFiles : new ChangedFiles(options),
         ageKey: () => readAgeKey(dataFolder),
         makeEngine: (machine) => (repo) =>
           createAppEngine({
@@ -376,14 +359,13 @@ async function runService(): Promise<number> {
             ...(isContainer && { hasForeignVms: true }),
           }),
         makeSettings: (readConfig, reachDen) =>
-          isContainer
-            ? foreignSettings(readConfig)
-            : createMachineSettings({
+          debian
+            ? createMachineSettings({
                 readConfig,
                 reachDen,
-                firewallChanges,
-                ...(debian && { debian: { changer: debian } }),
-              }),
+                debian: { changer: debian },
+              })
+            : foreignSettings(readConfig),
         changed(address) {
           noteStatus({ connected: address !== undefined, address });
         },
@@ -399,15 +381,6 @@ async function runService(): Promise<number> {
     return cannotRun;
   }
 }
-
-/** What a person changes in the files of another system is no business of SnakeDen. */
-const noChangedFiles = {
-  listSome: async () => undefined,
-  list: async () => [],
-  show: async (): Promise<never> => {
-    throw new AgentProblem("SnakeDen doesn't look after this file.");
-  },
-};
 
 /** The first process of the container. */
 async function runContainer(): Promise<number> {
@@ -501,7 +474,6 @@ async function setUpHere(given: {
     ...{ run, root: dataFolder, store, access, client },
     temporary: `${runtimeFolder}-setup`,
     service: control,
-    ...(host && { isForeign: true }),
     async join(address, key) {
       await joinDen(address, key, { store, logCommand, service: control });
     },
@@ -513,9 +485,9 @@ async function setUpHere(given: {
 }
 
 function requireHost(): void {
-  if (kind) return;
+  if (host) return;
   throw new AgentProblem(
-    "SnakeDen can't run on this system. Use Debian 13, TrueNAS with the custom app, or SnakeDen's own system.",
+    "SnakeDen can't run on this system. Use Debian 13, or TrueNAS with the custom app.",
   );
 }
 
@@ -686,7 +658,7 @@ function isForDen(args: string[]): boolean {
   if (command === "dens" && isRoot && new Store().read()) return false;
   if (isOwnCommand(command) || args.includes("--den")) return true;
   // A computer that isn't a machine of SnakeDen has no service to ask.
-  if (!existsSync(dataFolder) && kind !== "image") return true;
+  if (!existsSync(dataFolder)) return true;
   return !isRoot && new Logins().list().length > 0;
 }
 
@@ -783,7 +755,7 @@ async function main(args: string[]): Promise<number> {
     case "systems":
       return await showSystems(names[0], json);
     case "separate-data":
-      await separateData(run, debianPaths);
+      await separateData(run, systemPaths);
       return 0;
     case "dens":
       return await showDens(json);

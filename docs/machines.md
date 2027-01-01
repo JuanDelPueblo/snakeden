@@ -182,15 +182,15 @@ The home den gets a new version after the main den. So for some minutes a machin
 
 The den can ask for exactly these things, and `parseRequest` in `protocol.ts` checks every field:
 
-| Request          | Arguments                           | What the agent does                                                                               |
-| ---------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `report`         | Whether to look for updates         | Reads everything again and reports it                                                             |
-| `install-update` | The same                            | Gets this version ready for the next start. Unless it's on the disk, the agent downloads it first |
-| `restart`        | The boot id that the person saw     | Restarts the machine, unless it has already restarted since then                                  |
-| `test-disk`      | The id of a disk, `short` or `long` | Starts the self-test of a disk that it has reported itself                                        |
-| `go-back`        | The id of the older system          | On Debian with Btrfs, starts that system from the next start on                                   |
-| `update-agent`   | A signed description of the program | Replaces itself, see below                                                                        |
-| `leave`          | None                                | Stops the agent, and deletes the keys                                                             |
+| Request          | Arguments                            | What the agent does                                              |
+| ---------------- | ------------------------------------ | ---------------------------------------------------------------- |
+| `report`         | Whether to look for updates          | Reads everything again and reports it                            |
+| `install-update` | The id of the updates the person saw | On Debian, installs the waiting updates. On TrueNAS, refuses     |
+| `restart`        | The boot id that the person saw      | Restarts the machine, unless it has already restarted since then |
+| `test-disk`      | The id of a disk, `short` or `long`  | Starts the self-test of a disk that it has reported itself       |
+| `go-back`        | The id of the older system           | On Debian with Btrfs, starts that system from the next start on  |
+| `update-agent`   | A signed description of the program  | Replaces itself, see below                                       |
+| `leave`          | None                                 | Stops the agent, and deletes the keys                            |
 
 These are about apps. Each names the app by its folder in the config repo:
 

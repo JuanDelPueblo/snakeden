@@ -11,9 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { readMachine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
-import { type Paths, systemPaths } from "./files.ts";
+import { type Paths, putFile, systemPaths } from "./files.ts";
 import type { Instance } from "./incus.ts";
+import { fileOf, lastingFolder, networkProfiles } from "./network.ts";
 import {
   createMachineSettings,
   type MachineSettingsOptions,
@@ -52,6 +54,39 @@ type FakeSnapshot = {
 const readers =
   /^(realpath|getent|upsc|journalctl|testparm|ip -json|ping|find|qemu-img info|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
 
+/**
+ * Debian changes the network on trial. Here, such a change counts as kept as soon as it works. When it
+ * doesn't, the files are as before. What else Debian changes has its own tests.
+ */
+const pending = {
+  async change(
+    _titles: string[],
+    paths: string[],
+    work: () => Promise<void>,
+    load: () => Promise<void>,
+  ) {
+    const before = paths.map((path) => ({
+      path,
+      content: existsSync(path) ? readFileSync(path, "utf8") : undefined,
+    }));
+    try {
+      await work();
+      await load();
+    } catch (error) {
+      for (const { path, content } of before) {
+        if (content === undefined) rmSync(path, { force: true });
+        else writeFileSync(path, content);
+      }
+      await load();
+      throw error;
+    }
+  },
+};
+const changer = {
+  trial: () => undefined,
+  pending,
+} as unknown as NonNullable<MachineSettingsOptions["debian"]["changer"]>;
+
 /** What ZFS makes when nobody says something else. */
 const volumeBlock = 16 * 1024;
 const oddSize = (name: string) =>
@@ -63,6 +98,8 @@ export class TestMachine {
   toml = "";
   secrets: Record<string, string> = {};
   isDenThere = true;
+  /** Whether the network is as machine.toml says already. */
+  hasNetwork = true;
   time = new Date("2026-03-01T12:00:00Z");
 
   users = [
@@ -128,14 +165,12 @@ export class TestMachine {
       dev: join(folder, "dev"),
       mnt: join(folder, "mnt"),
       incus: join(folder, "incus.sock"),
+      dkms: join(folder, "dkms"),
+      modules: join(folder, "modules"),
+      helpers: join(folder, "helpers"),
+      letBridgeThrough: [join(folder, "helpers/pools"), "bridge"],
     };
-    for (const path of [
-      "etc/samba",
-      "etc/ups",
-      "etc/exports.d",
-      "etc/snakeden/firewall.d",
-      "mnt",
-    ]) {
+    for (const path of ["etc/samba", "etc/nut", "etc/exports.d", "mnt"]) {
       mkdirSync(join(folder, path), { recursive: true });
     }
     const { etc } = this.paths;
@@ -215,16 +250,46 @@ export class TestMachine {
 
   /** The agent, as it is after its start. */
   settings(options: Partial<MachineSettingsOptions> = {}) {
+    const {
+      readConfig = async () => ({ toml: this.toml, secrets: this.secrets }),
+      ...rest
+    } = options;
     return createMachineSettings({
-      readConfig: async () => ({ toml: this.toml, secrets: this.secrets }),
+      readConfig: async () => {
+        const config = await readConfig();
+        this.haveNetwork(config.toml);
+        return config;
+      },
       reachDen: async () => this.isDenThere,
       patienceMs: 50,
       pauseMs: 10,
       run: this.run,
       paths: this.paths,
       now: () => this.time,
-      ...options,
+      debian: {
+        root: this.folder,
+        changer,
+        parts: async () => ({ found: new Map(), waiting: new Set() }),
+      },
+      ...rest,
     });
+  }
+
+  /** Debian changes the network on trial, which other tests have. So it's as machine.toml says already. */
+  private haveNetwork(toml: string) {
+    let network;
+    try {
+      ({ network } = readMachine(toml, () => {}));
+    } catch {
+      return;
+    }
+    if (!network || !this.hasNetwork) return;
+    const profiles = networkProfiles(network, "02:00:00:00:00:01");
+    const folder = lastingFolder(this.paths);
+    rmSync(folder, { recursive: true, force: true });
+    mkdirSync(folder, { recursive: true });
+    for (const profile of profiles) putFile(fileOf(folder, profile));
+    this.activeProfiles = profiles.map(({ uuid }) => uuid);
   }
 
   file = (path: string) => {
@@ -283,6 +348,11 @@ export class TestMachine {
     if (complaint !== undefined) return bad(complaint);
     const after = (name: string) => rest[rest.indexOf(name) + 1] ?? "";
     const last = rest.at(-1) ?? "";
+    // The script that puts the profiles of the network in use.
+    if (program.endsWith("helpers/network")) {
+      this.useProfiles();
+      return good();
+    }
     switch (program) {
       case "getent": {
         const rows = rest[0] === "passwd" ? this.users : this.groups;
@@ -343,7 +413,6 @@ export class TestMachine {
         return good();
       case "systemctl":
         return this.systemctl(rest);
-      case "/usr/libexec/snakeden/let-bridge-through":
       case "nft":
       case "smbcontrol":
         if (rest[1] === "close-share") {
@@ -433,6 +502,8 @@ export class TestMachine {
             .join(""),
         );
       }
+      case "dpkg-query":
+        return good("network-manager\tinstalled\t\n");
       case "upsc":
         return this.ups ? good(this.ups) : bad("Error: Connection failure");
     }
@@ -455,9 +526,8 @@ export class TestMachine {
   /** A service reads its file when it starts, and when somebody tells it to. */
   private load(unit: string) {
     const files: Record<string, string> = {
-      "smb.service": "etc/samba/shares.conf",
-      "snakeden-firewall.service": "etc/snakeden/firewall.d/_machine.nft",
-      "nut.target": "etc/ups/upssched.conf",
+      "smbd.service": "etc/samba/shares.conf",
+      "nut.target": "etc/nut/upssched.conf",
       "nfs-server.service": "etc/exports.d/snakeden.exports",
     };
     const file = files[unit];
@@ -811,16 +881,20 @@ export class TestMachine {
     for (const { file } of this.profilesIn(this.paths.run)) rmSync(file);
   }
 
-  /** The machine starts again. What is in memory and in /run is gone. */
-  reboot() {
-    this.checkpoint = undefined;
-    rmSync(this.paths.run, { recursive: true, force: true });
+  /** Those in /etc, or else what the installer of Debian had. */
+  private useProfiles() {
     const files = this.profilesIn(this.paths.etc);
     const main = files.find(
       ({ file }) => !basename(file).startsWith("snakeden-lan-port"),
     );
-    this.activeProfiles = main ? files.map(({ uuid }) => uuid) : ["installed"];
-    this.load("snakeden-firewall.service");
+    this.setUp(main ? files.map(({ uuid }) => uuid) : ["installed"]);
+  }
+
+  /** The machine starts again. What is in memory and in /run is gone. */
+  reboot() {
+    this.checkpoint = undefined;
+    rmSync(this.paths.run, { recursive: true, force: true });
+    this.useProfiles();
     for (const [name, unit] of this.units) {
       unit.runs = unit.starts;
       if (unit.runs) this.load(name);

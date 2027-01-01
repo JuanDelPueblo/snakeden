@@ -1,4 +1,3 @@
-import { existsSync, statfsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -12,7 +11,6 @@ import { isDockerThere } from "../docker/by-hand.ts";
 import type { Run } from "../run.ts";
 
 const patience = 15_000;
-const btrfs = 0x9123683e;
 
 type Listener = { address: string; port: number };
 
@@ -50,17 +48,6 @@ export async function checkPorts(proc = "/proc"): Promise<string[]> {
       (port) =>
         `Another program uses port ${port}, and SnakeDen needs it. Find it with "ss -ltnp" and stop it.`,
     );
-}
-
-/** Whether apps can be undone. Without btrfs, each update would copy all data. */
-export function checkDisk(folder: string): string[] {
-  let place = folder;
-  while (!existsSync(place)) place = join(place, "..");
-  return statfsSync(place).type === btrfs
-    ? []
-    : [
-        `The disk with ${folder} isn't formatted with btrfs. Install SnakeDen's system again, which does that by itself.`,
-      ];
 }
 
 export async function checkDocker(run: Run): Promise<string[]> {

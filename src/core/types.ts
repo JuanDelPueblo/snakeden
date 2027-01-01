@@ -89,7 +89,7 @@ export type Ups = {
 
 /** What only a program on the machine itself can know. It stays as it was while that is silent. */
 export type MachineSystem = {
-  /** For example "AlmaLinux 10.3". */
+  /** For example "Debian GNU/Linux 13 (trixie)". */
   name: string;
   /** Names one run of the machine, from its start to its end. */
   bootId: string;
@@ -117,11 +117,9 @@ export type MachineSystem = {
   restartNeededSince?: string;
   /** The system before the last update, when the machine can go back to it. */
   previous?: { id: string; name: string };
-  /** What somebody has changed in the files of the system by hand. Undefined when nobody knows. */
-  changedFiles?: { files: ChangedFile[]; isCut?: boolean };
   /**
-   * Set when the system isn't SnakeDen's. On Debian the agent is a service that also looks after what
-   * machine.toml names. As a container it only runs the apps, on something like TrueNAS.
+   * On Debian the agent is a service that also looks after what machine.toml names. As a container it only
+   * runs the apps, on something like TrueNAS.
    */
   host?: "debian" | "container";
   /** The den has a newer agent for it. */
@@ -137,37 +135,6 @@ export type SystemUpdates = {
   checkedAt?: string;
   /** Why the last look for updates failed. */
   problem?: string;
-  /** That is because the update isn't signed by whoever makes the system. */
-  isRefused?: boolean;
-  /** The version that runs. `describeVersion` puts its name into words. */
-  runs?: { name: string; builtAt?: string };
-  /**
-   * The new version of the system that waits. It gets ready while the machine runs, and starts with a
-   * restart. The `id` names exactly this one, so that nobody agrees to another.
-   */
-  available?: {
-    id: string;
-    from?: string;
-    to: string;
-    /** Since when there has been an update, maybe an earlier one. ISO date */
-    since?: string;
-    /** It's on the disk of the machine, which can start it at any time. */
-    isDownloaded?: boolean;
-    /** It closes a serious security hole that the version that runs has. */
-    isUrgent?: boolean;
-    /** When this machine first heard of that. ISO date */
-    urgentSince?: string;
-    /** The machine has tried it, and went back by itself. */
-    failedBefore?: boolean;
-    /** Why it couldn't be downloaded. */
-    problem?: string;
-  };
-  /** Since when the machine stays with an older version, as an ISO date. */
-  pausedAt?: string;
-  /** The version that somebody has chosen, and that the machine went back from by itself. */
-  wentBackFrom?: string;
-  /** The versions that it can go to, newest first. */
-  versions?: string[];
   /**
    * The updates that wait on a machine with its own Debian. `checkedAt` is then when Debian has fetched its
    * list. Missing when nobody knows.
@@ -186,17 +153,6 @@ export type DebianUpdates = {
   held?: string[];
   /** The den can ask the machine to install them. */
   canInstall?: boolean;
-};
-
-export type ChangedFile = {
-  id: string;
-  /** For example "/etc/hosts". */
-  path: string;
-  kind: "added" | "changed" | "removed";
-  /** What is different, where only a part of it counts. */
-  note?: string;
-  /** Whether it surely holds no secret, so that its difference can be shown. */
-  canShow?: boolean;
 };
 
 /** A disk as the machine sees it, whether or not it is part of a pool. */
@@ -973,7 +929,6 @@ export type Operation = {
     count: number;
   };
   /** A restart that also installs the selected system update. */
-  installsUpdate?: true;
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
   /** What to do with a new app once it's there. */

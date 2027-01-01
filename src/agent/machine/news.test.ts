@@ -112,6 +112,10 @@ test("the news of the last day survives a restart of the agent", async () => {
 
 test("a machine that starts knows its news before it reads the journal", async () => {
   machine.time = new Date("2026-01-01T01:00:00Z");
+  // The journal is only read for a machine that has pools.
+  machine.addPool("tank");
+  machine.toml = 'pools = ["tank"]\n';
+  await machine.settings().look();
   say("smartd", "Device: /dev/sda [SAT], FAILED SMART self-check. BACK UP");
   await machine.settings().tend();
   machine.broken.set("journalctl", "no");

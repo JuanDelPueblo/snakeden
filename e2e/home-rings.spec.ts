@@ -20,7 +20,7 @@ const machine = (changes: Partial<Machine> = {}): Machine => ({
 const system = (
   fileSystems: NonNullable<Machine["system"]>["fileSystems"],
 ): NonNullable<Machine["system"]> => ({
-  name: "AlmaLinux 10.3",
+  name: "Debian GNU/Linux 13 (trixie)",
   bootId: "ring-test",
   disks: [],
   fileSystems,

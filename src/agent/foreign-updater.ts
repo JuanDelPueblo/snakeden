@@ -11,18 +11,13 @@ export function foreignUpdater(root = "/"): SystemUpdater {
   };
   return {
     findUpdates: async () => ({}),
-    triedAt: () => undefined,
-    lostDownload: async () => undefined,
     previous: async () => undefined,
     /** The automatic updates of Debian make this file. */
     async restartNeededSince() {
       const file = join(root, "run/reboot-required");
       return statSync(file, { throwIfNoEntry: false })?.mtime.toISOString();
     },
-    download: refuse,
     install: refuse,
     goBack: refuse,
-    switchTo: refuse,
-    resume: refuse,
   };
 }

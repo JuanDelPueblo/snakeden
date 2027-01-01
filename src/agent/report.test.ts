@@ -14,28 +14,21 @@ beforeEach(() => {
   spyOn(console, "error").mockImplementation(() => {});
 });
 
-const unused = {
-  triedAt: () => undefined,
-  lostDownload: async () => undefined,
-  download: async () => {},
-  switchTo: async () => {},
-  resume: async () => {},
-};
 const updater: SystemUpdater = {
-  findUpdates: async () => ({
-    available: { id: "image-3", from: "Version 2", to: "Version 3" },
-  }),
+  findUpdates: async () => ({ checkedAt: "2026-05-01T07:00:00.000Z" }),
   install: async () => {},
   restartNeededSince: async () => "2026-05-01T08:00:00.000Z",
-  previous: async () => ({ id: "image-1", name: "Version 1" }),
+  previous: async () => ({
+    id: "system-1",
+    name: "Debian of 2026-04-30 08:00",
+  }),
   goBack: async () => {},
-  ...unused,
 };
 const files: Record<string, string> = {
   "/proc/sys/kernel/random/boot_id": "0f0e0d0c-1111-2222-3333-444455556666\n",
   "/proc/uptime": "3600.52 1234.00\n",
   "/etc/os-release":
-    'NAME="AlmaLinux"\nPRETTY_NAME="AlmaLinux 10.3 (Heliotrope Lion)"\nID=almalinux\n',
+    'NAME="Debian GNU/Linux"\nPRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nID=debian\n',
 };
 type Answers = Record<string, string | Promise<string>>;
 const recorded: Answers = {
@@ -80,10 +73,10 @@ test("a report has everything that the den shows", async () => {
     now: "2026-05-01T12:00:00.250Z",
     bootId: "0f0e0d0c-1111-2222-3333-444455556666",
     startedAt: "2026-05-01T11:00:00.000Z",
-    system: "AlmaLinux 10.3 (Heliotrope Lion)",
-    updates: { available: { id: "image-3" } },
+    system: "Debian GNU/Linux 13 (trixie)",
+    updates: { checkedAt: "2026-05-01T07:00:00.000Z" },
     restartNeededSince: "2026-05-01T08:00:00.000Z",
-    previous: { id: "image-1" },
+    previous: { id: "system-1" },
     memoryErrors: 2,
   });
   expect(report.disks).toHaveLength(18);
@@ -110,7 +103,7 @@ test.each(["lsblk", "smartctl", "zpool", "zfs", "stat"])(
         { patienceMs: 10 },
       ).read({ findUpdates: false });
       accept(report);
-      expect(report.updates?.available?.id).toBe("image-3");
+      expect(report.updates?.checkedAt).toBe("2026-05-01T07:00:00.000Z");
       if (program !== "lsblk") expect(report.disks).toHaveLength(18);
       if (program !== "zpool") expect(report.pools).toHaveLength(1);
       if (program !== "stat") expect(report.fileSystems).not.toHaveLength(0);
@@ -128,7 +121,6 @@ test("an updater that fails doesn't take the report with it", async () => {
         throw new Error("no");
       },
       goBack: async () => {},
-      ...unused,
     },
     {
       patienceMs: 10,

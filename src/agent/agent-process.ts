@@ -7,11 +7,6 @@ import type { Access, RepoAccess } from "./access.ts";
 import { type AgeKey, keyFileIn } from "./age-key.ts";
 import type { BackupsOptions } from "./backups/backups.ts";
 import type { Backups } from "./backups/types.ts";
-import {
-  type ChangedFiles,
-  type ChangedFilesOptions,
-  knownAccounts,
-} from "./changed-files.ts";
 import { Comeback, type ComebackOptions } from "./comeback.ts";
 import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
 import { DiskTests, type DiskTestsOptions } from "./disk-tests.ts";
@@ -51,11 +46,6 @@ import {
 } from "./requests.ts";
 import type { Run } from "./run.ts";
 import type { JobStore, Store } from "./store.ts";
-import {
-  careForSystem,
-  Downloads,
-  type SystemCareOptions,
-} from "./system-care.ts";
 import { AgentProblem } from "./system.ts";
 import { UsageReader, type UsageOptions } from "./usage.ts";
 import { VmConsoles } from "./vm-console.ts";
@@ -88,14 +78,9 @@ export async function runAgent(
   const sendReport = reportSender({
     async read(findUpdates) {
       const found = await reporter.read({ findUpdates });
-      const changed = await changedFiles.listSome().catch((error: unknown) => {
-        report("compare the files of the system")(error);
-        return undefined;
-      });
       return parseReport({
         ...found,
-        ...(options.host && { host: options.host }),
-        ...(changed && { changedFiles: changed }),
+        host: options.host,
         agentVersion,
         tellsUsage: true,
         architecture: options.architecture,
@@ -347,17 +332,6 @@ export async function runAgent(
   let isReady = false;
   /** Whatever was interrupted is over. */
   let isSettled = false;
-  const downloads = new Downloads(machine.updater);
-  const changedFiles = options.makeChangedFiles({
-    ...{ run, temporary: runtimeFolder },
-    known: async () =>
-      isSettled
-        ? {
-            apps: (await apps.list()).map(({ id }) => id),
-            ...knownAccounts(join(folder, "machine")),
-          }
-        : undefined,
-  });
   async function tellBackups(isNewLine = false) {
     if (!isSettled) return;
     await backups.tellNow(isNewLine).catch(report("tell about the backups"));
@@ -384,10 +358,6 @@ export async function runAgent(
       own,
       backups,
       dns: homeDns,
-      downloads,
-      showFile: (file) => changedFiles.show(file),
-      tellFileChange: (id, diff) =>
-        answer(id, { type: "file-change", id, diff }),
       tellPlaces: (id, places) => answer(id, { type: "places", id, places }),
       tellSealed: (id, sealed) => answer(id, { type: "sealed", id, ...sealed }),
       tellJobLog: (id, lines) => answer(id, { type: "job-log", id, lines }),
@@ -432,7 +402,7 @@ export async function runAgent(
     ...options.timing?.usage,
   });
   const local = startLocalServer(runtimeFolder, {
-    ...{ apps, own, backups, requests, changedFiles, usage },
+    ...{ apps, own, backups, requests, usage },
   });
   const ready = getReady();
   /** The apps need the pools, so the machine comes first. */
@@ -454,19 +424,6 @@ export async function runAgent(
     void comeback
       .watch(signal)
       .catch(report("see what came back after an outage"));
-    if (options.host) return;
-    void careForSystem(
-      {
-        updater: machine.updater,
-        look: () => sendReport(true),
-        async download(seen) {
-          const request = { kind: "download-update" as const, seen };
-          await requests.receive(randomUUID(), request, { fresh: true });
-        },
-        ...options.timing?.system,
-      },
-      signal,
-    );
   }
   const reports = setInterval(() => {
     if (lines().some(({ connection }) => connection.isOpen)) void reportSoon();
@@ -564,7 +521,6 @@ export type AgentOptions = {
   machine: Omit<
     Machine,
     | ("report" | "testDisk" | "apps" | "own" | "backups" | "dns")
-    | ("downloads" | "showFile" | "tellFileChange")
     | ("tellPlaces" | "tellSealed" | "tellListed" | "tellEntries")
     | ("tellVmCopies" | "tellSealedBackup" | "tellJobLog")
   >;
@@ -573,7 +529,7 @@ export type AgentOptions = {
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
   architecture: Architecture;
-  /** Set when the system of the machine isn't SnakeDen's. */
+  /** What the machine runs. */
   host?: Report["host"];
   makeEngine: (
     machine: string,
@@ -583,9 +539,6 @@ export type AgentOptions = {
     files: Parameters<MachineBackupsOptions["makeBackups"]>[0],
     engine: BackupsOptions["engine"],
   ) => Backups;
-  makeChangedFiles: (
-    options: ChangedFilesOptions,
-  ) => Pick<ChangedFiles, "listSome" | "list" | "show">;
   makeSettings: (
     readConfig: Parameters<OwnMachineOptions["makeSettings"]>[0],
     reachDen: () => Promise<boolean>,
@@ -611,7 +564,6 @@ export type AgentOptions = {
     clock?: () => number;
     usage?: Pick<UsageOptions, "readText" | "firstLookMs">;
     spaceMs?: number;
-    system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;
     disksMs?: number;
     holdMs?: number;
     dns?: Partial<HomeDnsOptions>;

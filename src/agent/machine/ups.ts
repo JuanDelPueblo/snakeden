@@ -17,7 +17,7 @@ import type { Memory } from "./memory.ts";
 import { ask, lines, Service } from "./programs.ts";
 import type { Findings, UpsState } from "./types.ts";
 
-/** The parts of NUT in the packages of AlmaLinux and Debian: drivers, what they say, and who acts on it. */
+/** The parts of NUT in the packages of Debian: drivers, what they say, and who acts on it. */
 const units = [
   "nut-driver-enumerator.path",
   "nut-driver.target",
@@ -82,8 +82,8 @@ export function upsFiles(
       "DEADTIME 15",
       "FINALDELAY 5",
       // With this file, the last thing that the system does is to tell the UPS to cut the power. The UPS
-      // gives it again when the outlet has some, and that starts the machine. SELinux knows this place,
-      // and upsmon deletes the file when it starts.
+      // gives it again when the outlet has some, and that starts the machine. upsmon
+      // deletes the file when it starts.
       'POWERDOWNFLAG "/etc/killpower"',
     ],
     "upssched.conf": [

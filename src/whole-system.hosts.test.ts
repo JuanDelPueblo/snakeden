@@ -84,7 +84,7 @@ const proxy: Files = {
 `,
   [`${machineId}/proxy/app.toml`]: "ports = []\n",
 };
-/** Everything that only SnakeDen's own system does. It has to stay as it is, and nobody may miss it. */
+/** Settings of disks, shares, VMs and the network that nobody applies in this test, so nothing may change. */
 const machineToml = `pools = ["tank", "safe"]
 [network]
 address = "192.0.2.10/24"

@@ -13,7 +13,7 @@ import type { Operation, OperationStep, TargetKind } from "./types.ts";
 
 export type NewOperation = Pick<
   Operation,
-  "title" | "action" | "target" | "automatic" | "firstStep" | "installsUpdate"
+  "title" | "action" | "target" | "automatic" | "firstStep"
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
@@ -103,7 +103,6 @@ export class Operations {
       target,
       timeoutMs,
       automatic,
-      installsUpdate,
       firstStep,
       vmCopyAt,
       restores,
@@ -133,7 +132,6 @@ export class Operations {
       startedAt: elsewhere?.startedAt ?? new Date().toISOString(),
       ...(elsewhere && { isElsewhere: true }),
       ...(automatic && { automatic }),
-      ...(installsUpdate && { installsUpdate }),
       ...(firstStep && { firstStep }),
       ...(from && { from }),
       ...(vmCopyAt && { vmCopyAt }),

@@ -9,15 +9,14 @@ import type { Opened } from "../vm-console.ts";
 import type { DebianTrial } from "./debian-types.ts";
 import type { Places } from "./places.ts";
 
-/** What a setting is about on the image of SnakeDen, in the order in which they are applied. */
-export const imageTopics = [
+/** What a setting is about, in the order in which they are applied. */
+export const machineTopics = [
   "accounts",
   "pools",
   "snapshots",
   "folders",
   "shares",
   "exports",
-  "ports",
   "ups",
   "network",
   "vms",
@@ -25,7 +24,7 @@ export const imageTopics = [
 /** The same on a machine with its own Debian. */
 export const debianTopics = ["packages", "updates", "ssh", "firewall"] as const;
 /** They stay on the machine. The den only gets the titles and the texts. */
-export const topics = [...imageTopics, ...debianTopics] as const;
+export const topics = [...machineTopics, ...debianTopics] as const;
 export type Topic = (typeof topics)[number];
 
 /**

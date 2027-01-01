@@ -28,9 +28,6 @@ test("knows what it runs on", async () => {
   await put("etc/version", "25.10.8");
   expect(hostKind(root, {})).toBeUndefined();
   expect(hostKind(root, { SNAKEDEN_HOST: "container" })).toBe("container");
-  await put("run/ostree-booted");
-  await put("usr/share/snakeden/release");
-  expect(hostKind(root, {})).toBe("image");
 });
 
 test("calls TrueNAS by its name", async () => {

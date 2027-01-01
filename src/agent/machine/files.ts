@@ -8,36 +8,26 @@ export const systemPaths = {
   /** What the agent keeps. */
   data: join(dataFolder, "machine"),
   etc: "/etc",
-  /** What the image had in /etc before anybody changed it. */
-  untouched: "/usr/etc",
+  /** What a package brought into /etc, to tell it from what a person has written. */
+  untouched: join(dataFolder, "machine", "untouched"),
   run: "/run",
   sys: "/sys",
   dev: "/dev",
   mnt: "/mnt",
-  incus: "/run/incus/unix.socket",
+  incus: "/var/lib/incus/unix.socket",
   /** The folder of NUT below /etc. */
-  ups: "ups",
+  ups: "nut",
   /** The service of Samba. */
-  samba: "smb.service",
+  samba: "smbd.service",
   /** What Debian builds its modules of the kernel with, and where they are then. */
   dkms: "/usr/lib/dkms",
   modules: "/lib/modules",
   /** The scripts that work without the agent. */
-  helpers: "/usr/libexec/snakeden",
+  helpers: "/usr/local/lib/snakeden",
   /** What lets the packets of VMs through the firewall of Docker. */
-  letBridgeThrough: ["/usr/libexec/snakeden/let-bridge-through"],
+  letBridgeThrough: ["/usr/local/lib/snakeden/pools", "bridge"],
 };
 export type Paths = typeof systemPaths;
-
-/** The same on Debian. */
-export const debianPaths = {
-  untouched: join(systemPaths.data, "untouched"),
-  incus: "/var/lib/incus/unix.socket",
-  ups: "nut",
-  samba: "smbd.service",
-  helpers: "/usr/local/lib/snakeden",
-  letBridgeThrough: ["/usr/local/lib/snakeden/pools", "bridge"],
-} satisfies Partial<Paths>;
 
 const mark = "SnakeDen writes this file";
 /** For every kind of file here, a line with # says nothing to the program that reads it. */

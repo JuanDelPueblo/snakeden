@@ -87,17 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part:
-          [
-            btrfs,
-            copies,
-            kills,
-            foreign-firewall,
-            den,
-            own-den,
-            setup,
-            setup-debian,
-          ]
+        part: [btrfs, copies, kills, foreign-firewall, den, own-den, setup]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,9 +129,6 @@ jobs:
       - name: Set up a first machine
         if: matrix.part == 'setup'
         run: sudo env "PATH=$PATH" bun scripts/setup-test.ts
-      - name: Set up a first machine with Debian
-        if: matrix.part == 'setup-debian'
-        run: sudo env "PATH=$PATH" HOST=debian bun scripts/setup-test.ts
       - name: Use two dens
         if: matrix.part == 'den'
         run: sudo env "PATH=$PATH" bun test src/whole-system.home.test.ts

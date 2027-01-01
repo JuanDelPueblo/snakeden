@@ -9,7 +9,7 @@ beforeEach(() => {
 });
 
 const machine = fixture("findmnt/vm.mountinfo");
-const image = fixture("findmnt/by-hand/image.mountinfo");
+const debian = fixture("findmnt/by-hand/debian.mountinfo");
 const paths = (mounts: string, pools: string[] = []) =>
   chooseMounts(mounts, new Set(pools)).chosen.map(({ path }) => path);
 
@@ -44,7 +44,7 @@ test("Btrfs without its top folder is shown where the system is", () => {
   expect(paths(mounts)).toEqual(["/"]);
 });
 
-test("an image has one file system, and nothing from the network", async () => {
+test("what comes from the network is left out", async () => {
   const asked: string[] = [];
   const run: Run = async (command) => {
     asked.push(command.at(-1)!);
@@ -52,14 +52,14 @@ test("an image has one file system, and nothing from the network", async () => {
     return { code: 0, out: "4096 2038647 1805293 1696340\n", error: "" };
   };
   const { fileSystems: found } = await readFileSystems(
-    { run, readMounts: async () => image, resolve: async (path) => path },
+    { run, readMounts: async () => debian, resolve: async (path) => path },
     [],
   );
   const usage = { usedBytes: 955817984, totalBytes: 7904026624 };
   expect(found).toEqual([
     { path: "/", fsType: "xfs", readOnly: false, usage },
     { path: "/boot", fsType: "ext4", readOnly: true, usage },
-    { path: "/var/mnt/data", fsType: "ext4", readOnly: false, usage },
+    { path: "/mnt/data", fsType: "ext4", readOnly: false, usage },
     { path: "/run/media/usb stick", fsType: "exfat", readOnly: false, usage },
   ]);
   // A server that is gone would never answer.
@@ -89,27 +89,6 @@ const space: Run = async () => ({
   code: 0,
   out: "4096 100 50 50\n",
   error: "",
-});
-
-test("the system image reports the same /mnt paths that shares use", async () => {
-  const readMounts = async () =>
-    [
-      "30 1 0:38 / /var/mnt/tank rw - zfs tank rw",
-      "31 1 8:1 / /var/mnt/data rw - xfs /dev/sda1 rw",
-    ].join("\n");
-  for (const mnt of ["/mnt", "/var/mnt"]) {
-    const { poolMounts, fileSystems } = await readFileSystems(
-      {
-        run: space,
-        readMounts,
-        resolve: async () => mnt,
-      },
-      ["tank"],
-    );
-    const base = mnt === "/var/mnt" ? "/mnt" : "/var/mnt";
-    expect(poolMounts.get("tank")).toBe(`${base}/tank`);
-    expect(fileSystems[0]?.path).toBe(`${base}/data`);
-  }
 });
 
 test("partitions on equal-size drives use the device tree, including aliases and unknown sources", async () => {

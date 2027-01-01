@@ -40,7 +40,8 @@ export const machineShape = (
     startedAt: machine.startedAt,
     system: machine.system?.name,
     apps: apps.filter(({ machineId }) => machineId === machine.id).length,
-    updateAvailable: machine.system?.updates?.available !== undefined,
+    // Programs that read this expect it, but no system of a machine comes as one update.
+    updateAvailable: false,
     restartNeeded: machine.system?.restartNeededSince !== undefined,
     cpuUse:
       load?.cores !== undefined && load.threads

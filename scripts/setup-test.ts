@@ -2,16 +2,15 @@
 //
 //   bun scripts/setup-test.ts
 //
-// The machine is a pair of namespaces on this computer, with a Docker, a btrfs disk and an /etc of its own.
+// The machine is a pair of namespaces on this computer, with Debian, a Docker, an ext4 disk and an /etc of
+// its own.
 // Small scripts stand in for systemd and Tailscale. The internet is setup-world.ts, so nothing reaches
 // GitHub, Cloudflare or Let's Encrypt. Only Docker downloads the image of Traefik from the real one.
-//
-// HOST=debian makes it a machine with Debian and an ext4 disk, instead of SnakeDen's own system.
 //
 // It deletes containers and folders, but only inside of that machine. Even so, run it on a computer that is
 // only for tests, such as a runner of GitHub Actions.
 //
-// It needs docker, sops, btrfs-progs, iproute2, git and python3. It works in a new folder below
+// It needs docker, sops, iproute2, git and python3. It works in a new folder below
 // FOLDER. KEEP=1 leaves everything running. DEN_IMAGE is an image of the den that is there already.
 import { $ } from "bun";
 import {
@@ -28,7 +27,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lostFile, world } from "./setup-world.ts";
 
-const isDebian = process.env.HOST === "debian";
 const domain = "example.org";
 const address = `den.${domain}`;
 const tailscaleAddress = "100.64.0.7";
@@ -269,8 +267,7 @@ async function startEverything() {
   const bundle = "/etc/ssl/certs/ca-certificates.crt";
   await $`cat ${bundle} ${place("trust.pem")} > ${place("trust-all.pem")}`;
   await $`truncate --size 4G ${place("disk")}`;
-  const format = isDebian ? "mkfs.ext4" : "mkfs.btrfs";
-  await $`${format} -q ${place("disk")}`.quiet();
+  await $`mkfs.ext4 -q ${place("disk")}`.quiet();
   for (const name of ["etc", "etc-work", "local", "local-work", "docker"]) {
     mkdirSync(place(name), { recursive: true });
   }
@@ -291,13 +288,10 @@ async function startEverything() {
     mkdir -p /etc/snakeden/firewall.d
     mount -t tmpfs tmpfs /run
     mount -t tmpfs tmpfs /usr/share/snakeden
-    ${
-      isDebian
-        ? // The program makes a link there.
-          `mkdir -p /run/systemd/system; echo 13 >/etc/debian_version
-    mount -t overlay overlay -o lowerdir=/usr/local/bin,upperdir=${place("local")},workdir=${place("local-work")} /usr/local/bin`
-        : "touch /run/ostree-booted /usr/share/snakeden/release"
-    }
+    mkdir -p /run/systemd/system
+    echo 13 >/etc/debian_version
+    # The program makes a link there.
+    mount -t overlay overlay -o lowerdir=/usr/local/bin,upperdir=${place("local")},workdir=${place("local-work")} /usr/local/bin
     mount -o loop ${place("disk")} /var/lib/snakeden
     rm -rf /var/lib/snakeden/lost+found
     mkdir -p /run/home
@@ -624,11 +618,10 @@ async function testAll() {
       .nothrow()
       .text();
   const other = `nsenter --target ${spaces.outside} --net`;
-  // Without the firewall of SnakeDen's own system in this test, Traefik answers there. On Debian, the
-  // agent has closed its port.
+  // The agent has closed the port of Traefik there.
   expect(
     "a device outside of Tailscale is refused",
-    (await status(other, world.machine)) === (isDebian ? "000" : "403"),
+    (await status(other, world.machine)) === "000",
   );
 
   say("A second run");
@@ -730,7 +723,6 @@ async function reinstall(keep: string) {
     docker rm --force $(docker ps --all --quiet); docker network prune --force
     ${keep}
     cd /var/lib/snakeden
-    ${isDebian ? "" : `btrfs subvolume list . | awk '{print $NF}' | sort -r | while read -r one; do btrfs subvolume delete "$one"; done`}
     find . -mindepth 1 -maxdepth 1 ! -name bin -exec rm -rf {} +
     rm -rf /etc/snakeden/firewall.d/*
     [ ! -e ${place("kept-apps")} ] || cp -a ${place("kept-apps")} apps`);

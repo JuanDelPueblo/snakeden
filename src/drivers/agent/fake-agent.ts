@@ -334,7 +334,7 @@ export function reportOf(change: Partial<Report> = {}): Report {
     startedAt: "2026-01-02T03:04:05.000Z",
     agentVersion: 1,
     architecture: "x64",
-    system: "AlmaLinux 10.3",
+    system: "Debian GNU/Linux 13 (trixie)",
     disks: [],
     fileSystems: [],
     pools: [],

@@ -50,22 +50,6 @@ export function tidy(report: Report, clockMs: number): Report {
     updates: report.updates && {
       ...report.updates,
       checkedAt: maybe(report.updates.checkedAt),
-      pausedAt: maybe(report.updates.pausedAt),
-      runs: report.updates.runs && {
-        ...report.updates.runs,
-        // This one doesn't come from the clock of the machine.
-        builtAt:
-          report.updates.runs.builtAt && past(report.updates.runs.builtAt),
-      },
-      available: report.updates.available && {
-        ...report.updates.available,
-        since: maybe(report.updates.available.since),
-        urgentSince: maybe(report.updates.available.urgentSince),
-      },
-    },
-    changedFiles: report.changedFiles && {
-      ...report.changedFiles,
-      files: unique(report.changedFiles.files, ({ id }) => id),
     },
   };
 }
@@ -226,7 +210,7 @@ export function systemOf(
   extra: Pick<MachineSystem, "agentUpdate" | "newerAgent" | "problem">,
 ): MachineSystem {
   const { bootId, fileSystems, updates, restartNeededSince, previous } = report;
-  const { changedFiles, host } = report;
+  const { host } = report;
   // The past is in Activity, and every browser gets this each minute.
   const { history: _, ...current } = updates ?? {};
   return {
@@ -238,7 +222,6 @@ export function systemOf(
     updates: updates && current,
     restartNeededSince,
     previous,
-    changedFiles,
     ...extra,
   };
 }

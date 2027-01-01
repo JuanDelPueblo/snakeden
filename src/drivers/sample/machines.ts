@@ -1,11 +1,4 @@
-import { describeVersion } from "../../core/system-version.ts";
-import {
-  newest,
-  sampleDiffs,
-  updatesOf,
-  versionFrom,
-  versionOf,
-} from "./system.ts";
+import { debianName, debianUpdates, upToDate } from "./system.ts";
 import type { Den } from "../../core/den.ts";
 import { restartedWithout } from "../../core/change-words.ts";
 import {
@@ -48,8 +41,6 @@ export function sampleCare(
   const invited = new Map<string, string>();
   /** The apps that have stayed away after a restart once. */
   const hasFailed = new Set<string>();
-  /** The version that a machine starts with next time. */
-  const nextStart = new Map<string, { id: string; name: string }>();
 
   function find(id: string) {
     const machine = homelab.machines.find((one) => one.id === id);
@@ -202,20 +193,7 @@ export function sampleCare(
       running.get(id)?.report();
     },
 
-    async downloadUpdate(id, seen, progress) {
-      const { system } = find(id);
-      progress.step("Looking for updates");
-      await wait(1000);
-      const { available } = system.updates ?? {};
-      if (available?.id !== seen) throw anotherUpdate();
-      progress.step("Downloading the new version");
-      await wait(4000);
-      available.isDownloaded = true;
-      delete available.problem;
-      running.get(id)?.report();
-    },
-
-    async restart(id, seen, apps, progress, update) {
+    async restart(id, seen, apps, progress) {
       const { machine, name, known, system } = find(id);
       if (system.bootId !== seen) {
         throw new Problem(
@@ -232,13 +210,6 @@ export function sampleCare(
           409,
         );
       }
-      if (update) {
-        const { available } = system.updates ?? {};
-        if (available?.id !== update) throw anotherUpdate();
-        progress.step("Getting the new version ready");
-        await wait(1500);
-        nextStart.set(id, versionOf(available.to));
-      }
       progress.step("Waiting until it's back");
       await wait(1500);
       machine.online = false;
@@ -251,20 +222,7 @@ export function sampleCare(
       machine.startedAt = now();
       system.bootId = crypto.randomUUID();
       delete system.restartNeededSince;
-      const next = nextStart.get(id);
-      if (next) {
-        system.previous = known.version;
-        known.version = next;
-        nextStart.delete(id);
-        const { pausedAt } = system.updates ?? {};
-        system.updates = updatesOf(next.name, now(), {
-          ...(pausedAt && { pausedAt }),
-          available: { since: now() },
-        });
-      }
-      known.alerts = known.alerts.filter(
-        ({ id }) => !/\/(restart|updates\/)/.test(id),
-      );
+      known.alerts = known.alerts.filter(({ id }) => !/\/restart/.test(id));
       for (const app of up) setAppState(app, "starting");
       publish();
       running.get(id)?.report();
@@ -305,17 +263,10 @@ export function sampleCare(
           409,
         );
       }
-      progress.step("Getting the previous system ready");
+      progress.step("Going back to the system before");
       await wait(2500);
-      leaveFor(id, previous);
-    },
-
-    async switchTo(id, version, progress) {
-      progress.step(`Looking for the version of ${describeVersion(version)}`);
-      await wait(1000);
-      progress.step(`Downloading the version of ${describeVersion(version)}`);
-      await wait(3000);
-      leaveFor(id, versionOf(version));
+      system.restartNeededSince ??= now();
+      running.get(id)?.report();
     },
 
     async installUpdates(id, seen, progress) {
@@ -326,27 +277,10 @@ export function sampleCare(
       await wait(2000);
       progress.step("Installing packages");
       await wait(3000);
-      system.updates = {
-        checkedAt: now(),
-        debian: { id: "installed", waiting: [], count: 0, canInstall: true },
-      };
-      running.get(id)?.report();
-    },
-
-    async resumeUpdates(id, progress) {
-      const { system, known } = find(id);
-      progress.step("Downloading the newest version");
-      await wait(3000);
-      nextStart.set(id, versionOf(newest()));
-      system.updates = updatesOf(known.version.name, now());
-      delete system.updates.available;
+      system.updates = upToDate(now());
+      // Among them are libraries that programs only load at their start.
       system.restartNeededSince ??= now();
       running.get(id)?.report();
-    },
-
-    async showFile(_, file) {
-      await wait(400);
-      return sampleDiffs[file] ?? "";
     },
 
     async updateAgent(id, progress) {
@@ -366,15 +300,6 @@ export function sampleCare(
 
     expel: takeOut,
   };
-
-  /** The machine starts with an older version next time, and stays there. */
-  function leaveFor(id: string, next: { id: string; name: string }) {
-    const { system } = find(id);
-    nextStart.set(id, next);
-    system.updates = { ...system.updates, pausedAt: now() };
-    system.restartNeededSince ??= now();
-    running.get(id)?.report();
-  }
 
   async function download(progress: Progress) {
     progress.step("Downloading the new version");
@@ -401,10 +326,10 @@ function advanceTests(system: MachineSystem | undefined): void {
 /** What a machine has that has just joined. */
 function newSystem(): SampleSystem {
   return {
-    version: versionOf(versionFrom(9)),
     alerts: [],
     system: {
-      name: "AlmaLinux 10.3",
+      name: debianName,
+      host: "debian",
       bootId: crypto.randomUUID(),
       disks: [
         {
@@ -423,16 +348,13 @@ function newSystem(): SampleSystem {
       fileSystems: [
         {
           path: "/",
-          fsType: "xfs",
-          device: "nvme0n1p3",
+          fsType: "ext4",
+          device: "nvme0n1p2",
           diskIds: ["disk-1"],
           usage: { usedBytes: 6 * GB, totalBytes: 250 * GB },
         },
       ],
-      updates: updatesOf(versionFrom(9), now(), {
-        available: { since: now() },
-      }),
-      changedFiles: { files: [] },
+      updates: { checkedAt: now(), debian: debianUpdates() },
     },
   };
 }

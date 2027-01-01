@@ -2,7 +2,7 @@
   "name": "snakeden",
   "version": "0.0.0",
   "private": true,
-  "description": "An operating system for homelab servers, with a web app to run them.",
+  "description": "A web app that runs the apps, VMs and storage of homelab servers.",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "packageManager": "bun@1.5.0",

@@ -14,7 +14,6 @@ import type { Access } from "./access.ts";
 import { layoutOf } from "./apps/layout.ts";
 import { Registries } from "./apps/registries.ts";
 import { sleep } from "./connection.ts";
-import type { HostKind } from "./host.ts";
 import {
   programBefore,
   programPath,
@@ -29,12 +28,9 @@ import { dataFolder, readJson, type Store, writeSafely } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 import { agentUnit, portsUnit } from "./units.ts";
 
-/** The program that the image of the system brings. */
-const programOfSystem = "/usr/lib/snakeden/snakeden";
 const unitFolder = "/etc/systemd/system";
 /** Where the shell of a person looks for programs on Debian. */
 const link = "/usr/local/bin/snakeden";
-/** Part of SnakeDen's own system. It does nothing until the program is there. */
 const service = "snakeden-agent.service";
 const trialService = "snakeden-agent-trial.service";
 const portsService = "snakeden-ports.service";
@@ -135,7 +131,6 @@ async function endTrial(): Promise<void> {
 
 const writtenUnits = { [service]: agentUnit, [portsService]: portsUnit };
 
-/** Debian has none of what the image brings. */
 async function writeUnits(): Promise<void> {
   for (const [name, text] of Object.entries(writtenUnits)) {
     writeSafely(join(unitFolder, name), text, 0o644);
@@ -146,28 +141,23 @@ async function writeUnits(): Promise<void> {
   symlinkSync(programPath, link);
 }
 
-export const systemdService = (kind: HostKind | undefined): ServiceControl => ({
+export const systemdService = (): ServiceControl => ({
   stop: async () => void (await systemctl("stop", service).catch(() => {})),
   restart: restartService,
   async install() {
     placeProgram();
     await endTrial();
-    if (kind === "debian") await writeUnits();
+    await writeUnits();
     await restartService();
   },
   isRunning: () => isRunning(service),
   async removeProgram() {
     await endTrial();
-    // It came with the system then, and the machine needs it to join again.
-    if (existsSync(programOfSystem)) return;
-    if (kind === "debian") {
-      // The other one stays, because the apps go on and their ports have to stay closed.
-      await systemctl("disable", "--quiet", service);
-      rmSync(join(unitFolder, service), { force: true });
-      await systemctl("daemon-reload");
-      rmSync(link, { force: true });
-    }
-    // The folder belongs to the system, which has marked it as a place for programs.
+    // The other one stays, because the apps go on and their ports have to stay closed.
+    await systemctl("disable", "--quiet", service);
+    rmSync(join(unitFolder, service), { force: true });
+    await systemctl("daemon-reload");
+    rmSync(link, { force: true });
     const folder = dirname(programPath);
     for (const name of readdirSync(folder)) rmSync(join(folder, name));
   },

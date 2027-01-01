@@ -31,13 +31,7 @@ import {
 } from "./debian-firewall.ts";
 import { Trial, type TrialOptions } from "./debian-trial.ts";
 import type { DebianChanger, DebianWant } from "./debian-types.ts";
-import {
-  debianPaths,
-  type Paths,
-  putFile,
-  removeFile,
-  systemPaths,
-} from "./files.ts";
+import { type Paths, putFile, removeFile, systemPaths } from "./files.ts";
 import { must } from "./programs.ts";
 import { MachineProblem } from "./types.ts";
 
@@ -72,7 +66,7 @@ export function debianChanger(
   options: DebianChangeOptions = {},
 ): DebianMachine {
   const { run = runProgram, root, trialSeconds } = options;
-  const paths: Paths = { ...systemPaths, ...debianPaths, ...options.paths };
+  const paths: Paths = { ...systemPaths, ...options.paths };
   const { etc } = paths;
   const sshPorts = options.sshPorts ?? readUsualSshPorts;
   const apt = new Apt({ ...options, run, paths });

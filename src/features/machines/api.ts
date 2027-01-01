@@ -12,14 +12,10 @@ const minute = 60_000;
 
 /** After these, a change says that it takes too long. It still goes on. */
 const patience = {
-  // A whole system over a slow line.
-  "download-update": 45 * minute,
-  "resume-updates": 45 * minute,
   // Services restart in between, and packages can be large.
   "install-updates": 60 * minute,
   // The apps alone have ten minutes to come back.
   restart: 20 * minute,
-  // One by date has to be downloaded first.
   "go-back": 45 * minute,
   "update-agent": 10 * minute,
   remove: 5 * minute,
@@ -80,7 +76,6 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
       action: keyof typeof patience,
       title: string,
       run: (progress: Progress) => Promise<void>,
-      installsUpdate = false,
     ): Response {
       const operation = operations.start(
         {
@@ -88,7 +83,6 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           action,
           target: { kind: "machine", id, name },
           timeoutMs: patience[action],
-          ...(installsUpdate && { installsUpdate: true }),
         },
         run,
       );
@@ -194,27 +188,6 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
         },
       },
 
-      "/api/machines/updates/download": {
-        async POST(request) {
-          const body = await readBody(request);
-          const machine = findMachine(body);
-          const seen = textField(body, "seen");
-          const { updates } = open(machine);
-          if (!updates?.available) {
-            throw new Problem(
-              `${machine.name} has no update to download. Check for a new one first.`,
-              409,
-            );
-          }
-          return start(
-            machine,
-            "download-update",
-            `Download the update for ${machine.name}`,
-            (progress) => care.downloadUpdate(machine.id, seen, progress),
-          );
-        },
-      },
-
       /** Those of a machine with its own Debian. */
       "/api/machines/updates/install": {
         async POST(request) {
@@ -233,43 +206,12 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
         },
       },
 
-      "/api/machines/updates/resume": {
-        async POST(request) {
-          const machine = findMachine(await readBody(request));
-          if (!open(machine).updates?.pausedAt) {
-            throw new Problem(
-              `The updates of ${machine.name} aren't paused.`,
-              409,
-            );
-          }
-          return start(
-            machine,
-            "resume-updates",
-            `Resume the updates of ${machine.name}`,
-            (progress) => care.resumeUpdates(machine.id, progress),
-          );
-        },
-      },
-
-      /** How a file that somebody has changed differs from that of the system. */
-      "/api/machines/changed-file": {
-        async GET(request) {
-          const { searchParams } = new URL(request.url);
-          const machine = findMachine({ id: searchParams.get("id") ?? "" });
-          const file = searchParams.get("file") ?? "";
-          open(machine);
-          return Response.json({ diff: await care.showFile(machine.id, file) });
-        },
-      },
-
       "/api/machines/restart": {
         async POST(request) {
           const body = await readBody(request);
           const machine = findMachine(body);
           const seen = textField(body, "seen");
           const apps = textList(body, "apps");
-          const update =
-            body.update === undefined ? undefined : textField(body, "update");
           open(machine);
           const other = state
             .read()
@@ -286,12 +228,8 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           return start(
             machine,
             "restart",
-            update
-              ? `Install the update and restart ${machine.name}`
-              : `Restart ${machine.name}`,
-            (progress) =>
-              care.restart(machine.id, seen, apps, progress, update),
-            !!update,
+            `Restart ${machine.name}`,
+            (progress) => care.restart(machine.id, seen, apps, progress),
           );
         },
       },
@@ -330,20 +268,8 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
         async POST(request) {
           const body = await readBody(request);
           const machine = findMachine(body);
-          const { previous, updates } = open(machine);
+          const { previous } = open(machine);
           const title = `Go back to an older system on ${machine.name}`;
-          if (typeof body.version === "string") {
-            const { version } = body;
-            if (!updates?.versions?.includes(version)) {
-              throw new Problem(
-                "This version isn't there anymore. Choose another one.",
-                409,
-              );
-            }
-            return start(machine, "go-back", title, (progress) =>
-              care.switchTo(machine.id, version, progress),
-            );
-          }
           const seen = textField(body, "seen");
           if (!previous) {
             throw new Problem(

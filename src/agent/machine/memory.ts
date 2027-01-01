@@ -15,20 +15,6 @@ const parseMemory = object({
   upsPassword: optional(word),
   /** The hardware address of the network card that holds the address of the machine. */
   card: optional(word),
-  /** New network settings that are being tried. */
-  trial: optional(
-    object({
-      /** "trying": the old ones come back. "proven": the den was reached, and they stay. */
-      phase: oneOf("trying", "proven"),
-      /** The name that NetworkManager has given to the settings from before. */
-      checkpoint: optional(word),
-      card: word,
-      /** The names of the new files. */
-      files: list(word),
-      /** What VMs and others had connected to the bridge before. */
-      ports: list(object({ name: word, bridge: word }), 1000),
-    }),
-  ),
   /** The agent has made VMs here. Incus isn't woken up without a reason. */
   hasVms: optional(flag),
   /** VMs that are being changed, and have to run afterwards. `at` is when that began. */

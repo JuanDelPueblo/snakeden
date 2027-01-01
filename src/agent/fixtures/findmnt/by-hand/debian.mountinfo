@@ -1,0 +1,14 @@
+61 1 8:3 / / rw,relatime shared:1 - xfs /dev/sda3 rw,attr2,inode64
+62 61 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+63 61 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:2 - sysfs sysfs rw
+64 61 0:26 / /run rw,nosuid,nodev shared:11 - tmpfs tmpfs rw,size=1600000k,mode=755
+68 61 8:2 / /boot ro,nosuid,nodev,relatime shared:60 - ext4 /dev/sda2 rw
+69 68 8:1 / /boot/efi rw,relatime shared:61 - vfat /dev/sda1 rw,fmask=0077
+70 61 0:51 / /var/lib/docker/overlay2/00/merged rw,relatime - overlay overlay rw
+71 61 8:17 / /mnt/data rw,relatime shared:70 - ext4 /dev/sdb1 rw
+72 61 8:17 /music /mnt/data/link rw,relatime shared:70 - ext4 /dev/sdb1 rw
+73 61 0:55 / /mnt/nas rw,relatime shared:80 - nfs4 192.0.2.10:/data rw,vers=4.2,hard
+74 61 0:56 / /mnt/share rw,relatime shared:81 - cifs //192.0.2.10/share rw,vers=3.1.1
+75 61 0:57 / /mnt/all rw,relatime shared:82 - fuse.mergerfs a:b rw
+76 61 7:1 / /snap/core/1 ro,nodev,relatime shared:83 - squashfs /dev/loop1 ro
+77 64 8:33 / /run/media/usb\040stick rw,nosuid,nodev,relatime shared:84 - exfat /dev/sdc1 rw

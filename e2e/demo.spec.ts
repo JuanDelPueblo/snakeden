@@ -120,7 +120,7 @@ test("a problem goes away with its cause", async ({ page }) => {
   await button(page, "Start app").click();
   await expect(page.getByText("Paperless-ngx started in")).toBeVisible(slow);
   await goTo(page, "Home");
-  await expect(page.getByText("11 problems need attention")).toBeVisible();
+  await expect(page.getByText("10 problems need attention")).toBeVisible();
   await expect(page.getByText("Paperless-ngx isn't healthy")).toBeHidden();
 });
 
@@ -467,21 +467,21 @@ test("an automation runs by hand", async ({ page }) => {
   await expect(row).toContainText("Finished just now", slow);
 });
 
-test("a machine restarts into its new system", async ({ page }) => {
+test("a machine installs its updates and restarts", async ({ page }) => {
   await open(page, "Machines");
   await page.getByRole("link", { name: "Cloud server" }).click();
   await page.getByRole("link", { name: /^System/ }).click();
-  const updates = region(page, "System updates");
-  await button(page, "Install update and restart").click();
+  const updates = region(page, "Debian updates");
+  await button(page, "Install updates").click();
   await answer(
     page,
-    /^Install the .* update on Cloud server/,
-    "Install update and restart",
+    /^Install \d+ updates? on Cloud server/,
+    "Install updates",
   );
-  await expect(
-    page.getByText("Cloud server updated and restarted in"),
-  ).toBeVisible(slow);
-  await expect(updates).toContainText("Up to date");
+  await expect(updates).toContainText("Debian is up to date", slow);
+  await button(page, "Restart machine").click();
+  await answer(page, "Restart Cloud server?", "Restart machine");
+  await expect(page.getByText("Cloud server restarted in")).toBeVisible(slow);
 });
 
 test("a machine goes offline and comes back", async ({ page }) => {

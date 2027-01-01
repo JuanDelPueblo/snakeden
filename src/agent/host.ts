@@ -2,11 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Report } from "./protocol.ts";
 
-/**
- * What the agent runs on. On its own image, it looks after the whole machine. Elsewhere it only runs apps,
- * and the system that is there looks after everything else.
- */
-export type HostKind = "image" | NonNullable<Report["host"]>;
+/** What the agent runs on: a Debian, or a container in TrueNAS. */
+export type HostKind = NonNullable<Report["host"]>;
 
 /** Where the container of the agent sees the folder /etc of the machine. */
 const etcOfHost = "/host/etc";
@@ -20,9 +17,6 @@ export function hostKind(
   environment: Record<string, string | undefined> = process.env,
 ): HostKind | undefined {
   const has = (path: string) => existsSync(join(root, path));
-  if (has("run/ostree-booted") && has("usr/share/snakeden/release")) {
-    return "image";
-  }
   // The image of the container says so.
   if (environment.SNAKEDEN_HOST === "container") return "container";
   // An update of TrueNAS would take away what is installed next to it.

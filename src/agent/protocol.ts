@@ -126,9 +126,6 @@ export const parseAnswer = (value: unknown): Welcome | Refused =>
 
 // Requests. There is never one that carries a command, a path or an address.
 
-/** A day, such as "20261222", or "20261222.1" for another one on that day. */
-const systemVersion = text(12, /^20\d{6}(\.\d{1,3})?$/);
-
 const release = object({
   version: whole(1),
   architecture: oneOf(...architectures),
@@ -153,22 +150,8 @@ const requests = {
     /** The `id` of the version that the person saw. */
     seen: id,
   }),
-  /** Gets it onto the disk, and changes nothing else. */
-  "download-update": object({ kind: oneOf("download-update"), seen: id }),
   /** Removes old states and images of apps. The machine does it by itself when its disk gets full. */
   "make-space": object({ kind: oneOf("make-space") }),
-  /** Goes to an older version of the system, one that the machine has listed, and pauses updates. */
-  "switch-system": object({
-    kind: oneOf("switch-system"),
-    version: systemVersion,
-  }),
-  "resume-updates": object({ kind: oneOf("resume-updates") }),
-  /** Answered with `file-change`. */
-  "show-file": object({
-    kind: oneOf("show-file"),
-    /** The `id` of a file in the last report. */
-    file: id,
-  }),
   restart: object({ kind: oneOf("restart"), bootId }),
   "test-disk": object({
     kind: oneOf("test-disk"),
@@ -526,33 +509,6 @@ const updates = object({
   checkedAt: optional(date),
   /** Why the last look failed, in a sentence for people. */
   problem: optional(words),
-  /** That is because the update isn't signed by whoever makes the system. */
-  isRefused: optional(flag),
-  /** The version that runs. */
-  runs: optional(object({ name: text(100), builtAt: optional(date) })),
-  /** The version of the system that waits. The `id` names exactly this one. */
-  available: optional(
-    object({
-      ...{ id, from: optional(text(100)), to: text(100) },
-      /** Since when there has been an update, maybe an earlier one. */
-      since: optional(date),
-      isDownloaded: optional(flag),
-      /** It closes a serious security hole that the version that runs has. */
-      isUrgent: optional(flag),
-      /** When this machine first heard of that. */
-      urgentSince: optional(date),
-      /** The machine has tried it, and went back by itself. */
-      failedBefore: optional(flag),
-      /** Why it couldn't be downloaded. */
-      problem: optional(words),
-    }),
-  ),
-  /** Since when it stays with an older version. */
-  pausedAt: optional(date),
-  /** The version that somebody has chosen, and that the machine went back from by itself. */
-  wentBackFrom: optional(text(100)),
-  /** The versions that it can go to, newest first. */
-  versions: optional(list(systemVersion, 100)),
   /**
    * What waits on a machine with its own Debian, by the list that Debian has fetched last. `checkedAt` is
    * the age of that list. Missing when nobody knows.
@@ -602,20 +558,6 @@ const updates = object({
 });
 export type UpdatesReport = ReturnType<typeof updates>;
 
-/** A file in /etc that isn't as the system brought it. */
-const changedFile = object({
-  /** Stays the same for the same file. */
-  id,
-  /** For example "/etc/hosts". */
-  path: text(300),
-  kind: oneOf("added", "changed", "removed"),
-  /** What is different, where only a part of it counts. */
-  note: optional(text(300)),
-  /** Whether it surely holds no secret, so that the den may ask for the difference. */
-  canShow: optional(flag),
-});
-export type ChangedFile = ReturnType<typeof changedFile>;
-
 export const parseReport = object({
   /** The clock of the machine. The den moves all other dates by the difference. */
   now: date,
@@ -625,12 +567,9 @@ export const parseReport = object({
   /** The agent also says how busy the machine is. */
   tellsUsage: optional(oneOfTrue),
   architecture: oneOf(...architectures),
-  /** For example "AlmaLinux 10.3". */
+  /** For example "Debian GNU/Linux 13 (trixie)". */
   system: text(100),
-  /**
-   * Set when the system isn't SnakeDen's: the agent then runs as a service on Debian, or as a container on
-   * something like TrueNAS. It only looks after the apps there.
-   */
+  /** Whether the agent runs as a service on Debian, or as a container on something like TrueNAS. */
   host: optional(oneOf("debian", "container")),
   disks: list(disk, 200),
   fileSystems: list(fileSystem, 200),
@@ -642,10 +581,6 @@ export const parseReport = object({
   previous: optional(object({ id, name: text(200) })),
   /** Errors since the start that the memory couldn't correct. Undefined when it can't notice them. */
   memoryErrors: optional(whole()),
-  /** What somebody has changed by hand. Undefined when it couldn't be found out. */
-  changedFiles: optional(
-    object({ files: list(changedFile, 200), isCut: optional(flag) }),
-  ),
   /** Newest last. */
   jobs: knownOnes(job, 20),
 });
@@ -1187,10 +1122,6 @@ const agentMessages = {
     rclone: optional(exactly(200_000)),
     /** What the service is called in it, which can be another name than the one that was sent. */
     remote: optional(text(100, /^[\w.+@-][\w.+@ -]*$/)),
-  }),
-  /** The difference as git writes it, without its head. */
-  "file-change": object({
-    ...{ type: oneOf("file-change"), id, diff: lines(200_000) },
   }),
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),

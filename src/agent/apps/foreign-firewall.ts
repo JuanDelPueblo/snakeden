@@ -9,8 +9,8 @@ import { AppProblem } from "./types.ts";
 const table = "inet snakeden_apps";
 
 /**
- * On its own image, SnakeDen closes every port that nobody has opened. Another system has programs that
- * SnakeDen doesn't know, so this only closes ports of its own apps: those that Docker publishes and that
+ * The system of the machine has programs that SnakeDen doesn't know, so this only closes ports of its own
+ * apps: those that Docker publishes and that
  * `ports` in app.toml doesn't name. The same app.toml then means the same everywhere.
  */
 const base = `# SnakeDen writes this file. Changes made here get lost.
@@ -49,7 +49,7 @@ table ${table} {
 /** The file that has all rules. On Debian, a service reads it before Docker starts. */
 export const firewallFile = (root: string) => join(root, "firewall.nft");
 
-/** For a system that isn't SnakeDen's, with a file for each app in the folder of the agent. */
+/** Keeps a file for each app in the folder of the agent. */
 export function createForeignFirewall(run: Run, root: string): Firewall {
   const folder = join(root, "firewall");
   const changes = new Queue();

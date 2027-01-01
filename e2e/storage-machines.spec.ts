@@ -15,7 +15,7 @@ const later = (ms: number) => new Date(Date.now() + ms).toISOString();
 const system = (
   fileSystems: [path: string, used: number, total: number][],
 ): NonNullable<Machine["system"]> => ({
-  name: "AlmaLinux 10.3",
+  name: "Debian GNU/Linux 13 (trixie)",
   bootId: "storage-machines",
   disks: [],
   fileSystems: fileSystems.map(([path, used, total]) => ({
@@ -396,7 +396,7 @@ test("a mount and its drive show separate health, with unrelated drives listed s
   ).toHaveText(/sdb.*Too hot/);
   await expect(
     page.getByRole("region", { name: "System disk", exact: true }),
-  ).toContainText(/XFS.*\/.*nvme0n1/);
+  ).toContainText(/ext4.*\/.*nvme0n1/);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth - innerWidth,

@@ -3,7 +3,9 @@ import { mkdirSync, rmdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Dataset } from "./datasets.ts";
 import { exportsFile } from "./exports.ts";
+import { readMachine } from "../../config/machine.ts";
 import { networkProfiles } from "./network.ts";
+import { openShares } from "./ports.ts";
 import { sharesFile } from "./shares.ts";
 import { TestMachine } from "./test-machine.ts";
 
@@ -48,7 +50,9 @@ const apply = async (toml: string) => {
   expect(result.failed).toEqual([]);
   return settings;
 };
-const ports = () => machine.file("etc/snakeden/firewall.d/_machine.nft");
+/** What the firewall of Debian opens for the shares and exports of the machine. */
+const ports = () =>
+  openShares(readMachine(machine.toml, () => {})).map(({ rule }) => rule);
 const problems = async (toml: string) => {
   machine.toml = toml;
   return (await machine.settings().look()).problems.map(({ text }) => text);
@@ -66,9 +70,7 @@ test("a share is open for its users in the network of the machine", async () => 
   create mask = 0664
   directory mask = 0775
 `);
-  expect(ports()).toEndWith(
-    "\nadd rule inet snakeden allowed ip saddr 192.0.2.0/24 tcp dport 445 accept\n",
-  );
+  expect(ports()).toEqual(["ip saddr 192.0.2.0/24 tcp dport 445"]);
 });
 
 test("each person can write or only read, and whoever has other rights opens the share again", async () => {
@@ -191,10 +193,9 @@ test("a share without users is written as before", async () => {
 
 test("a share is open for whom it names, and without a network only over Tailscale", async () => {
   await apply(`${base}${share()}`);
-  expect(ports()).toBeUndefined();
+  expect(ports()).toEqual([]);
   await apply(`${base}${network}${share('clients = ["2001:db8::1/64"]')}`);
-  expect(ports()).toContain("ip6 saddr 2001:db8::/64 tcp dport 445");
-  expect(ports()).not.toContain("192.0.2.0");
+  expect(ports()).toEqual(["ip6 saddr 2001:db8::/64 tcp dport 445"]);
 });
 
 test("snapshots of its dataset show up as previous versions", async () => {
@@ -370,7 +371,7 @@ user = "sam"
     '"/mnt/tank/photos/all" 192.0.2.20',
     '"/mnt/tank/photos/all" 100.64.0.7',
   ]);
-  expect(ports()).toContain("ip saddr 100.64.0.7 tcp dport 2049 accept");
+  expect(ports()).toContain("ip saddr 100.64.0.7 tcp dport 2049");
   expect((await settings.state()).exports).toMatchObject([
     {
       clients: ["192.0.2.20", "100.64.0.7"],

@@ -10,7 +10,7 @@ const shed: Machine = {
   online: true,
   capabilities: ["apps"],
   system: {
-    name: "AlmaLinux 10.3",
+    name: "Debian GNU/Linux 13 (trixie)",
     bootId: "this-run",
     disks: [],
     fileSystems: [
