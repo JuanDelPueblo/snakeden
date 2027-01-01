@@ -7,7 +7,7 @@ A USB stick can install Debian 13 on a server without a screen or a keyboard. Th
 You need:
 
 1. **A server with an `amd64` processor that starts with UEFI.** Its system disk loses its content. Other disks aren't touched.
-2. **A network cable** between the server and a network with DHCP. The installer doesn't ask for the password of a wireless network.
+2. **A network cable** between the server and your network. Without DHCP, use `--address`. The installer doesn't ask for the password of a wireless network.
 3. **A USB stick** with at least 2 GB, which also loses its content.
 4. **A computer with Linux** to make the stick. On Debian and Ubuntu, this installs the programs for it:
 
@@ -57,20 +57,21 @@ You need:
 
 ## Options
 
-| Option                 | What it does                                                                                                                                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--name NAME`          | The name of the server.                                                                                                                                                                                                        |
-| `--user NAME`          | Your account on the server. It gets the number 1000 and may use `sudo`.                                                                                                                                                        |
-| `--ssh-key FILE`       | Your public SSH key.                                                                                                                                                                                                           |
-| `--password-file FILE` | Reads the password of the account from a file instead of asking for it.                                                                                                                                                        |
-| `--disk SERIAL`        | The disk that gets Debian. If the server doesn't have exactly one disk with this serial number, nothing is erased.                                                                                                             |
-| `--snakeden VERSION`   | A version of SnakeDen, such as `0.1.461`, or `none`. Without this option, the server gets the newest version.                                                                                                                  |
-| `--tailscale-key FILE` | A file with an [auth key](https://tailscale.com/kb/1085/auth-keys) of Tailscale. The server then joins your network. Use a key that works only once, because anyone with the stick can read it.                                |
-| `--time-zone ZONE`     | Such as `Europe/Berlin`. Without this option, the server uses UTC.                                                                                                                                                             |
-| `--kernel OPTIONS`     | Options for Linux, such as `console=ttyS0,115200n8` for a server with a serial port. Debian keeps them after the installation.                                                                                                 |
-| `--include FOLDER`     | Copies a folder to `/var/lib/first-start/extra` on the server. If it has a program `first-start.sh`, that runs as root at the end of the first start. It runs again after 30 seconds when it fails, unless its exit code is 3. |
-| `--wait`               | The stick only installs Debian when you choose that in its menu. Otherwise, the server starts from its disk.                                                                                                                   |
-| `--debian FILE`        | Uses an image of Debian that you have already, instead of downloading it. It has to be the "netinst" image of Debian 13.                                                                                                       |
+| Option                                                        | What it does                                                                                                                                                                                                                   |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--name NAME`                                                 | The name of the server.                                                                                                                                                                                                        |
+| `--user NAME`                                                 | Your account on the server. It gets the number 1000 and may use `sudo`.                                                                                                                                                        |
+| `--ssh-key FILE`                                              | Your public SSH key.                                                                                                                                                                                                           |
+| `--password-file FILE`                                        | Reads the password of the account from a file instead of asking for it.                                                                                                                                                        |
+| `--disk SERIAL`                                               | The disk that gets Debian. If the server doesn't have exactly one disk with this serial number, nothing is erased.                                                                                                             |
+| `--address ADDRESS`, `--gateway ADDRESS`, `--dns "ADDRESSES"` | A fixed address such as `192.168.1.10/24`, the address of the router, and one or more DNS servers. Without `--dns`, the router is the DNS server. Without all three, the server asks DHCP.                                     |
+| `--snakeden VERSION`                                          | A version of SnakeDen, such as `0.1.461`, or `none`. Without this option, the server gets the newest version.                                                                                                                  |
+| `--tailscale-key FILE`                                        | A file with an [auth key](https://tailscale.com/kb/1085/auth-keys) of Tailscale. The server then joins your network. Use a key that works only once, because anyone with the stick can read it.                                |
+| `--time-zone ZONE`                                            | Such as `Europe/Berlin`. Without this option, the server uses UTC.                                                                                                                                                             |
+| `--kernel OPTIONS`                                            | Options for Linux, such as `console=ttyS0,115200n8` for a server with a serial port. Debian keeps them after the installation.                                                                                                 |
+| `--include FOLDER`                                            | Copies a folder to `/var/lib/first-start/extra` on the server. If it has a program `first-start.sh`, that runs as root at the end of the first start. It runs again after 30 seconds when it fails, unless its exit code is 3. |
+| `--wait`                                                      | The stick only installs Debian when you choose that in its menu. Otherwise, the server starts from its disk.                                                                                                                   |
+| `--debian FILE`                                               | Uses an image of Debian that you have already, instead of downloading it. It has to be the "netinst" image of Debian 13.                                                                                                       |
 
 ## Install Debian
 
@@ -102,6 +103,8 @@ Then [add the server to your den](debian.md#add-a-machine-to-your-den), or run `
 The first partition of the stick has a boot menu, the answers for Debian's installer and the files for the first start. The second one is Debian's own image, unchanged. The programs that start the stick come from that image and are signed, so Secure Boot can stay on for the installation.
 
 Before the installer erases the disk, it changes the default of the boot menu to "Start from the disk". For this reason, the stick works once. To use it again, choose "Install Debian, which erases the disk" in the menu.
+
+The file `disk-serial` on the first partition has the serial number of the disk. You can change it with any text editor, for example to use the stick for another server.
 
 The service `first-start` installs the rest and turns itself off when everything has worked. Until then, it tries again every 30 seconds, also after a restart. Its files are in `/var/lib/first-start`, with the log of Debian's installer in `installer.log`. Debian's installer runs without a desktop, and adds only the SSH server and the standard system utilities.
 

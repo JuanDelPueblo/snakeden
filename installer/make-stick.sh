@@ -15,6 +15,9 @@ Writes the content of the USB stick to the file IMAGE.
   --password-file FILE  a file with the password of the account. Without it, this asks for one
   --disk SERIAL         the serial number of the disk that gets Debian. It loses its content.
                         Without it, the server must have only one disk
+  --address ADDRESS     a fixed address, such as 192.168.1.10/24. Without it, the server asks DHCP for one
+  --gateway ADDRESS     with --address: the router, such as 192.168.1.1
+  --dns "ADDRESSES"     with --address: the DNS servers. Without it, the router
   --snakeden VERSION    the version of SnakeDen, such as 0.1.461, or "none". Without it, the newest one
   --tailscale-key FILE  a file with an auth key, which adds the server to your Tailscale network
   --time-zone ZONE      such as Europe/Berlin. Without it, UTC
@@ -29,6 +32,7 @@ fail() { echo "$*" >&2; exit 1; }
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 name='' user='' ssh_key='' password_file='' serial='' snakeden=newest tailscale_key='' zone=Etc/UTC
+address='' gateway='' dns=''
 kernel='' include='' start=install debian='' image=''
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -43,6 +47,9 @@ while [ $# -gt 0 ]; do
     --ssh-key) ssh_key="$2" ;;
     --password-file) password_file="$2" ;;
     --disk) serial="$2" ;;
+    --address) address="$2" ;;
+    --gateway) gateway="$2" ;;
+    --dns) dns="$2" ;;
     --snakeden) snakeden="$2" ;;
     --tailscale-key) tailscale_key="$2" ;;
     --time-zone) zone="$2" ;;
@@ -59,6 +66,12 @@ if [ -z "$image" ] || [ -z "$name" ] || [ -z "$user" ] || [ -z "$ssh_key" ]; the
 [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "The name of a server has only small letters, digits and hyphens: $name"
 [[ "$user" =~ ^[a-z][a-z0-9-]{0,31}$ && "$user" != root ]] || fail "This can't be the name of an account: $user"
 [[ "$serial" =~ ^[A-Za-z0-9._-]*$ ]] || fail "This isn't a serial number: $serial"
+ip='[0-9]{1,3}(\.[0-9]{1,3}){3}'
+if [ -n "$address$gateway$dns" ]; then
+  [[ "$address" =~ ^$ip/([0-9]|[12][0-9]|3[0-2])$ ]] || fail "The address needs the size of the network after it, such as 192.168.1.10/24: $address"
+  [[ "$gateway" =~ ^$ip$ ]] || fail "--address also needs --gateway, such as 192.168.1.1."
+  [[ "${dns:=$gateway}" =~ ^$ip(\ $ip)*$ ]] || fail "These aren't addresses of DNS servers: $dns"
+fi
 [[ "$zone" =~ ^[A-Za-z0-9/_+-]+$ ]] || fail "This isn't a time zone: $zone"
 [[ "$snakeden" =~ ^(newest|none|[0-9]+\.[0-9]+\.[0-9]+)$ ]] || fail "This isn't a version of SnakeDen: $snakeden"
 [[ "$kernel" =~ ^[A-Za-z0-9=,._\ -]*$ ]] || fail "These options contain characters that the menu can't have: $kernel"
@@ -113,10 +126,20 @@ while IFS= read -r line; do
   line="${line//@NAME@/$name}"; line="${line//@USER@/$user}"; line="${line//@ZONE@/$zone}"
   printf '%s\n' "${line//@PASSWORD@/$hash}"
 done < "$here/preseed.cfg" > "$work/answers/preseed.cfg"
+if [ -n "$address" ]; then
+  bits=$((0xffffffff << (32 - ${address#*/}) & 0xffffffff))
+  cat >> "$work/answers/preseed.cfg" <<TEXT
+d-i netcfg/disable_autoconfig boolean true
+d-i netcfg/get_ipaddress string ${address%/*}
+d-i netcfg/get_netmask string $((bits >> 24)).$((bits >> 16 & 255)).$((bits >> 8 & 255)).$((bits & 255))
+d-i netcfg/get_gateway string $gateway
+d-i netcfg/get_nameservers string $dns
+d-i netcfg/confirm_static boolean true
+TEXT
+fi
 cp "$here/installer.sh" "$work/answers/stick.sh"
-printf '%s\n' "$serial" > "$work/answers/stick-serial"
 printf '%s\n' "$key" > "$work/answers/stick-key"
-(cd "$work/answers" && printf '%s\n' preseed.cfg stick.sh stick-serial stick-key | cpio --quiet --create --format=newc --owner=0:0) | gzip > "$work/answers.gz"
+(cd "$work/answers" && printf '%s\n' preseed.cfg stick.sh stick-key | cpio --quiet --create --format=newc --owner=0:0) | gzip > "$work/answers.gz"
 
 # The programs that start the stick come from Debian's image, and are signed.
 start_of() { sfdisk --json "$1" | tr -d ' \n' | grep -oE '"start":[0-9]+,"size":[0-9]+,"type":"ef"' | grep -oE '[0-9]+' | head -1; }
@@ -124,6 +147,7 @@ efi="$(start_of "$debian")" || fail "$debian isn't an image of Debian that start
 mkdir -p "$work/efi"
 mcopy -n -i "$debian@@$((efi * 512))" ::/efi/boot/bootx64.efi ::/efi/boot/grubx64.efi "$work/efi/"
 printf 'set start=%s\n' "$start" > "$work/start.cfg"
+printf '%s\n' "$serial" > "$work/disk-serial"
 sed "s|@KERNEL@|$kernel|" "$here/menu.cfg" > "$work/grub.cfg"
 
 # First the partition that starts and that everybody can write to, then Debian's image as it is.
@@ -146,7 +170,7 @@ mcopy "${part[@]}" "$work/grub.cfg" "$work/start.cfg" ::/boot/grub/
 # Debian's GRUB looks in this folder first.
 printf 'search --no-floppy --file --set=root /answers.gz\nset prefix=($root)/boot/grub\nsource $prefix/grub.cfg\n' > "$work/efi/grub.cfg"
 mcopy "${part[@]}" "$work/efi/grub.cfg" ::/EFI/debian/grub.cfg
-mcopy "${part[@]}" "$work/answers.gz" ::/
+mcopy "${part[@]}" "$work/answers.gz" "$work/disk-serial" ::/
 mcopy -s "${part[@]}" "$work/first-start" ::/
 dd if="$work/first.img" of="$new" bs=1M seek=1 conv=notrunc,sparse status=none
 dd if="$debian" of="$new" bs=1M seek="$((first + 1))" conv=notrunc status=none

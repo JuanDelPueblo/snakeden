@@ -37,7 +37,8 @@ disks() {
 }
 
 choose_disk() {
-  wanted=$(cat /stick-serial)
+  open_stick || stop "The stick can't be read."
+  wanted=$(tr -d ' \r\n' < /stick/disk-serial) || stop "The stick has no file disk-serial."
   udevadm settle || true
   disks > /tmp/disks
   logger -t stick "Disks: $(tr '\n' ';' < /tmp/disks)"
@@ -49,7 +50,6 @@ choose_disk() {
     [ "$(echo "$found" | grep -c .)" = 1 ] || stop "This server doesn't have exactly one disk. Make the stick again, with --disk."
   fi
   # From here on, the stick doesn't install by itself any more.
-  open_stick || stop "The stick can't be read."
   echo 'set start=disk' > /stick/boot/grub/start.cfg || stop "The stick can't be written to."
   sync
   debconf-set partman-auto/disk "$found"

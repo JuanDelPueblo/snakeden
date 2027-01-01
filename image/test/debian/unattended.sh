@@ -19,6 +19,8 @@ make_stick() {
   "$top/$maker" --name box --user sam --ssh-key key.pub --password-file password \
     --kernel 'console=tty0 console=ttyS0,115200n8' --include extra ${DEBIAN_ISO:+--debian "$DEBIAN_ISO"} "$@" stick.img
 }
+# The machine with a wrong stick never has an address. Later, it has the one that the stick says.
+guest=10.0.2.77
 start() {
   : > log
   qemu-system-x86_64 -name unattended -machine q35,smm=on,accel=kvm -cpu host -smp 4 -m 3072 \
@@ -26,7 +28,7 @@ start() {
     -drive if=none,id=data,format=raw,file=data.raw -device virtio-blk-pci,drive=data,serial=DATA1 \
     -drive if=none,id=system,format=qcow2,cache=unsafe,discard=unmap,file=system.qcow2 -device virtio-blk-pci,drive=system,serial=SYSTEM1 \
     -device qemu-xhci -drive if=none,id=stick,format=raw,file=stick.img -device usb-storage,drive=stick,removable=on \
-    -netdev "user,id=net,hostfwd=tcp:127.0.0.1:$port-:22" -device virtio-net-pci,netdev=net -device virtio-rng-pci \
+    -netdev "user,id=net,hostfwd=tcp:127.0.0.1:$port-$guest:22" -device virtio-net-pci,netdev=net -device virtio-rng-pci \
     -display none -serial file:log &
   machine=$!
 }
@@ -65,7 +67,7 @@ stop
 check "nothing was erased" sha256sum --check --quiet before
 [ "$(qemu-img map --output=json system.qcow2 | grep -c '"data": true')" = 0 ] || fail "the system disk was written to"
 
-make_stick --disk SYSTEM1
+make_stick --disk SYSTEM1 --address 10.0.2.77/24 --gateway 10.0.2.2 --dns "10.0.2.3 1.1.1.1"
 start
 within 1200 "Debian is installed, and lets sam in with the key" there true
 within "${FIRST_START:-900}" "the first start is complete" root '[ "$(systemctl is-enabled first-start)" = disabled ]'
@@ -73,6 +75,7 @@ check "the system is on Btrfs" root '[ "$(stat -f -c %T /)" = btrfs ]'
 check "the data of apps is separate" root 'btrfs subvolume show /var/lib/docker'
 check "Docker, Tailscale and SnakeDen are here" root 'docker info && docker compose version && tailscale version && snakeden version'
 check "the program of the owner ran until it worked" root '[ -e /root/extra-ran ]'
+check "the address is the one from the stick" root 'ip -4 -o address | grep -q " 10.0.2.77/24 " && grep -q "address 10.0.2.77/24" /etc/network/interfaces'
 check "the name is right" root '[ "$(hostname)" = box ]'
 root 'systemctl poweroff' || true
 for _ in $(seq 60); do kill -0 "$machine" 2> /dev/null || break; sleep 1; done
