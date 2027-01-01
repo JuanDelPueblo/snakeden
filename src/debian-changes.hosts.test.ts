@@ -947,7 +947,7 @@ cat > /etc/systemd/system/way.service <<END
 ExecStart=/usr/lib/systemd/systemd-socket-proxyd ${outer}:${den}
 END
 sed "s/^ListenStream=127.0.0.1:${den}//" /etc/systemd/system/way.socket > /etc/systemd/system/hub.socket
-sed -i "/:443/d" /etc/systemd/system/way.socket
+sed -i "/:443$/d" /etc/systemd/system/way.socket
 sed "s/:${den}/:${github.port}/" /etc/systemd/system/way.service > /etc/systemd/system/hub.service
 systemctl daemon-reload; systemctl enable -q --now way.socket hub.socket
 echo "127.0.0.1 github.com" >> /etc/hosts`);

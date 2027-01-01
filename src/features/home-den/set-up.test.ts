@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { App } from "../../core/types.ts";
 import { homeFiles } from "./files.ts";
-import { type SetUpOptions, updateHome } from "./set-up.ts";
+import { removeHome, type SetUpOptions, updateHome } from "./set-up.ts";
 
 const image = "ghcr.io/example/snakeden:1.0.0";
 const next = "ghcr.io/example/snakeden:1.1.0";
@@ -86,4 +86,37 @@ test("a home den from before moves once Traefik is there", async () => {
 
 test("one that has moved gets its version, whatever Traefik waits for", async () => {
   expect(await update(now, ready, true)).toBe(now.replace(image, next));
+});
+
+test("a machine that is only just back is asked again before its app counts as gone", async () => {
+  const appId = "home/home-den";
+  const machine = { id: "home", name: "Home server", online: true };
+  let looks = 0;
+  const removed: string[] = [];
+  const driver = {
+    checkConfig: async () => {},
+    removeApp: async (id: string) => void removed.push(id),
+  };
+  const entry = { id: appId, installed: "1", canRemove: true };
+  const state = {
+    read: () => ({
+      apps: [],
+      // The machine is there first, and then its apps.
+      machines: [{ ...machine, capabilities: looks > 1 ? ["apps"] : [] }],
+    }),
+    updatesDriver: () => ({ removeFolder: async () => {} }),
+    find: () => (++looks > 2 ? { entry, driver } : undefined),
+    appsDrivers: () => [{ ...driver, isFor: () => true }],
+  };
+  const options = {
+    den: { state },
+    repo: "someone/config",
+    main: {
+      require: () => ({ appId, machineId: "home" }),
+      save: () => {},
+    },
+    timing: { arrivalMs: 2000, askMs: 1 },
+  };
+  await removeHome(options as unknown as SetUpOptions, { step() {} } as never);
+  expect(removed).toEqual([appId]);
 });

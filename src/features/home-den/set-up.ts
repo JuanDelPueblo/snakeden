@@ -240,9 +240,13 @@ export async function removeHome(
     state.read().machines.find(({ id }) => id === machineId);
   // After a restart of the den, the machine needs a moment until it says what runs there.
   const found = await until(timing.arrivalMs, timing.askMs, async () => {
-    if (findMachine()?.online === false) return "offline";
+    const known = findMachine();
+    if (known?.online === false) return "offline";
     try {
-      return state.find("apps", appId) ?? "gone";
+      const app = state.find("apps", appId);
+      if (app) return app;
+      // A machine says that it's there before it says which apps it has.
+      return known && !known.capabilities.includes("apps") ? undefined : "gone";
     } catch (error) {
       if (error instanceof Problem) return undefined;
       throw error;
