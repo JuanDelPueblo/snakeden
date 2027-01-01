@@ -33,7 +33,7 @@ export const world = {
   repo: "someone/config",
 };
 
-/** What else is on the internet, for the rehearsal in image/test. It comes as JSON in the variable WORLD. */
+/** More names, servers and tokens, for a test with other machines. It comes as JSON in the variable WORLD. */
 type More = {
   /** Names that lead to another address, where something else answers. */
   names?: Record<string, string>;

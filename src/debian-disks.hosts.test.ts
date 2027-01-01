@@ -119,10 +119,13 @@ await usb.pullOut();
       async () => {
         const env = { USB_FOLDER: "/mnt/tank/photos" };
         await inVm("src/whole-system.usb-disk.test.ts", env, 40 * minute);
-        // The disk is still plugged in.
-        expect(
-          await vm.on(`cd ${place} && ${bun} src/agent/main.ts check-disks`),
-        ).toMatch(/The disk "My Films" with .* is good for backups/);
+        // Both disks are still plugged in. It ends with 1, because one of them can't have backups.
+        const { code, out } = await vm.attempt(
+          `cd ${place} && ${bun} src/agent/main.ts check-disks`,
+        );
+        expect(out).toMatch(/The disk "My Films" with .* is good for backups/);
+        expect(out).toContain('The disk "Windows" has a format that backups');
+        expect(code).toBe(1);
       },
       45 * minute,
     );

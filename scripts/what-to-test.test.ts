@@ -19,7 +19,7 @@ test("pages, documents and other tests need none of the slow jobs", () => {
       ...["README.md", "docs/debian.md", "e2e/apps.spec.ts"],
       ...["src/web/app.tsx", "src/web/styles.css", "src/web/busy.ts"],
       ...["src/features/apps/describe.ts", "src/agent/run.test.ts"],
-      ...["renovate.json", "image/test/README.md"],
+      ...["LICENSE", "image/test/README.md"],
     ),
   ).toEqual([]);
 });
