@@ -10,6 +10,7 @@ import {
   statSync,
   symlinkSync,
 } from "node:fs";
+import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { Queue } from "../apps/queue.ts";
 import type { Run } from "../run.ts";
@@ -68,6 +69,8 @@ export type TrialOptions = {
   /** Only tests have less than five minutes. */
   seconds?: number;
   now?: () => number;
+  /** How many seconds the machine runs. */
+  uptime?: () => number;
 };
 
 export class Trial {
@@ -205,9 +208,7 @@ export class Trial {
       return { isNew, originals };
     }
     this.write({ titles, until: this.until(), saved, commands });
-    const { seconds = 300 } = this.options;
     this.putUnit(undoUnit, undoService(this.folder));
-    this.putUnit(timerUnit, undoTimer(seconds));
     this.putUnit(bootUnit, bootService(this.folder));
     const link = this.bootLink;
     mkdirSync(dirname(link), { recursive: true });
@@ -215,7 +216,6 @@ export class Trial {
     symlinkSync(join(this.units, bootUnit), link);
     syncFolder(dirname(link));
     try {
-      await this.systemctl("daemon-reload");
       writeSafely(join(this.folder, "pending"), "");
       await this.startTimer(titles);
     } catch (error) {
@@ -241,7 +241,12 @@ export class Trial {
 
   /** Begins the whole time anew. */
   private async startTimer(titles: string[]): Promise<void> {
-    await this.systemctl("restart", timerUnit);
+    if (this.has("pending")) {
+      const { seconds = 300, uptime: running = uptime } = this.options;
+      this.putUnit(timerUnit, undoTimer(seconds, running()));
+      await this.systemctl("daemon-reload");
+      await this.systemctl("restart", timerUnit);
+    }
     const isWatched =
       this.has("pending") &&
       !(await this.isActive(undoUnit)) &&
@@ -356,11 +361,21 @@ function putBack({ path, kind, target, mode, gid, content }: Captured): void {
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-const undoTimer = (seconds: number) => `[Unit]
+/**
+ * systemd counts OnActiveSec from zero again whenever it reads its units anew, which installing a package
+ * makes it do. So the end is also there as the time since the start of the machine, which doesn't move. A
+ * time that passes while systemd reads its units is skipped, and the later ones are for that.
+ */
+const undoTimer = (seconds: number, running: number) => `[Unit]
 Description=Undo a change of SSH, the firewall or the network that nobody confirms
 
 [Timer]
 OnActiveSec=${seconds}
+${[0, 15, 60]
+  .map(
+    (later) => `OnBootSec=${Math.round((running + seconds + later) * 1000)}ms`,
+  )
+  .join("\n")}
 AccuracySec=1
 Unit=${undoUnit}
 `;

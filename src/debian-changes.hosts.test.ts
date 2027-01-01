@@ -1019,7 +1019,10 @@ echo "127.0.0.1 github.com" >> /etc/hosts`);
       ).toMatchObject({ status: "succeeded" });
       expect(await visit(ports.own)).toBe("closed");
       await on("systemctl stop snakeden-agent");
-      await Bun.sleep(5 * minute + 5_000);
+      // systemd reads its units again whenever a package is installed, which must not begin the time anew.
+      await Bun.sleep(4 * minute);
+      await on("systemctl daemon-reload");
+      await Bun.sleep(minute + 5_000);
       expect(await visit(ports.own)).toBe("page");
       await on("systemctl start snakeden-agent");
       await system!.until(
