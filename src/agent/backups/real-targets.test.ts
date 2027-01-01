@@ -57,16 +57,42 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
     writeFileSync(path, JSON.stringify(state));
     lab.start();
   };
-  const freePort = () => 20_000 + Math.floor(Math.random() * 20_000);
-  const serve = (what: "webdav" | "restic", folder: string, port: number) =>
-    Bun.spawn(
+  const freePort = () => {
+    const socket = { data: () => {} };
+    const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket });
+    listener.stop(true);
+    return listener.port;
+  };
+  /** Ends when the server answers. */
+  async function serve(
+    what: "webdav" | "restic",
+    folder: string,
+    port: number,
+  ) {
+    const server = Bun.spawn(
       [
         ...["rclone", "serve", what, folder],
         ...["--addr", `127.0.0.1:${port}`, "--user", "home"],
         ...["--pass", "server-password", "--config", "/dev/null"],
       ],
-      { stdout: "ignore", stderr: "ignore" },
+      { stdout: "ignore", stderr: "inherit" },
     );
+    for (const end = performance.now() + 30_000; ; await Bun.sleep(50)) {
+      const isUp = await fetch(`http://127.0.0.1:${port}/`).then(
+        () => true,
+        () => false,
+      );
+      // Another program could have the port and answer instead.
+      if (server.exitCode !== null) {
+        throw new Error(`"rclone serve ${what}" has ended.`);
+      }
+      if (isUp) return server;
+      if (performance.now() > end) {
+        server.kill("SIGKILL");
+        throw new Error(`"rclone serve ${what}" doesn't answer.`);
+      }
+    }
+  }
   const targetOf = async () => (await lab.backups.report()).targets[0]!;
   const fill = (megabytes: number, name = "large") => {
     for (let i = 0; i < megabytes / 10; i++) {
@@ -199,7 +225,7 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
     const remote = join(lab.folder, "cloud");
     mkdirSync(remote);
     const port = freePort();
-    const server = serve("webdav", remote, port);
+    const server = await serve("webdav", remote, port);
     const obscured = sh(["rclone", "obscure", "server-password"]).trim();
     const config = (more = "") =>
       `[cloud]\ntype = webdav\nurl = http://127.0.0.1:${port}\nuser = home\npass = ${obscured}\n${more}`;
@@ -213,7 +239,6 @@ upload_limit = 100000
 `;
     const secrets = { BACKUP_PASSWORD: password };
     try {
-      await Bun.sleep(500);
       lab.configure(toml, secrets, config());
       expect((await lab.backups.backUp("Cloud")).succeeded).toBe(true);
       expect(existsSync(join(remote, "backups/home/config"))).toBe(true);
@@ -275,7 +300,7 @@ schedule = "0 3 1 1 *"
     mkdirSync(remote);
     const port = freePort();
     const server = () => serve("restic", remote, port);
-    let running = server();
+    let running = await server();
     const toml = `
 [[backup.target]]
 name = "Server"
@@ -289,7 +314,6 @@ schedule = "0 3 1 1 *"
       BACKUP_REST_PASSWORD: "server-password",
     };
     try {
-      await Bun.sleep(500);
       lab.configure(toml, secrets);
       expect((await lab.backups.backUp("Server")).succeeded).toBe(true);
       lab.configure(toml, { ...secrets, BACKUP_REST_PASSWORD: "wrong-one" });
@@ -305,7 +329,7 @@ schedule = "0 3 1 1 *"
       running.kill("SIGKILL");
       await running.exited;
       await Bun.sleep(3_000);
-      running = server();
+      running = await server();
       expect((await going).succeeded).toBe(true);
     } finally {
       running.kill("SIGKILL");
