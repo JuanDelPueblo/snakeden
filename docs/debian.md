@@ -218,7 +218,9 @@ With Btrfs on its system disk, a machine can go back to the system from before a
 
 ### Install Debian on Btrfs
 
-Use the installer of Debian 13 (the small "netinst" image for `amd64`), and start it in UEFI mode. These answers matter. The other ones are up to you.
+[A USB stick from SnakeDen](unattended-install.md) installs Debian on Btrfs without questions, and adds Docker, Tailscale and SnakeDen.
+
+To answer the questions yourself, use the installer of Debian 13 (the small "netinst" image for `amd64`), and start it in UEFI mode. These answers matter. The other ones are up to you.
 
 | Question                       | Answer                                                                                                                                    |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -232,6 +234,29 @@ Use the installer of Debian 13 (the small "netinst" image for `amd64`), and star
 Then [install Docker](#before-you-begin) and add the machine to your den. The command that adds it puts the data of apps, Docker, VMs and your home folders apart from the system. Docker and Tailscale stop for that for a moment. Sign in again afterward, because your home folder has moved.
 
 The first account is in a group with its own name. If `machine.toml` puts it in another main group, SnakeDen shows the command that changes the group, for example `sudo usermod --gid users sam`. The command also gives the files in the home folder to the new group.
+
+### Install Debian anew on a machine
+
+A machine that is in SnakeDen keeps its name, its permissions and its key for secrets when you copy two files to the new system. You also don't need a new command from "Add machine". This works when the machine ran TrueNAS before, too.
+
+1. Before you erase the old system, copy `state.json` and `age.key` to a safe place. On Debian, they're in `/var/lib/snakeden`. On TrueNAS, they're in the folder that the custom app uses. Both are secret.
+2. [Back up your apps](backups.md), because their data is on the old system too.
+3. Turn the old system off, or stop SnakeDen on it. The den accepts only one machine with these keys.
+4. Install Debian, for example with [a USB stick from SnakeDen](unattended-install.md). If you didn't use the stick, install Docker and run the command with `--setup` from [Make it the first machine](#make-it-the-first-machine).
+5. Put both files into `/var/lib/snakeden` on the new system, and connect:
+
+   ```bash
+   sudo install -m 600 state.json age.key /var/lib/snakeden/
+   sudo snakeden join --again
+   ```
+
+   The last line is:
+
+   ```
+   This machine is connected again.
+   ```
+
+6. Delete the copies, then apply the settings of the machine and restore your apps.
 
 ### Older systems
 

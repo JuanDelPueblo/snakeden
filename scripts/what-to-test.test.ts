@@ -37,6 +37,7 @@ test("a file runs the jobs that import, start or read it", () => {
     "debian-disk",
     "debian-machine",
   ]);
+  expect(jobsFor("installer/preseed.cfg")).toEqual(["debian-stick"]);
   // They're a part of the den.
   expect(jobsFor("templates/jellyfin/compose.yaml")).toContain("apps");
   expect(jobsFor("src/core/server.ts")).toContain("apps");
@@ -44,11 +45,15 @@ test("a file runs the jobs that import, start or read it", () => {
 
 test("what all of them share runs everything", () => {
   for (const path of [
-    ...["package.json", "bun.lock", "Dockerfile", "src/agent/run.ts"],
+    ...["package.json", "bun.lock", "Dockerfile"],
     ...[".github/workflows/checks.yml", "scripts/what-to-test.ts"],
   ]) {
     expect(jobsFor("README.md", path)).toEqual([...slowJobs]);
   }
+  // The stick brings a release of SnakeDen, and nothing from here.
+  expect(jobsFor("src/agent/run.ts")).toEqual(
+    slowJobs.filter((job) => job !== "debian-stick"),
+  );
 });
 
 test("so does what nobody can match", () => {

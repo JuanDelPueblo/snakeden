@@ -56,7 +56,7 @@ import {
 } from "./machine/debian-keeper.ts";
 import { systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
-import { join as joinDen, Usage } from "./join.ts";
+import { join as joinDen, joinAgain, Usage } from "./join.ts";
 import {
   type Architecture,
   architectures,
@@ -137,6 +137,8 @@ Machine
                              Start, shut down or restart a VM
   join <address> <key>       Join a den, with the key from "Add machine"
                              --key: give this machine its old key for secrets
+  join --again               Come back after Debian was installed anew, with
+                             state.json and age.key of the old installation
   address <address>          Use another address of the same den
   dens                       List the dens that this machine trusts
   repo [address]             Show the config repo, or use another one
@@ -425,7 +427,7 @@ async function joinHere(
 ): Promise<number> {
   requireHost();
   const given = asksForKey ? await askForKey() : undefined;
-  const code = await joinDen(address, secret, {
+  return await joinDen(address, secret, {
     // The service needs it from its first moment on.
     beforeStart() {
       if (given) saveAgeKey(dataFolder, given);
@@ -437,12 +439,25 @@ async function joinHere(
     },
     store,
     logCommand,
-    service: {
-      ...service,
-      isConnected: async () => (await waitForConnection(30_000)) !== undefined,
+    service: serviceToJoin,
+  });
+}
+
+const serviceToJoin = {
+  ...service,
+  isConnected: async () => (await waitForConnection(30_000)) !== undefined,
+};
+
+async function joinAgainHere(asksForKey: boolean): Promise<number> {
+  requireHost();
+  const given = asksForKey ? await askForKey() : undefined;
+  return await joinAgain({
+    ...{ store, logCommand, service: serviceToJoin },
+    hasKeyForSecrets() {
+      if (given) saveAgeKey(dataFolder, given);
+      return readAgeKey(dataFolder) !== undefined;
     },
   });
-  return code;
 }
 
 async function setUpHere(given: {
@@ -634,7 +649,7 @@ const flagsOf: Record<
   string,
   Record<string, { type: "boolean" | "string" }>
 > = {
-  join: { key: { type: "boolean" } },
+  join: { key: { type: "boolean" }, again: { type: "boolean" } },
   setup: {
     again: { type: "boolean" },
     answers: { type: "string" },
@@ -721,6 +736,8 @@ async function main(args: string[]): Promise<number> {
     return await runServiceCommand(command, values, { client, terminal });
   }
   const flags = flagsOf[command] ?? {};
+  // The keys from before say which den it is.
+  if (command === "join" && values.includes("--again")) expected.join = [];
   const { names, given } = readCommand(
     ...([command, values, expected[command]!, flags] as const),
   );
@@ -732,7 +749,9 @@ async function main(args: string[]): Promise<number> {
     case "container":
       return await runContainer();
     case "join":
-      return await joinHere(first, second, given.key === true);
+      return given.again
+        ? await joinAgainHere(given.key === true)
+        : await joinHere(first, second, given.key === true);
     case "setup":
       return await setUpHere(given);
     case "job":
