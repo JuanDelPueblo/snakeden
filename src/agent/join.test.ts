@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
-import { join, type JoinOptions } from "./join.ts";
+import { join, joinAgain, type JoinOptions } from "./join.ts";
 import { newNonce } from "./seal.ts";
 import { type State, Store } from "./store.ts";
 import { startTestDen, type TestDen } from "./test-den.ts";
@@ -98,4 +98,22 @@ test("says when the service doesn't connect", async () => {
   const den = newDen();
   expect(await join(den.url, newCommand(den), options)).toBe(1);
   expect(running?.machineId).toBe("home-server");
+});
+
+test("a machine that was installed anew comes back with its old keys", async () => {
+  const den = newDen();
+  const withKey = { ...options, hasKeyForSecrets: () => true };
+  await expect(joinAgain(withKey)).rejects.toThrow("Copy state.json");
+  expect(running).toBeUndefined();
+
+  await join(den.url, newCommand(den), options);
+  const before = running!;
+  running = undefined;
+  await expect(
+    joinAgain({ ...options, hasKeyForSecrets: () => false }),
+  ).rejects.toThrow("Copy age.key");
+  expect(running).toBeUndefined();
+
+  expect(await joinAgain(withKey)).toBe(0);
+  expect(running!).toEqual(before);
 });

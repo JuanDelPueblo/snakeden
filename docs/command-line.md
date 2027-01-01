@@ -83,6 +83,7 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | `snakeden vms`                  | Lists the VMs                                                                                                                                                                     |
 | `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                                                                       |
 | `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before.                                           |
+| `snakeden join --again`         | Brings a machine back after Debian was [installed anew](debian.md#install-debian-anew-on-a-machine), with its keys from before.                                                   |
 | `snakeden address <address>`    | Uses another address of the same den                                                                                                                                              |
 | `snakeden dens`                 | Lists the dens that the machine trusts, and whether each is connected                                                                                                             |
 | `snakeden repo`                 | Shows the address of the config repo                                                                                                                                              |
@@ -97,7 +98,7 @@ An app and a VM can have the same name. So `snakeden start` is only for apps, an
 
 Each machine has a key that opens its secrets in the config repo. `snakeden join` makes it, in the form of [age](https://age-encryption.org), and shows it once. Save it in your password manager.
 
-When you install a machine anew, give it this key again. Put `--key` at the end of the command from "Add machine", and paste the key when it asks for it. Without it, the machine makes a new one, and you have to encrypt every secret of the machine again.
+When you install a machine anew, give it this key again. Put `--key` at the end of the command from "Add machine", and paste the key when it asks for it. Without it, the machine makes a new one, and you have to encrypt every secret of the machine again. If you can still read the old disk, [copy the keys from there](debian.md#install-debian-anew-on-a-machine) instead.
 
 The key is in `/var/lib/snakeden/age.key`, which only root can read. SOPS can use it there:
 

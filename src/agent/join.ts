@@ -1,6 +1,6 @@
 import { denAddress } from "./address.ts";
 import { type Line, LineProblem, openLine } from "./connection.ts";
-import type { State, Store } from "./store.ts";
+import { dataFolder, type State, type Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
 /** The command was wrong. */
@@ -94,6 +94,37 @@ export async function join(
   console.error(
     `Joined, but the service hasn't connected yet. See ${logCommand}.`,
   );
+  return 1;
+}
+
+/**
+ * Starts the service on a machine that was installed anew and got the keys of its installation from before.
+ * The den sees the same machine again. Returns the exit code.
+ */
+export async function joinAgain({
+  store,
+  service,
+  hasKeyForSecrets,
+  logCommand = '"journalctl -u snakeden-agent"',
+}: Pick<JoinOptions, "store" | "service" | "logCommand"> & {
+  hasKeyForSecrets(): boolean;
+}): Promise<number> {
+  if (!store.read()) {
+    throw new AgentProblem(
+      `Copy state.json and age.key of the old installation to ${dataFolder} first.`,
+    );
+  }
+  if (!hasKeyForSecrets()) {
+    throw new AgentProblem(
+      `Copy age.key of the old installation to ${dataFolder} first. This key opens the secrets of this machine.`,
+    );
+  }
+  await service.install();
+  if (await service.isConnected()) {
+    console.log("This machine is connected again.");
+    return 0;
+  }
+  console.error(`The service hasn't connected yet. See ${logCommand}.`);
   return 1;
 }
 

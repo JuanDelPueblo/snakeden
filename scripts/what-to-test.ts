@@ -13,7 +13,14 @@ import { $, YAML } from "bun";
 
 /** Each needs a disk, Docker or a VM. "Code" and "End to end" aren't here, because they always run. */
 export const slowJobs = [
-  ...["apps", "hosts", "debian", "debian-disk", "debian-machine"],
+  ...[
+    "apps",
+    "hosts",
+    "debian",
+    "debian-disk",
+    "debian-stick",
+    "debian-machine",
+  ],
   ...["settings", "vms", "backups"],
 ] as const;
 export type SlowJob = (typeof slowJobs)[number];

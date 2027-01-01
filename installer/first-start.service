@@ -1,0 +1,18 @@
+[Unit]
+Description=Install Docker, Tailscale and SnakeDen
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/first-start/first-start.sh
+# The internet can be away for longer than a few tries.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/lib/first-start/first-start.sh
+Restart=on-failure
+RestartSec=30
+# What first-start.sh of the owner ends with when trying again can't help.
+RestartPreventExitStatus=3
+
+[Install]
+WantedBy=multi-user.target

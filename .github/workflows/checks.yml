@@ -229,6 +229,22 @@ jobs:
           compression-level: 0
           retention-days: 3
 
+  debian-stick:
+    name: Install Debian from a stick
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'debian-stick')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Debian without a screen or a keyboard
+        run: |
+          bash scripts/get-packages.sh cpio dosfstools mtools ovmf qemu-system-x86 qemu-utils
+          sudo chmod a+rw /dev/kvm
+          mkdir work && image/test/debian/unattended.sh work
+
   debian-machine:
     name: A whole Debian machine (${{ matrix.part }})
     needs: [changes, debian-disk]
@@ -412,6 +428,7 @@ jobs:
         hosts,
         debian,
         debian-disk,
+        debian-stick,
         debian-machine,
         settings,
         vms,
