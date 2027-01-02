@@ -186,6 +186,9 @@ test("a device whose notifications ended says so and offers what helps", async (
     await page.evaluate(() => localStorage.getItem("push-device")),
   );
   expect(ids).not.toContain(own);
+
+  // A final device refresh can still be reading its response when the page closes.
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("logging out turns notifications off on this device", async ({ page }) => {
